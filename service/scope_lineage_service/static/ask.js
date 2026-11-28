@@ -279,7 +279,9 @@ function drawRun(box, vm, panel) {
 function drawStep(step) {
   if (step.kind === "note") return h("div", { class: "ask-note" }, step.text);
   if (step.kind === "fallback") return h("p", { class: "muted" }, `${text(step.from)} 拒答，改由 ${text(step.to)} 接着回答。`);
-  if (step.kind === "retry") return h("p", { class: "muted" }, "模型给的工具参数不是合法 JSON，重问了这一轮。");
+  if (step.kind === "retry") return h("p", { class: "muted" }, step.reason === "max_tokens"
+    ? "回答超出了输出上限，要模型简洁作答，重问了这一轮。"
+    : "模型给的工具参数不是合法 JSON，重问了这一轮。");
   const title = h("div", { class: "ask-step-title" }, h("strong", {}, TOOL_TEXT[step.name] || step.name),
     step.round ? ` 第 ${step.round} 轮` : null, " ", describeInput(step));
   if (!step.done) return [title, h("p", { class: "muted" }, "进行中……")];
