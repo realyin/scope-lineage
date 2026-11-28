@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased
+- **Added (skill): a thin entry that routes the request first.** `skills/scope-lineage/SKILL.md` opens with
+  "Entry: route the request first": one line naming the branch taken, then 问数 (numbers, tables, columns, SQL
+  review → `workflows/catalog-answers.md` with its multi-turn rules), 建设 (加表、建本体、重跑 → the
+  `scope-lineage-ontology` skill and its progress script), 看待办 (`catalog pending list`, plus the service's
+  open table-semantics questions when it runs) or, when unclear, one short question offering the three. No
+  new capability; the existing rules hold (a question never changes the ontology; gaps only with consent).
+  `tests/architecture/fixtures/entry_routing.json` holds ten phrasings with their expected branch.
 - **Changed (skill walk, behaviour change of the published skill): relative time is resolved against
   today's date, and the multi-turn brief is the increment block.** `workflows/catalog-answers.md` step 3
   item 4 now says to turn relative time (今年、上个月、最近 7 天) into concrete dates in the parameter comment
