@@ -1,6 +1,23 @@
 # Changelog
 
 ## Unreleased
+- **Changed (skill walk, behaviour change of the published skill): when to ask, and what a pasted SQL
+  means.** `workflows/catalog-answers.md`: a term covering several concepts is still answered for each, but the
+  answer now opens by saying it found several meanings, lists them, and ends with 「你要的是哪一种？」 (never
+  one picked silently). A new paragraph caps clarifying questions at one per question (reminders, the
+  record-gap question and page buttons do not count), each saying what is done if unanswered: a
+  back-reference (那个表 / 刚才那个 SQL / 第一个问题) with two or more equally fitting candidates gets one short
+  question listing them, and one clear fit is named in the answer; a bare 「这个数不对」 asks what number was
+  expected and where it was seen, lists likely causes (missing filter, join fan-out, time window, partition)
+  and does not change the definition until the asker gives information; 「解释 / 审查这段 SQL」 means the SQL
+  the asker pasted unless they name the revised one, with one line saying a revised version exists. The rest
+  of the walk is unchanged; the packaged copy stays byte-identical.
+- **Changed (service): an answer cut by the output cap is asked once more, concisely.** A turn that ends with
+  `stop_reason` `max_tokens` is dropped (its tool calls are not run, as before) and asked again once with an
+  instruction appended to the last user message (keep the SQL complete, shorten explanations, do not repeat);
+  the page shows a `retry` step (reason `max_tokens`) and `--ask-trace` writes a new `retry` line (`turn`,
+  `reason`; `invalid_tool_input` retries are now recorded too). A second `max_tokens` in the question stops it
+  as before.
 - **Changed (skill walk, behaviour change of the published skill): relative time is resolved against
   today's date, and the multi-turn brief is the increment block.** `workflows/catalog-answers.md` step 3
   item 4 now says to turn relative time (今年、上个月、最近 7 天) into concrete dates in the parameter comment
