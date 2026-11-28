@@ -1,0 +1,15 @@
+{
+  "doc": "Ten requests to the data agent's thin entry (skills/scope-lineage/SKILL.md, 'Entry: route the request first') and the branch each must take. Done criterion: all ten routed right (agent-framework plan, stage 1 step 1).",
+  "cases": [
+    {"text": "上个月新增了多少客户？按地区分一下", "branch": "问数"},
+    {"text": "订单表里的 status 字段是什么意思，1 和 2 分别代表什么", "branch": "问数"},
+    {"text": "帮我看看这段统计月度销售额的 SQL 写得对不对", "branch": "问数"},
+    {"text": "这批新到的十张账户相关表也加进目录里", "branch": "建设"},
+    {"text": "上次的本体跑到一半停了，接着往下跑", "branch": "建设"},
+    {"text": "给新拿到的任务目录和表结构建一份业务本体", "branch": "建设"},
+    {"text": "现在还有哪些待确认的问题要我回答？", "branch": "看待办"},
+    {"text": "最近问数记下了哪些缺口，按次数排一下", "branch": "看待办"},
+    {"text": "客户表", "branch": "不清楚"},
+    {"text": "帮我处理一下产品这块", "branch": "不清楚"}
+  ]
+}

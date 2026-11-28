@@ -7,7 +7,7 @@ description: >-
   or column (impact analysis), and generate human-readable mapping.md documents. Use this
   skill whenever the user mentions 血缘 / lineage / 字段来源 / 加工步骤 / 影响分析 /
   mapping 文档 / 字段映射 / 任务画像 / 语义描述 / 表语义 / 字段含义 / 实体关系 / 本体 / 表关系 /
-  ER 图 / 验收 / 问题集 / 判分 / 问数 / 取数 SQL, asks "这个字段怎么算出来的", "这个任务在做什么", "谁依赖这张表",
+  ER 图 / 验收 / 问题集 / 判分 / 问数 / 取数 SQL / 加表 / 看待办 / 待确认问题 / 缺口, asks "这个字段怎么算出来的", "这个任务在做什么", "谁依赖这张表",
   "这个 SQL 读了哪些表", "这批任务里的表是什么关系", or wants to analyze,
   document, or audit warehouse SQL transformations — even if they do not name the
   scope-lineage tool.
@@ -23,6 +23,24 @@ Relative paths in this file (`scripts/query.py`, `references/...`) resolve again
 file's own directory — if you are reading it from a clone at some other location, prefix
 them with that directory; the working project you are answering questions about does not
 need to contain these files.
+
+## Entry: route the request first
+
+This skill is the data agent's one entry in Claude Code (for the catalog owner). It adds no capability: read the
+request, pick ONE branch below, start the reply with one line naming it, e.g. `分流：问数 → workflows/catalog-answers.md`, `分流：建设 → scope-lineage-ontology（next_step.py）`, `分流：看待办 → catalog pending list`,
+then follow that branch's procedure. Requests about lineage itself (字段来源、影响分析、mapping) skip this and use the
+table under "Workflows by question type".
+
+| Branch | The person wants | Hand to |
+| --- | --- | --- |
+| **问数** | a number or SQL from the catalog (问数、取数、统计某个数), what a table / column / concept means (问表、问字段), or a SQL reviewed or explained against the catalog | [`workflows/catalog-answers.md`](workflows/catalog-answers.md), including its multi-turn rules (one sub-agent per question, the brief) |
+| **建设** | 加表、建本体、重跑某一步、接着上次的运行往下跑、扩展目录 | the `scope-lineage-ontology` skill: run its progress script (`next_step.py`) on the run directory and do the step it prints |
+| **看待办** | 看待办、待确认问题、缺口、负责人要回答什么 | `scope-lineage catalog pending list <P> --ontology <O> --semantics <S>`; if the service is running (`scope-lineage-service http`, default `http://127.0.0.1:8765`), also `GET /api/questions?status=open` for the table-semantics open questions; summarise for the owner: top items by hits, which already have a catalog object or a reply |
+| **不清楚** | none of the above is clear, or two fit equally | ask one short question and nothing else: 「你是要问数（查一个数或问表/字段）、加表建本体，还是看待办？」 |
+
+Rules that hold on every branch: a question never changes the ontology or table semantics (问数 only reads; changes go
+through the 建设 branch); a gap is recorded with `pending add` only after the asker agrees; 看待办 only reads and reports
+-- replies are the owner's, written with `catalog pending reply` when the owner says so.
 
 ## Start here: task JSON + table schema → business semantics and ontology
 
