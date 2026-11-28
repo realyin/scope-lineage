@@ -7,7 +7,7 @@ one ``os.write`` per line on a file opened for appending, so a crash leaves whol
 
 The record is built from the run's own events (``Run.emit``) and two notes the events do
 not carry (``Run.note``: the message list sent before each model turn, and the size of each
-tool result's text). Three kinds of line, each with ``schema: "ask-trace/1"``, ``kind``,
+tool result's text). Four kinds of line, each with ``schema: "ask-trace/1"``, ``kind``,
 ``at`` (UTC), ``conversation`` and ``run``:
 
 - ``turn``: ``turn``, ``model_id`` (the server's id), ``model`` (what the provider said),
@@ -16,6 +16,8 @@ tool result's text). Three kinds of line, each with ``schema: "ask-trace/1"``, `
   ``largest_tool_result_chars`` and ``tool_results`` (the tool_result blocks in that list).
 - ``tool``: ``turn``, ``id``, ``name``, ``input`` (the arguments), ``ok``, ``result_chars``
   -- never the result's text, which is catalog text.
+- ``retry``: ``turn`` (the last turn reported), ``reason`` (``max_tokens``: the turn hit the
+  output cap and is asked again for a concise answer; ``invalid_tool_input``).
 - ``run`` (when it finishes): ``model_id``, ``question``, ``follow_up``, ``status``,
   ``reason``, ``error_kind`` and ``error_message`` (the first 300 characters; errors only),
   ``answer`` (its text, or null), ``has_sql``, ``has_brief``, ``brief_missing``, ``elapsed``,
@@ -143,6 +145,9 @@ class RunTrace:
             tool_results=request.get("tool_results"),
         )
         self.request = {}
+
+    def _on_retry(self, event: dict) -> None:
+        self._write("retry", turn=self.turn, reason=event.get("reason"))
 
     def _on_tool_call(self, event: dict) -> None:
         self.calls[event.get("id")] = event

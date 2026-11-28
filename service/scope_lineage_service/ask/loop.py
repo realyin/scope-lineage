@@ -22,8 +22,10 @@ usage); the turn event and the question's total then say so.
 
 Stop reasons: ``tool_use`` runs the calls (in order, all results back in one user
 message, a failed call as ``is_error``); ``end_turn`` is the answer; ``pause_turn`` sends
-the turn back to be continued; ``max_tokens`` and ``refusal`` stop the question without
-running that turn's calls (a cut-off input may still parse).
+the turn back to be continued; ``refusal`` stops the question; ``max_tokens`` drops that
+turn (its calls are not run: a cut-off input may still parse) and asks it once more with
+``CONCISE`` added to the last user message (a ``retry`` event, reason ``max_tokens``); a
+second ``max_tokens`` in the question stops it.
 
 A follow-up question starts a fresh message list holding the previous question's brief
 and the new question -- the walk's multi-turn rule (carry the brief, not the transcript),
@@ -52,6 +54,8 @@ LOG = logging.getLogger(__name__)
 MIN_TURN_TOKENS = 1024
 MAX_BRIEF_CHARS = 16_000
 JSON_RETRIES = 2
+CONCISE = ("（上一次回答超出了输出上限，什么也没交回。这次请简洁作答：SQL 写完整，"
+           "说明缩短，不重复已经写过的内容。）")
 USAGE_FIELDS = (
     "input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens",
 )
@@ -228,6 +232,7 @@ class _Question:
         self.usage = dict.fromkeys(USAGE_FIELDS, 0)
         self.estimated = False
         self.turns = self.tool_calls = self.json_retries = self.strikes = 0
+        self.concise = False
         self.deadline = run.started + limits.max_seconds
 
     def expired(self) -> bool:
@@ -300,6 +305,20 @@ class _Question:
         for name in USAGE_FIELDS:
             self.usage[name] += int(usage.get(name) or 0)
         return result
+
+    def ask_concisely(self) -> None:
+        """The turn hit the output cap: drop it and ask again, once, for a shorter answer."""
+        self.concise = True
+        note = {"type": "text", "text": CONCISE}
+        last = self.messages[-1]
+        if last["role"] != "user":  # after a pause_turn the list ends with the assistant
+            self.messages.append({"role": "user", "content": [note]})
+        else:
+            content = last["content"]
+            if isinstance(content, str):
+                content = [{"type": "text", "text": content}]
+            last["content"] = [*content, note]
+        self.run.emit("retry", reason="max_tokens")
 
     def report_turn(self, result: dict) -> None:
         content = result["content"]
@@ -397,8 +416,11 @@ def run_question(run: Run, model: Model, tools: ToolBox, system: list, limits: L
             job.stop("refused", "refusal", result.get("stop_details"))
             return
         if stop == "max_tokens":
-            job.stop("max_tokens", "max_tokens", _text_of(content))
-            return
+            if job.concise:
+                job.stop("max_tokens", "max_tokens", _text_of(content))
+                return
+            job.ask_concisely()
+            continue
         if stop == "pause_turn":
             job.messages.append({"role": "assistant", "content": echo_content(content)})
             continue

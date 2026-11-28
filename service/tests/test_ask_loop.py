@@ -16,7 +16,7 @@ from service_paths import CUSTOMER
 
 from scope_lineage_service.ask import walk
 from scope_lineage_service.ask.loop import (
-    Cancelled, InvalidToolInput, Limits, ModelError, Run, echo_content, question_text,
+    CONCISE, Cancelled, InvalidToolInput, Limits, ModelError, Run, echo_content, question_text,
     run_question,
 )
 from scope_lineage_service.ask.tools import ToolBox
@@ -214,13 +214,44 @@ def test_a_refusal_stops_and_its_tools_are_not_run(tools) -> None:
     assert not events(job, "tool_call")
 
 
-def test_max_tokens_stops_without_running_a_cut_tool_call(tools) -> None:
-    model = Scripted(turn(text("写到一半"), call("a", "check_sql", sql="SELECT"), stop="max_tokens"))
+def test_max_tokens_twice_stops_without_running_a_cut_tool_call(tools) -> None:
+    cut = turn(text("写到一半"), call("a", "check_sql", sql="SELECT"), stop="max_tokens")
+    model = Scripted(cut, cut)
     job = run(model, tools)
 
     assert finished(job)["status"] == "max_tokens"
     assert not events(job, "tool_call")
     assert events(job, "turn")[0]["text"] == "写到一半"
+    assert [e["reason"] for e in events(job, "retry")] == ["max_tokens"]
+    assert len(model.requests) == 2
+
+
+def test_max_tokens_once_asks_the_same_turn_again_concisely(tools) -> None:
+    model = Scripted(turn(text("写到一半"), stop="max_tokens"), turn(text(ANSWER), stop="end_turn"))
+    job = run(model, tools)
+
+    assert finished(job)["status"] == "done" and job.answer["sql"] == SQL
+    assert [e["reason"] for e in events(job, "retry")] == ["max_tokens"]
+    first, second = (r["messages"] for r in model.requests)
+    # the cut turn is dropped; the same user message comes back with the instruction appended
+    assert len(first) == len(second) == 1
+    assert second[0]["content"][:-1] == first[0]["content"]
+    assert second[0]["content"][-1] == {"type": "text", "text": CONCISE}
+    assert "SQL 写完整" in CONCISE and "说明缩短" in CONCISE
+
+
+def test_max_tokens_after_a_tool_round_appends_to_the_tool_results(tools) -> None:
+    model = Scripted(
+        turn(call("a", "check_sql", sql=SQL)),
+        turn(text("写到一半"), stop="max_tokens"),
+        turn(text(ANSWER), stop="end_turn"),
+    )
+    job = run(model, tools)
+
+    assert finished(job)["status"] == "done"
+    last = model.requests[-1]["messages"][-1]
+    assert last["role"] == "user" and last["content"][0]["type"] == "tool_result"
+    assert last["content"][-1]["text"] == CONCISE
 
 
 def test_pause_turn_sends_the_turn_back_to_continue(tools) -> None:

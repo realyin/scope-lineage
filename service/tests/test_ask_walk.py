@@ -125,3 +125,13 @@ def test_the_walk_defines_a_statement_narrowly_with_examples() -> None:
     for not_one in ("问题本身", "选哪张表、哪一列、按什么维度拆", "对服务提醒「要不要加上」的答复"):
         assert not_one in rule
     assert "`；SQL：<表达式>`" in answers
+
+
+def test_the_walk_asks_at_most_one_clarifying_question_and_names_its_cases() -> None:
+    text = walk.walk_text("catalog-answers.md")
+
+    assert "每个都答：答案开头先说找到了几种意思并逐条列出" in text and "你要的是哪一种？" in text
+    assert "反问每题最多一句" in text and "提醒、问记不记缺口、页面按钮不算" in text
+    assert "用一句短问题列出候选" in text and "答案里说取的是哪一个" in text
+    assert "先问期望的数是多少、在哪看到的" in text and "不改口径" in text
+    assert "对象是提问者贴来的那段" in text and "解释他的原文" in text

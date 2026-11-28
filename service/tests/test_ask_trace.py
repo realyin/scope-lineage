@@ -242,3 +242,18 @@ def test_the_trace_option_reaches_the_service_and_says_what_it_keeps(inputs, tmp
     args = _parser().parse_args(["http", str(inputs["ontology"]), "--ask-dev-fake-model"])
     service, notice = _ask_service(args, CatalogState(str(inputs["ontology"])))
     assert service.trace is None and "ask trace" not in notice
+
+
+def test_a_concise_retry_after_the_output_cap_is_a_retry_line(inputs, tmp_path) -> None:
+    class CutTwice:
+        name = "cut"
+
+        def turn(self, request, should_stop):
+            return {"content": [{"type": "text", "text": "写到一半"}], "stop_reason": "max_tokens",
+                    "stop_details": None, "usage": {"output_tokens": 10}, "model": "cut"}
+
+    job = _run(_state(inputs), CutTwice(), Tracer(tmp_path))
+
+    kinds = [(line["kind"], line.get("reason")) for line in _lines(tmp_path / "c.jsonl")]
+    assert kinds == [("turn", None), ("retry", "max_tokens"), ("turn", None), ("run", "max_tokens")]
+    assert job.status == "max_tokens"
