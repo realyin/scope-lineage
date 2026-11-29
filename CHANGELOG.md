@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.19.0
 - **Changed (skill walk, behaviour change of the published skill): two points in time, a missing partition, and
   arithmetic between columns.** `workflows/catalog-answers.md`, step 3: comparing two points in time takes one partition
   per point, sums each and subtracts aligned on the key (never adds the partitions); a ready-made difference column whose
