@@ -123,6 +123,37 @@ def test_versions_are_assigned_by_code_and_unmarked_sql_keeps_the_previous_one()
     assert "v2（第 3 轮，按性别分）" in memory.render_card(unmarked["state"], turn=5)
 
 
+def test_a_new_version_reading_other_tables_says_so_once() -> None:
+    first = apply(memory.new_state(), 1, "客户数", answer(block("新：客户数", "SQL角色：段1=当前版"), SQL1))
+    assert first["table_switch"] is None and first["state"]["topics"][0]["sql"]["tables"] == [CUSTOMER]
+
+    same_tables = apply(first["state"], 2, "按性别分",
+                        answer(block("#1", "SQL角色：段1=当前版（按性别分）"), SQL2))
+    assert same_tables["new_version"] == 2 and same_tables["table_switch"] is None
+
+    switched = apply(same_tables["state"], 3, "换个算法",
+                     answer(block("#1", "SQL角色：段1=当前版（换表）"), LOAN_SQL))
+    switch = switched["table_switch"]
+    assert switch["removed"] == [CUSTOMER] and switch["added"] == [LOAN] and switch["previous"] == 2
+    assert switch["line"] == (f"这一版换了表：去掉 {CUSTOMER}，加了 {LOAN}——取数范围可能变了，"
+                              "上一版是 #1 v2。")
+
+    short = CUSTOMER.rsplit(".", 1)[-1]
+    explained = apply(same_tables["state"], 3, "换个算法",
+                      answer(block("#1", "SQL角色：段1=当前版（换表）"), LOAN_SQL,
+                             prose=f"不再用 {short}：它一行是一个客户，这里要按借据算。"))
+    assert explained["table_switch"]["explained"] and explained["table_switch"]["line"] is None
+
+    # naming the removed table only inside a SQL block does not count as saying so
+    in_sql = apply(same_tables["state"], 3, "换个算法",
+                   answer(block("#1", "SQL角色：段1=当前版（换表）；段2=备选"), LOAN_SQL, SQL1))
+    assert in_sql["table_switch"]["line"] is not None
+
+    # a new topic starts fresh: nothing to compare with
+    other = apply(same_tables["state"], 3, "借据数", answer(block("新：借据数", "SQL角色：段1=当前版"), LOAN_SQL))
+    assert other["table_switch"] is None
+
+
 def test_a_wrong_segment_count_or_cited_turn_invalidates_the_block() -> None:
     first = apply(memory.new_state(), 1, "客户数",
                   answer(block("新：客户数", "SQL角色：段1=当前版", "条件：c.dt — 本体"), SQL1))
@@ -626,6 +657,22 @@ def test_the_trace_records_the_block_card_size_and_guard(toolbox, tmp_path) -> N
     assert first["block"] == "ok" and first["turn"] == 1 and first["card_chars"] > 0
     assert first["card_chars_next"] > first["card_chars"] and first["guard"] == []
     assert second["block"] == "missing" and second["sql_missing"] and second["archived"] == []
+
+
+def test_the_answer_and_the_trace_show_a_table_switch(toolbox, tmp_path) -> None:
+    model = Replay(answer(block("新：客户数", "SQL角色：段1=当前版"), SQL1),
+                   answer(block("#1", "SQL角色：段1=当前版（换表）"), LOAN_SQL))
+    service = AskService(toolbox, model, trace=Tracer(tmp_path / "t"))
+    conv, _ = ask(service, "客户数")
+    _, run = ask(service, "换个算法", conv.id)
+
+    event = next(e for e in run.events if e["type"] == "answer")
+    line = f"这一版换了表：去掉 {CUSTOMER}，加了 {LOAN}——取数范围可能变了，上一版是 #1 v1。"
+    assert event["text"].endswith(line)
+    assert event["memory"]["table_switch"]["removed"] == [CUSTOMER]
+    lines = [json.loads(item) for item in (tmp_path / "t" / f"{conv.id}.jsonl").read_text().splitlines()]
+    second = [item for item in lines if item["kind"] == "run"][1]["memory"]
+    assert second["table_switch"]["added"] == [LOAN] and line in second["notices"]
 
 
 def test_a_failed_run_does_not_move_the_card(toolbox) -> None:

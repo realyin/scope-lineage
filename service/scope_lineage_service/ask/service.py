@@ -286,6 +286,9 @@ class AskService:
             state, archived, card_next = memory.compact(outcome["state"], turn=number + 1,
                                                         budget=self.card_budget)
             notices = list(outcome["guard"])
+            switch = outcome.get("table_switch")
+            if switch and switch["line"]:
+                notices.append(switch["line"])
             if outcome["statements_over"]:
                 notices.append(outcome["statements_over"])
             archived_line = memory.archive_notice(state, archived)
@@ -302,6 +305,7 @@ class AskService:
                 "sql_missing": outcome["sql_missing"],
                 "segments": [{k: v for k, v in item.items() if k != "sql"} for item in outcome["segments"]],
                 "notices": notices, "guard": outcome["guard"], "archived": archived,
+                "table_switch": switch,
                 "gaps": [{k: gap[k] for k in ("missing", "column", "proposed", "turn")}
                          for gap in outcome["gaps"]],
                 "view": memory.view(state),
@@ -309,7 +313,8 @@ class AskService:
             run.note("memory", turn=number, block=outcome["block_status"], problems=outcome["problems"],
                      sql_missing=outcome["sql_missing"], card_chars=card_chars,
                      card_chars_next=len(card_next), archived=archived, guard=outcome["guard"],
-                     statements_over=bool(outcome["statements_over"]), notices=notices)
+                     statements_over=bool(outcome["statements_over"]), table_switch=switch,
+                     notices=notices)
             return {"sql": outcome["sql"], "check": outcome["check"], "check_error": outcome["check_error"],
                     "notices": notices, "event": event, "outcome": outcome}
 

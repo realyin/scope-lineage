@@ -25,7 +25,10 @@ Three parts, all code (no extra model call):
   the tables the turn's SQL reads (from check-sql) and the values the asker typed this turn that
   the SQL uses (``提问者给的取值``, with the turn), so a later turn does not lose an id or a code
   filter because one answer had no block. The card says when a turn's SQL was not recorded as a
-  version and to ``recall`` that turn before building on it.
+  version and to ``recall`` that turn before building on it. When a new 当前版 reads other
+  tables than the topic's previous version (check-sql of both), the answer gets one line
+  naming the tables removed and added and the previous version, unless its prose already
+  names every removed table (``table_switch``).
 
 **Unverified claims do not travel.** A 条件's 依据 is the model's prose about the catalog from an
 earlier turn; the card shows it as 「上轮写的依据，复述前要在本轮材料里核对」 (the condition itself
@@ -457,9 +460,14 @@ def apply_turn(
     if sql_missing:
         problems = problems + ([] if not valid else ["答案里有 SQL，增量块没有标 SQL角色：当前 SQL 不更新"])
     new_version = None
+    previous_sql = previous_tables = None
     if current_index is not None:
         text = segments[current_index - 1]
         current = topic.get("sql")
+        if current is not None and current["text"] != text:
+            previous_sql = current
+            previous_tables = (set(current["tables"]) if "tables" in current
+                               else _sql_tables(check(current["text"])[0]))
         if current is None or current["text"] != text:
             number = len(topic["versions"]) + 1
             topic["versions"].append({"v": number, "turn": turn, "note": roles[current_index]["note"]})
@@ -484,6 +492,11 @@ def apply_turn(
         current_check, current_error = check(topic["sql"]["text"])
         topic["sql"]["check"] = _check_summary(current_check, current_error)
         topic["sql"]["placeholders"] = [p.get("text") for p in (current_check or {}).get("placeholders", [])]
+        topic["sql"]["tables"] = sorted(_sql_tables(current_check))
+    table_switch = None
+    if previous_sql is not None and new_version is not None:
+        table_switch = _table_switch(previous_tables, set(topic["sql"]["tables"]), answer,
+                                     topic["id"], previous_sql["v"])
     shown = segments[current_index - 1] if current_index else (segments[0] if segments else None)
     if shown is not None and topic.get("sql") and shown == topic["sql"]["text"]:
         shown_check, shown_error = current_check, current_error
@@ -556,7 +569,26 @@ def apply_turn(
         "sql_missing": sql_missing, "sql": shown, "check": shown_check, "check_error": shown_error,
         "guard": guard_lines, "statements_over": over, "new_statements": added,
         "gaps": block["gaps"] if valid else [],
+        "table_switch": table_switch,
     }
+
+
+def _table_switch(before: set[str], after: set[str], answer: str, topic: int,
+                  version: int) -> dict | None:
+    """When a new 当前版 reads other tables than the topic's previous version (both from
+    check-sql): the tables removed and added and the line the answer shows. Quiet when either
+    check gave no tables, or when the answer's prose (outside its SQL blocks) already names
+    every removed table -- full name or the part after the last dot."""
+    if not before or not after or before == after:
+        return None
+    removed, added = sorted(before - after), sorted(after - before)
+    prose = _SQL_BLOCK.sub(" ", answer).lower()
+    explained = bool(removed) and all(name in prose or name.rsplit(".", 1)[-1] in prose
+                                      for name in removed)
+    parts = ([f"去掉 {'、'.join(removed)}"] if removed else []) + ([f"加了 {'、'.join(added)}"] if added else [])
+    line = None if explained else (f"这一版换了表：{'，'.join(parts)}——取数范围可能变了，"
+                                   f"上一版是 #{topic} v{version}。")
+    return {"removed": removed, "added": added, "previous": version, "explained": explained, "line": line}
 
 
 def _resolve_topic(state: dict, block: dict | None, question: str, turn: int) -> tuple[dict, list]:

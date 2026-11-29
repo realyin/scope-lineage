@@ -1,6 +1,20 @@
 # Changelog
 
 ## Unreleased
+- **Changed (skill walk, behaviour change of the published skill): numbers, code values, open choices and a
+  switched main table.** `workflows/catalog-answers.md`, rules for every question: counts about the catalog
+  (tables, rules, code values) and thresholds with their comparison words (不低于 / 超过 / 以内) are copied from
+  this turn's tool output, never counted or reworded; a count no tool printed is answered 「工具没给数」. A column
+  has code values only when the package lists them (「—」 or no list: not registered). A choice the catalog leaves
+  open that changes the result (which date column, which amount column, which status values) is listed with its
+  alternatives in one 「假设」 line even when one is picked. Switching a topic's main table is said in one sentence:
+  why, and what changes in the rows counted. The packaged copy stays byte-identical.
+- **Changed (service): the answer says when a new version reads other tables.** When a new 当前版 in the same
+  topic reads a different set of tables than the topic's previous version (both from check-sql), one line is
+  added to the answer: 「这一版换了表：去掉 A，加了 B——取数范围可能变了，上一版是 #n vN。」, unless the answer's
+  prose (outside its SQL blocks) already names every removed table. The topic's current SQL keeps its check-sql
+  tables; the memory event and the `--ask-trace` memory record gain `table_switch` (removed, added, previous
+  version, whether the answer named the removed tables, the line shown).
 - **Fixed (service dev tool): `service/tools/ask_driver.py` accepts a conversation id that starts with "-".** Ids are random and some start with a dash, which the argument parser read as an option (the driver test failed now and then). `--conversation ID` is passed as `--conversation=ID` and `show`'s id after `--`.
 - **Changed (skill walk, behaviour change of the published skill): catalog claims carry their source;
   placeholders only for real gaps.** `workflows/catalog-answers.md`, rules for every question: each statement
