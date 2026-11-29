@@ -26,7 +26,9 @@ tool result's text). Four kinds of line, each with ``schema: "ask-trace/1"``, ``
   ok / missing / invalid), ``problems``, ``sql_missing`` (SQL shown but no segment marked
   当前版), ``card_chars`` (the card this question carried), ``card_chars_next`` (the card the
   next one carries), ``archived`` (topics archived now), ``guard`` (the guard's lines),
-  ``statements_over`` and ``notices`` (every line added to the answer).
+  ``statements_over``, ``table_switch`` (null, or the tables a new 当前版 removed and added
+  against the topic's previous version, that version, whether the answer already named the
+  removed ones, and the line shown) and ``notices`` (every line added to the answer).
 
 No key, header, system prompt or tool result text is written. Writing never raises into
 the run: a failure is logged as a warning and the question goes on.
