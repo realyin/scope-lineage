@@ -21,7 +21,17 @@ Three parts, all code (no extra model call):
   one open question (cleared after the next question). The model's increment replaces the
   topic's 表 / 关联 / 条件 / 假设 as a whole group when it marks a new 当前版, and adds name
   mappings and preferences. A missing or invalid block leaves every model field as it was and
-  the turn is counted as 缺失; the code fields still move.
+  the turn is counted as 缺失; the code fields still move, and code adds what it can see itself:
+  the tables the turn's SQL reads (from check-sql) and the values the asker typed this turn that
+  the SQL uses (``提问者给的取值``, with the turn), so a later turn does not lose an id or a code
+  filter because one answer had no block. The card says when a turn's SQL was not recorded as a
+  version and to ``recall`` that turn before building on it.
+
+**Unverified claims do not travel.** A 条件's 依据 is the model's prose about the catalog from an
+earlier turn; the card shows it as 「上轮写的依据，复述前要在本轮材料里核对」 (the condition itself
+stays), so a wrong explanation is checked again, not copied forward. A 依据 that only cites the
+asker (``提问者第 N 轮``) or an assumption is shown as it is. The card always names the tables of
+the current topic: a table the SQL reads that no 表 line names gets one from code.
 
 **The guard** (``guard``): a statement has a scope (a topic and tables). It is checked when
 this question produced a new current SQL and stays in the statement's topic, or that SQL reads
@@ -335,6 +345,52 @@ def _check_summary(result: dict | None, error: str | None) -> str:
     return f"错误 {counts['error']}，警告 {counts['warning']}，提示 {counts['info']}"
 
 
+_SQL_COMMENT = re.compile(r"/\*.*?\*/|--[^\n]*", re.DOTALL)
+_SQL_STRING = re.compile(r"'((?:[^']|'')*)'")
+_SQL_NUMBER = re.compile(r"(?<![\w.])(\d{3,})(?![\w.])")
+MAX_ASKER_VALUES = 20
+
+
+def asker_values(message: str, sqls: list[str]) -> list[str]:
+    """The literal values of ``sqls`` (quoted strings, numbers of three digits or more; not
+    inside comments) that the asker typed in ``message`` as a whole token, in SQL order."""
+    found: list[str] = []
+    for sql in sqls:
+        body = _SQL_COMMENT.sub(" ", sql or "")
+        strings = [value.replace("''", "'").strip() for value in _SQL_STRING.findall(body)]
+        numbers = _SQL_NUMBER.findall(_SQL_STRING.sub("''", body))
+        for value in strings + numbers:
+            if len(value) < 2 or value in found:
+                continue
+            if re.search(rf"(?<![0-9A-Za-z_]){re.escape(value)}(?![0-9A-Za-z_])", message or ""):
+                found.append(value)
+    return found
+
+
+def _named_table(entry: str) -> str:
+    """The table a 表 line names: its first word."""
+    return re.split(r"[\s—–]+", entry.strip(), maxsplit=1)[0].lower() if entry.strip() else ""
+
+
+def _unnamed_tables(topic: dict) -> list[str]:
+    """The tables code read from the topic's latest SQL that no 表 line names."""
+    named = [_named_table(entry) for entry in topic.get("tables") or []]
+    seen = (topic.get("sql_tables") or {}).get("tables") or []
+    return [table for table in seen
+            if not any(name and (table == name or table.endswith("." + name) or name.endswith("." + table))
+                       for name in named)]
+
+
+_ASKER_BASIS = re.compile(r"^(提问者\s*第\s*\d+\s*轮|假设)")
+
+
+def _condition_line(value: str) -> str:
+    head, basis = _split_basis(value)
+    if not basis or _ASKER_BASIS.match(basis):
+        return f"条件：{value}"
+    return f"条件：{head} — 上轮写的依据，复述前要在本轮材料里核对：{basis}"
+
+
 def _sql_tables(result: dict | None) -> set[str]:
     return {item.get("table", "").lower() for item in (result or {}).get("tables", []) if item.get("table")}
 
@@ -435,6 +491,25 @@ def apply_turn(
         shown_check, shown_error = check(shown)
     else:
         shown_check = shown_error = None
+
+    # what code sees itself, kept whatever the block says: the tables of this turn's SQL (the
+    # new current version, or with no usable block the SQL shown) and, with no usable block,
+    # the values the asker typed this turn that the SQL uses
+    if current_index is not None and topic.get("sql"):
+        seen_check = current_check
+    elif not valid and shown is not None:
+        seen_check = shown_check
+    else:
+        seen_check = None
+    if _sql_tables(seen_check):
+        topic["sql_tables"] = {"turn": turn, "tables": sorted(_sql_tables(seen_check))}
+    if not valid and segments:
+        values = topic.setdefault("asker_values", [])
+        for value in asker_values(question, segments):
+            if not any(item["value"] == value for item in values):
+                values.append({"turn": turn, "value": value})
+        del values[:-MAX_ASKER_VALUES]
+    state["unrecorded_sql"] = turn if sql_missing else None
 
     # statements: the asker's words, taken from the message, never from the model's quote.
     # A message answering last turn's guard question is a reply, not a new statement.
@@ -679,8 +754,16 @@ def render_card(state: dict, *, turn: int, catalog: str | None = None,
                       f"check-sql（服务对 #{current['id']} v{sql['v']} 重跑）：{sql.get('check', '没跑')}"]
             if sql.get("placeholders"):
                 lines.append("待确认占位：" + "；".join(sql["placeholders"]))
-        for label, key in (("表", "tables"), ("关联", "joins"), ("条件", "conditions"), ("假设", "params")):
-            lines.extend(f"{label}：{value}" for value in current[key])
+        lines.extend(f"表：{value}" for value in current["tables"])
+        seen_turn = (current.get("sql_tables") or {}).get("turn")
+        lines.extend(f"表：{table}（服务从第 {seen_turn} 轮的 SQL 读出；增量块没写这张表）"
+                     for table in _unnamed_tables(current))
+        lines.extend(f"关联：{value}" for value in current["joins"])
+        lines.extend(_condition_line(value) for value in current["conditions"])
+        lines.extend(f"假设：{value}" for value in current["params"])
+        for item in current.get("asker_values") or []:
+            lines.append(f"提问者给的取值：第 {item['turn']} 轮「{item['value']}」（服务从提问者原话和那一轮的 SQL 认出；"
+                         "那一轮的增量块缺失或没通过校验，条件没入卡，接着改时要保留）")
     if state["statements"]:
         lines.append("提问者的说法（逐字；落在范围内的题要沿用，条件的依据写「提问者第 N 轮」）：")
         lines.extend(_statement_line(item) for item in state["statements"])
@@ -693,6 +776,10 @@ def render_card(state: dict, *, turn: int, catalog: str | None = None,
         lines.append(f"上一轮提醒过：第 {item['turn']} 轮「{_short(item['text'])}」是否加上。这轮提问者若答要加，就把它写进 SQL、"
                      f"在条件里引用「提问者第 {item['turn']} 轮」，并写「提醒答复：第 {item['turn']} 轮 加上」；若答不加，"
                      f"写「提醒答复：第 {item['turn']} 轮 不加」（之后在 #{item['topic']} 不再提醒）。这句答复本身不是新的说法。")
+    if state.get("unrecorded_sql"):
+        number = state["unrecorded_sql"]
+        lines.append(f"第 {number} 轮答案里的 SQL 没有记成新版（卡里的当前 SQL 还是更早那一版）；"
+                     f"接着那一轮改时，先用 recall(turn={number}) 取回它。")
     if state.get("open_question"):
         lines.append(f"未决问题（上一轮问的；这轮没回答就按默认做法并说明）：{state['open_question']}")
     if state.get("last_block") in ("missing", "invalid"):
@@ -742,6 +829,7 @@ def view(state: dict) -> dict:
         "topic_name": current["name"] if current else None,
         "version": current["sql"]["v"] if current and current.get("sql") else None,
         "conditions": list(current["conditions"]) if current else [],
+        "asker_values": [dict(item) for item in current.get("asker_values") or []] if current else [],
         "params": list(current["params"]) if current else [],
         "statements": [{"turn": s["turn"], "text": s["text"], "topic": s["topic"], "pending": s["pending"]}
                        for s in state["statements"]],

@@ -1,6 +1,28 @@
 # Changelog
 
 ## Unreleased
+- **Changed (skill walk, behaviour change of the published skill): catalog claims carry their source;
+  placeholders only for real gaps.** `workflows/catalog-answers.md`, rules for every question: each statement
+  about the catalog in an answer (which table a rule or constraint belongs to, which column a metric measures,
+  whether a table has open questions, what a table reads) names where it was read this turn (`表 · 节 · 规则 r?`,
+  `q?`, constraint id) or the state card; with no source it is not stated, or the answer says 「材料没说」; a
+  condition's basis on the card was written in an earlier turn and is checked against this turn's material
+  before it is repeated. An absence (no open questions, no rules) is asserted only when that section was read in
+  full: a package saying 「略去 N 条」 was not, so rerun without `--focus` or say 「未查全」. Step 4: a `待确认`
+  placeholder is only for a definition the SQL needs and the catalog lacks; a choice the catalog leaves open but
+  the asker can make (whether a stage counts, whether empty values count) gets a chosen value in the SQL and a
+  line in 「假设」, not a placeholder; `1 = 1` (or any no-op) is never a placeholder body, and the example no
+  longer shows one (`check-sql` still reads such placeholders). The packaged copy stays byte-identical.
+- **Changed (service): the state card keeps what code can see and stops passing on unverified bases.** A
+  条件's basis carried from an earlier turn is shown as 「上轮写的依据，复述前要在本轮材料里核对：…」 (the
+  condition itself stays; a basis citing only 提问者第 N 轮 or 假设 is shown as is). The card always names the
+  current topic's tables: a table the SQL reads (from check-sql) that no 表 line names gets
+  「表：<库.表>（服务从第 N 轮的 SQL 读出；增量块没写这张表）」. When a turn's increment block is missing or
+  invalid, the previous topic fields are kept as before, and code now also records the tables of that turn's SQL
+  and the literal values the asker typed that turn which the SQL uses (quoted strings, numbers of three digits or
+  more, outside comments, matched as whole tokens) as 「提问者给的取值：第 N 轮「…」」, kept in the topic (at most
+  20); the card also says the turn's SQL was not recorded as a version and to `recall(turn=N)` before building on
+  it. The page's memory view gains `asker_values`; the preamble explains both card lines.
 - **Changed (skill walk, behaviour change of the published skill): when to ask, and what a pasted SQL
   means.** `workflows/catalog-answers.md`: a term covering several concepts is still answered for each, but the
   answer now opens by saying it found several meanings, lists them, and ends with 「你要的是哪一种？」 (never

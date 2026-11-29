@@ -135,3 +135,33 @@ def test_the_walk_asks_at_most_one_clarifying_question_and_names_its_cases() -> 
     assert "用一句短问题列出候选" in text and "答案里说取的是哪一个" in text
     assert "先问期望的数是多少、在哪看到的" in text and "不改口径" in text
     assert "对象是提问者贴来的那段" in text and "解释他的原文" in text
+
+
+def test_the_walk_makes_every_catalog_claim_carry_its_source() -> None:
+    text = walk.walk_text("catalog-answers.md")
+    rule = text.split("- 答案里每一句关于目录的话", 1)[1].split("\n- ", 1)[0]
+
+    for claim in ("约束属于哪张表", "指标量的是哪一列", "有没有待确认问题", "读哪张表"):
+        assert claim in rule
+    assert "`表 · 节 · 规则 r?`、`q?`、约束 id，或状态卡" in rule
+    assert "写不出出处就不说，或说「材料没说」" in rule
+    assert "卡里条件后面的\n  依据是上轮写的，复述前在本轮材料里核对" in rule
+    absence = text.split("- 说「没有」", 1)[1].split("\n\n", 1)[0]
+    assert "那一节要读全" in absence and "「略去 N 条」就是没读全" in absence and "「未查全」" in absence
+
+
+def test_the_walk_keeps_placeholders_for_real_gaps_and_never_a_no_op() -> None:
+    text = walk.walk_text("catalog-answers.md")
+    step4 = text.split("**4. 材料没给的定义：留占位。**", 1)[1].split("**5.", 1)[0]
+
+    assert "提问者自己能拍板的选择" in step4 and "不是缺口" in step4
+    assert "在「假设」里写取了什么、换值改哪里" in step4 and "不写占位" in step4
+    assert "不写 `1 = 1` 这类什么也不做的条件当占位" in step4
+    # neither the example nor any rule uses 1 = 1 as a placeholder body
+    assert "*/ 1 = 1" not in text and "AND /* 待确认：… */" not in text
+
+
+def test_the_preamble_explains_the_unverified_basis_and_the_asker_values() -> None:
+    text = walk.preamble(pending=True)
+
+    assert "「上轮写的依据」没在本轮核对过" in text and "「提问者给的取值」" in text

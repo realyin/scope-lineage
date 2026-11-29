@@ -149,6 +149,104 @@ def test_a_missing_block_keeps_the_model_fields_and_counts_the_streak() -> None:
     assert "上一轮的增量块：缺失" in memory.render_card(third["state"], turn=4)
 
 
+def both_check(sql):
+    tables = [{"table": name} for name in (CUSTOMER, LOAN) if name in sql]
+    return {"tables": tables, "findings": [], "placeholders": []}, None
+
+
+def apply_both(state, turn, question, text, messages=None):
+    messages = dict(messages or {})
+    messages[turn] = question
+    return memory.apply_turn(state, turn=turn, question=question, answer=text,
+                             segments=memory.sql_segments(text), user_messages=messages,
+                             check=both_check, catalog="sha256:abc")
+
+
+# a follow-up narrows the topic to one id the asker typed; the answer has the SQL but no block
+NARROWED = (f"WITH linked AS (SELECT l.customer_id FROM {LOAN} l WHERE l.dt = '2024-01-31' "
+            f"AND l.parent_customer_id = 'C10023')\n"
+            f"SELECT c.customer_id FROM {CUSTOMER} c JOIN linked k ON c.customer_id = k.customer_id "
+            f"WHERE c.dt = '2024-01-31' /* 待确认：'C99999' 不算 */ LIMIT 20")
+
+
+def test_a_turn_without_a_block_keeps_the_asker_value_and_the_tables_for_the_next_turn() -> None:
+    first = apply_both(memory.new_state(), 1, "客户按注册时间前 20",
+                       answer(block("新：客户前 20", "SQL角色：段1=当前版",
+                                    f"表：{CUSTOMER} — 一行是一个客户",
+                                    "条件：c.dt = '2024-01-31' — 目录 · 分区"), SQL1))
+    second = apply_both(first["state"], 2, "按性别分",
+                        answer(block("#1", "SQL角色：段1=当前版（按性别分）",
+                                     f"表：{CUSTOMER} — 一行是一个客户",
+                                     "条件：c.dt = '2024-01-31' — 目录 · 分区"), SQL2))
+    asked = "只看客户 C10023 名下的所有关联客户（含间接的），要前 20 个"
+    third = apply_both(second["state"], 3, asked, answer(None, NARROWED))
+
+    assert third["block_status"] == "missing" and third["sql_missing"]
+    topic = third["state"]["topics"][0]
+    # the model fields keep the previous version, code adds what it can see
+    assert topic["sql"]["v"] == 2 and topic["conditions"] == ["c.dt = '2024-01-31' — 目录 · 分区"]
+    assert topic["asker_values"] == [{"turn": 3, "value": "C10023"}]  # not the date, not the comment
+    assert topic["sql_tables"] == {"turn": 3, "tables": sorted([CUSTOMER, LOAN])}
+    card = memory.render_card(third["state"], turn=4)
+    assert "提问者给的取值：第 3 轮「C10023」" in card
+    assert f"表：{LOAN}（服务从第 3 轮的 SQL 读出；增量块没写这张表）" in card
+    assert f"表：{CUSTOMER}（服务" not in card  # a 表 line already names it
+    assert "第 3 轮答案里的 SQL 没有记成新版" in card and "recall(turn=3)" in card
+    assert memory.view(third["state"])["asker_values"] == [{"turn": 3, "value": "C10023"}]
+
+    # the next turn has a block again: the value stays, the recall line goes
+    fourth = apply_both(third["state"], 4, "再按性别分",
+                        answer(block("#1", "SQL角色：段1=当前版（C10023 的关联客户按性别分）",
+                                     f"表：{CUSTOMER} — 一行是一个客户", f"表：{LOAN} — 一行是一笔借据"),
+                               NARROWED.replace("LIMIT 20", "GROUP BY c.gender_cd")))
+    card = memory.render_card(fourth["state"], turn=5)
+    assert "提问者给的取值：第 3 轮「C10023」" in card
+    assert "没有记成新版" not in card and "增量块没写这张表" not in card
+
+
+def test_an_invalid_block_also_keeps_the_asker_value() -> None:
+    first = apply_both(memory.new_state(), 1, "客户数", answer(block("新：客户数", "SQL角色：段1=当前版"), SQL1))
+    out = apply_both(first["state"], 2, "只看 C10023 关联的",
+                     answer(block("#1", "SQL角色：段2=当前版"), NARROWED))
+
+    assert out["block_status"] == "invalid"
+    assert out["state"]["topics"][0]["asker_values"] == [{"turn": 2, "value": "C10023"}]
+
+
+def test_asker_values_are_whole_tokens_the_asker_typed_outside_comments() -> None:
+    sql = ("SELECT * FROM t WHERE a = 'C10023' AND b IN ('X', 'AB') AND n = 42001 AND m = 7 "
+           "-- 'ZZ9' 不算\n AND d = '2024-01-31' AND e = 'it''s'")
+    assert memory.asker_values("看 C10023 和 AB，编号 42001，it's", [sql]) == ["C10023", "AB", "it's", "42001"]
+    assert memory.asker_values("看 C100234 与 ZZ9", [sql]) == []  # part of a longer token; in a comment
+    assert memory.asker_values("2024-01-31 那天", [sql]) == ["2024-01-31"]
+
+
+def test_a_block_without_table_lines_gets_the_tables_from_the_sql() -> None:
+    out = apply_both(memory.new_state(), 1, "客户数", answer(block("新：客户数", "SQL角色：段1=当前版"), SQL1))
+    card = memory.render_card(out["state"], turn=2)
+
+    assert f"表：{CUSTOMER}（服务从第 1 轮的 SQL 读出；增量块没写这张表）" in card
+    assert "提问者给的取值" not in card  # a valid block: the model's conditions carry the values
+
+
+def test_the_card_marks_an_earlier_basis_as_unverified_and_keeps_the_condition() -> None:
+    out = apply(memory.new_state(), 2, "只算有效客户", answer(block(
+        "新：客户数", "SQL角色：段1=当前版",
+        "条件：c.dt = '2024-01-31' — 约束 cons:x 属表 demo_dwd.other_df",
+        "条件：c.status = 'A' — 提问者第 2 轮",
+        "条件：期间 2024-01 — 假设：提问者没给",
+        "条件：c.verify_status = '1'"), SQL1))
+    card = memory.render_card(out["state"], turn=3)
+
+    assert ("条件：c.dt = '2024-01-31' — 上轮写的依据，复述前要在本轮材料里核对：约束 cons:x 属表 demo_dwd.other_df"
+            in card)
+    assert "条件：c.status = 'A' — 提问者第 2 轮\n" in card + "\n"
+    assert "条件：期间 2024-01 — 假设：提问者没给" in card
+    assert "条件：c.verify_status = '1'" in card
+    # what the page shows and the guard reads stays the model's line as written
+    assert out["state"]["topics"][0]["conditions"][0] == "c.dt = '2024-01-31' — 约束 cons:x 属表 demo_dwd.other_df"
+
+
 # ---------------------------------------------------------------------- statements and the guard
 
 
