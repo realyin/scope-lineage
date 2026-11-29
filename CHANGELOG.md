@@ -1,6 +1,27 @@
 # Changelog
 
 ## Unreleased
+- **Changed (output change of a published command): `catalog context` names a table's upstream and what
+  shares it.** Each table gains `upstream` (text: a `## 上游` section after 目录): the tables it is produced
+  from, from the lineage evidence's `upstream_tables` and the table-semantics document's upstream lines, each
+  with `evidence` (`lineage` / `table_semantics`), `in_catalog`, the document's `role` and `provides`
+  (`--brief` drops `provides`), and `also_read_by` -- the other catalog tables reading the same table (text:
+  `- 同源：A、B 也读 <上游表>`); no lineage evidence adds `lineage: false`. Two requested tables reading a
+  common table gain `same_source` in their link (`- 同源：两表都读 …`). Only facts the catalog and semantics
+  already hold. `doc_format` stays `catalog-context/1`.
+- **Changed (output change of a published command): `catalog context --focus` keeps what decides how a
+  table is read, and says what it left out.** Under `--focus` a `coverage` watch item, an item naming a grain
+  column or citing a `filter` / `dedup` rule, and every open question now stay whatever columns they name.
+  The focus line now reads `聚焦 …：另有 N 条注意 / 规则 / 待确认问题未列出（去掉 --focus 看全部）——…` when
+  anything was left out, and `…都已列出，没有略去` when nothing was (`semantics.focus.left_out` unchanged in
+  shape).
+- **Added: `catalog query <O> readers <db.table>`.** Which catalog tables read a table, in the catalog or not
+  (from the lineage evidence's `upstream_tables`), each with its concept and the metrics measured on it, then
+  the catalog tables reached from those hop after hop (`further`, with `via`), and for a catalog table its
+  readers outside the catalog. `catalog query table` (and `readers`) take a bare table name when exactly one
+  table has it; a bare name several tables share lists them (`candidates`). The service's ask panel and MCP
+  `query_catalog` offer the new kind. The walk (`workflows/catalog-answers.md` and its packaged copy) uses it
+  in the impact row, points at 上游 / 同源, and says a pack reading 「另有 N 条未列出」 never supports "none".
 - **Changed (skill walk, behaviour change of the published skill): when to ask, and what a pasted SQL
   means.** `workflows/catalog-answers.md`: a term covering several concepts is still answered for each, but the
   answer now opens by saying it found several meanings, lists them, and ends with 「你要的是哪一种？」 (never

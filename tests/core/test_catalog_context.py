@@ -652,8 +652,10 @@ def test_focus_text_says_what_was_left_out_and_how_to_get_it(
         document, _focus_semantics(semantics), tables=[DEMO_TABLE],
         columns=[f"{DEMO_TABLE}.gender_cd"], focus=True,
     ))
-    assert "聚焦 gender_cd：略去只点名其他字段的注意 1 条、待确认问题 0 条、规则 1 条" in text
-    assert "--focus" in text
+    assert (
+        "聚焦 gender_cd：另有 2 条注意 / 规则 / 待确认问题未列出（去掉 --focus 看全部）"
+        "——注意 1 条、规则 1 条、待确认问题 0 条" in text
+    )
     table_block = text.split(f"# 字段 {DEMO_TABLE}.gender_cd", 1)[0]
     assert "注册时间由秒级时间戳转换而来" not in table_block
     assert "整表只有一个产出任务。" in table_block
@@ -1285,3 +1287,121 @@ def test_the_answers_facade_marks_the_same_way(document: dict) -> None:
     answer = context(document, _material(), columns=[PRINCIPAL])
     assert answer.result["columns"][0]["catalog"]["material_unit"] == {"given": False}
     assert UNSUPPORTED in answer.text()
+
+
+# ---------------------------------------------------------------- upstream
+#
+# A table's pack names the tables it is produced from: the lineage evidence's
+# ``upstream_tables`` and the semantics document's upstream lines, each saying which of the
+# two holds it, and for each the other catalog tables that read the same table (同源).
+
+BORROWER = "demo_dwd.dwd_lending_borrower_df"
+SUMMARY = "demo_dws.dws_lending_loan_summary_1d"
+
+
+def test_a_table_names_its_upstream_from_the_lineage_and_the_semantics(
+    document: dict, semantics: dict
+) -> None:
+    pack = context_pack(document, semantics, tables=[DEMO_TABLE])
+    (entry,) = _table(pack, DEMO_TABLE)["upstream"]
+    assert entry == {
+        "table": "demo_ods.ods_core_customer_df",
+        "evidence": ["lineage", "table_semantics"],
+        "role": "main",
+        "provides": semantics[DEMO_TABLE]["summary"]["upstream"][0]["provides"],
+        "in_catalog": False,
+    }
+    brief = _table(context_pack(document, semantics, tables=[DEMO_TABLE], brief=True), DEMO_TABLE)
+    assert "provides" not in brief["upstream"][0] and brief["upstream"][0]["role"] == "main"
+
+
+def test_an_upstream_read_by_other_catalog_tables_says_who(document: dict) -> None:
+    pack = context_pack(document, None, tables=[BORROWER])
+    upstream = {item["table"]: item for item in _table(pack, BORROWER)["upstream"]}
+    assert upstream[LOAN]["in_catalog"] is True
+    assert upstream[LOAN]["evidence"] == ["lineage"]
+    assert upstream[LOAN]["also_read_by"] == [REPAYMENT, SUMMARY]
+    assert "also_read_by" not in upstream["demo_ods.ods_credit_limit_df"]
+    text = render_context_text(pack)
+    assert "## 上游" in text
+    assert "- demo_ods.ods_credit_limit_df（目录外；依据：血缘）" in text
+    assert f"- 同源：{REPAYMENT}、{SUMMARY} 也读 {LOAN}" in text
+
+
+def test_a_shared_source_outside_the_catalog_is_same_source_too(document: dict) -> None:
+    changed = copy.deepcopy(document)
+    reps = changed["evidence"]["representations"]
+    reps[REPAYMENT]["upstream_tables"].append("demo_ods.ods_credit_limit_df")
+    upstream = {
+        item["table"]: item
+        for item in _table(context_pack(changed, None, tables=[BORROWER]), BORROWER)["upstream"]
+    }
+    assert upstream["demo_ods.ods_credit_limit_df"]["also_read_by"] == [REPAYMENT]
+
+
+def test_two_packed_tables_reading_a_common_table_say_so_in_their_link(document: dict) -> None:
+    pack = context_pack(document, None, tables=[BORROWER, SUMMARY])
+    (link,) = pack["links"]
+    assert link["same_source"] == [LOAN, "demo_dwd.dwd_party_customer_info_df"]
+    assert (
+        f"- 同源：两表都读 {LOAN}、demo_dwd.dwd_party_customer_info_df（血缘证据）"
+        in render_context_text(pack)
+    )
+
+
+def test_a_table_with_no_upstream_says_whether_lineage_was_there(document: dict) -> None:
+    pack = context_pack(document, None, tables=[HISTORY])
+    assert _table(pack, HISTORY)["upstream"] == []
+    assert "血缘证据和表语义都没有记录本表的上游表。" in render_context_text(pack)
+    changed = copy.deepcopy(document)
+    changed["evidence"]["inputs"].pop("lineage")
+    pack = context_pack(changed, None, tables=[HISTORY])
+    assert _table(pack, HISTORY)["lineage"] is False
+    assert "目录没有血缘证据" in render_context_text(pack)
+
+
+# ------------------------------------------------- focus keeps how to read the table
+#
+# Under ``focus`` an item that constrains how the table must be read stays whatever columns it
+# names: a coverage watch item, one naming a grain column (a dedup key) or citing a filter /
+# dedup rule; and every open question stays. Whenever anything is left out the text says so in
+# one line.
+
+
+def _reading_semantics(semantics: dict) -> dict:
+    changed = copy.deepcopy(semantics)
+    summary = changed[DEMO_TABLE]["summary"]
+    summary["watch"] += [
+        {"kind": "coverage", "text": "源表的删除标志没有过滤。", "refs": ["column:verify_status"]},
+        {"kind": "risk", "text": "客户号有前导空格。", "refs": ["column:customer_id"]},
+        {"kind": "risk", "text": "实名口径见规则。", "refs": ["column:verify_status", "rule:r1"]},
+        {"kind": "risk", "text": "只是另一列的备注。", "refs": ["column:etl_time"]},
+    ]
+    summary["questions"] += [
+        {"id": "q2", "text": "实名状态还有别的值吗？", "about": ["column:verify_status"],
+         "status": "open"},
+        {"id": "q3", "text": "更新时间是哪个时区？", "about": ["column:etl_time"],
+         "status": "answered", "answer": "东八区。"},
+    ]
+    return changed
+
+
+def test_focus_keeps_what_constrains_how_the_table_is_read(document: dict, semantics: dict) -> None:
+    sem = _table(context_pack(
+        document, _reading_semantics(semantics), tables=[DEMO_TABLE],
+        columns=[f"{DEMO_TABLE}.gender_cd"], focus=True,
+    ), DEMO_TABLE)["semantics"]
+    assert [w["text"] for w in sem["watch"]] == [
+        "源表的删除标志没有过滤。", "客户号有前导空格。", "实名口径见规则。",
+    ]
+    assert [q["id"] for q in sem["questions"]] == ["q1", "q2"]
+    assert sem["focus"]["left_out"] == {"watch": 2, "questions": 1, "rules": 0}
+
+
+def test_focus_says_so_when_nothing_was_left_out(document: dict, semantics: dict) -> None:
+    text = render_context_text(context_pack(
+        document, semantics, tables=[DEMO_TABLE], columns=[f"{DEMO_TABLE}.register_time"],
+        focus=True,
+    ))
+    assert "聚焦 register_time：注意、规则、待确认问题都已列出，没有略去" in text
+    assert "另有" not in text

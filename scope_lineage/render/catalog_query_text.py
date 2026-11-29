@@ -44,7 +44,12 @@ LOOKUP_ROLE_TEXT = {
 def render_query_text(result: Mapping) -> str:
     query, matches = result["query"], result["matches"]
     if not matches:
-        return f"无匹配：{query['kind']} {query['term']!r}\n"
+        text = f"无匹配：{query['kind']} {query['term']!r}"
+        if result.get("candidates"):
+            text += f"；有几张表叫这个名字，带上库名再查：{'、'.join(result['candidates'])}"
+        elif query["kind"] == "readers":
+            text += "——目录里没有这张表，血缘证据里也没有目录表读它（用 query 没找到，不等于没人读）"
+        return text + "\n"
     render = {
         "concept": _concept,
         "table": _table,
@@ -54,6 +59,7 @@ def render_query_text(result: Mapping) -> str:
         "related": _related,
         "carriers": _carriers,
         "scope": _scope,
+        "readers": _readers,
     }[query["kind"]]
     return "\n\n".join("\n".join(render(match)) for match in matches) + "\n"
 
@@ -323,3 +329,27 @@ def _scope(match: Mapping) -> list[str]:
 def _carrier_column(column: Mapping) -> str:
     text = f"{column['column']} → {BINDING_TEXT[column['to']]} {column['identifier']['name']}"
     return text + ("（自关联）" if column.get("self_reference") else "")
+
+
+def _reader_text(reader: Mapping) -> str:
+    text = f"{reader['table']}（{reader['concept']['name']}）"
+    if reader.get("via"):
+        text += f"，经 {reader['via']}"
+    if reader["metrics"]:
+        text += "；度量在本表的指标：" + "、".join(f"{m['name']}（{m['id']}）" for m in reader["metrics"])
+    return text
+
+
+def _readers(match: Mapping) -> list[str]:
+    where = "它本身是目录表" if match["in_catalog"] else "它本身不在目录里"
+    lines = [f"读 {match['table']} 的目录表（{where}）"]
+    if match.get("lineage") is False:
+        return lines + ["  目录没有血缘证据：答不了谁读它"]
+    lines.append(f"  直接读：{len(match['readers'])} 张" if match["readers"] else "  直接读：血缘证据里没有目录表读它")
+    lines += [f"  - {_reader_text(reader)}" for reader in match["readers"]]
+    if match["further"]:
+        lines.append(f"  再往下（读上面这些表的目录表）：{len(match['further'])} 张")
+        lines += [f"  - {_reader_text(reader)}" for reader in match["further"]]
+    if match.get("outside_catalog"):
+        lines.append(f"  目录外读它的表：{'、'.join(match['outside_catalog'])}")
+    return lines

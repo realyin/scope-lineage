@@ -281,7 +281,10 @@ def test_without_lineage_evidence_only_this_table_and_others_are_told_apart(
     assert _by_id(_table(changed, SUMMARY))["cons:from_loan"]["relation"] == "other_table"
     text = _text(changed, SUMMARY)
     assert OTHER_HEAD in text
-    assert "上游" not in text and "下游" not in text
+    # the constraint heads say no direction; the 「上游」 part says lineage is unknown
+    constraints, upstream = text.split("## 上游", 1)
+    assert "上游" not in constraints and "下游" not in constraints
+    assert "目录没有血缘证据" in upstream
 
 
 def test_the_json_names_each_source_and_keeps_its_format(document: dict) -> None:

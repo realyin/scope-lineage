@@ -113,6 +113,16 @@ def test_check_sql_summary_counts_findings_and_lists_placeholders(tools) -> None
     assert outcome.data["infos"] >= 1 and outcome.data["sql"] == sql
 
 
+def test_query_catalog_answers_which_catalog_tables_read_a_table(tools) -> None:
+    kinds = next(t for t in tools.definitions() if t["name"] == "query_catalog")
+    assert "readers" in kinds["input_schema"]["properties"]["kind"]["enum"]
+
+    outcome = tools.call("query_catalog", {"kind": "readers", "term": "demo_ods.ods_core_customer_df"})
+
+    assert outcome.ok and outcome.exit_code == 0
+    assert CUSTOMER in outcome.text
+
+
 def test_nothing_found_is_an_ordinary_result(tools) -> None:
     outcome = tools.call("query_catalog", {"kind": "table", "term": "x.none"})
 

@@ -1023,13 +1023,14 @@ scope-lineage catalog query out/ontology.json table spark_catalog.demo_dwd.dwd_l
 | Kind | Term | Answer |
 | --- | --- | --- |
 | `concept` | id, name, synonym or term | identity, identifiers, attributes, states, tables, the page to read, and the concept page's one-page overview (`overview`, the same fields as the page) |
-| `table` | `db.table` (a catalog prefix is ignored) | the concept it carries, its time semantics and how to read by them (`usage`), the representation's `refresh` (a 刷新 line; none without it), the table comment and `notes`, its record scope, the business rules and value domains coming from it (`constraints`: its `rules` name the table, or its `evidence` or expression cites it), and what every bound column points at, with evidence (a column bound to an attribute carries the attribute's `type`, printed 「；类型 …」); a denormalised column reads `→ 冗余属性 <attribute> of <concept>（经 <via>）`, a self-referencing one names its relation; for a code table (one a code set's `lookup` names), the code sets it holds and how each is looked up (`code_sets`), and when the table is also represented, the representation's answer gains `code_sets`; exit code `0` |
+| `table` | `db.table` (a catalog prefix is ignored; the bare table name works when one catalog table has it) | the concept it carries, its time semantics and how to read by them (`usage`), the representation's `refresh` (a 刷新 line; none without it), the table comment and `notes`, its record scope, the business rules and value domains coming from it (`constraints`: its `rules` name the table, or its `evidence` or expression cites it), and what every bound column points at, with evidence (a column bound to an attribute carries the attribute's `type`, printed 「；类型 …」); a denormalised column reads `→ 冗余属性 <attribute> of <concept>（经 <via>）`, a self-referencing one names its relation; for a code table (one a code set's `lookup` names), the code sets it holds and how each is looked up (`code_sets`), and when the table is also represented, the representation's answer gains `code_sets`; exit code `0` |
 | `column` | `db.table.column` | the attribute or identifier it holds and its concept (an attribute's `type` too, printed 「；类型 …」; a denormalised attribute with its `via`, plus `other_instance: true` when it is another record's of the same concept; a column with `code_sets` lists them in order, each with how it is looked up, and carries `code_sets_by` when it is `source` (the text reads 「按来源分别查 A、B」); one with `holds` says what it stores, 「存含义（zh）或码」, and carries `holds` and `lang`) — or, in a code table, what kind of column it is (code, meaning, surrogate key, filter, validity: `role`) and which code sets it serves — or the identifier it spells; a self-referencing column carries `self_relations` (the self relations it realises: the one its `relation` names, or all of them) |
 | `identifier` | id, name or physical spelling | what it identifies, its scope and spellings, the columns bound to it |
 | `attribute` | id, name or term | its concept, its `notes` when it has any (printed 「备注：…」), code values (with a `lookup`, `code_set` also carries how and in which table to look them up; an attribute with no `code_set` of its own answers with `code_sets`, the sets its columns name, each shaped like `code_set` plus its `name`), derivation and every table column |
 | `related` | a concept's id, name, synonym or term | one hop: relations read from its side (a self relation with an `inverse_name` both ways), events, participants, roles, player, tables, and the tables carrying its identifiers (`carriers`); every relation and event carries `carried_together` (the tables holding both ends) and `evidence`, printed when no JOIN backs it; with JOINs inside a producing task also `source_joins` (the count), printed as 「生产任务内连接 N 次」 apart from `joins` |
 | `carriers` | a concept's id, name, synonym or term | every column, in the tables of any concept, binding one of its identifiers: table, the table's concept, column, identifier, and how |
 | `scope` | a kind of filter (`validity`/有效记录, `deletion`/删除, `dedup`/去重, `partition`/分区, `other`/其他; the label or either half of it works too) or a keyword | the tables whose scope lines or cited rules state it, each with those lines (and their kinds), the rules and how to read the table |
+| `readers` | `db.table` of any table, in the catalog or not (the bare table name works when one table the catalog knows has it) | which catalog tables read it: those whose lineage evidence lists it in `upstream_tables` (`readers`), each with its concept and the metrics whose measure is bound to one of its columns; then, hop after hop, the catalog tables reading those (`further`, each with `via`, the table it reads); for a catalog table also the tables outside the catalog that read it (`outside_catalog`). Without lineage evidence `lineage: false`: it cannot tell |
 
 Names match exactly, ignoring case and surrounding spaces, in that order (id, then name,
 then synonym, then term); nothing is guessed. Table and column names in `table`, `column`
@@ -1055,6 +1056,23 @@ For a concept with no table of its own, `carriers` finds where it can be joined 
   - demo_dwd.dwd_party_account_map_df（应用账户）：channel_code → 外部标识符 渠道编码
   - demo_dws.dws_lending_loan_summary_1d（借据）：channel_code → 外部标识符 渠道编码
 ```
+
+`readers` answers "a source table broke or changed: which catalog tables and metrics does it reach",
+also for a source table the catalog does not hold:
+
+```text
+读 demo_ods.ods_core_customer_df 的目录表（它本身不在目录里）
+  直接读：1 张
+  - demo_dwd.dwd_party_customer_info_df（客户）
+  再往下（读上面这些表的目录表）：2 张
+  - demo_dwd.dwd_lending_borrower_df（借款人），经 demo_dwd.dwd_party_customer_info_df
+  - demo_dws.dws_lending_loan_summary_1d（借据），经 demo_dwd.dwd_party_customer_info_df
+```
+
+A table no catalog table reads in the lineage evidence, and that is not a catalog table itself, has no match;
+the text says that not finding it with query does not mean nobody reads it. A `table` or `readers` term without
+a database that several tables share has no match, and the result lists them (`candidates`); the text asks for
+the database.
 
 `--json` prints `{"query": {"kind", "term"}, "matches": [...]}` for an agent. Exit code: `0`
 something matched, `1` nothing did, `2` the file could not be read (`1` too when it is not an
@@ -1126,11 +1144,11 @@ scope-lineage catalog context out/ontology.json --semantics docs/ \
 | Option | What it gives |
 | --- | --- |
 | `--concept` (id, id without its prefix, name, synonym or term; or a metric's id, id without `metric:`, name or term) | definition, identifiers, representation tables, the constraints on it and on its attributes, identifiers and relations, each metric in full (measure and bound columns, aggregation, filter, time window, dimensions, additivity, unit, the text of the constraints it cites, and its `notes` when it has any); a term no concept matches is tried as a metric, and the metric's concept is packed with that metric first, named in `via_metric` (`{id, name}`) |
-| `--table` (`db.table`) | catalog side: the concept carried, grain columns and their source, time shape and refresh (the text's 刷新 line adds the cycle the table-semantics document wrote, 表语义写的周期), time columns with their roles, record scope, for each foreign-identifier column the table and column it joins to (`joins`, with the JOINs the corpus showed and where: only the sample JOINs that involve this column -- a JOIN inside a producing task by the column it fills, one between catalog tables by its two sides --, one entry for the same evidence however many relations carry it, `relations` naming them; `count` is this column's own from the build's `by_column`, and a column whose JOINs kept no sample gets a count-only line; a document built before `by_column` counts this column's samples when they are complete, and when the build cut them short says how many JOINs were not sampled (`unsampled`) and that whether they are this column's is not recorded -- with no sample of this column, one line naming the relation's count (`relation_count`) -- rebuild to know), constraints, the names of the metrics on its concept, disagreements between evidence and catalog; table-semantics side (`semantics`): what it is, what one row is, how to read it, scope lines and the rules they cite (with SQL), good for and not for, things to watch, open questions (an answered one with its answer), the downstream tasks and tables that read it, one line per column |
+| `--table` (`db.table`) | catalog side: the concept carried, grain columns and their source, time shape and refresh (the text's 刷新 line adds the cycle the table-semantics document wrote, 表语义写的周期), time columns with their roles, record scope, for each foreign-identifier column the table and column it joins to (`joins`, with the JOINs the corpus showed and where: only the sample JOINs that involve this column -- a JOIN inside a producing task by the column it fills, one between catalog tables by its two sides --, one entry for the same evidence however many relations carry it, `relations` naming them; `count` is this column's own from the build's `by_column`, and a column whose JOINs kept no sample gets a count-only line; a document built before `by_column` counts this column's samples when they are complete, and when the build cut them short says how many JOINs were not sampled (`unsampled`) and that whether they are this column's is not recorded -- with no sample of this column, one line naming the relation's count (`relation_count`) -- rebuild to know), constraints, the names of the metrics on its concept, disagreements between evidence and catalog; table-semantics side (`semantics`): what it is, what one row is, how to read it, scope lines and the rules they cite (with SQL), good for and not for, things to watch, open questions (an answered one with its answer), the downstream tasks and tables that read it, one line per column; and the tables it is produced from (`upstream`, see "Upstream and same source" below) |
 | `--column` (`db.table.column`) | the catalog binding (what it points at, definition, the attribute's `type` for a column bound to an attribute -- an identifier, technical or unmapped column has none, so nothing is printed --, unit, code values, derivation, time role, lineage expression, and the bound attribute's `notes` when it has any, printed 「备注：…」); the table-semantics entry for the column: meaning, derivation, branches, code values, what NULL means, what to watch; and the table-level notes and open questions that name this column (an answered one with its answer) |
 | `--columns` (`col[,col...]`) | the same as `--column` for columns of the `--table` values, named without the table and separated by commas; needs a `--table`. With one `--table` every name is that table's. With several, a bare name goes to every requested table that has the column (the catalog binds it on the table, or the table's semantics document describes it; case is ignored), `table.col` pins the requested table of that name and `db.table.col` is taken as written; a name already asked is not asked again |
 | `--brief` | a short `--table` pack: every catalog fact, what it is, what one row is, how to read it, scope, good for, not for, things to watch, open questions and the text of the cited rules stay; columns are listed by name grouped by category (entries keep `column` and `category`), cited rules lose their SQL, downstream readers are named by the table they write (by their task when they write none); a join column's sample JOINs whose two tables are both outside the catalog are folded into one count (`seen_outside_catalog`, 「另有 n 条产出任务内部的连接证据两边的表都不在目录里」), while a JOIN involving a catalog table is always listed; a column whose table is in the same pack points to the table's notes instead of repeating them |
-| `--focus` | with `--column`/`--columns`: each table's watch items, open questions and cited rules narrowed to its requested columns; `semantics.focus` (`columns`, `left_out` counts) says what was left out |
+| `--focus` | with `--column`/`--columns`: each table's watch items, open questions and cited rules narrowed to its requested columns, keeping the items on how the table must be read and every open question; `semantics.focus` (`columns`, `left_out` counts) says what was left out |
 
 `--table`, `--column`, `--columns` and `--concept` are repeatable and can be mixed. A column of a table named by
 `--table` comes in full in the same pack, so one call answers the table and the columns a query touches:
@@ -1142,14 +1160,30 @@ scope-lineage catalog context out/ontology.json --semantics docs/ \
 
 `--focus` decides by reference, not by reading prose: a watch item names a column through a `column:<name>`
 entry in `refs`, an open question through one in `about` (case is ignored). An item that names no column is about
-the whole table and is always kept; a table none of whose columns was requested is left whole. A rule carries no
-column reference of its own, so it stays while a scope line or a kept item cites it and leaves only with the items
-that cited it. The text says `聚焦 …：略去只点名其他字段的注意 n 条、待确认问题 n 条、规则 n 条；去掉 --focus 可看全部`,
-so nothing disappears silently. `--brief` and `--focus` leave concepts and `--column` answers as they are.
-Without them the pack is unchanged. Provenance in the table-semantics document (`sources`,
-`confidence`), upstream tables and the processing steps stay out of the pack: they say how the
-table was built, not how to query it; downstream readers are kept, because "what does a change here reach"
-is asked of a table. A table with no table-semantics document has `semantics` equal to
+the whole table and is always kept; a table none of whose columns was requested is left whole. An item that
+constrains how the table must be read is kept whatever column it names: a `coverage` watch item (which rows the
+table holds -- a deletion or state filter it did or did not apply), one naming a grain column (a dedup key), one
+citing a `filter` or `dedup` rule; and every open question is kept (an answered one is kept or left out by `about`
+as before). A rule carries no column reference of its own, so it stays while a scope line or a kept item cites it
+and leaves only with the items that cited it. When anything was left out the text says so in one line,
+`聚焦 …：另有 N 条注意 / 规则 / 待确认问题未列出（去掉 --focus 看全部）——注意 n 条、规则 n 条、待确认问题 n 条，都只点名其他字段`,
+and when nothing was, `聚焦 …：注意、规则、待确认问题都已列出，没有略去`: a pack saying N more are not listed
+never supports "the catalog has none". `--brief` and `--focus` leave concepts and `--column` answers as they are.
+Provenance in the table-semantics document (`sources`, `confidence`) and the processing steps stay out of the
+pack: they say how the table was built, not how to query it; downstream readers and upstream tables are kept,
+because "what does a change here reach" and "are these two tables the same numbers" are asked of a table.
+
+**Upstream and same source.** Each table gains `upstream` (in the text a `## 上游` section after 目录): the
+tables it is produced from, one entry a table, from two places -- the lineage evidence's `upstream_tables` (the
+tables its producing statements read) and the table-semantics document's upstream lines; `evidence` names which
+(`lineage`, `table_semantics`), a line the document wrote carries its `role` and `provides` (`--brief` drops
+`provides`), and `in_catalog` says whether the table is in the catalog. When other catalog tables' lineage
+evidence reads the same table, the entry carries `also_read_by` and the text a line `- 同源：<t>、<t> 也读 <upstream>`.
+Two requested tables that read a common table say so in their link (`same_source`, text
+`- 同源：两表都读 …（血缘证据）`). With neither place recording any, the text says so; without lineage evidence the
+table carries `lineage: false` and the text says the upstream is unknown. Only facts already in the catalog and
+the semantics documents; nothing is inferred. For the reverse question, "who reads this table", use
+`catalog query <O> readers <db.table>`. A table with no table-semantics document has `semantics` equal to
 `{"present": false}` and the text says so -- a reader must be able to tell "nothing to watch" from "nobody
 wrote it down". A column only the table-semantics document knows is still answered by `--column`, with an
 empty `catalog`.
@@ -1158,8 +1192,8 @@ empty `catalog`.
 written back with `semantic confirm`, say) also carries `answer`, `answered_by` and `answered_on` -- those the
 document has -- under the table and under a named column, and the text gives the answer on the line after the
 question as `  - 回答：…（who，date）`. A question not answered is as before. The answer stays under the open
-questions rather than in a section of its own; `--focus` keeps or leaves it out by `about` as before, and the
-left-out counts are counted as before.
+questions rather than in a section of its own; under `--focus` an answered question is kept or left out by
+`about`, and the left-out counts are counted as before.
 
 **A measure's unit against the material.** With `--semantics`, the unit of a `measure` attribute -- on a
 column's binding, and on a metric over that measure (`--concept` with a concept or a metric) -- is compared with

@@ -1,10 +1,11 @@
 """``catalog query``: one question to a built ``ontology-json/3`` document, one short answer.
 
-Eight kinds of question, each answered from the document alone:
+Nine kinds of question, each answered from the document alone:
 
 - ``concept``    -- by id, name, synonym or term: identity, attributes, states, tables, and
   the concept page's one-page overview (``overview``);
-- ``table``      -- ``db.table`` (a catalog prefix is ignored): the concept it carries and
+- ``table``      -- ``db.table`` (a catalog prefix is ignored; the bare table name when one
+  catalog table has it): the concept it carries and
   what every bound column points at (another concept's attribute repeated here, with the
   column it is reached through; another instance of the same concept, with the relation),
   with the evidence merged at build time; for a dictionary table a code set's ``lookup``
@@ -20,7 +21,15 @@ Eight kinds of question, each answered from the document alone:
   (as ``identifier`` or ``foreign_identifier``): where the concept can be joined in;
 - ``scope``      -- a kind of filter (``validity``/有效记录, ``deletion``/删除, ``dedup``/去重,
   ``partition``/分区, ``other``/其他) or a keyword: the tables whose scope lines or cited
-  business rules state it, each with those lines.
+  business rules state it, each with those lines;
+- ``readers``    -- ``db.table`` of any table, in the catalog or not (a bare table name when
+  one table the catalog knows has it): the catalog tables whose producing statements read
+  it (the lineage evidence's ``upstream_tables``), each with its concept and the metrics
+  measured on it, then the catalog tables reached from those, hop after hop, each with the
+  table it reads; for a catalog table also its readers outside the catalog.
+
+A ``table`` or ``readers`` term without a database that names no one table gets no match;
+when several tables have that name the result lists them (``candidates``).
 
 ``query_catalog`` returns ``{"query": {kind, term}, "matches": [...]}`` -- the structure
 an agent reads (``--json``); ``render_query_text`` is the few lines a person reads.
@@ -30,6 +39,7 @@ Names match exactly, ignoring case and surrounding spaces; nothing is guessed.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import Optional
 
 from .catalog_concept_page import reading_text
 from .catalog_overview import concept_overview
@@ -44,7 +54,14 @@ from .catalog_view import (
     usage_hint,
 )
 
-__all__ = ["QUERY_KINDS", "query_catalog", "render_query_text"]
+__all__ = [
+    "QUERY_KINDS",
+    "query_catalog",
+    "reader_index",
+    "render_query_text",
+    "resolve_table",
+    "table_candidates",
+]
 
 QUERY_KINDS = (
     "concept",
@@ -55,7 +72,10 @@ QUERY_KINDS = (
     "related",
     "carriers",
     "scope",
+    "readers",
 )
+# The kinds whose term is a table: a bare name with several tables lists them.
+TABLE_KINDS = ("table", "readers")
 CONCEPTS_DIR = "concepts"
 
 
@@ -72,8 +92,63 @@ def query_catalog(document: Mapping, kind: str, term: str) -> dict:
         "related": _related_matches,
         "carriers": _carrier_matches,
         "scope": query_scopes,
+        "readers": _reader_matches,
     }[kind]
-    return {"query": {"kind": kind, "term": term}, "matches": answer(view, term)}
+    result = {"query": {"kind": kind, "term": term}, "matches": answer(view, term)}
+    if not result["matches"] and kind in TABLE_KINDS:
+        candidates = table_candidates(view, term, known=kind == "readers")
+        if len(candidates) > 1:
+            result["candidates"] = candidates
+    return result
+
+
+# ------------------------------------------------------------ table names
+
+
+def _bare(term) -> Optional[str]:
+    """The table name a term without a database spells (lower case), else None."""
+    name = catalog_table_name(str(term or "").strip())
+    return name if name and "." not in name else None
+
+
+def _known_tables(view: CatalogView) -> list[str]:
+    """Every table the catalog names: its tables, and the tables its lineage evidence says
+    they read (lower case, ``db.table``)."""
+    known = {rep["table"].lower() for rep in view.representations.values()}
+    known |= set(reader_index(view))
+    return sorted(known)
+
+
+def table_candidates(view: CatalogView, term, *, known: bool = False) -> list[str]:
+    """The tables a bare name could be: catalog tables with that name, and with ``known``
+    also the tables outside the catalog its lineage evidence names."""
+    bare = _bare(term)
+    if bare is None:
+        return []
+    names = _known_tables(view) if known else [r["table"] for r in view.representations.values()]
+    return sorted({name for name in names if name.rpartition(".")[2].lower() == bare})
+
+
+def resolve_table(view: CatalogView, term) -> Optional[dict]:
+    """A catalog table's representation by ``db.table`` (``view.representation``), or by its
+    bare name when exactly one catalog table has it."""
+    rep = view.representation(term)
+    if rep is not None:
+        return rep
+    found = table_candidates(view, term)
+    return view.representation(found[0]) if len(found) == 1 else None
+
+
+def reader_index(view: CatalogView) -> dict[str, list[str]]:
+    """``{table read (db.table, lower case): [catalog tables whose producing statements read
+    it]}``, from each catalog table's ``upstream_tables`` in the lineage evidence."""
+    index: dict[str, list[str]] = {}
+    for rep in view.representations.values():
+        for name in view.rep_evidence(rep["table"]).get("upstream_tables") or []:
+            readers = index.setdefault(catalog_table_name(name).lower(), [])
+            if rep["table"] not in readers:
+                readers.append(rep["table"])
+    return {key: sorted(value) for key, value in index.items()}
 
 
 def _fold(text) -> str:
@@ -161,8 +236,8 @@ def _tables(view: CatalogView, concept_id: str) -> list[dict]:
 
 
 def _table_matches(view: CatalogView, term: str) -> list[dict]:
-    rep = view.representation(term)
-    held = view.code_sets_in(term)
+    rep = resolve_table(view, term)
+    held = view.code_sets_in(rep["table"] if rep else term)
     sources = [_code_set_source(code_set) for code_set in held]
     if rep is None:
         # A dictionary table: it holds code values, not a concept.
@@ -498,3 +573,66 @@ def _backing(view: CatalogView, relation: dict) -> dict:
         "carried_together": view.carried_together(relation),
         "evidence": list(relation.get("evidence") or []),
     }
+
+
+# ---------------------------------------------------------------- readers
+
+
+def _reader_matches(view: CatalogView, term: str) -> list[dict]:
+    index = reader_index(view)
+    name = catalog_table_name(str(term).strip()).lower()
+    rep = view.representation(name)
+    if rep is None and name not in index:
+        found = table_candidates(view, term, known=True)
+        if len(found) != 1:
+            return []
+        name = found[0]
+        rep = view.representation(name)
+    table = rep["table"] if rep else name
+    answer: dict = {"table": table, "in_catalog": rep is not None}
+    if not view.lineage_checked():
+        answer.update(lineage=False, readers=[], further=[])
+        return [answer]
+    direct = index.get(table.lower(), [])
+    answer["readers"] = [_reader(view, reader) for reader in direct]
+    answer["further"] = _further(view, index, table, direct)
+    if rep is not None:
+        outside = [
+            other for other in view.rep_evidence(table).get("downstream_tables") or []
+            if view.representation(other) is None
+        ]
+        if outside:
+            answer["outside_catalog"] = outside
+    return [answer]
+
+
+def _reader(view: CatalogView, table: str, via: Optional[str] = None) -> dict:
+    """A catalog table reading the asked one: its concept and the metrics whose measure is
+    bound to one of its columns (and, further down, the table it reads)."""
+    rep = view.representation(table)
+    entry: dict = {"table": table, "concept": _ref(view, rep["concept"])}
+    if via:
+        entry["via"] = via
+    entry["metrics"] = [
+        {"id": metric["id"], "name": metric.get("name") or metric["id"]}
+        for metric in sorted(view.metrics, key=lambda m: m["id"])
+        if metric.get("measure")
+        and any(bound["table"] == table for bound, _ in view.bindings_of(metric["measure"]))
+    ]
+    return entry
+
+
+def _further(view: CatalogView, index: Mapping, table: str, direct: list) -> list[dict]:
+    """The catalog tables reading the direct readers, hop after hop, each with the first
+    table found that it reads."""
+    seen = {table, *direct}
+    found: list[dict] = []
+    todo = list(direct)
+    while todo:
+        current = todo.pop(0)
+        for reader in index.get(current.lower(), []):
+            if reader not in seen:
+                seen.add(reader)
+                found.append(_reader(view, reader, via=current))
+                todo.append(reader)
+    return found

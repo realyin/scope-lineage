@@ -108,8 +108,9 @@ def build_server(state: CatalogState) -> MCPServer:
         focus: Annotated[
             bool,
             Field(description=(
-                "Keep only the watch items, open questions and rules that concern the requested "
-                "columns (needs columns or columns_of_table)"
+                "Narrow the watch items, open questions and rules to the requested columns, "
+                "keeping those on how a table must be read and every open question; the pack "
+                "says how many were left out (needs columns or columns_of_table)"
             )),
         ] = False,
         format: Format = "text",
@@ -131,14 +132,15 @@ def build_server(state: CatalogState) -> MCPServer:
         term: Annotated[
             str,
             Field(description=(
-                "An id, a name, a synonym or a term; db.table for a table; db.table.column for "
-                "a column"
+                "An id, a name, a synonym or a term; db.table for a table or readers (the bare "
+                "table name when one table has it); db.table.column for a column"
             )),
         ],
         format: Format = "text",
     ) -> str:
         """Answer one exact lookup from the catalog: a concept, a table, a column, an
-        identifier, an attribute, or a concept's one-hop neighbours. An answer with no match
+        identifier, an attribute, a concept's one-hop neighbours, or (readers) which catalog
+        tables read a table, in the catalog or not. An answer with no match
         says so. Same as `scope-lineage catalog query`."""
         return _answer(lambda: state.query(kind, term), format)
 
