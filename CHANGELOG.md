@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- **Changed (skill walk, behaviour change of the published skill): a challenged conclusion the catalog registers is kept.**
+  `workflows/catalog-answers.md`: when the asker disputes a conclusion, it is kept and cited when the pack registers
+  it (a definition, constraint, rule, code value, column comment or note, conflict notes included), with a separate
+  version on the asker's reading if asked; only a conclusion inferred from wording or names is withdrawn as unproven
+  with a checking SQL. The earlier wording let an answer back down on a registered definition because it had "only a
+  comment". The packaged copy stays byte-identical.
 - **Added (check-sql): `partition_value_format` (warning) and `placeholder_value_compared` (info).** `catalog check-sql`
   takes `--semantics DIR`; the service passes its semantics. A partition column (`time_role: partition`) compared to a
   date literal in another shape (`yyyyMMdd` / `yyyy-MM-dd`) than every literal compared with that column in the table's
