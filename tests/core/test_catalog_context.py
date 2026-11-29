@@ -1405,3 +1405,62 @@ def test_focus_says_so_when_nothing_was_left_out(document: dict, semantics: dict
     ))
     assert "聚焦 register_time：注意、规则、待确认问题都已列出，没有略去" in text
     assert "另有" not in text
+
+
+# ---------------------------------------- additivity, partition format, shared notes
+
+
+def test_a_drafted_metrics_additivity_is_marked_unconfirmed(document: dict) -> None:
+    text = render_context_text(context_pack(_with_metric(document), None, concepts=["metric:repaid_amount"]))
+    assert "  - 可加性：additive（目录草拟，未经确认）\n" in text
+    confirmed = _with_metric(document)
+    confirmed["metrics"][0]["status"] = "confirmed"
+    text = render_context_text(context_pack(confirmed, None, concepts=["metric:repaid_amount"]))
+    assert "  - 可加性：additive\n" in text
+
+
+def _loan_semantics(text: str) -> dict:
+    return {LOAN: {"doc_format": "table-semantics/1", "table": LOAN,
+                   "rules": [{"id": "r1", "text": text}]}}
+
+
+def test_the_partition_line_gives_the_value_format_the_semantics_use(partitioned: dict) -> None:
+    pack = context_pack(partitioned, _loan_semantics("每次只读 dt='20240105' 的分区"), tables=[LOAN])
+    assert _table(pack, LOAN)["partition"]["format"] == {"shape": "yyyyMMdd", "example": "20240105"}
+    assert "值的格式 yyyyMMdd（如 '20240105'，取自表语义）" in render_context_text(pack)
+
+
+def test_no_or_mixed_literals_leave_the_partition_line_without_a_format(partitioned: dict) -> None:
+    for semantics in (None, _loan_semantics("读 dt='20240105'，也写过 dt='2024-01-06'")):
+        pack = context_pack(partitioned, semantics, tables=[LOAN])
+        assert "format" not in _table(pack, LOAN)["partition"]
+        assert "值的格式" not in render_context_text(pack)
+
+
+def test_notes_of_an_attribute_bound_to_several_tables_say_so(document: dict) -> None:
+    changed = copy.deepcopy(document)
+    for concept in changed["concepts"]:
+        for attribute in concept.get("attributes") or []:
+            if attribute["id"] == "attr:loan.loan_status":
+                attribute["notes"] = "这一列的过滤在生产 SQL 里被注释掉。"
+    pack = context_pack(changed, None, columns=[f"{LOAN}.loan_status"])
+    assert pack["columns"][0]["catalog"]["notes_shared"] == 2
+    text = render_context_text(pack)
+    assert ("  - 备注（共享属性，绑定在 2 张表上；写的可能是其中另一张表，是否适用于本表目录没说）："
+            "这一列的过滤在生产 SQL 里被注释掉。") in text
+
+
+def test_notes_of_an_attribute_bound_to_one_table_are_unchanged(document: dict) -> None:
+    changed = copy.deepcopy(document)
+    target = None
+    for concept in changed["concepts"]:
+        for attribute in concept.get("attributes") or []:
+            tables = {r["table"] for r in changed["representations"]
+                      for b in r["bindings"] if b.get("ref") == attribute["id"]}
+            if len(tables) == 1 and target is None:
+                attribute["notes"] = "只此一表。"
+                target = (next(iter(tables)), next(b["column"] for r in changed["representations"]
+                          for b in r["bindings"] if b.get("ref") == attribute["id"]))
+    pack = context_pack(changed, None, columns=[f"{target[0]}.{target[1]}"])
+    assert "notes_shared" not in pack["columns"][0]["catalog"]
+    assert "  - 备注：只此一表。" in render_context_text(pack)
