@@ -577,11 +577,14 @@ def _table_switch(before: set[str], after: set[str], answer: str, topic: int,
                   version: int) -> dict | None:
     """When a new 当前版 reads other tables than the topic's previous version (both from
     check-sql): the tables removed and added and the line the answer shows. Quiet when either
-    check gave no tables, or when the answer's prose (outside its SQL blocks) already names
-    every removed table -- full name or the part after the last dot."""
+    check gave no tables, when tables were only added (a lookup join), or when the answer's
+    prose (outside its SQL blocks) already names every removed table -- full name or the part
+    after the last dot."""
     if not before or not after or before == after:
         return None
     removed, added = sorted(before - after), sorted(after - before)
+    if not removed:  # only tables added (a lookup join): the rows counted need not change
+        return None
     prose = _SQL_BLOCK.sub(" ", answer).lower()
     explained = bool(removed) and all(name in prose or name.rsplit(".", 1)[-1] in prose
                                       for name in removed)

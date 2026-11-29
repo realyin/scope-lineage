@@ -739,3 +739,9 @@ def test_the_fake_model_walks_the_card_through_two_turns(inputs) -> None:
     assert [e["memory"]["block"] for e in events] == ["ok", "ok"]
     assert [e["memory"]["topic"] for e in events] == [1, 1]
     assert conv.state["topics"][0]["versions"][-1]["v"] == 2
+
+
+def test_only_adding_a_table_is_not_a_switch():
+    from scope_lineage_service.ask import memory
+    assert memory._table_switch({"a.t1"}, {"a.t1", "a.t2"}, "answer", 1, 1) is None
+    assert memory._table_switch({"a.t1"}, {"a.t2"}, "answer", 1, 1)["removed"] == ["a.t1"]
