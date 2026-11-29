@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased
+- **Changed (context): three lines say how far the catalog vouches for what they print.** A drafted metric's
+  `可加性` reads `additive（目录草拟，未经确认）` (as the unit already does when the material gives none). The `分区`
+  line gives the value format when every literal the table semantics compare the partition column with shares one
+  date shape (`yyyyMMdd` / `yyyy-MM-dd`), with an example; the JSON partition item gains `format`. The notes of an
+  attribute bound to several tables are printed as 「备注（共享属性，绑定在 N 张表上；写的可能是其中另一张表，是否适用于本表
+  目录没说）」 and the column's catalog item gains `notes_shared`. `check-sql`'s partition format check and `context`
+  share one helper (`render/date_shapes.py`).
 - **Changed (skill walk, behaviour change of the published skill): a challenged conclusion the catalog registers is kept.**
   `workflows/catalog-answers.md`: when the asker disputes a conclusion, it is kept and cited when the pack registers
   it (a definition, constraint, rule, code value, column comment or note, conflict notes included), with a separate

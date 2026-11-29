@@ -351,8 +351,9 @@ def test_the_context_pack_is_unchanged_by_sharing_the_unit_rule(document: dict) 
     assert _pack_digest(document, PARTIAL) == PARTIAL_PACK_DIGEST
 
 
-PACK_DIGEST = "bb5ffd091ce6069a591495b4d0ddecdd35a569c6866dcad780a2496ad179679f"
-PARTIAL_PACK_DIGEST = "900c0355e61eaa2e9bdf2aacb13beafba758da93480406f2dfed2afa6468ff20"
+# updated for the drafted-additivity mark, the partition value format and shared-attribute notes
+PACK_DIGEST = "917de177ab894483c9468f5c18a28ee7485e6e9f448d4e67013d6166f88994fb"
+PARTIAL_PACK_DIGEST = "78b2acd7fcaf0864433ca809a0fb8a32c5100551ed67b6678ac162867281bff3"
 
 
 # ------------------------------------------------------------- the command

@@ -61,8 +61,6 @@ Nothing here reads a file or the SQL text; the command composes the two halves.
 
 from __future__ import annotations
 
-import json
-import re
 from collections.abc import Iterable, Mapping
 from typing import Optional
 
@@ -75,6 +73,7 @@ from .catalog_joins import (
     uncovered,
 )
 from .catalog_view import CatalogView
+from .date_shapes import date_shape, semantic_date_shape
 
 __all__ = ["CHECK_FORMAT", "RULES", "check_sql", "placeholders_of", "render_check_sql_text"]
 
@@ -95,7 +94,6 @@ RULES = {
 SEVERITY_TEXT = {"error": "错误", "warning": "警告", "info": "提示"}
 _PREDICATE_CLAUSES = ("where", "join")
 PLACEHOLDER_FILLER = "待确认"
-_DATE_SHAPES = (("yyyyMMdd", re.compile(r"\d{8}")), ("yyyy-MM-dd", re.compile(r"\d{4}-\d{2}-\d{2}")))
 
 
 def check_sql(document: Mapping, statements: Iterable[Mapping],
@@ -610,34 +608,15 @@ def _fillers(view: CatalogView, statement: Mapping) -> list[dict]:
 # ------------------------------------------------- partition value format
 
 
-def _shape(value: str) -> Optional[str]:
-    return next((name for name, pattern in _DATE_SHAPES if pattern.fullmatch(value)), None)
-
-
 def _semantic_shape(semantics: Optional[Mapping], table: str, column: str,
                     cache: dict) -> Optional[tuple[str, str]]:
-    """``(shape, an example)`` every literal compared with ``column`` in the table's semantics
-    document shares, else None (no semantics, no literal, or more than one shape)."""
+    """The shared date shape of ``column`` in the table's semantics document (cached)."""
     key = (table, column.casefold())
-    if key in cache:
-        return cache[key]
-    cache[key] = None
-    if not semantics:
-        return None
-    wanted = table.casefold()
-    document = next((doc for name, doc in semantics.items()
-                     if ".".join(str(name).split(".")[-2:]).casefold() == wanted), None)
-    if document is None:
-        return None
-    text = json.dumps(document, ensure_ascii=False)
-    pattern = re.compile(rf"(?<![\w.]){re.escape(column)}\s*(?:=|>=|<=|>|<)\s*'([^']*)'", re.IGNORECASE)
-    shapes: dict[str, str] = {}
-    for match in pattern.finditer(text):
-        shape = _shape(match.group(1))
-        if shape:
-            shapes.setdefault(shape, match.group(1))
-    if len(shapes) == 1:
-        cache[key] = next(iter(shapes.items()))
+    if key not in cache:
+        wanted = table.casefold()
+        document = next((doc for name, doc in (semantics or {}).items()
+                         if ".".join(str(name).split(".")[-2:]).casefold() == wanted), None)
+        cache[key] = semantic_date_shape(document, column)
     return cache[key]
 
 
@@ -657,7 +636,7 @@ def _partition_formats(view: CatalogView, statement: Mapping, semantics: Optiona
             if expected is None:
                 continue
             for literal in comparison["values"]:
-                shape = _shape(literal)
+                shape = date_shape(literal)
                 if shape is None or shape == expected[0]:
                     continue
                 found.setdefault((rep["table"], binding["column"], literal), {

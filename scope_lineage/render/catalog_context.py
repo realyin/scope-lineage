@@ -93,6 +93,7 @@ from .catalog_query import find_concepts, find_metrics, reader_index
 from .catalog_scopes import constraint_tables
 from .catalog_units import SUPPORTED, UNJUDGED, material_documents, unit_support
 from .catalog_view import CatalogView, catalog_table_name, realises
+from .date_shapes import semantic_date_shape
 
 __all__ = [
     "CONTEXT_FORMAT",
@@ -674,13 +675,19 @@ def _filter_predicates(alias: str, filters: list[dict]) -> list[str]:
     return found
 
 
-def _partition(rep: Mapping) -> dict:
-    """``{columns, reading, period_columns}`` of a table with a partition column."""
-    return {
+def _partition(rep: Mapping, document: Optional[Mapping] = None) -> dict:
+    """``{columns, reading, period_columns}`` of a table with a partition column, and
+    ``format`` (``{shape, example}``) when the table-semantics document writes the first
+    partition column's values in one date shape."""
+    answer = {
         "columns": partition_columns(rep),
         "reading": partition_reading(rep),
         "period_columns": period_columns(rep),
     }
+    found = semantic_date_shape(document, answer["columns"][0]) if answer["columns"] else None
+    if found:
+        answer["format"] = {"shape": found[0], "example": found[1]}
+    return answer
 
 
 def _partition_comment(alias: str, item: Mapping) -> str:
@@ -794,7 +801,7 @@ def _table(
             for b in rep["bindings"]
             if b.get("time_role")
         ],
-        **({"partition": _partition(rep)} if partition_reading(rep) else {}),
+        **({"partition": _partition(rep, document)} if partition_reading(rep) else {}),
         "joins": _joins(view, rep, brief=brief),
     }
     answer["constraints"], unbound = _table_constraints(view, rep)
@@ -1331,6 +1338,9 @@ def _binding(
             notes = shown_notes(attribute.get("notes"), mark)
             if notes:
                 answer["notes"] = notes
+                tables = {rep["table"] for rep, _ in view.bindings_of(ref)}
+                if len(tables) > 1:
+                    answer["notes_shared"] = len(tables)
             values = [
                 {"code_set": code_set["id"], "values": [
                     _pick(value, ("value", "meaning", "retired", "unconfirmed"))
@@ -1442,6 +1452,8 @@ def _metric_lines(metric: Mapping, asked: bool = False) -> list[str]:
     ):
         if key == "unit":
             lines += [f"  - {line}" for line in _unit_line(metric)]
+        elif key == "additivity" and metric.get(key) and metric.get("status") not in (None, "confirmed"):
+            lines.append(f"  - {label}：{metric[key]}（目录草拟，未经确认）")
         elif metric.get(key):
             lines.append(f"  - {label}：{metric[key]}")
     if metric["dimensions"]:
@@ -1608,6 +1620,9 @@ def _partition_line(item: Mapping) -> str:
     """How to read the table's partition, by its time form: one partition, a write batch
     read by the event time, or not recorded."""
     columns = "、".join(item["columns"])
+    shape = item.get("format")
+    if shape:
+        columns += f"（值的格式 {shape['shape']}（如 '{shape['example']}'，取自表语义））"
     if item["reading"] == PARTITION_FULL:
         return f"- 分区 {columns}：每个分区一份全量，只取一个分区（跨分区相加会重复计数）"
     if item["reading"] == PARTITION_BATCH:
@@ -1892,6 +1907,9 @@ def _column_text(column: Mapping, shown_in: Optional[str] = None) -> list[str]:
         ):
             if key == "unit":
                 lines += [f"  - {line}" for line in _unit_line(catalog)]
+            elif key == "notes" and catalog.get(key) and catalog.get("notes_shared"):
+                lines.append(f"  - 备注（共享属性，绑定在 {catalog['notes_shared']} 张表上；写的可能是其中另一张表，"
+                             f"是否适用于本表目录没说）：{catalog[key]}")
             elif catalog.get(key):
                 lines.append(f"  - {label}：{catalog[key]}")
         if catalog.get("code_map"):
