@@ -10,7 +10,8 @@
   alternatives in one 「假设」 line even when one is picked. Switching a topic's main table is said in one sentence:
   why, and what changes in the rows counted. The packaged copy stays byte-identical.
 - **Changed (service): the answer says when a new version reads other tables.** When a new 当前版 in the same
-  topic reads a different set of tables than the topic's previous version (both from check-sql), one line is
+  topic stops reading a table the topic's previous version read (both from check-sql; only adding a table, such as a
+  lookup join, stays quiet), one line is
   added to the answer: 「这一版换了表：去掉 A，加了 B——取数范围可能变了，上一版是 #n vN。」, unless the answer's
   prose (outside its SQL blocks) already names every removed table. The topic's current SQL keeps its check-sql
   tables; the memory event and the `--ask-trace` memory record gain `table_switch` (removed, added, previous
