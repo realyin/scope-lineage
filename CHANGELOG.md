@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased
+- **Changed (skill walk, behaviour change of the published skill): two points in time, a missing partition, and
+  arithmetic between columns.** `workflows/catalog-answers.md`, step 3: comparing two points in time takes one partition
+  per point, sums each and subtracts aligned on the key (never adds the partitions); a ready-made difference column whose
+  meaning the catalog leaves open is offered alongside, with the difference said. A target day that may have no
+  partition is read as `dt = (SELECT MAX(dt) FROM <table> WHERE dt <= '<day>')`, stated as an assumption. An arithmetic
+  relation between columns is a fact only when the pack records it (a derivation rule, constraint or 加工 line); one
+  read from wording or names is said to be unproven, with a checking SQL when useful. The packaged copy stays
+  byte-identical.
 - **Changed (context): three lines say how far the catalog vouches for what they print.** A drafted metric's
   `可加性` reads `additive（目录草拟，未经确认）` (as the unit already does when the material gives none). The `分区`
   line gives the value format when every literal the table semantics compare the partition column with shares one
