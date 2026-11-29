@@ -278,6 +278,31 @@ def test_the_card_marks_an_earlier_basis_as_unverified_and_keeps_the_condition()
     assert out["state"]["topics"][0]["conditions"][0] == "c.dt = '2024-01-31' — 约束 cons:x 属表 demo_dwd.other_df"
 
 
+def test_the_card_keeps_the_gaps_proposed_in_this_topic() -> None:
+    """A gap the answer proposed stays on the card for the next turns of that topic, so a later
+    answer does not treat the same definition as settled; once per definition, newest kept."""
+    first = apply(memory.new_state(), 1, "收入按部门", answer(block(
+        "新：收入", "SQL角色：段1=当前版",
+        "提议缺口：收入是否已按部门拆分 — demo_dwd.x.income；提议：不拆；原话第 1 轮"), SQL1))
+    card = memory.render_card(first["state"], turn=2)
+    assert "这个话题里提过、目录没定的（提议缺口，提问者没同意记录前仍按没定处理）：" in card
+    assert "- 第 1 轮：收入是否已按部门拆分（demo_dwd.x.income）" in card
+
+    again = apply(first["state"], 2, "换个月", answer(block(
+        "#1", "SQL角色：段1=当前版",
+        "提议缺口：收入是否已按部门拆分 — demo_dwd.x.income"), SQL1))
+    assert memory.render_card(again["state"], turn=3).count("收入是否已按部门拆分") == 1
+
+    other = apply(again["state"], 3, "看贷款", answer(block("新：贷款", "SQL角色：段1=当前版"), LOAN_SQL))
+    assert "收入是否已按部门拆分" not in memory.render_card(other["state"], turn=4)
+
+
+def test_a_card_from_before_gaps_were_kept_still_renders() -> None:
+    out = apply(memory.new_state(), 1, "客户数", answer(block("新：客户数", "SQL角色：段1=当前版"), SQL1))
+    out["state"]["topics"][0].pop("gaps", None)
+    assert "提议缺口" not in memory.render_card(out["state"], turn=2)
+
+
 # ---------------------------------------------------------------------- statements and the guard
 
 

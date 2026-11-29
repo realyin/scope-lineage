@@ -140,6 +140,11 @@ def _add_check_sql_parser(actions) -> None:
     check_cmd.add_argument(
         "--json", action="store_true", help="Print the catalog-sql-check/1 JSON instead of text"
     )
+    check_cmd.add_argument(
+        "--semantics", default=None, metavar="DIR",
+        help="A directory of table-semantics documents: a partition value written in another "
+             "date format than the semantics use is then a warning",
+    )
 
 
 def _add_context_parser(actions) -> None:
@@ -439,7 +444,14 @@ def _run_check_sql(args: argparse.Namespace) -> int:
     except (OSError, UnicodeDecodeError) as error:
         print(f"catalog check-sql: cannot read {args.sql}: {error}", file=sys.stderr)
         return 2
-    answer = _refused_or(check_sql, document, sql)
+    from .cli_catalog_answers import CatalogAnswerError, load_semantics
+
+    try:
+        semantics = load_semantics(args.semantics)
+    except CatalogAnswerError as error:
+        print(f"catalog check-sql: {error.message}", file=sys.stderr)
+        return error.exit_code
+    answer = _refused_or(check_sql, document, sql, semantics)
     if isinstance(answer, int):
         return answer
     return _print_answer(answer, args.json)

@@ -564,6 +564,97 @@ def test_a_column_with_no_code_set_is_not_judged(document: dict) -> None:
     assert _rule(result, "code_value_unknown") == []
 
 
+# ------------------------------------- rule 7: placeholder_value_compared
+
+
+def test_the_placeholder_filler_in_not_in_is_noted(document: dict) -> None:
+    """``NOT IN ('待确认')`` excludes nothing: the answer must say so. A note, not a warning:
+    the placeholder itself is a legitimate gap."""
+    result = _check(
+        document, f"SELECT l.loan_no FROM {LOAN} l WHERE l.loan_status NOT IN ('待确认')"
+    )
+    (finding,) = _rule(result, "placeholder_value_compared")
+    assert finding["severity"] == "info"
+    assert (finding["table"], finding["column"]) == (LOAN, "loan_status")
+    assert "排除不掉" in finding["message"] and "取不到" in finding["message"]
+    assert _rule(result, "code_value_unknown") == []  # the filler is not judged as a code
+
+
+def test_the_placeholder_filler_with_equals_is_noted(document: dict) -> None:
+    result = _check(document, f"SELECT l.loan_no FROM {LOAN} l WHERE l.loan_no = '待确认'")
+    assert [f["column"] for f in _rule(result, "placeholder_value_compared")] == ["loan_no"]
+
+
+def test_a_comment_placeholder_with_no_filler_is_not_this_warning(document: dict) -> None:
+    result = _check(document, f"SELECT l.loan_no FROM {LOAN} l WHERE /* 待确认：结清 */ 1 = 1")
+    assert _rule(result, "placeholder_value_compared") == []
+
+
+# ----------------------------------------- rule 8: partition_value_format
+
+
+def _semantics(text: str) -> dict:
+    return {LOAN: {"table": LOAN, "rules": [{"id": "r1", "text": text}]}}
+
+
+def test_a_partition_value_in_another_shape_than_the_semantics_is_a_warning(
+    partitioned: dict,
+) -> None:
+    result = check_sql(
+        partitioned, query_facts(f"SELECT l.loan_no FROM {LOAN} l WHERE l.dt = '2024-01-01'"),
+        semantics=_semantics("每次运行只读 dt='20240105' 的分区"),
+    )
+    (finding,) = _rule(result, "partition_value_format")
+    assert finding["severity"] == "warning"
+    assert (finding["table"], finding["column"], finding["value"]) == (LOAN, "dt", "2024-01-01")
+    assert "yyyyMMdd" in finding["message"] and "20240105" in finding["message"]
+
+
+def test_a_partition_value_in_the_same_shape_is_silent(partitioned: dict) -> None:
+    result = check_sql(
+        partitioned, query_facts(f"SELECT l.loan_no FROM {LOAN} l WHERE l.dt = '20240101'"),
+        semantics=_semantics("每次运行只读 dt='20240105' 的分区"),
+    )
+    assert _rule(result, "partition_value_format") == []
+
+
+def test_no_semantics_or_mixed_shapes_say_nothing_about_the_format(partitioned: dict) -> None:
+    facts = query_facts(f"SELECT l.loan_no FROM {LOAN} l WHERE l.dt = '2024-01-01'")
+    assert _rule(check_sql(partitioned, facts), "partition_value_format") == []
+    mixed = _semantics("读 dt='20240105'，也写过 dt='2024-01-06'")
+    assert _rule(check_sql(partitioned, facts, semantics=mixed), "partition_value_format") == []
+
+
+def test_a_column_that_is_not_the_partition_is_not_judged_for_format(document: dict) -> None:
+    result = check_sql(
+        document, query_facts(f"SELECT l.loan_no FROM {LOAN} l WHERE l.dt = '2024-01-01'"),
+        semantics=_semantics("每次运行只读 dt='20240105' 的分区"),
+    )
+    assert _rule(result, "partition_value_format") == []
+
+
+def test_the_command_reads_semantics_for_the_format(tmp_path: Path, capsys) -> None:
+    document = json.loads(ONTOLOGY.read_text(encoding="utf-8"))
+    (rep,) = [r for r in document["representations"] if r["table"] == LOAN]
+    (binding,) = [b for b in rep["bindings"] if b["column"] == "dt"]
+    binding["time_role"] = "partition"
+    ontology = tmp_path / "ontology.json"
+    ontology.write_text(json.dumps(document), encoding="utf-8")
+    sql = tmp_path / "q.sql"
+    sql.write_text(f"SELECT l.loan_no FROM {LOAN} l WHERE l.dt = '2024-01-01'", encoding="utf-8")
+    semantics = tmp_path / "docs"
+    semantics.mkdir()
+    (semantics / f"{LOAN}.json").write_text(json.dumps(
+        {"doc_format": "table-semantics/1", "table": LOAN,
+         "rules": [{"id": "r1", "text": "只读 dt='20240105'"}]}), encoding="utf-8")
+    code = main(["catalog", "check-sql", str(ontology), str(sql), "--json",
+                 "--semantics", str(semantics)])
+    result = json.loads(capsys.readouterr().out)
+    assert [f["rule"] for f in result["findings"] if f["rule"] == "partition_value_format"] \
+        == ["partition_value_format"], result
+    assert code == 1
+
+
 # ---------------------------------------------------- statements and text
 
 

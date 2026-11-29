@@ -621,7 +621,8 @@ class CatalogState:
         return answers.context(current.document, current.semantics, **request)
 
     def check_sql(self, sql: str) -> answers.CatalogAnswer:
-        return answers.check_sql(self.inputs().document, sql)
+        current = self.inputs()
+        return answers.check_sql(current.document, sql, current.semantics)
 
     def pending_list(self) -> answers.CatalogAnswer:
         path = self._require_pending()

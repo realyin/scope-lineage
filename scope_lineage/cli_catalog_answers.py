@@ -190,8 +190,9 @@ def context(
     return CatalogAnswer(pack, 0 if found else 1, render_context_text)
 
 
-def check_sql(document: dict, sql: str) -> CatalogAnswer:
-    """Check SQL text against the catalog; it is parsed, never run."""
+def check_sql(document: dict, sql: str, semantics: dict | None = None) -> CatalogAnswer:
+    """Check SQL text against the catalog (and, for partition value formats, the table
+    semantics when given); it is parsed, never run."""
     from .render.catalog_sql_check import check_sql as check, render_check_sql_text
     from .scope.query_facts import QueryFactsError, query_facts
 
@@ -199,7 +200,7 @@ def check_sql(document: dict, sql: str) -> CatalogAnswer:
         statements = query_facts(sql)
     except QueryFactsError as error:
         raise CatalogAnswerError(2, f"catalog check-sql: {error}") from error
-    result = check(document, statements)
+    result = check(document, statements, semantics)
     blocking = [f for f in result["findings"] if f["severity"] in ("error", "warning")]
     return CatalogAnswer(result, 1 if blocking else 0, render_check_sql_text)
 

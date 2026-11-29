@@ -40,6 +40,18 @@ what the two together settle; where they cannot tell, it says nothing or says ``
   compared with ``=`` or ``IN`` to a literal that is not one of them. Code sets whose values
   live in a lookup table, and columns that store meanings or keys (``holds``), are not judged.
 
+- ``placeholder_value_compared`` (info): a column compared with ``=`` or ``IN`` (including
+  ``NOT IN``) to the placeholder filler ``'待确认'``. The placeholder itself is legitimate (a
+  definition the catalog does not give), but the filler is not a value of any column: as
+  written ``=`` / ``IN`` match no row and ``NOT IN`` excludes none (and drops NULL rows), so the
+  answer has to say what the query does until the value is filled. It never blocks, and the
+  filler is not judged again as a code value.
+- ``partition_value_format`` (warning): a partition column (``time_role: partition``) compared
+  to a date literal whose shape (``yyyyMMdd`` or ``yyyy-MM-dd``) differs from the shape of every
+  literal compared with that column in the table's semantics document. Only when semantics are
+  given, the document has such literals, and they all share one shape; otherwise it says
+  nothing.
+
 - ``pending_definition`` (info): a ``/* 待确认：… */`` placeholder the agent left for a
   definition the catalog does not give, also listed in the result's ``placeholders`` with the
   physical column it follows when ``query_facts`` settled one. It never blocks.
@@ -49,6 +61,8 @@ Nothing here reads a file or the SQL text; the command composes the two halves.
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Iterable, Mapping
 from typing import Optional
 
@@ -72,17 +86,24 @@ RULES = {
     "missing_partition_filter": "warning",
     "fan_out_unaggregated": "warning",
     "code_value_unknown": "warning",
+    "placeholder_value_compared": "info",
+    "partition_value_format": "warning",
     "table_not_in_catalog": "info",
     "column_unchecked": "info",
     "pending_definition": "info",
 }
 SEVERITY_TEXT = {"error": "错误", "warning": "警告", "info": "提示"}
 _PREDICATE_CLAUSES = ("where", "join")
+PLACEHOLDER_FILLER = "待确认"
+_DATE_SHAPES = (("yyyyMMdd", re.compile(r"\d{8}")), ("yyyy-MM-dd", re.compile(r"\d{4}-\d{2}-\d{2}")))
 
 
-def check_sql(document: Mapping, statements: Iterable[Mapping]) -> dict:
-    """``{doc_format, tables, findings}`` for the query statements' facts."""
+def check_sql(document: Mapping, statements: Iterable[Mapping],
+              semantics: Optional[Mapping] = None) -> dict:
+    """``{doc_format, tables, findings}`` for the query statements' facts. ``semantics``
+    (``{db.table: table-semantics document}``) is read only for the partition value format."""
     view = CatalogView(document)
+    formats: dict = {}
     statements = list(statements)
     findings: list[dict] = []
     tables: dict[str, dict] = {}
@@ -99,6 +120,8 @@ def check_sql(document: Mapping, statements: Iterable[Mapping]) -> dict:
         found += _partition_filters(view, statement)
         found += _fan_out(view, statement)
         found += _code_values(view, statement)
+        found += _fillers(view, statement)
+        found += _partition_formats(view, statement, semantics, formats)
         found += _pending(statement)
         order = list(RULES)
         found.sort(key=lambda f: order.index(f["rule"]))
@@ -538,7 +561,7 @@ def _code_values(view: CatalogView, statement: Mapping) -> list[dict]:
                 if not values:
                     continue
                 for literal in comparison["values"]:
-                    if any(_same_value(literal, v["value"]) for v in values):
+                    if literal == PLACEHOLDER_FILLER or any(_same_value(literal, v["value"]) for v in values):
                         continue
                     key = (rep["table"], binding["column"], literal)
                     shown = "、".join(f"{v['value']}={v['meaning']}" for v in values)
@@ -554,6 +577,101 @@ def _code_values(view: CatalogView, statement: Mapping) -> list[dict]:
                         ),
                         "catalog": {"values": values},
                     })
+    return list(found.values())
+
+
+# ------------------------------------------------- placeholder fillers
+
+
+def _fillers(view: CatalogView, statement: Mapping) -> list[dict]:
+    found: dict[tuple, dict] = {}
+    for scope in statement["scopes"]:
+        for comparison in scope["comparisons"]:
+            if PLACEHOLDER_FILLER not in comparison["values"]:
+                continue
+            ref = comparison["ref"]
+            target = _single_target(ref)
+            table, column = (target["table"], target["column"]) if target else (None, ref["column"])
+            key = (table, column.casefold())
+            found.setdefault(key, {
+                "rule": "placeholder_value_compared",
+                "table": table,
+                "column": column,
+                "alias": ref["alias"],
+                "message": (
+                    f"{(table + '.') if table else ''}{column} 与占位值 '{PLACEHOLDER_FILLER}' 比较：它不是任何取值。"
+                    "照现在的写法，= / IN 一行也取不到，NOT IN 一行也排除不掉（还会丢掉该列为空的行）。"
+                    "答案里要说清：填上取值之前这条 SQL 的结果是什么（为空，或没有剔除）。"
+                ),
+            })
+    return list(found.values())
+
+
+# ------------------------------------------------- partition value format
+
+
+def _shape(value: str) -> Optional[str]:
+    return next((name for name, pattern in _DATE_SHAPES if pattern.fullmatch(value)), None)
+
+
+def _semantic_shape(semantics: Optional[Mapping], table: str, column: str,
+                    cache: dict) -> Optional[tuple[str, str]]:
+    """``(shape, an example)`` every literal compared with ``column`` in the table's semantics
+    document shares, else None (no semantics, no literal, or more than one shape)."""
+    key = (table, column.casefold())
+    if key in cache:
+        return cache[key]
+    cache[key] = None
+    if not semantics:
+        return None
+    wanted = table.casefold()
+    document = next((doc for name, doc in semantics.items()
+                     if ".".join(str(name).split(".")[-2:]).casefold() == wanted), None)
+    if document is None:
+        return None
+    text = json.dumps(document, ensure_ascii=False)
+    pattern = re.compile(rf"(?<![\w.]){re.escape(column)}\s*(?:=|>=|<=|>|<)\s*'([^']*)'", re.IGNORECASE)
+    shapes: dict[str, str] = {}
+    for match in pattern.finditer(text):
+        shape = _shape(match.group(1))
+        if shape:
+            shapes.setdefault(shape, match.group(1))
+    if len(shapes) == 1:
+        cache[key] = next(iter(shapes.items()))
+    return cache[key]
+
+
+def _partition_formats(view: CatalogView, statement: Mapping, semantics: Optional[Mapping],
+                       cache: dict) -> list[dict]:
+    if not semantics:
+        return []
+    found: dict[tuple, dict] = {}
+    for scope in statement["scopes"]:
+        for comparison in scope["comparisons"]:
+            target = _single_target(comparison["ref"])
+            rep = view.representation(target["table"]) if target else None
+            binding = _bound(rep).get(target["column"].casefold()) if rep else None
+            if not binding or binding.get("time_role") != "partition":
+                continue
+            expected = _semantic_shape(semantics, rep["table"], binding["column"], cache)
+            if expected is None:
+                continue
+            for literal in comparison["values"]:
+                shape = _shape(literal)
+                if shape is None or shape == expected[0]:
+                    continue
+                found.setdefault((rep["table"], binding["column"], literal), {
+                    "rule": "partition_value_format",
+                    "table": rep["table"],
+                    "column": binding["column"],
+                    "alias": comparison["ref"]["alias"],
+                    "value": literal,
+                    "message": (
+                        f"{rep['table']}.{binding['column']} 是分区列，写的是 '{literal}'（{shape}），"
+                        f"表语义里这一列的值是 {expected[0]} 格式（如 '{expected[1]}'）：格式不同会一个分区也取不到。"
+                    ),
+                    "catalog": {"format": expected[0], "example": expected[1]},
+                })
     return list(found.values())
 
 

@@ -328,6 +328,23 @@ def _new_topic(state: dict, name: str, turn: int) -> dict:
     return topic
 
 
+MAX_TOPIC_GAPS = 5
+
+
+def _keep_gaps(topic: dict, gaps: list[dict], turn: int) -> None:
+    """The gaps this turn proposed, kept on the topic once per definition (the newest turn
+    wins), at most ``MAX_TOPIC_GAPS``: the card shows them on the next turns so a later answer
+    does not treat the same definition as settled."""
+    kept = [dict(g) for g in topic.get("gaps") or []]
+    for gap in gaps:
+        missing = (gap.get("missing") or "").strip()
+        if not missing:
+            continue
+        kept = [g for g in kept if g["missing"] != missing]
+        kept.append({"turn": turn, "missing": missing, "column": gap.get("column")})
+    topic["gaps"] = kept[-MAX_TOPIC_GAPS:]
+
+
 def _dedupe(items: list) -> list:
     seen, kept = set(), []
     for item in items:
@@ -451,6 +468,8 @@ def apply_turn(
     topic["last"] = turn
     topic["archived"] = False
     state["current_topic"] = topic["id"]
+    if valid:
+        _keep_gaps(topic, block["gaps"], turn)
 
     # the SQL: only the segment marked 当前版 becomes the current SQL
     roles = {role["segment"]: role for role in (block or {}).get("roles") or []} if valid else {}
@@ -796,6 +815,11 @@ def render_card(state: dict, *, turn: int, catalog: str | None = None,
         lines.extend(f"关联：{value}" for value in current["joins"])
         lines.extend(_condition_line(value) for value in current["conditions"])
         lines.extend(f"假设：{value}" for value in current["params"])
+        gaps = current.get("gaps") or []
+        if gaps:
+            lines.append("这个话题里提过、目录没定的（提议缺口，提问者没同意记录前仍按没定处理）：")
+            lines.extend(f"- 第 {g['turn']} 轮：{g['missing']}" + (f"（{g['column']}）" if g.get("column") else "")
+                         for g in gaps)
         for item in current.get("asker_values") or []:
             lines.append(f"提问者给的取值：第 {item['turn']} 轮「{item['value']}」（服务从提问者原话和那一轮的 SQL 认出；"
                          "那一轮的增量块缺失或没通过校验，条件没入卡，接着改时要保留）")
