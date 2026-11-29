@@ -128,6 +128,24 @@ def show(client: Client, args) -> int:
     return 0
 
 
+def _id_safe(argv: list[str]) -> list[str]:
+    """Conversation ids are random and may start with "-", which argparse reads as an option:
+    pass ``--conversation ID`` as ``--conversation=ID`` and put ``--`` before ``show``'s id."""
+    out: list[str] = []
+    i = 0
+    while i < len(argv):
+        token = argv[i]
+        if token == "--conversation" and i + 1 < len(argv):
+            out.append(f"--conversation={argv[i + 1]}")
+            i += 2
+            continue
+        out.append(token)
+        if token == "show" and i + 1 < len(argv) and argv[i + 1].startswith("-") and argv[i + 1] != "--":
+            out.append("--")
+        i += 1
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ask_driver.py", description=__doc__.split("\n")[0])
     parser.add_argument("--server", default=DEFAULT_SERVER,
@@ -141,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="Stop waiting (and cancel the run) after this long")
     showing = commands.add_parser("show", help="Print a conversation's runs and their outcomes")
     showing.add_argument("conversation", help="The conversation id")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_id_safe(sys.argv[1:] if argv is None else list(argv)))
     client = Client(args.server)
     try:
         return send(client, args) if args.command == "send" else show(client, args)
