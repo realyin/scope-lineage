@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Fixed (service dev tool): `service/tools/ask_driver.py` accepts a conversation id that starts with "-".** Ids are random and some start with a dash, which the argument parser read as an option (the driver test failed now and then). `--conversation ID` is passed as `--conversation=ID` and `show`'s id after `--`.
 - **Changed (skill walk, behaviour change of the published skill): catalog claims carry their source;
   placeholders only for real gaps.** `workflows/catalog-answers.md`, rules for every question: each statement
   about the catalog in an answer (which table a rule or constraint belongs to, which column a metric measures,

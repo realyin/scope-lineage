@@ -90,3 +90,11 @@ def test_the_question_can_come_from_stdin(driver, served, capsys, monkeypatch) -
     code, out, _ = _main(driver, capsys, "--server", server, "send", "-")
 
     assert code == 0 and json.loads(out)["status"] == "done"
+
+
+def test_an_id_starting_with_a_dash_is_not_read_as_an_option(driver):
+    # conversation ids are random (token_urlsafe) and may start with "-"
+    assert driver._id_safe(["send", "--conversation", "-abc", "x"]) == ["send", "--conversation=-abc", "x"]
+    assert driver._id_safe(["show", "-abc"]) == ["show", "--", "-abc"]
+    assert driver._id_safe(["show", "abc"]) == ["show", "abc"]
+    assert driver._id_safe(["--server", "http://h", "send", "q"]) == ["--server", "http://h", "send", "q"]
