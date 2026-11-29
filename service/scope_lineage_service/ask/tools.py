@@ -83,21 +83,24 @@ CONTEXT = {
         "brief": {"type": "boolean", "description": (
             "A short table pack: columns by name only, cited rules without their SQL")},
         "focus": {"type": "boolean", "description": (
-            "Keep only the watch items, open questions and rules that concern the requested "
-            "columns (needs columns or columns_of_table)")},
+            "Narrow the watch items, open questions and rules to the requested columns, "
+            "keeping those on how a table must be read and every open question; the pack "
+            "says how many were left out (needs columns or columns_of_table)")},
     }),
 }
 QUERY = {
     "name": "query_catalog",
     "description": (
         "Answer one exact lookup from the catalog: a concept, a table, a column, an "
-        "identifier, an attribute, or a concept's one-hop neighbours. An answer with no match "
+        "identifier, an attribute, a concept's one-hop neighbours, or (readers) which catalog "
+        "tables read a table, in the catalog or not. An answer with no match "
         "says so. Same as `scope-lineage catalog query`."
     ),
     "input_schema": _schema({
         "kind": {"type": "string", "enum": list(QUERY_KINDS), "description": "What the term names"},
         "term": {"type": "string", "description": (
-            "An id, a name, a synonym or a term; db.table for a table; db.table.column for a column")},
+            "An id, a name, a synonym or a term; db.table for a table or readers (the bare table "
+            "name when one table has it); db.table.column for a column")},
     }, ("kind", "term")),
 }
 CHECK_SQL = {

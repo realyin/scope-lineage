@@ -76,7 +76,8 @@ def _add_query_parser(actions) -> None:
         "query",
         help=(
             "Answer one question from a built ontology.json: a concept, a table, a column, "
-            "an identifier, an attribute, or a concept's one-hop neighbours; exit 1 when "
+            "an identifier, an attribute, a concept's one-hop neighbours, or which catalog "
+            "tables read a table (readers); exit 1 when "
             "nothing matches"
         ),
     )
@@ -85,8 +86,9 @@ def _add_query_parser(actions) -> None:
     query_cmd.add_argument(
         "term",
         help=(
-            "An id, a name, a synonym or a term; db.table for table (a catalog prefix is "
-            "ignored); db.table.column for column; a spelling also finds an identifier"
+            "An id, a name, a synonym or a term; db.table for table and readers (a catalog "
+            "prefix is ignored; the bare table name when one table has it); db.table.column "
+            "for column; a spelling also finds an identifier"
         ),
     )
     query_cmd.add_argument(
@@ -187,8 +189,9 @@ def _add_context_parser(actions) -> None:
         "--focus", action="store_true",
         help=(
             "Narrow each table's watch items, open questions and cited rules to its requested "
-            "columns (--column/--columns); items that name no column are always kept, and the "
-            "pack says how many were left out"
+            "columns (--column/--columns); items that name no column, items on how the table "
+            "must be read (coverage, grain columns, filter/dedup rules) and open questions are "
+            "always kept, and the pack says how many were left out"
         ),
     )
     context_cmd.add_argument(

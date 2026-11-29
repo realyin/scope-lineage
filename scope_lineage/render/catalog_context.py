@@ -7,10 +7,16 @@ what the table carries, its keys, its time columns, the tables each foreign key 
 and the constraints and metrics on its concept; from the semantics document, how to read
 the table, what it is not for, what to watch, the open questions, the rules its scope
 cites, and one line a column. ``context_pack`` returns exactly that, and a named column in
-full. Provenance (``sources``, ``confidence``), upstream tables and the processing steps stay
-in the document: they explain how the table was built, not how to query it. The tasks and
-tables that read the table are kept, because "what does a change here reach" is a question
-readers ask of a table. Under a table each constraint on its concept says which tables it
+full. Provenance (``sources``, ``confidence``) and the processing steps stay in the
+document: they explain how the table was built, not how to query it. The tasks and tables
+that read the table are kept, because "what does a change here reach" is a question readers
+ask of a table; so are the tables it is produced from (``upstream``, beside ``semantics``:
+the lineage evidence's ``upstream_tables`` and the semantics document's upstream lines, each
+saying which of the two holds it, with the role and what it provides when the document says),
+and for each the other catalog tables that read the same table (``also_read_by``), because
+"are these two the same numbers" and "what does a broken source reach" are asked too. Two
+requested tables that read a common table say so in their link (``same_source``). Under a
+table each constraint on its concept says which tables it
 comes from (``catalog_scopes.constraint_tables``) and how they relate to this table in the
 catalog's lineage evidence (``_table_constraints``), since a condition from an upstream, a
 downstream or an unrelated table means different things here.
@@ -24,9 +30,13 @@ task only when it writes none), and a join column's sample JOINs between two tab
 outside the catalog are counted rather than listed. ``focus`` narrows a table's watch items, open questions and
 cited rules to the requested columns of that table: an item names a column by a
 ``column:<name>`` reference (``refs`` of a watch item, ``about`` of a question), and one that
-names no column is about the whole table and always stays. A rule carries no column
-reference of its own, so it stays while a scope line or a kept item cites it. The pack says
-how many items ``focus`` left out.
+names no column is about the whole table and always stays. An item that constrains how the
+table must be read stays too, whatever columns it names: a ``coverage`` watch item (which
+rows the table holds -- a deletion or state filter it did or did not apply), one naming a
+column of the row's grain (a dedup key), one citing a ``filter`` or ``dedup`` rule; and every
+open question stays. A rule carries no column reference of its own, so it stays while a
+scope line or a kept item cites it. The pack says how many items ``focus`` left out, and the
+text says it in one line whenever any were, so absence is never implied.
 
 Both inputs are plain dicts: the built ``ontology-json/3`` document and
 ``{db.table: table-semantics document}``. Nothing is read from disk here. A table with no
@@ -79,7 +89,7 @@ from .catalog_joins import (
     time_groups,
     uncovered,
 )
-from .catalog_query import find_concepts, find_metrics
+from .catalog_query import find_concepts, find_metrics, reader_index
 from .catalog_scopes import constraint_tables
 from .catalog_units import SUPPORTED, UNJUDGED, material_documents, unit_support
 from .catalog_view import CatalogView, catalog_table_name, realises
@@ -521,6 +531,12 @@ def _link(view: CatalogView, rep_a: Mapping, rep_b: Mapping) -> dict:
             if partition_reading(rep) not in (None, PARTITION_FULL)
         ],
     }
+    upstream_b = _upstream_tables(view, rep_b["table"])
+    shared = [
+        name for key, name in _upstream_tables(view, rep_a["table"]).items() if key in upstream_b
+    ]
+    if shared:
+        link["same_source"] = shared
     link["skeleton"] = (
         _skeleton(rep_a, rep_b, pairs, on, sides, filters, link["partitions"]) if pairs else None
     )
@@ -793,10 +809,59 @@ def _table(
             {"rule": conflict["rule"], "text": conflict_text(view, rep["table"], conflict)}
             for conflict in conflicts
         ]
+    answer["upstream"] = _upstream(view, rep, document, brief=brief)
+    if not view.lineage_checked():
+        answer["lineage"] = False
     answer["semantics"] = _semantics(
         document, brief=brief, focus=focus, states=_table_states(states, rep["table"])
     )
     return answer
+
+
+# Upstream roles a table-semantics document gives, as the text says them.
+_ROLE_TEXT = {
+    "main": "主表", "enrich": "补充字段", "filter": "过滤", "dedup": "去重",
+    "union_branch": "合并分支", "lookup": "查找", "other": "其他",
+}
+
+
+def _upstream_tables(view: CatalogView, table: str) -> dict[str, str]:
+    """``{db.table lower case: spelling}`` of the tables the lineage evidence says the table
+    is produced from."""
+    return {
+        catalog_table_name(name).lower(): name
+        for name in view.rep_evidence(table).get("upstream_tables") or []
+    }
+
+
+def _upstream(
+    view: CatalogView, rep: Mapping, document: Optional[Mapping], *, brief: bool = False
+) -> list[dict]:
+    """The tables a table is produced from: the lineage evidence's ``upstream_tables`` and
+    the semantics document's upstream lines, one entry a table, ``evidence`` naming which of
+    the two holds it (``lineage``, ``table_semantics``); the document's ``role`` and
+    ``provides`` (not under ``brief``); whether the table is in the catalog; and the other
+    catalog tables the lineage evidence says read it too (``also_read_by``)."""
+    entries: dict[str, dict] = {}
+    for key, name in _upstream_tables(view, rep["table"]).items():
+        entries[key] = {"table": name, "evidence": ["lineage"]}
+    for item in ((document or {}).get("summary") or {}).get("upstream") or []:
+        if not item.get("table"):
+            continue
+        key = catalog_table_name(item["table"]).lower()
+        entry = entries.setdefault(key, {"table": item["table"], "evidence": []})
+        if "table_semantics" not in entry["evidence"]:
+            entry["evidence"].append("table_semantics")
+        entry.update(_pick(item, ("role",) if brief else ("role", "provides")))
+    index = reader_index(view)
+    found = []
+    for key, entry in entries.items():
+        entry["in_catalog"] = view.representation(key) is not None
+        others = [t for t in index.get(key, []) if t != rep["table"]]
+        if others:
+            entry["also_read_by"] = others
+        found.append(entry)
+    return found
 
 
 def _joins(view: CatalogView, rep: Mapping, *, brief: bool = False) -> list[dict]:
@@ -949,8 +1014,14 @@ def _semantics(
     every_watch = [_pick(item, ("kind", "text", "refs")) for item in summary.get("watch") or []]
     every_question = [_question(item, states) for item in summary.get("questions") or []]
     scope = [_pick(item, ("text", "rule_refs")) for item in summary.get("scope") or []]
-    watch = [item for item in every_watch if _about(item.get("refs"), focus)]
-    questions = [item for item in every_question if _about(item.get("about"), focus)]
+    reading = _reading_terms(document, row)
+    watch = [item for item in every_watch if _kept(item, item.get("refs"), focus, reading)]
+    # an open question stays whatever it names: open as the document has it (a page note
+    # setting it aside does not change what focus keeps)
+    questions = [
+        item for item, raw in zip(every_question, summary.get("questions") or [])
+        if raw.get("status") != "answered" or _kept(item, item.get("about"), focus, reading)
+    ]
     cited = _cited_rules(scope, watch, questions)
     rule_keys = ("id", "kind", "text", "watch") if brief else ("id", "kind", "text", "sql", "watch")
     row_entry = _row(row)
@@ -1023,6 +1094,33 @@ def _about(refs, focus: Optional[list[str]]) -> bool:
         if str(ref).casefold().startswith("column:")
     }
     return not named or bool(named & set(focus))
+
+
+def _reading_terms(document: Mapping, row: Mapping) -> dict:
+    """What an item must touch to constrain how the table is read, under ``focus``: the
+    columns of the row's grain (the dedup keys) and the ids of ``filter`` and ``dedup``
+    rules."""
+    return {
+        "columns": {str(c).casefold() for c in row.get("grain_columns") or []},
+        "rules": {
+            rule["id"] for rule in document.get("rules") or []
+            if rule.get("id") and rule.get("kind") in ("filter", "dedup")
+        },
+    }
+
+
+def _kept(item: Mapping, refs, focus: Optional[list[str]], reading: Mapping) -> bool:
+    """Whether a watch item or question stays under ``focus``: it is about a requested
+    column or the whole table (``_about``), or it constrains how the table is read -- a
+    ``coverage`` watch item, or one naming a grain column or citing a filter / dedup rule."""
+    if _about(refs, focus) or item.get("kind") == "coverage":
+        return True
+    columns = {
+        str(ref).split(":", 1)[1].casefold()
+        for ref in refs or [] if str(ref).casefold().startswith("column:")
+    }
+    rules = {str(ref).split(":", 1)[1] for ref in refs or [] if str(ref).startswith("rule:")}
+    return bool(columns & reading["columns"] or rules & reading["rules"])
 
 
 def _reader(item: Mapping) -> dict:
@@ -1466,7 +1564,34 @@ def _table_text(table: Mapping, brief: bool = False) -> list[str]:
         lines.append(
             "- 这个概念上的指标：" + "、".join(f"{m['name']}（{m['id']}）" for m in table["metrics"])
         )
+    lines += _upstream_text(table)
     return lines + _semantics_text(table["semantics"], brief) + [""]
+
+
+_EVIDENCE_TEXT = {"lineage": "血缘", "table_semantics": "表语义"}
+
+
+def _upstream_text(table: Mapping) -> list[str]:
+    """「## 上游」: a line a table it is produced from, then a 「同源」 line a table other
+    catalog tables read too."""
+    lines = ["", "## 上游"]
+    upstream = table.get("upstream") or []
+    for item in upstream:
+        where = "目录表" if item["in_catalog"] else "目录外"
+        role = _ROLE_TEXT.get(item.get("role"), item.get("role"))
+        said = "、".join(_EVIDENCE_TEXT[e] for e in item["evidence"])
+        head = f"- {item['table']}（{where}" + (f"，{role}" if role else "") + f"；依据：{said}）"
+        lines.append(head + (f"：{item['provides']}" if item.get("provides") else ""))
+    for item in upstream:
+        if item.get("also_read_by"):
+            lines.append(f"- 同源：{'、'.join(item['also_read_by'])} 也读 {item['table']}")
+    if not upstream:
+        lines.append(
+            "目录没有血缘证据，表语义也没有写上游：本表从哪些表加工而来不知道。"
+            if table.get("lineage") is False
+            else "血缘证据和表语义都没有记录本表的上游表。"
+        )
+    return lines
 
 
 def _refresh_line(table: Mapping) -> list[str]:
@@ -1539,6 +1664,8 @@ def _link_text(link: Mapping) -> list[str]:
         )
         rows = _ROWS_TEXT[side["rows_per_key"]]
         lines.append(f"{head}；{rows.format(open='、'.join(side['open']), pinned=pinned)}")
+    if link.get("same_source"):
+        lines.append(f"- 同源：两表都读 {'、'.join(link['same_source'])}（血缘证据）")
     names = {"partition": "分区列", "window": "拉链有效期列"}
     for item in link["filters"]:
         columns = "、".join(c["column"] for c in item["columns"])
@@ -1675,9 +1802,14 @@ def _unique_text(row: Mapping) -> str:
 
 def _focus_line(focus: Mapping) -> str:
     left = focus["left_out"]
+    columns = "、".join(focus["columns"])
+    total = left["watch"] + left["rules"] + left["questions"]
+    if not total:
+        return f"- 聚焦 {columns}：注意、规则、待确认问题都已列出，没有略去"
     return (
-        f"- 聚焦 {'、'.join(focus['columns'])}：略去只点名其他字段的注意 {left['watch']} 条、"
-        f"待确认问题 {left['questions']} 条、规则 {left['rules']} 条；去掉 --focus 可看全部"
+        f"- 聚焦 {columns}：另有 {total} 条注意 / 规则 / 待确认问题未列出（去掉 --focus 看全部）"
+        f"——注意 {left['watch']} 条、规则 {left['rules']} 条、待确认问题 {left['questions']} 条，"
+        "都只点名其他字段"
     )
 
 

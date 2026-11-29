@@ -39,6 +39,7 @@ def test_the_query_kinds() -> None:
         "related",
         "carriers",
         "scope",
+        "readers",
     )
 
 
@@ -605,3 +606,92 @@ def test_an_unknown_kind_is_an_argument_error() -> None:
 def test_a_missing_ontology_exits_two(tmp_path: Path, capsys) -> None:
     assert main(["catalog", "query", str(tmp_path / "none.json"), "concept", "客户"]) == 2
     assert "does not exist" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- readers
+#
+# ``readers``: which catalog tables read a table, in the catalog or not, from the lineage
+# evidence's ``upstream_tables``; then the catalog tables reached from those.
+
+LOAN = "demo_dwd.dwd_lending_loan_df"
+CUSTOMER = "demo_dwd.dwd_party_customer_info_df"
+BORROWER = "demo_dwd.dwd_lending_borrower_df"
+SUMMARY = "demo_dws.dws_lending_loan_summary_1d"
+REPAYMENT = "demo_dwd.dwd_lending_repayment_di"
+
+
+def test_readers_of_a_source_outside_the_catalog(document: dict) -> None:
+    match = _one(document, "readers", "demo_ods.ods_core_customer_df")
+    assert match["table"] == "demo_ods.ods_core_customer_df"
+    assert match["in_catalog"] is False
+    assert [r["table"] for r in match["readers"]] == [CUSTOMER]
+    assert match["readers"][0]["concept"]["id"] == "concept:customer"
+    assert [(r["table"], r["via"]) for r in match["further"]] == [
+        (BORROWER, CUSTOMER), (SUMMARY, CUSTOMER),
+    ]
+    text = render_query_text(query_catalog(document, "readers", "demo_ods.ods_core_customer_df"))
+    assert "它本身不在目录里" in text
+    assert f"  - {BORROWER}（借款人），经 {CUSTOMER}" in text
+
+
+def test_readers_of_a_catalog_table_also_name_those_outside_the_catalog(document: dict) -> None:
+    match = _one(document, "readers", LOAN)
+    assert match["in_catalog"] is True
+    assert [r["table"] for r in match["readers"]] == [BORROWER, REPAYMENT, SUMMARY]
+    assert match["outside_catalog"] == ["demo_ads.ads_collection_overdue_loan_df"]
+
+
+def test_readers_name_the_metrics_measured_on_each_reader(document: dict) -> None:
+    changed = json.loads(json.dumps(document))
+    measure = next(
+        b["ref"] for rep in changed["representations"] if rep["table"] == REPAYMENT
+        for b in rep["bindings"] if b["to"] == "attribute"
+    )
+    changed["metrics"] = [{
+        "id": "metric:demo_total", "name": "演示合计", "on": "concept:repayment",
+        "measure": measure, "aggregation": "sum", "constraints": [], "dimensions": [],
+        "status": "drafted", "source": "sql", "evidence": [],
+    }]
+    readers = {r["table"]: r for r in _one(changed, "readers", LOAN)["readers"]}
+    assert readers[REPAYMENT]["metrics"] == [{"id": "metric:demo_total", "name": "演示合计"}]
+    assert readers[BORROWER]["metrics"] == []
+
+
+def test_readers_take_a_bare_table_name_when_one_table_has_it(document: dict) -> None:
+    match = _one(document, "readers", "ods_core_customer_df")
+    assert match["table"] == "demo_ods.ods_core_customer_df"
+
+
+def test_readers_without_lineage_evidence_say_they_cannot_tell(document: dict) -> None:
+    changed = json.loads(json.dumps(document))
+    changed["evidence"]["inputs"].pop("lineage")
+    match = _one(changed, "readers", LOAN)
+    assert match["lineage"] is False and match["readers"] == []
+    assert "目录没有血缘证据" in render_query_text(query_catalog(changed, "readers", LOAN))
+
+
+def test_readers_of_a_table_nobody_reads_is_no_match_and_says_why(document: dict) -> None:
+    result = query_catalog(document, "readers", "demo_ods.nothing_df")
+    assert result["matches"] == []
+    assert "不等于没人读" in render_query_text(result)
+
+
+def test_query_table_takes_a_bare_name_when_one_catalog_table_has_it(document: dict) -> None:
+    assert _one(document, "table", "dwd_lending_loan_df")["table"] == LOAN
+    assert _one(document, "table", "DWD_LENDING_LOAN_DF")["table"] == LOAN
+
+
+def test_a_bare_name_several_tables_have_lists_them(document: dict) -> None:
+    changed = json.loads(json.dumps(document))
+    twin = json.loads(json.dumps(next(r for r in changed["representations"] if r["table"] == LOAN)))
+    twin["table"] = "demo_dws.dwd_lending_loan_df"
+    changed["representations"].append(twin)
+    result = query_catalog(changed, "table", "dwd_lending_loan_df")
+    assert result["matches"] == []
+    assert result["candidates"] == [LOAN, "demo_dws.dwd_lending_loan_df"]
+    assert "带上库名再查" in render_query_text(result)
+
+
+def test_the_command_answers_readers(capsys) -> None:
+    assert main(["catalog", "query", str(ONTOLOGY), "readers", "demo_ods.ods_core_customer_df"]) == 0
+    assert CUSTOMER in capsys.readouterr().out

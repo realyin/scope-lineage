@@ -7,12 +7,12 @@
  "board:open:pending": "3c093c5807c5fb31742c2630b6c31dabd3d968ceec7f7b54545e35aec244d524",
  "context:columns:json": "da1f864a48553f5853563b1cdbd2f9919caa46e0455116935f75144d1caf7e29",
  "context:columns:text": "a1225f4c3a758a3b651ae83db37582bf3d70d520b36c613c3c8172daf2df2c38",
- "context:focus-brief:json": "f48458ae3de4e1e32ac206bc50ef96d3f2ddb95664e6097b972959aab3161e77",
- "context:focus-brief:text": "e98c232f9cefaf9cbdcd1fe3b0b65dd5023d8d2d2a4fcb677c708e40358de850",
- "context:focus:json": "5d754a4d55d5852d33a84fb101031ed32b0452dad50563ce491748de9c5025c4",
- "context:focus:text": "4274f3b33520869b95a111d5f8f1c77c45f7c0dda4a5ae9befcf32d82eb88b61",
- "context:tables-brief:json": "c96aa4ba27cfff0f48c109243f9013fcf9f53d48d6545dd882ad6a74b1359309",
- "context:tables-brief:text": "d17cb45808858291bf64a5de4ec9191f0e58d7e5db10fb53f619a6dae43dc696",
- "context:tables:json": "ee042099b4f14b6530317cbe4947e9c81da02064bf180d58e3fce7d6d93d5190",
- "context:tables:text": "819d546836703064e83a85d405e5dc022f066af9d05102437bd8d0c80d3df5db"
+ "context:focus-brief:json": "2466c671f66b305f725d0df52ad946fcc5848d1e35e39f1227c30e5369741922",
+ "context:focus-brief:text": "a6cca31311338eb50eaa52120c9497b25016af11dae868d8693e101789bd1eca",
+ "context:focus:json": "0a4509ebb894061e6c1bbfead2f73cf7d006d418a3f75844dcdfc9f39962c90a",
+ "context:focus:text": "6c34a7ce76a0a1dbb36f2640960e0d78db402a066ad7ae5735a2715ada21d8f6",
+ "context:tables-brief:json": "5b24f926cdab5b47a8ab08ad147623bb6451b6cd9a871f4ae0289665524da2f4",
+ "context:tables-brief:text": "b5ddc0f36ed7fb9242be6a294af6751c017db33dd4b238aa2fe0a5c72978a437",
+ "context:tables:json": "d0f5c9253fdae2218f1a149451c97de078426e1d732997fe36b9f6bbe466740e",
+ "context:tables:text": "84b97f35ede54161304c18c7d3563b8312c926ec5479959c03a99316e40a6b5e"
 }
