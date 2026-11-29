@@ -1,6 +1,23 @@
 # Changelog
 
 ## Unreleased
+- **Added (check-sql): `partition_value_format` (warning) and `placeholder_value_compared` (info).** `catalog check-sql`
+  takes `--semantics DIR`; the service passes its semantics. A partition column (`time_role: partition`) compared to a
+  date literal in another shape (`yyyyMMdd` / `yyyy-MM-dd`) than every literal compared with that column in the table's
+  semantics document is a warning (silent without semantics, without such literals, or when they disagree). A
+  comparison with the placeholder filler `'待确认'` is a note: as written `=` / `IN` match no row and `NOT IN` excludes
+  none (and drops NULL rows), so the answer must say so; the filler is no longer also reported as `code_value_unknown`.
+- **Changed (skill walk, behaviour change of the published skill): four rules that pushed answers the wrong way.**
+  `workflows/catalog-answers.md`: uniqueness that is only unproven (no statement that a key repeats) gets no dedup
+  and no placeholder, one 「假设」 line instead; a `'待确认'` filler is explained (what the SQL returns until filled), and
+  an exclusion may use a constraint or code set of a table the pack marks 同源 on the same source column, saying where
+  it comes from; a challenged conclusion that was inferred (from a definition's wording, a column name) is withdrawn
+  as unproven with a checking SQL instead of defended; a metric whose measure table mixes several kinds of numbers in
+  one undecided column gets a placeholder there instead of a full sum, and a metric the catalog does not define is said
+  first. Step 5 runs `check-sql --semantics`. The packaged copy stays byte-identical.
+- **Changed (service): the state card keeps the gaps proposed in a topic.** A 提议缺口 of a valid increment block is
+  kept on its topic (once per definition, newest turn, at most 5) and the card lists them on later turns of that topic,
+  so the next answer does not treat the definition as settled.
 - **Changed (skill walk, behaviour change of the published skill): numbers, code values, open choices and a
   switched main table.** `workflows/catalog-answers.md`, rules for every question: counts about the catalog
   (tables, rules, code values) and thresholds with their comparison words (不低于 / 超过 / 以内) are copied from
