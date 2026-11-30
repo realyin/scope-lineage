@@ -6,6 +6,11 @@
   column of this table (`[column:is_deleted]`), the SQL filters on it (value from the column's code set) and cites
   the note, or the answer says why not; a note about a dimension or upstream table's flag, which this table does not
   carry, adds no condition and is only mentioned. The service's copy of the walk changes the same way.
+- **Changed (output change of a published command): an event with no event-detail table is still recorded
+  somewhere.** On a concept page and in `catalog query concept`, an event's 「记录在」 lists its event-detail tables
+  as before; when it has none, it now lists the event's core and extension tables instead of nothing (drafting
+  sometimes types an event's own table `core`). Those tables then drop out of 「另有 N 张表带本概念的标识」. Entities and
+  roles are unchanged, and the catalog itself is not rewritten: the table's kind is still `core`.
 
 ## 0.20.0
 - **Changed (output change of a published command): `catalog search` shows a code set's stored values.** A
