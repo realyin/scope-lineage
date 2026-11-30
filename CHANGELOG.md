@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.0
 - **Changed (prompt): `table-semantics-prompt@17` keeps `good_for` off columns whose meaning is undefined.** A use is
   not written as "compute with this column" when the material leaves the column's meaning, basis or unit open (a
   question asks about it, or its `meaning` says the material does not say). For ready-made prior-period, difference
