@@ -49,7 +49,15 @@ def render_query_text(result: Mapping) -> str:
             text += f"；有几张表叫这个名字，带上库名再查：{'、'.join(result['candidates'])}"
         elif query["kind"] == "readers":
             text += "——目录里没有这张表，血缘证据里也没有目录表读它（用 query 没找到，不等于没人读）"
+        if result.get("nearest"):
+            text += "\n最像的是（只是建议，没有替你查）：" + "、".join(
+                f"{n['name']}（{n['id']}）" if n["name"] != n["id"] else n["id"] for n in result["nearest"])
         return text + "\n"
+    head = ""
+    resolved = result.get("resolved")
+    if resolved:
+        head = (f"（{query['term']!r} 原样查不到，按 {resolved['term']} 查到）\n" if resolved["how"] == "prefix"
+                else f"（{query['term']!r} 原样查不到，按列名 {resolved['term']} 查到绑定在这一列上的对象）\n")
     render = {
         "concept": _concept,
         "table": _table,
@@ -61,7 +69,7 @@ def render_query_text(result: Mapping) -> str:
         "scope": _scope,
         "readers": _readers,
     }[query["kind"]]
-    return "\n\n".join("\n".join(render(match)) for match in matches) + "\n"
+    return head + "\n\n".join("\n".join(render(match)) for match in matches) + "\n"
 
 
 def _names(items, key: str = "name") -> str:

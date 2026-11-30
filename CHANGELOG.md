@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+- **Changed (output change of a published command): `catalog query` answers terms spelled another way, and says
+  how.** When a term matches nothing as given, two exact re-spellings are tried and the result says which one
+  answered (`resolved: {term, how}`; the text starts 「原样查不到，按 … 查到」): an id written without its prefix
+  (`loan.status` for `attribute` → `attr:loan.status`; `customer` for `concept`), and, for `attribute`, `identifier`
+  and `column`, a physical column name (the attributes or identifiers bound to columns of that name, or every
+  `db.table.column` with it). Still nothing: `nearest` lists up to three ids or names that look closest, as
+  suggestions only (「最像的是（只是建议，没有替你查）」). Exact matches are unchanged. Replaying recorded ask-panel
+  calls, queries that matched nothing fell from 27% to the ones naming tables the catalog does not have.
+- **Changed (output change of a published command): `catalog context` takes column spellings agents use.** A
+  `--column` that is not `db.table.column` (a bare name, `table.col`) goes to the requested tables when some are
+  given; a leading `column ` / `列 ` word is dropped in both `--column` and `--columns`. A column still not found
+  carries `nearest`, the table's closest column names (「最像的列：…」).
+- **Changed (service): `search_catalog` takes kinds it used to refuse.** `kind` for `kinds`; `column` (and plurals,
+  `field`) read as their kind; an unknown kind is dropped with a note at the top of the result instead of failing
+  the call.
+- **Added (service): the process view.** Each answer event carries `process`: one sentence on how the answer was
+  reached and, for every tool call, what the step is for (fixed by tool, plus the model's own line when it wrote
+  one), what was done, what came back (summarised: hits, each table's row, partition reading and format, rule /
+  constraint / open question ids, check findings) and how the result shows in the final answer -- judged by code: a
+  table or column the final SQL reads, an id the answer cites, a partition filtered to one value, a check finding
+  gone in the next check; what was not used is said plainly. Steps are grouped as 找候选 / 读表 / 写 SQL 并检查 /
+  回看. The page shows the sentence above the answer and the steps in a fold, each step's raw result folded under
+  it. Context results carry `facts` per table for it. Known limit: an id such as `q1` that two read tables both have
+  is marked under both.
+
 ## 0.19.0
 - **Changed (skill walk, behaviour change of the published skill): two points in time, a missing partition, and
   arithmetic between columns.** `workflows/catalog-answers.md`, step 3: comparing two points in time takes one partition

@@ -438,3 +438,17 @@ def test_events_are_numbered_and_waitable(tools) -> None:
     assert [e["seq"] for e in job.events] == list(range(1, len(job.events) + 1))
     got, done = job.wait_events(after=2, timeout=0)
     assert done and [e["seq"] for e in got] == list(range(3, len(job.events) + 1))
+
+
+def test_the_answer_event_carries_the_process_view(tools) -> None:
+    model = Scripted(turn(text("先找客户表。"), call("t1", "search_catalog", text="客户")),
+                     turn(call("t2", "check_sql", sql=SQL)), turn(text(ANSWER), stop="end_turn"))
+    job = run(model, tools)
+    (answer,) = [e for e in job.events if e["type"] == "answer"]
+    process = answer["process"]
+    titles = [p["title"] for p in process["phases"]]
+    assert titles == ["找候选", "写 SQL 并检查"]
+    first = process["phases"][0]["steps"][0]
+    assert first["did"] == "在目录里搜「客户」" and "先找客户表" in first["purpose"]
+    assert process["summary"].startswith("先在目录里检索 1 次")
+    assert CUSTOMER.lower() in process["summary"]

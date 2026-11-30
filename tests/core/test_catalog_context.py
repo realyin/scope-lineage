@@ -1464,3 +1464,26 @@ def test_notes_of_an_attribute_bound_to_one_table_are_unchanged(document: dict) 
     pack = context_pack(changed, None, columns=[f"{target[0]}.{target[1]}"])
     assert "notes_shared" not in pack["columns"][0]["catalog"]
     assert "  - 备注：只此一表。" in render_context_text(pack)
+
+
+# ---------------------------------------------- forgiving column spellings in context
+
+
+def test_bare_columns_with_a_table_go_to_that_table(document: dict) -> None:
+    """``columns`` asks for db.table.column; a bare name or ``column x`` with one table given
+    is that table's column (agents mix up columns and columns_of_table)."""
+    pack = context_pack(document, None, tables=[LOAN], columns=["loan_status", "column principal_amt"])
+    assert {c["column"] for c in pack["columns"]} == {"loan_status", "principal_amt"}
+    assert pack["missing"] == []
+
+
+def test_a_column_written_as_column_x_in_columns_of_table_is_found(document: dict) -> None:
+    pack = context_pack(document, None, tables=[LOAN], table_columns=["column loan_status"])
+    assert [c["column"] for c in pack["columns"]] == ["loan_status"]
+
+
+def test_a_missing_column_lists_the_nearest_columns_of_the_table(document: dict) -> None:
+    pack = context_pack(document, None, columns=[f"{LOAN}.loan_statuz"])
+    (missing,) = pack["missing"]
+    assert "loan_status" in missing["nearest"]
+    assert "最像的列：" in render_context_text(pack) and "loan_status" in render_context_text(pack)

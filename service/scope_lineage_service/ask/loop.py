@@ -47,6 +47,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Protocol
 
 from .memory import block_text, sql_segments
+from .process import build_process
 from .tools import ToolBox, placeholders_of
 
 LOG = logging.getLogger(__name__)
@@ -394,9 +395,25 @@ class _Question:
                     placeholders = placeholders_of(self.tools.state.check_sql(sql).result)
                 except Exception as error:  # noqa: BLE001 -- any refusal only hides the list
                     problem = str(getattr(error, "message", error))
+        process = self.process(text, sql, memory)
         self.run.answer = {"text": shown, "sql": sql, "brief": brief}
         self.run.emit("answer", text=shown, sql=sql, brief=brief, brief_missing=missing,
-                      placeholders=placeholders, placeholder_check_error=problem, **extra)
+                      placeholders=placeholders, placeholder_check_error=problem, process=process, **extra)
+
+    def process(self, text: str, sql: str | None, memory: dict | None) -> dict | None:
+        """The process view of this run (``process.py``), or None when it cannot be built --
+        it never costs the answer."""
+        try:
+            tables: list = []
+            check = (memory or {}).get("check")
+            if check is None and sql:
+                check = self.tools.state.check_sql(sql).result
+            for item in (check or {}).get("tables") or []:
+                tables.append(item.get("table") if isinstance(item, dict) else item)
+            return build_process(self.run.events, text, sql, [t for t in tables if t])
+        except Exception as error:  # noqa: BLE001 -- the view is extra; the answer stands
+            LOG.warning("ask process: could not build the process view: %s", error)
+            return None
 
 
 def run_question(run: Run, model: Model, tools: ToolBox, system: list, limits: Limits) -> None:

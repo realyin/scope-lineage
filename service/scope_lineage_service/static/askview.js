@@ -239,6 +239,7 @@ export function viewModel(events) {
           : extractPlaceholders(event.sql).map((p) => ({ text: p.text, table: null, column: null })),
         parsed: parseBrief(event.brief),
         memory: memoryView(event.memory),
+        process: event.process || null,
       };
     } else if (event.type === "finished") {
       vm.status = event.status;

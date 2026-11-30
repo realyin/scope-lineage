@@ -69,6 +69,7 @@ pack is what it was.
 
 from __future__ import annotations
 
+import difflib
 import re
 from collections.abc import Iterable, Mapping
 from typing import Optional
@@ -159,7 +160,8 @@ def context_pack(
     # what a measure's unit is compared with (``unit_mark``); None without semantics
     material = documents if semantics is not None else None
     tables = list(tables)
-    expanded, unplaced = _table_columns(view, documents, tables, list(columns), table_columns)
+    columns, table_columns = _spelled_columns(list(columns), list(table_columns), bool(tables))
+    expanded, unplaced = _table_columns(view, documents, tables, columns, table_columns)
     query: dict = {"tables": tables, "columns": expanded, "concepts": list(concepts)}
     if brief:
         query["brief"] = True
@@ -194,7 +196,11 @@ def context_pack(
     for term in pack["query"]["columns"]:
         answer = _column(view, term, documents, material, states)
         if answer is None:
-            pack["missing"].append({"kind": "column", "term": term})
+            entry: dict = {"kind": "column", "term": term}
+            nearest = _nearest_columns(view, documents, term)
+            if nearest:
+                entry["nearest"] = nearest
+            pack["missing"].append(entry)
         else:
             pack["columns"].append(answer)
     pack["missing"] += unplaced
@@ -273,10 +279,52 @@ def _table_columns(
         else:
             targets = [r for r in reps if _has_column(r, documents.get(r["table"].lower()), column)]
         if not targets:
-            unplaced.append({"kind": "column", "term": name, "tables": tried})
+            entry = {"kind": "column", "term": name, "tables": tried}
+            near = sorted({n for r in reps for n in _nearest_columns(
+                view, documents, f"{r['table']}.{column}")})[:3]
+            if near:
+                entry["nearest"] = near
+            unplaced.append(entry)
         for rep in targets:
             add(f"{rep['table']}.{column}")
     return found, unplaced
+
+
+_COLUMN_WORD = re.compile(r"^(?:column|col|列|字段)[\s:：]+", re.IGNORECASE)
+
+
+def _clean_column(term) -> str:
+    """A column term without a leading ``column ``/``列 `` word and without backticks."""
+    return _COLUMN_WORD.sub("", str(term).strip()).replace("`", "").strip()
+
+
+def _spelled_columns(columns: list, table_columns: list, has_tables: bool) -> tuple[list, list]:
+    """``columns`` (``db.table.column``) and ``table_columns`` with the spellings agents use
+    straightened: a leading ``column `` word dropped, and -- when tables are requested -- a
+    ``columns`` term that is not ``db.table.column`` (a bare name, ``table.col``) moved to the
+    requested tables' columns."""
+    kept, moved = [], [_clean_column(t) for t in table_columns if _clean_column(t)]
+    for term in columns:
+        cleaned = _clean_column(term)
+        if not cleaned:
+            continue
+        if has_tables and cleaned.count(".") < 2:
+            moved.append(cleaned)
+        else:
+            kept.append(cleaned)
+    return kept, moved
+
+
+def _nearest_columns(view: CatalogView, documents: Mapping, term: str) -> list[str]:
+    """Up to three columns of the term's table whose names look closest, else []."""
+    table, _, column = str(term).rpartition(".")
+    rep = view.representation(table) if table else None
+    if rep is None or not column:
+        return []
+    names = {b["column"] for b in rep["bindings"]} | {
+        str(c.get("column")) for c in (documents.get(rep["table"].lower()) or {}).get("columns") or []
+        if c.get("column")}
+    return difflib.get_close_matches(column, sorted(names), n=3, cutoff=0.6)
 
 
 def _has_column(rep: Mapping, document: Optional[Mapping], column: str) -> bool:
@@ -1408,9 +1456,10 @@ def render_context_text(pack: Mapping) -> str:
 def _missing_why(item: Mapping) -> str:
     if item.get("metric"):
         return f"（指标 {item['metric']['name']} 没有挂在目录里的概念上）"
+    near = f"；最像的列：{'、'.join(item['nearest'])}" if item.get("nearest") else ""
     if "tables" in item:
-        return f"（{'、'.join(item['tables']) or '请求的表'} 都没有这一列）"
-    return ""
+        return f"（{'、'.join(item['tables']) or '请求的表'} 都没有这一列{near}）"
+    return f"（最像的列：{'、'.join(item['nearest'])}）" if near else ""
 
 
 def _concept_text(concept: Mapping) -> list[str]:

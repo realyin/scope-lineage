@@ -210,6 +210,13 @@ class ToolBox:
         tool = self._tools.get(name)
         if tool is None:
             return ToolOutcome(False, f"no tool named {name!r}")
+        note = None
+        if name == "search_catalog" and isinstance(args, dict) and "kind" in args and "kinds" not in args:
+            kind = args["kind"]
+            args = {**{k: v for k, v in args.items() if k != "kind"},
+                    "kinds": kind if isinstance(kind, list) else [kind]}
+        if name == "search_catalog" and isinstance(args, dict) and isinstance(args.get("kinds"), list):
+            args, note = _search_kinds(args)
         problem = check_input(tool["input_schema"], args)
         if problem is None and name == "check_sql" and \
                 len(args.get("sql") or "") > self.max_sql:
@@ -217,9 +224,13 @@ class ToolBox:
         if problem:
             return ToolOutcome(False, f"{name}: {problem}")
         try:
-            return getattr(self, "_" + name)(**args)
+            outcome = getattr(self, "_" + name)(**args)
         except CatalogAnswerError as error:
             return ToolOutcome(False, error.message, exit_code=error.exit_code)
+        if note:
+            outcome.text = note + "\n" + outcome.text
+            outcome.data["note"] = note
+        return outcome
 
     # ------------------------------------------------------------------ tools
 
@@ -244,6 +255,7 @@ class ToolBox:
             "concepts": [item.get("id") for item in pack["concepts"]][:SUMMARY_ITEMS],
             "missing": [f"{item.get('kind')} {item.get('term')}" for item in pack["missing"]][:SUMMARY_ITEMS],
             "brief": brief, "focus": focus,
+            "facts": [_table_facts(item) for item in pack["tables"]][:SUMMARY_ITEMS],
         }
         return self._outcome(answer, data)
 
@@ -253,7 +265,11 @@ class ToolBox:
             match.get("id") or match.get("table") or match.get("column") or match.get("name")
             for match in answer.result["matches"][:SUMMARY_ITEMS]
         ]
-        return self._outcome(answer, {"kind": kind, "term": term, "matches": matches})
+        data = {"kind": kind, "term": term, "matches": matches}
+        for key in ("resolved", "nearest"):
+            if answer.result.get(key):
+                data[key] = answer.result[key]
+        return self._outcome(answer, data)
 
     def _check_sql(self, sql: str) -> ToolOutcome:
         answer = self.state.check_sql(sql)
@@ -279,6 +295,55 @@ class ToolBox:
                     + f"\n（输出过长，只给出前 {self.max_result_chars} 个字符；用 brief、focus 或更少的表、列重跑）\n")
         data["chars"] = len(text)
         return ToolOutcome(True, text, data, answer.exit_code)
+
+
+# Kinds agents ask a search for that are another kind's words.
+_KIND_ALIASES = {"column": "attribute", "columns": "attribute", "field": "attribute",
+                 "attributes": "attribute", "metrics": "metric", "concepts": "concept",
+                 "tables": "table", "code": "code_set", "code_sets": "code_set"}
+
+
+def _search_kinds(args: dict) -> tuple[dict, str | None]:
+    """``search_catalog`` arguments with kinds an agent misspells straightened: a known
+    alias becomes its kind (``column`` -> ``attribute``), an unknown kind is dropped, and the
+    note says what was done (None when nothing was)."""
+    known = SEARCH["input_schema"]["properties"]["kinds"]["items"]["enum"]
+    kinds, changed, dropped = [], [], []
+    for kind in args["kinds"]:
+        value = str(kind).strip().lower()
+        if value in known:
+            target = value
+        elif value in _KIND_ALIASES:
+            target = _KIND_ALIASES[value]
+            changed.append(f"{kind}→{target}")
+        else:
+            dropped.append(str(kind))
+            continue
+        if target not in kinds:
+            kinds.append(target)
+    if not changed and not dropped:
+        return args, None
+    parts = ([f"按 {'、'.join(changed)} 检索"] if changed else []) + \
+        ([f"不认识的种类 {'、'.join(dropped)} 没有用（可用：{'、'.join(known)}）"] if dropped else [])
+    return {**args, "kinds": kinds}, "（" + "；".join(parts) + "）"
+
+
+def _table_facts(table: dict) -> dict:
+    """What the process view says a context pack told about one table: what a row is, how
+    to read its partition, and the ids of its rules, constraints and open questions."""
+    semantics = table.get("semantics") or {}
+    row = semantics.get("row")
+    if isinstance(row, dict):
+        row = row.get("text") or row.get("what")
+    return {
+        "table": table.get("table"),
+        "row": str(row or "")[:200],
+        "partition": table.get("partition"),
+        "rules": [r.get("id") for r in semantics.get("rules") or [] if r.get("id")],
+        "constraints": [c.get("id") for c in table.get("constraints") or [] if c.get("id")],
+        "questions": [{"id": q.get("id"), "text": str(q.get("text") or "")[:120]}
+                      for q in semantics.get("questions") or [] if q.get("id") and q.get("status") != "answered"],
+    }
 
 
 def placeholders_of(check_result: dict) -> list[dict]:

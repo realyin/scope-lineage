@@ -31,6 +31,15 @@ Nine kinds of question, each answered from the document alone:
 A ``table`` or ``readers`` term without a database that names no one table gets no match;
 when several tables have that name the result lists them (``candidates``).
 
+Agents often spell a term the catalog would know in another way. When the term as given
+matches nothing, two exact re-spellings are tried, and the result says which one answered
+(``resolved: {term, how}``): an id written without its prefix (``loan.status`` for an
+``attribute``, ``customer`` for a ``concept``; ``how: "prefix"``), and, for ``attribute``,
+``identifier`` and ``column``, a physical column name -- the attributes or identifiers bound
+to a column of that name, or every ``db.table.column`` with it (``how: "column"``). When
+still nothing matches, ``nearest`` lists up to three ids or names of that kind that look
+closest; they are suggestions, never answered for.
+
 ``query_catalog`` returns ``{"query": {kind, term}, "matches": [...]}`` -- the structure
 an agent reads (``--json``); ``render_query_text`` is the few lines a person reads.
 Names match exactly, ignoring case and surrounding spaces; nothing is guessed.
@@ -38,6 +47,7 @@ Names match exactly, ignoring case and surrounding spaces; nothing is guessed.
 
 from __future__ import annotations
 
+import difflib
 from collections.abc import Mapping
 from typing import Optional
 
@@ -99,7 +109,91 @@ def query_catalog(document: Mapping, kind: str, term: str) -> dict:
         candidates = table_candidates(view, term, known=kind == "readers")
         if len(candidates) > 1:
             result["candidates"] = candidates
+    if not result["matches"] and not result.get("candidates"):
+        _respell(view, kind, str(term or "").strip(), answer, result)
     return result
+
+
+# Kinds whose term may be an id, with the prefix the id carries.
+_PREFIX = {"concept": "concept:", "related": "concept:", "carriers": "concept:",
+           "attribute": "attr:", "identifier": "id:"}
+
+
+def _respell(view: CatalogView, kind: str, term: str, answer, result: dict) -> None:
+    """When ``term`` matched nothing: an id without its prefix, then a physical column name
+    (both exact), else the nearest ids or names as suggestions."""
+    if not term:
+        return
+    prefix = _PREFIX.get(kind)
+    if prefix and ":" not in term:
+        matches = answer(view, prefix + term)
+        if matches:
+            result.update(matches=matches, resolved={"term": prefix + term, "how": "prefix"})
+            return
+    if kind in ("attribute", "identifier", "column"):
+        matches = _by_column_name(view, kind, term, answer)
+        if matches:
+            result.update(matches=matches, resolved={"term": term, "how": "column"})
+            return
+    nearest = _nearest(view, kind, term)
+    if nearest:
+        result["nearest"] = nearest
+
+
+def _by_column_name(view: CatalogView, kind: str, term: str, answer) -> list:
+    """What a physical column name answers: the attributes or identifiers bound to columns
+    of that name, or (``column``) every ``db.table.column`` with it."""
+    name = term.rsplit(".", 1)[-1].strip("` ").casefold()
+    keys: list[str] = []
+    for rep in view.representations.values():
+        for binding in rep["bindings"]:
+            if binding["column"].casefold() != name:
+                continue
+            if kind == "column":
+                key = f"{rep['table']}.{binding['column']}"
+            else:
+                key = binding.get("ref")
+                pool = view.attributes if kind == "attribute" else view.identifiers
+                if key not in pool:
+                    continue
+            if key and key not in keys:
+                keys.append(key)
+    found, seen = [], set()
+    for key in keys:
+        for match in answer(view, key):
+            ident = match.get("id") or (match.get("table"), match.get("column"))
+            if str(ident) not in seen:
+                seen.add(str(ident))
+                found.append(match)
+    return found
+
+
+def _nearest(view: CatalogView, kind: str, term: str) -> list[dict]:
+    """Up to three ids or names of ``kind`` that look closest to ``term``."""
+    if kind in ("concept", "related", "carriers"):
+        pool = [(c["id"], c["name"]) for c in view.concepts.values()]
+    elif kind == "attribute":
+        pool = [(a["id"], a["name"]) for a, _ in view.attributes.values()]
+    elif kind == "identifier":
+        pool = [(i["id"], i.get("name") or i["id"]) for i in view.identifiers.values()]
+    elif kind in TABLE_KINDS:
+        pool = [(r["table"], r["table"]) for r in view.representations.values()]
+    elif kind == "column":
+        pool = [(f"{r['table']}.{b['column']}", f"{r['table']}.{b['column']}")
+                for r in view.representations.values() for b in r["bindings"]]
+    else:
+        return []
+    keys: dict[str, tuple[str, str]] = {}
+    for ident, name in pool:
+        keys.setdefault(ident.casefold(), (ident, name))
+        keys.setdefault(ident.split(":", 1)[-1].casefold(), (ident, name))
+        keys.setdefault(str(name).casefold(), (ident, name))
+    picked: list[dict] = []
+    for key in difflib.get_close_matches(term.casefold(), list(keys), n=6, cutoff=0.6):
+        ident, name = keys[key]
+        if all(item["id"] != ident for item in picked):
+            picked.append({"id": ident, "name": name})
+    return picked[:3]
 
 
 # ------------------------------------------------------------ table names

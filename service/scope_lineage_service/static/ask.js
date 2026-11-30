@@ -267,13 +267,46 @@ function drawRun(box, vm, panel) {
     badge(STATUS_TEXT[vm.status] || vm.status, vm.status === "done" ? "ok" : vm.status === "running" ? null : "warn"));
   const steps = h("ol", { class: "ask-steps" }, vm.steps.map((step) => h("li", {}, drawStep(step))));
   // Once there is an answer the steps fold away, so it sits right under the question; a
-  // run still going, or one that ended without an answer, keeps them in view.
+  // run still going, or one that ended without an answer, keeps them in view. An answer
+  // that carries the process view shows that instead: every step's purpose, what was done,
+  // what came back and how it was used, with the raw result folded under each step.
   const folded = vm.answer && vm.status !== "running" && vm.steps.length;
-  const parts = [head, folded ? fold(`过程（${vm.steps.length} 步）`, false, steps) : steps];
+  const process = vm.answer && vm.answer.process;
+  const shown = process && process.phases && process.phases.length;
+  const parts = [head, ...(shown
+    ? [h("p", { class: "ask-process-summary" }, h("strong", {}, "这道题是怎么答出来的："), text(process.summary)),
+      fold(`过程（${process.phases.reduce((n, p) => n + p.steps.length, 0)} 步）：每一步要干什么、做了什么、得到什么、怎么用上的`,
+        false, drawProcess(process, vm.steps))]
+    : [folded ? fold(`过程（${vm.steps.length} 步）`, false, steps) : steps])];
   if (vm.status === "running") parts.push(h("p", { class: "muted" }, `回答中…… 已用 ${vm.elapsed} 秒`));
   if (vm.answer) parts.push(drawAnswer(vm, panel));
   if (vm.status !== "running") parts.push(drawEnd(vm));
   box.replaceChildren(...parts);
+}
+
+const USE_MARK = { used: "✓", unused: "✗", info: "·" };
+
+function drawProcess(process, rawSteps) {
+  const tools = rawSteps.filter((step) => step.kind === "tool");
+  const out = [];
+  for (const phase of process.phases) {
+    out.push(h("h3", { class: "ask-phase" }, phase.title));
+    for (const step of phase.steps) {
+      const raw = tools[step.n - 1];
+      out.push(h("div", { class: "ask-pstep" },
+        h("div", { class: "ask-pstep-title" }, h("strong", {}, `第 ${step.n} 步 · 要干什么：`), text(step.purpose)),
+        h("div", {}, h("span", { class: "ask-plabel" }, "做了什么："), text(step.did)),
+        h("div", {}, h("span", { class: "ask-plabel" }, "得到什么："),
+          step.got.length ? h("ul", {}, step.got.map((line) => h("li", {}, text(line)))) : "（没有返回）"),
+        h("div", {}, h("span", { class: "ask-plabel" }, "怎么用上的："),
+          step.used.length
+            ? h("ul", { class: "ask-used" }, step.used.map((item) =>
+              h("li", { class: `ask-use-${item.mark}` }, `${USE_MARK[item.mark] || "·"} `, text(item.text))))
+            : "（这一步没有可对照的结果）"),
+        raw ? fold("看原始结果", false, drawStep(raw)) : null));
+    }
+  }
+  return out;
 }
 
 function drawStep(step) {
