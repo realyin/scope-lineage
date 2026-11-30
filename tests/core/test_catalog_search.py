@@ -94,6 +94,13 @@ def test_a_code_meaning_finds_its_code_set(document: dict) -> None:
     assert top["id"] == "code:loan_status"
 
 
+def test_a_code_set_hit_shows_its_stored_values_with_their_meanings(document: dict) -> None:
+    """The summary carries ``value=meaning``: a meaning alone does not say what to write in SQL."""
+    hit = next(h for h in search_catalog(document, "normal", kinds=["code_set"])["hits"]
+               if h["id"] == "code:loan_status")
+    assert hit["summary"].startswith("1=normal、2=overdue、3=settled")
+
+
 def test_a_table_is_found_by_its_name_its_comment_and_its_concept(document: dict) -> None:
     assert search_catalog(document, "loan_status_his", kinds=["table"])["hits"][0]["id"] == (
         "demo_dwd.dwd_lending_loan_status_his"

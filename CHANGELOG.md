@@ -1,6 +1,16 @@
 # Changelog
 
 ## Unreleased
+- **Changed (output change of a published command): `catalog search` shows a code set's stored values.** A
+  code-set hit's summary is now `value=meaning` (`Y=是、N=否`), not the meanings alone; what is searched is
+  unchanged.
+- **Added (output change of a published command): `catalog context` shows how same-source tables use a column
+  whose values it does not know.** A column with no code values of its own (none in its semantics, no code set
+  bound) gains `same_source`: other tables reading the same upstream table whose rule SQL compares a column of that
+  name with a non-empty literal (table, rule, SQL, the shared upstream, and `ambiguous_with`: the table's other
+  upstreams that lineage shows carrying a column of that name too, so the rule may be about them; unambiguous
+  entries first, at most five). The text calls it a reference, not the table's definition
+  (「同源用法 … 只作参考」). On a 35-table catalog, 16 of 1,514 columns gain it.
 - **Changed (output change of a published command): `catalog query` answers terms spelled another way, and says
   how.** When a term matches nothing as given, two exact re-spellings are tried and the result says which one
   answered (`resolved: {term, how}`; the text starts 「原样查不到，按 … 查到」): an id written without its prefix

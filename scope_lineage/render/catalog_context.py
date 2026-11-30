@@ -1334,7 +1334,7 @@ def _column(
     summary = (document or {}).get("summary") or {}
     tag = f"column:{name}".casefold()
     own = _table_states(states, table)
-    return {
+    answer = {
         "table": table,
         "column": name,
         "catalog": _binding(view, table, binding, material) if binding else None,
@@ -1351,6 +1351,75 @@ def _column(
             if tag in {str(r).casefold() for r in item.get("about") or []}
         ],
     }
+    catalog = answer["catalog"] or {}
+    if not (catalog.get("code_map") or catalog.get("code_sets") or (described or {}).get("code_values")):
+        usage = _same_source(documents, table, name, (described or {}).get("source_columns") or [])
+        if usage:
+            answer["same_source"] = usage
+    return answer
+
+
+# a column compared with a literal in a rule's SQL: ``[alias.]column = 'x'`` (or <>, !=, IN),
+# with a non-empty literal: ``x != ''`` says nothing about the values
+_LITERAL_TEST = r"(?<![\w.])(?:\w+\.)?{column}\s*(?:=|<>|!=|\bnot\s+in\b|\bin\b)\s*\(?\s*'(?!')"
+_SAME_SOURCE_LIMIT = 5
+
+
+def _same_source(documents: Mapping, table: str, column: str, source_columns: list) -> list[dict]:
+    """How other tables that read this column's upstream table test a column of the same name
+    against a literal: the values a column passed through without its codes is used with.
+
+    Only a hint: the other table's rule is about its own read of the upstream, and a table
+    that reads several upstreams may mean another one's column of the same name. Each entry
+    names the upstream it shares (``upstream``) and the table's other upstreams that some
+    table's lineage shows carrying a column of that name (``ambiguous_with``); entries
+    without such an upstream come first. Rules are matched on their SQL alone; at most
+    ``_SAME_SOURCE_LIMIT`` entries, distinct by (table, SQL).
+    """
+    upstreams = {
+        str(s).rsplit(".", 1)[0].lower(): str(s).rsplit(".", 1)[0]
+        for s in source_columns if str(s).count(".") >= 2
+    }
+    if not upstreams:
+        return []
+    test = re.compile(_LITERAL_TEST.format(column=re.escape(column)), re.IGNORECASE)
+    # upstream columns some table's lineage names: which other upstreams carry the column too
+    carried = {
+        str(source).lower()
+        for document in documents.values() for item in document.get("columns") or []
+        for source in item.get("source_columns") or []
+    }
+    found: list[dict] = []
+    seen: set = set()
+    for key, other in sorted(documents.items()):
+        if key == table.lower():
+            continue
+        reads = [
+            str(item.get("table")) for item in (other.get("summary") or {}).get("upstream") or []
+            if item.get("table")
+        ]
+        shared = [t for t in reads if t.lower() in upstreams]
+        if not shared:
+            continue
+        for rule in other.get("rules") or []:
+            sql = str(rule.get("sql") or "")
+            if not test.search(sql) or (key, sql) in seen:
+                continue
+            seen.add((key, sql))
+            entry = {
+                "table": str(other.get("table") or key), "upstream": shared[0],
+                "rule": rule.get("id"), "text": rule.get("text"), "sql": sql,
+            }
+            ambiguous = [
+                t for t in reads
+                if t.lower() not in upstreams and f"{t}.{column}".lower() in carried
+            ]
+            if ambiguous:
+                entry["ambiguous_with"] = ambiguous
+            found.append(entry)
+    # a rule that can only be about the shared upstream's column first
+    found.sort(key=lambda e: len(e.get("ambiguous_with") or []))
+    return found[:_SAME_SOURCE_LIMIT]
 
 
 def _described(column: Mapping) -> dict:
@@ -1940,6 +2009,21 @@ def _note_text(page: Mapping) -> str:
     return f"（{text}）"
 
 
+def _same_source_lines(usage: list) -> list[str]:
+    if not usage:
+        return []
+    lines = ["- 同源用法（本表没给取值；读同一上游的其他表这样用同名列，只作参考，不是本表的定义）："]
+    for item in usage:
+        line = f"  - {item['table']} 规则 {item.get('rule') or '?'}：{item['sql']}"
+        if item.get("text"):
+            line += f"（{item['text']}）"
+        line += f"；共同上游 {item['upstream']}"
+        if item.get("ambiguous_with"):
+            line += f"；这张表读的 {'、'.join(item['ambiguous_with'])} 也有同名列，规则说的可能是那边"
+        lines.append(line)
+    return lines
+
+
 def _column_text(column: Mapping, shown_in: Optional[str] = None) -> list[str]:
     lines = [f"# 字段 {column['table']}.{column['column']}", ""]
     catalog = column.get("catalog")
@@ -1988,6 +2072,7 @@ def _column_text(column: Mapping, shown_in: Optional[str] = None) -> list[str]:
             lines.append(f"  - 码值：{pairs}" + (_unwritten_text(codes) if codes else ""))
         if sem.get("observed_values"):
             lines.append(f"  - 观测取值：{observed_values_text(sem)}")
+    lines += _same_source_lines(column.get("same_source") or [])
     if shown_in and (column["watch"] or column["questions"]):
         lines.append(
             f"- 点名本列的表级注意 {len(column['watch'])} 条、待确认问题 "

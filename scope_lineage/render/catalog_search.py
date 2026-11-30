@@ -292,9 +292,12 @@ def _items(view: CatalogView, semantics: Mapping) -> list[dict]:
             family=owner,
         ))
     for code_set in view.code_sets.values():
-        meanings = [str(v.get("meaning") or "") for v in code_set.get("values") or []]
+        values = code_set.get("values") or []
+        meanings = [str(v.get("meaning") or "") for v in values]
+        # the summary pairs each stored value with its meaning: what to write in SQL
+        pairs = [f"{v.get('value')}={v.get('meaning') or ''}" for v in values]
         items.append(_item(
-            "code_set", code_set, terms, values=meanings, summary="、".join(meanings[:6]),
+            "code_set", code_set, terms, values=meanings, summary="、".join(pairs[:6]),
         ))
     for table, rep in sorted(view.representations.items()):
         document = documents.get(table.lower()) or {}
