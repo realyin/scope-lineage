@@ -137,7 +137,7 @@ def test_nothing_found_is_an_ordinary_result(tools) -> None:
         ("search_catalog", {"text": "x", "path": "/etc"}, "unknown argument"),
         ("search_catalog", {"text": "x", "limit": 0}, ">= 1"),
         ("search_catalog", {"text": "x", "limit": True}, "integer"),
-        ("search_catalog", {"text": "x", "kinds": ["nonsense"]}, "must be one of"),
+        ("search_catalog", {"text": "x", "kinds": "attribute"}, "takes a list"),
         ("query_catalog", {"kind": "table"}, "term is required"),
         ("catalog_context", {"tables": "db.t"}, "takes a list"),
         ("catalog_context", {"brief": "yes", "tables": [CUSTOMER]}, "true or false"),
@@ -191,3 +191,26 @@ def test_the_context_tool_carries_the_pages_answers(inputs, tmp_path) -> None:
     outcome = ToolBox(state, max_sql=4096).call("catalog_context", {"tables": [CUSTOMER]})
 
     assert outcome.ok and "回答（页面填写，尚未写回）：不会。" in outcome.text
+
+
+def test_a_search_kind_written_as_column_searches_attributes(tools) -> None:
+    outcome = tools.call("search_catalog", {"text": "客户", "kinds": ["column", "concept"]})
+    assert outcome.ok
+    assert outcome.data["kinds"] == ["attribute", "concept"]
+    assert outcome.text.startswith("（按 column→attribute 检索）")
+
+
+def test_an_unknown_search_kind_is_dropped_with_a_note(tools) -> None:
+    outcome = tools.call("search_catalog", {"text": "客户", "kinds": ["bogus"]})
+    assert outcome.ok and outcome.data["kinds"] == []
+    assert "不认识的种类 bogus 没有用" in outcome.text
+
+
+def test_known_search_kinds_carry_no_note(tools) -> None:
+    outcome = tools.call("search_catalog", {"text": "客户", "kinds": ["concept"]})
+    assert "note" not in outcome.data and not outcome.text.startswith("（")
+
+
+def test_a_search_with_kind_instead_of_kinds_is_taken(tools) -> None:
+    outcome = tools.call("search_catalog", {"text": "客户", "kind": "concept"})
+    assert outcome.ok and outcome.data["kinds"] == ["concept"]

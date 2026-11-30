@@ -695,3 +695,36 @@ def test_a_bare_name_several_tables_have_lists_them(document: dict) -> None:
 def test_the_command_answers_readers(capsys) -> None:
     assert main(["catalog", "query", str(ONTOLOGY), "readers", "demo_ods.ods_core_customer_df"]) == 0
     assert CUSTOMER in capsys.readouterr().out
+
+
+# ------------------------------------------- forgiving spellings: prefix, column, nearest
+
+
+def test_an_id_without_its_prefix_is_found_and_says_how(document: dict) -> None:
+    result = query_catalog(document, "attribute", "loan.loan_status")
+    assert [m["id"] for m in result["matches"]] == ["attr:loan.loan_status"]
+    assert result["resolved"] == {"term": "attr:loan.loan_status", "how": "prefix"}
+    assert "按 attr:loan.loan_status 查到" in render_query_text(result)
+    concept = query_catalog(document, "concept", "customer")
+    assert [m["id"] for m in concept["matches"]] == ["concept:customer"]
+    assert concept["resolved"]["how"] == "prefix"
+
+
+def test_a_physical_column_name_finds_the_attribute_bound_to_it(document: dict) -> None:
+    result = query_catalog(document, "attribute", "loan_status")
+    assert [m["id"] for m in result["matches"]] == ["attr:loan.loan_status"]
+    assert result["resolved"] == {"term": "loan_status", "how": "column"}
+    assert "按列名 loan_status 查到" in render_query_text(result)
+
+
+def test_no_match_lists_the_nearest_without_answering_for_them(document: dict) -> None:
+    result = query_catalog(document, "attribute", "loan.loan_statuz")
+    assert result["matches"] == []
+    assert "attr:loan.loan_status" in [n["id"] for n in result["nearest"]]
+    text = render_query_text(result)
+    assert text.startswith("无匹配") and "最像的是" in text and "attr:loan.loan_status" in text
+
+
+def test_an_exact_match_is_unchanged_and_carries_no_resolution(document: dict) -> None:
+    result = query_catalog(document, "attribute", "attr:loan.loan_status")
+    assert "resolved" not in result and "nearest" not in result

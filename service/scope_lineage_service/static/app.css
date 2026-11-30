@@ -163,6 +163,13 @@ ul.plain li { padding: 0.15rem 0; }
 }
 .ask-run > h2 { border-bottom: none; margin-top: 0.6rem; overflow-wrap: anywhere; }
 .ask-steps { padding-left: 1.4rem; margin: 0.4rem 0; }
+.ask-process-summary { margin: 0.4rem 0 0.6rem; }
+.ask-phase { font-size: 1rem; margin: 0.9rem 0 0.3rem; }
+.ask-pstep { border-left: 3px solid var(--line); padding: 0.3rem 0 0.3rem 0.7rem; margin: 0.45rem 0; }
+.ask-pstep ul { margin: 0.15rem 0 0.15rem 1.2rem; padding: 0; }
+.ask-plabel { color: var(--muted); }
+.ask-use-used { color: var(--ok); }
+.ask-use-unused { color: var(--muted); }
 .ask-steps > li { margin: 0.45rem 0; }
 .ask-step-title { overflow-wrap: break-word; }
 .ask-note { white-space: pre-wrap; color: var(--muted); }

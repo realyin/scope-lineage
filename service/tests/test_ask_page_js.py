@@ -231,3 +231,16 @@ def test_the_increment_blocks_new_lines_do_not_run_into_the_conclusion() -> None
 
     assert parsed["question"] == "q" and parsed["conclusion"] == "见 SQL" and parsed["sql"] is None
     assert parsed["conditions"] == [{"text": "c.dt", "basis": "本体"}]
+
+
+def test_the_answer_keeps_the_process_view_the_server_built() -> None:
+    process = {"summary": "先在目录里检索 1 次", "phases": [{"title": "找候选", "steps": [
+        {"n": 1, "tool": "search_catalog", "phase": "找候选", "purpose": "找", "did": "搜", "got": ["命中 1 条"],
+         "used": [{"mark": "used", "text": "用了"}], "ok": True}]}]}
+    events = [
+        {"seq": 1, "type": "started", "question": "q", "follow_up": False, "t": 0},
+        {"seq": 2, "type": "answer", "text": "x", "sql": None, "brief": "问题：q", "brief_missing": False,
+         "placeholders": [], "placeholder_check_error": None, "process": process, "t": 1},
+    ]
+    vm = _call("viewModel", events)
+    assert vm["answer"]["process"] == process
