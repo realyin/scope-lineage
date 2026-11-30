@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+- **Changed (walk): `workflows/catalog-answers.md` step 2 also turns a 注意 note about an unfiltered deletion flag
+  into a condition.** When a table's 注意 says the table did not filter its own deletion / invalid flag and names a
+  column of this table (`[column:is_deleted]`), the SQL filters on it (value from the column's code set) and cites
+  the note, or the answer says why not; a note about a dimension or upstream table's flag, which this table does not
+  carry, adds no condition and is only mentioned. The service's copy of the walk changes the same way.
+
 ## 0.20.0
 - **Changed (output change of a published command): `catalog search` shows a code set's stored values.** A
   code-set hit's summary is now `value=meaning` (`Y=是、N=否`), not the meanings alone; what is searched is
