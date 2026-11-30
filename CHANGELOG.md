@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.20.0
 - **Changed (output change of a published command): `catalog search` shows a code set's stored values.** A
   code-set hit's summary is now `value=meaning` (`Y=是、N=否`), not the meanings alone; what is searched is
   unchanged.
