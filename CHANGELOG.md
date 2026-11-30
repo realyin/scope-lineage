@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- **Changed (prompt): `table-semantics-prompt@17` keeps `good_for` off columns whose meaning is undefined.** A use is
+  not written as "compute with this column" when the material leaves the column's meaning, basis or unit open (a
+  question asks about it, or its `meaning` says the material does not say). For ready-made prior-period, difference
+  or ratio columns the writer gives the method the material supports (comparing two points in time: one partition
+  each, summed and aligned, then subtracted) and names the ready-made column as "undefined (qN), for checking only".
 - **Changed (walk): `workflows/catalog-answers.md` step 2 also turns a 注意 note about an unfiltered deletion flag
   into a condition.** When a table's 注意 says the table did not filter its own deletion / invalid flag and names a
   column of this table (`[column:is_deleted]`), the SQL filters on it (value from the column's code set) and cites
