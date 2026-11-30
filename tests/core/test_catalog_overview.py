@@ -200,6 +200,41 @@ def test_an_event_overview_names_participants_time_and_tables(view: CatalogView)
     assert len(overview["watch"][0]["text"]) == 60
 
 
+def _repayment_tables(*kinds: str) -> CatalogView:
+    """The fixture with 还款's one table kept, retyped to ``kinds[0]``, and one more table
+    for each further kind."""
+    document = json.loads(ONTOLOGY.read_text(encoding="utf-8"))
+    reps = document["representations"]
+    own = next(rep for rep in reps if rep["concept"] == "concept:repayment")
+    own["kind"] = kinds[0]
+    for n, kind in enumerate(kinds[1:], 1):
+        reps.append({**own, "kind": kind, "table": f"{own['table']}_{kind}{n}"})
+    return CatalogView(document)
+
+
+def test_an_event_without_event_detail_tables_lists_its_core_and_extension_tables() -> None:
+    """Drafting sometimes types an event's own table ``core``; the line should not be empty."""
+    view = _repayment_tables("core", "dependent", "extension")
+    overview = concept_overview(view, "concept:repayment")
+
+    assert [d["table"] for d in overview["data"]] == [
+        "demo_dwd.dwd_lending_repayment_di",
+        "demo_dwd.dwd_lending_repayment_di_extension2",
+    ]
+
+
+def test_an_event_with_an_event_detail_table_lists_only_those() -> None:
+    view = _repayment_tables("event_detail", "core", "dependent")
+    overview = concept_overview(view, "concept:repayment")
+
+    assert [d["table"] for d in overview["data"]] == ["demo_dwd.dwd_lending_repayment_di"]
+
+
+def test_an_entity_with_no_core_or_extension_table_still_lists_none(view: CatalogView) -> None:
+    """The fallback is for events only: an entity is not given its identifier-map tables."""
+    assert concept_overview(view, "concept:app_account")["data"] == []
+
+
 def test_a_role_overview_names_its_player_and_condition(view: CatalogView) -> None:
     overview = concept_overview(view, "concept:borrower")
 

@@ -138,16 +138,24 @@ def _identified_by(view: CatalogView, concept: dict) -> list[dict]:
 
 
 def _listed_reps(view: CatalogView, concept: dict) -> list[dict]:
-    """The concept's own tables by its kind, then any deprecated one (to say what replaced it)."""
+    """The concept's own tables by its kind, then any deprecated one (to say what replaced it).
+
+    An event with no event-detail table lists its core and extension tables instead:
+    drafting sometimes types an event's own table ``core``, and the line would be empty."""
     reps = view.representations_of(concept["id"])
-    kinds = MAIN_KINDS[concept["kind"]]
-    main = [
-        rep
-        for kind in kinds
-        for rep in reps
-        if rep["kind"] == kind and rep["table_status"] != "deprecated"
-    ]
-    return main + [r for r in reps if r["table_status"] == "deprecated"]
+
+    def main(kinds) -> list[dict]:
+        return [
+            rep
+            for kind in kinds
+            for rep in reps
+            if rep["kind"] == kind and rep["table_status"] != "deprecated"
+        ]
+
+    listed = main(MAIN_KINDS[concept["kind"]])
+    if not listed and concept["kind"] == "event":
+        listed = main(MAIN_KINDS["entity"])
+    return listed + [r for r in reps if r["table_status"] == "deprecated"]
 
 
 def _data(view: CatalogView, concept: dict) -> list[dict]:
