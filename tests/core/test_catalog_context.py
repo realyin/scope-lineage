@@ -1487,3 +1487,107 @@ def test_a_missing_column_lists_the_nearest_columns_of_the_table(document: dict)
     (missing,) = pack["missing"]
     assert "loan_status" in missing["nearest"]
     assert "最像的列：" in render_context_text(pack) and "loan_status" in render_context_text(pack)
+
+
+# ------------------------------------- a column whose values are unknown: same-source usage
+
+ODS_LOAN = "demo_ods.ods_lending_loan_df"
+
+
+def _same_source_semantics(
+    *, own_codes: bool = False, sibling_upstreams=(ODS_LOAN,), sql="l.risk_flag = '2'"
+) -> dict:
+    """LOAN passes risk_flag (a column only its semantics document describes) through from ODS_LOAN without its values; REPAYMENT reads
+    the same ODS table and filters the column with a literal."""
+    column = {"column": "risk_flag", "meaning": "风险标记", "category": "state",
+              "derivation": "直接透传。", "source_columns": [f"{ODS_LOAN}.risk_flag"]}
+    if own_codes:
+        column["code_values"] = [{"value": "2", "meaning": "逾期"}]
+    loan = {"table": LOAN, "summary": {"upstream": [{"table": ODS_LOAN}]}, "columns": [column]}
+    repayment = {
+        "table": REPAYMENT,
+        "summary": {"upstream": [{"table": t} for t in sibling_upstreams]},
+        "columns": [],
+        "rules": [{"id": "r3", "kind": "filter", "text": "只取逾期贷款。", "sql": sql}],
+    }
+    return {LOAN: loan, REPAYMENT: repayment}
+
+
+def test_a_column_without_values_shows_how_a_same_source_table_filters_it(document: dict) -> None:
+    pack = context_pack(document, _same_source_semantics(), columns=[f"{LOAN}.risk_flag"])
+    (column,) = pack["columns"]
+    assert column["same_source"] == [{
+        "table": REPAYMENT, "upstream": ODS_LOAN, "rule": "r3",
+        "text": "只取逾期贷款。", "sql": "l.risk_flag = '2'",
+    }]
+    text = render_context_text(pack)
+    assert "同源用法" in text and "只作参考" in text
+    assert f"{REPAYMENT} 规则 r3：l.risk_flag = '2'" in text
+
+
+def test_a_column_with_its_own_values_gets_no_same_source_usage(document: dict) -> None:
+    pack = context_pack(document, _same_source_semantics(own_codes=True), columns=[f"{LOAN}.risk_flag"])
+    assert "same_source" not in pack["columns"][0]
+    assert "同源用法" not in render_context_text(pack)
+
+
+def test_a_table_reading_another_upstream_is_not_same_source(document: dict) -> None:
+    semantics = _same_source_semantics(sibling_upstreams=("demo_ods.ods_other_df",))
+    pack = context_pack(document, semantics, columns=[f"{LOAN}.risk_flag"])
+    assert "same_source" not in pack["columns"][0]
+
+
+def test_a_rule_that_only_names_the_column_without_a_literal_is_not_usage(document: dict) -> None:
+    semantics = _same_source_semantics(sql="l.risk_flag IS NOT NULL")
+    pack = context_pack(document, semantics, columns=[f"{LOAN}.risk_flag"])
+    assert "same_source" not in pack["columns"][0]
+
+
+def test_a_same_source_table_reading_another_upstream_without_the_column_is_not_flagged(
+    document: dict,
+) -> None:
+    semantics = _same_source_semantics(sibling_upstreams=(ODS_LOAN, "demo_ods.ods_other_df"))
+    pack = context_pack(document, semantics, columns=[f"{LOAN}.risk_flag"])
+    (usage,) = pack["columns"][0]["same_source"]
+    assert "ambiguous_with" not in usage
+    assert "规则可能说的是" not in render_context_text(pack)
+
+
+def test_a_same_source_table_whose_other_upstream_has_the_column_names_it(document: dict) -> None:
+    """The sibling also reads an upstream known (from any table's lineage) to carry a column of
+    the same name: its rule may be about that one, and the pack names it."""
+    other = "demo_ods.ods_other_df"
+    semantics = _same_source_semantics(sibling_upstreams=(ODS_LOAN, other))
+    semantics[HISTORY] = {"table": HISTORY, "summary": {"upstream": [{"table": other}]}, "columns": [
+        {"column": "risk_flag", "meaning": "风险标记", "source_columns": [f"{other}.risk_flag"]}]}
+    pack = context_pack(document, semantics, columns=[f"{LOAN}.risk_flag"])
+    (usage,) = pack["columns"][0]["same_source"]
+    assert usage["ambiguous_with"] == [other]
+    assert f"这张表读的 {other} 也有同名列，规则说的可能是那边" in render_context_text(pack)
+
+
+def test_unambiguous_same_source_usage_comes_first(document: dict) -> None:
+    other = "demo_ods.ods_other_df"
+    semantics = _same_source_semantics(sibling_upstreams=(ODS_LOAN, other))
+    semantics[HISTORY] = {
+        "table": HISTORY, "summary": {"upstream": [{"table": ODS_LOAN}]},
+        "columns": [{"column": "x", "meaning": "x", "source_columns": [f"{other}.risk_flag"]}],
+        "rules": [{"id": "r9", "text": "只取正常。", "sql": "risk_flag = '1'"}],
+    }
+    pack = context_pack(document, semantics, columns=[f"{LOAN}.risk_flag"])
+    assert [u["table"] for u in pack["columns"][0]["same_source"]] == [HISTORY, REPAYMENT]
+
+def test_a_column_bound_to_a_code_set_gets_no_same_source_usage(document: dict) -> None:
+    semantics = _same_source_semantics()
+    semantics[LOAN]["columns"][0]["column"] = "loan_status"
+    semantics[LOAN]["columns"][0]["source_columns"] = [f"{ODS_LOAN}.loan_status"]
+    semantics[REPAYMENT]["rules"][0]["sql"] = "l.loan_status = '2'"
+    pack = context_pack(document, semantics, columns=[f"{LOAN}.loan_status"])
+    assert pack["columns"][0]["catalog"]["code_map"]
+    assert "same_source" not in pack["columns"][0]
+
+
+def test_a_comparison_with_an_empty_string_is_not_usage(document: dict) -> None:
+    semantics = _same_source_semantics(sql="l.risk_flag != ''")
+    pack = context_pack(document, semantics, columns=[f"{LOAN}.risk_flag"])
+    assert "same_source" not in pack["columns"][0]
