@@ -13,6 +13,7 @@ examples/
 ├── catalog-fragments/      # 给这份目录补一张表的目录片段（catalog-fragment/1），供 catalog merge 使用
 ├── table-semantics/        # 为一张演示表手写的 table-semantics/1 文档，以及它的确认文件
 ├── domain-profile/         # 一份 domain-profile/1 文件：限定词、概念词、表名后缀约定
+├── ontology-collab-repo/   # 多人分域共建一份目录的 GitLab 仓库模板（协作规范、检查脚本、流水线配置）
 ├── metadata/
     ├── schema_info.json    # 推荐：字段序号、DDL、类型和注释
     ├── schema_info.csv     # 候补：按行序读取的兼容格式

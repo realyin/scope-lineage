@@ -1,0 +1,18 @@
+{
+  "domains": [
+    {
+      "id": "domain:party",
+      "name": "客户",
+      "description": "<这个域管什么>",
+      "status": "confirmed",
+      "source": "owner"
+    },
+    {
+      "id": "domain:lending",
+      "name": "贷款",
+      "description": "<这个域管什么>",
+      "status": "confirmed",
+      "source": "owner"
+    }
+  ]
+}

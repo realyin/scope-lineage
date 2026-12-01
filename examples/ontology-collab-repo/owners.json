@@ -1,0 +1,27 @@
+{
+  "domains": {
+    "party": {
+      "owners": [
+        "<甲的 GitLab 用户名>"
+      ],
+      "backup": [
+        "<丁的 GitLab 用户名>"
+      ]
+    },
+    "lending": {
+      "owners": [
+        "<乙的 GitLab 用户名>"
+      ],
+      "backup": [
+        "<丙的 GitLab 用户名>"
+      ]
+    }
+  },
+  "kernel": [
+    "<甲的 GitLab 用户名>",
+    "<丁的 GitLab 用户名>"
+  ],
+  "tables": {
+    "<库.表>": "party"
+  }
+}

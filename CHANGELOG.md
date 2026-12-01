@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+- **Added (example): `examples/ontology-collab-repo/`, a GitLab repository template for several people building
+  one catalog, one business domain each.** It holds the collaboration spec (in Chinese), an offline CI pipeline for
+  GitLab free tier, and standard-library scripts: who must approve a merge request (by file and by the entries it
+  appends to in shared files), an add-only check against the starting commit, per-entry merging of shared-file
+  conflicts, local report fingerprints, and a merge gate the merger runs from their own machine. Unit tests run with
+  `python3 -m unittest discover -s tools/tests` inside the template. Install packages and skills are not included;
+  `vendor/README.md` says how to fetch them for a given version.
+
 ## 0.22.0
 - **Changed (prompt): the catalog drafting template T5 leaves values already in the catalog alone.** A new section
   at the head of 「写什么」, for both modes, says what may be added to an entry the starting catalog already has (a new

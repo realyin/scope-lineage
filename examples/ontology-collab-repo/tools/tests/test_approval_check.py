@@ -1,0 +1,145 @@
+"""approval_check.fingerprint 的单元测试：python3 -m unittest discover -s tools/tests（只用标准库）。
+
+每个用例在临时仓库里造「批准时那一版」和「之后那一版」，各自 git diff -U0 base head 算指纹再比较。
+"""
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from approval_check import fingerprint  # noqa: E402
+
+
+class Repo:
+    def __init__(self):
+        self.dir = pathlib.Path(tempfile.mkdtemp(prefix="fp-test-"))
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.name", "t")
+        self.git("config", "user.email", "t@example.test")
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.dir, capture_output=True, text=True, check=True).stdout
+
+    def write(self, path, text):
+        p = self.dir / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(text, bytes):
+            p.write_bytes(text)
+        else:
+            p.write_text(text, encoding="utf-8")
+
+    def commit(self, msg="c"):
+        self.git("add", "-A")
+        self.git("commit", "-qm", msg)
+        return self.git("rev-parse", "HEAD").strip()
+
+    def fp(self, base, head):
+        return fingerprint(self.git("diff", "-U0", "--no-color", "--no-ext-diff", "-M", base, head))
+
+
+LINES = "".join(f"line {i}\n" for i in range(1, 21))
+
+
+class FingerprintTest(unittest.TestCase):
+    def setUp(self):
+        self.r = Repo()
+        self.r.write("a.txt", LINES)
+        self.base1 = self.r.commit("base")
+
+    def branch_adds(self, text="NEW\n", after=10):
+        lines = LINES.splitlines(keepends=True)
+        lines.insert(after, text)
+        return "".join(lines)
+
+    def test_only_line_numbers_change(self):
+        self.r.write("a.txt", self.branch_adds())
+        head1 = self.r.commit("branch")
+        # main 在文件开头加了三行；变基后的同一改动
+        self.r.git("checkout", "-q", "-b", "m2", self.base1)
+        self.r.write("a.txt", "top1\ntop2\ntop3\n" + LINES)
+        base2 = self.r.commit("main moved")
+        self.r.write("a.txt", "top1\ntop2\ntop3\n" + self.branch_adds())
+        head2 = self.r.commit("rebased")
+        self.assertEqual(self.r.fp(self.base1, head1), self.r.fp(base2, head2))
+
+    def test_only_context_changes(self):
+        self.r.write("a.txt", self.branch_adds())
+        head1 = self.r.commit("branch")
+        self.r.git("checkout", "-q", "-b", "m2", self.base1)
+        changed = LINES.replace("line 10\n", "line ten\n").replace("line 11\n", "line eleven\n")
+        self.r.write("a.txt", changed)
+        base2 = self.r.commit("main changed neighbours")
+        lines = changed.splitlines(keepends=True)
+        lines.insert(10, "NEW\n")
+        self.r.write("a.txt", "".join(lines))
+        head2 = self.r.commit("rebased")
+        self.assertEqual(self.r.fp(self.base1, head1), self.r.fp(base2, head2))
+
+    def test_extra_deletion_line(self):
+        self.r.write("a.txt", self.branch_adds())
+        head1 = self.r.commit("branch")
+        self.r.write("a.txt", self.branch_adds().replace("line 3\n", ""))
+        head2 = self.r.commit("also deletes a line")
+        self.assertNotEqual(self.r.fp(self.base1, head1), self.r.fp(self.base1, head2))
+
+    def test_rename(self):
+        self.r.write("a.txt", self.branch_adds())
+        head1 = self.r.commit("branch")
+        self.r.git("mv", "a.txt", "b.txt")
+        head2 = self.r.commit("rename")
+        self.assertNotEqual(self.r.fp(self.base1, head1), self.r.fp(self.base1, head2))
+
+    def test_new_file(self):
+        self.r.write("a.txt", self.branch_adds())
+        head1 = self.r.commit("branch")
+        self.r.write("c.txt", "extra\n")
+        head2 = self.r.commit("new file")
+        self.assertNotEqual(self.r.fp(self.base1, head1), self.r.fp(self.base1, head2))
+
+    def test_binary_file(self):
+        self.r.write("x.bin", b"\x00\x01\x02")
+        head1 = self.r.commit("binary v1")
+        self.r.git("checkout", "-q", "-b", "b2", self.base1)
+        self.r.write("x.bin", b"\x00\x01\x03")
+        head2 = self.r.commit("binary v2")
+        fp1, fp2 = self.r.fp(self.base1, head1), self.r.fp(self.base1, head2)
+        self.assertIn("binary ", fp1)
+        self.assertNotEqual(fp1, fp2)
+        # 同样的二进制内容，指纹相同
+        self.r.git("checkout", "-q", "-b", "b3", self.base1)
+        self.r.write("x.bin", b"\x00\x01\x02")
+        head3 = self.r.commit("binary v1 again")
+        self.assertEqual(fp1, self.r.fp(self.base1, head3))
+
+
+class StaleHintTest(unittest.TestCase):
+    """批准判过期时打印「先撤销再重新批准」的提示（GitLab 免费版再点一次批准不记新的批准）。"""
+
+    def run_evaluate(self, same_change):
+        import approval_check
+        from unittest import mock
+        mr = {"author": {"username": "yi"}}
+        versions = [{"id": 1, "created_at": "2026-12-01T10:00:00Z", "base_commit_sha": "a" * 40, "head_commit_sha": "b" * 40},
+                    {"id": 2, "created_at": "2026-12-01T11:00:00Z", "base_commit_sha": "a" * 40, "head_commit_sha": "c" * 40}]
+        times = {"jia": "2026-12-01T10:30:00Z"}
+        fps = {"b" * 40: "diff --git a/x b/x\n+old", "c" * 40: "diff --git a/x b/x\n+old" if same_change else "diff --git a/x b/x\n+new"}
+        out = []
+        with mock.patch.object(approval_check, "version_fingerprint", lambda v: fps[v["head_commit_sha"]]), \
+                mock.patch.object(approval_check, "ensure_commits", lambda *a: False):
+            approval_check.evaluate(mr, versions, {"jia"}, times, {}, None, out)
+        return out
+
+    def test_stale_prints_hint(self):
+        out = self.run_evaluate(same_change=False)
+        self.assertTrue(any(line.endswith("过期") for line in out))
+        self.assertTrue(any("请批准的人先撤销再重新批准" in line for line in out))
+
+    def test_valid_no_hint(self):
+        out = self.run_evaluate(same_change=True)
+        self.assertFalse(any("先撤销" in line for line in out))
+
+
+if __name__ == "__main__":
+    unittest.main()
