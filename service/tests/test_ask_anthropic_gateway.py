@@ -138,3 +138,101 @@ def test_without_any_credential_a_gateway_model_is_still_available(monkeypatch) 
 
     model, reason = anthropic_model.load_spec(spec, {})
     assert reason is None and model.source == "no key (placeholder)"
+
+
+# ------------------------------------------------- a gateway that sends null block text
+
+
+def _serve(events):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.0"
+
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for name, data in events:
+                self.wfile.write(f"event: {name}\ndata: {json.dumps(data)}\n\n".encode())
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, args=(0.05,), daemon=True).start()
+    host, port = httpd.server_address[:2]
+    return httpd, f"http://{host}:{port}"
+
+
+def _with(start=None, delta=None):
+    events = json.loads(json.dumps(EVENTS))
+    if start is not None:
+        events[1][1]["content_block"] = start
+    if delta is not None:
+        events[2][1]["delta"] = delta
+    return events
+
+
+@pytest.mark.parametrize("events", [
+    _with(start={"type": "text", "text": None}),
+    _with(start={"type": "text", "text": None}, delta={"type": "text_delta", "text": None}),
+], ids=["null text at block start", "null text in a delta too"])
+def test_a_gateway_sending_null_block_text_still_gives_the_answer(events) -> None:
+    httpd, url = _serve(events)
+    try:
+        result = load(url).turn(REQUEST, lambda: False)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+    texts = [block.get("text") for block in result["content"] if block.get("type") == "text"]
+    assert all(isinstance(text, str) for text in texts)
+    assert "".join(texts) == ("答案" if events[2][1]["delta"]["text"] else "")
+
+
+def test_a_gateway_sending_null_thinking_still_gives_the_turn() -> None:
+    events = _with(start={"type": "thinking", "thinking": None, "signature": None},
+                   delta={"type": "thinking_delta", "thinking": "想"})
+    events[3:3] = [
+        ("content_block_start", {"type": "content_block_start", "index": 1,
+                                 "content_block": {"type": "text", "text": None}}),
+        ("content_block_delta", {"type": "content_block_delta", "index": 1,
+                                 "delta": {"type": "text_delta", "text": "答案"}}),
+        ("content_block_stop", {"type": "content_block_stop", "index": 1}),
+    ]
+    httpd, url = _serve(events)
+    try:
+        result = load(url).turn(REQUEST, lambda: False)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+    assert [block["type"] for block in result["content"]] == ["thinking", "text"]
+    assert result["content"][0]["thinking"] == "想" and result["content"][1]["text"] == "答案"
+
+
+def test_cleaning_touches_only_a_null_text_or_thinking() -> None:
+    clean = anthropic_model.clean_event_data
+    start = b'{"type":"content_block_start","index":0,"content_block":{"type":"text","text":null}}'
+    assert json.loads(clean(start))["content_block"]["text"] == ""
+    delta = b'{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":null}}'
+    assert json.loads(clean(delta))["delta"]["thinking"] == ""
+    for same in (
+        b'{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}',
+        b'{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","input":null}}',
+        b'{"type":"message_delta","delta":{"stop_reason":null}}',
+        b"[DONE]",
+        b"not json",
+    ):
+        assert clean(same) is same
+
+
+def test_lines_keep_their_framing_when_cleaned() -> None:
+    body = (b'event: content_block_start\r\n'
+            b'data:{"type":"content_block_start","index":0,"content_block":{"type":"text","text":null}}\r\n'
+            b"\r\n")
+    # split mid-line, as a network read may
+    out = b"".join(anthropic_model._clean_lines([body[:40], body[40:]]))
+    lines = out.split(b"\n")
+    assert lines[0] == b"event: content_block_start\r"
+    assert lines[1].startswith(b"data:{") and lines[1].endswith(b"\r")
+    assert json.loads(lines[1][5:-1])["content_block"]["text"] == ""
+    assert lines[2:] == [b"\r", b""]
