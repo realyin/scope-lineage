@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.22.1
 - **Added (example): `examples/ontology-collab-repo/`, a GitLab repository template for several people building
   one catalog, one business domain each.** It holds the collaboration spec (in Chinese), an offline CI pipeline for
   GitLab free tier, and standard-library scripts: who must approve a merge request (by file and by the entries it
