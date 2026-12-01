@@ -13,6 +13,7 @@ export const REASON_TEXT = {
   rate_limited: "被限流", bad_request: "请求被拒", api_error: "模型服务出错",
   connection: "连不上模型服务", sdk_error: "SDK 出错", invalid_tool_input: "工具参数不是合法 JSON",
   internal: "服务内部错误", refusal: "模型拒答", max_tokens: "单轮输出被截断",
+  bad_response: "模型服务返回的格式不对", empty_reply: "模型没有给出回答", stop_reason: "模型中途停止",
 };
 export const SEVERITY_TEXT = { error: "错误", warning: "警告", info: "提示" };
 export const TOOL_TEXT = {

@@ -55,6 +55,10 @@ LOG = logging.getLogger(__name__)
 MIN_TURN_TOKENS = 1024
 MAX_BRIEF_CHARS = 16_000
 JSON_RETRIES = 2
+EMPTY_RETRIES = 1
+# the stop reasons a reply without tool calls may end with and still be the answer; None is a
+# gateway that reports none (its text is taken as given)
+_ANSWER_STOPS = {None, "end_turn", "stop_sequence", "tool_use"}
 CONCISE = ("（上一次回答超出了输出上限，什么也没交回。这次请简洁作答：SQL 写完整，"
            "说明缩短，不重复已经写过的内容。）")
 USAGE_FIELDS = (
@@ -122,16 +126,25 @@ class Run:
     prelude: str | None = field(default=None, repr=False)
     on_answer: Callable[[str, list], dict | None] | None = field(default=None, repr=False, compare=False)
     memory: dict | None = field(default=None, repr=False, compare=False)
+    # Optional, set by the service: called with the final status before the run is done and
+    # ``finished`` is emitted (it commits the turn's record), so no one sees the run done
+    # before its record is.
+    on_finish: Callable[[str], None] | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         self.started = self.clock()
         self._changed = threading.Condition()
         self._cancel = threading.Event()
 
-    def emit(self, kind: str, **data) -> dict:
+    def emit(self, kind: str, status: str | None = None, **data) -> dict:
+        """Add an event; with ``status``, the run's status changes in the same step, so no
+        poll sees the run done without its ``finished`` event."""
         with self._changed:
             event = {"seq": len(self.events) + 1, "type": kind,
                      "t": round(self.clock() - self.started, 1), **data}
+            if status is not None:
+                event["status"] = status
+                self.status = status
             self.events.append(event)
             self._changed.notify_all()
         self._observe(event)
@@ -151,7 +164,11 @@ class Run:
             LOG.warning("ask trace: observer failed on %s: %s", item.get("type"), error)
 
     def finish(self, status: str, **data) -> None:
-        self.status = status
+        if self.on_finish is not None:
+            try:
+                self.on_finish(status)
+            except Exception as error:  # noqa: BLE001 -- the page must still see the end
+                LOG.warning("ask: committing the run's record failed: %s", error)
         self.emit("finished", status=status, model_id=self.model_id, **data)
 
     @property
@@ -199,7 +216,8 @@ def _last_fallback(content: list) -> int:
 
 
 def _text_of(content: list) -> str:
-    return "".join(block.get("text", "") for block in content if block.get("type") == "text")
+    return "".join(block.get("text") or "" for block in content
+                   if block.get("type") == "text" and isinstance(block.get("text") or "", str))
 
 
 def _model_name(value) -> str | None:
@@ -233,6 +251,7 @@ class _Question:
         self.usage = dict.fromkeys(USAGE_FIELDS, 0)
         self.estimated = False
         self.turns = self.tool_calls = self.json_retries = self.strikes = 0
+        self.nameless = self.empties = 0
         self.concise = False
         self.deadline = run.started + limits.max_seconds
 
@@ -306,6 +325,16 @@ class _Question:
         for name in USAGE_FIELDS:
             self.usage[name] += int(usage.get(name) or 0)
         return result
+
+    def again(self, reason: str, count: str, limit: int, detail: str) -> bool:
+        """Ask the turn again (a ``retry`` event) unless ``count`` already reached ``limit``,
+        then stop the question with ``reason``. True when it is asked again."""
+        setattr(self, count, getattr(self, count) + 1)
+        if getattr(self, count) > limit:
+            self.stop("error", reason, detail)
+            return False
+        self.run.emit("retry", reason=reason)
+        return True
 
     def ask_concisely(self) -> None:
         """The turn hit the output cap: drop it and ask again, once, for a shorter answer."""
@@ -444,9 +473,27 @@ def run_question(run: Run, model: Model, tools: ToolBox, system: list, limits: L
         boundary = _last_fallback(content)
         calls = [b for b in content[boundary + 1:] if b.get("type") == "tool_use"]
         if not calls:
-            job.answer(_text_of(content))
+            text = _text_of(content)
+            if stop not in _ANSWER_STOPS:
+                # cut off by something other than the output cap (the context window, a
+                # provider's own limit): what came back is not a whole answer
+                job.stop("error", "stop_reason", f"{stop}: {text[:500]}")
+                return
+            if not text.strip():
+                # nothing to show: a reasoning model that only thought, or an empty reply
+                if job.again("empty_reply", "empties", EMPTY_RETRIES, f"stop_reason {stop}"):
+                    continue
+                return
+            job.answer(text)
             job.stop("done")
             return
+        if any(not isinstance(b.get("name"), str) or not b["name"] for b in calls):
+            if job.again("invalid_tool_input", "nameless", JSON_RETRIES, "a tool call has no name"):
+                continue
+            return
+        for number, block in enumerate(calls, 1):
+            if not block.get("id"):  # some gateways leave it out; the result must name one
+                block["id"] = f"toolu_{job.turns}_{number}"
         job.messages.append({"role": "assistant", "content": echo_content(content)})
         results = job.run_tools(calls)
         if run.cancelled:

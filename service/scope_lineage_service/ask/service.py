@@ -200,6 +200,7 @@ class AskService:
                       "model": entry.id, "today": now.date().isoformat(), "started": now.isoformat(),
                       "card_chars": len(card)}
             run.on_answer = self._memory_hook(conversation, run, record, catalog, len(card))
+            run.on_finish = self._commit_hook(conversation, run, record)
             conversation.turns.append(record)
             conversation.runs.append(run)
             del conversation.runs[:-MAX_RUNS_KEPT]
@@ -219,15 +220,24 @@ class AskService:
             if not run.done:
                 run.finish("error", reason="internal", detail=f"{type(error).__name__}: {error}",
                            usage=None)
-        with self._lock:
-            conversation.used = self.clock()
-            if run.answer is not None:
-                conversation.brief = run.answer["brief"]
-            self._finish_record(conversation, run, record)
         last = run.events[-1] if run.events else {}
         if last.get("reason") == "credentials":
             self.models.mark_unavailable(
                 entry.id, f"the model provider refused the credentials: {last.get('detail')}")
+
+    def _commit_hook(self, conversation: Conversation, run: Run, record: dict):
+        """What the run calls as it finishes, before it is done and emits ``finished``: the
+        brief and the turn's record, under the lock, so a follow-up asked the moment the page
+        sees ``finished`` reads the state this answer left."""
+
+        def hook(status: str) -> None:
+            with self._lock:
+                conversation.used = self.clock()
+                if run.answer is not None:
+                    conversation.brief = run.answer["brief"]
+                self._finish_record(conversation, run, record, status)
+
+        return hook
 
     def events(self, conversation_id: str, run_id: str, after: int, wait: float) -> dict:
         with self._lock:
@@ -330,13 +340,16 @@ class AskService:
 
     # ------------------------------------------------------------------ the record
 
-    def _finish_record(self, conversation: Conversation, run: Run, record: dict) -> None:
-        """With the lock held: the turn's record once its run ended; the card moves only on done."""
-        record["status"] = run.status
+    def _finish_record(self, conversation: Conversation, run: Run, record: dict,
+                       status: str | None = None) -> None:
+        """With the lock held: the turn's record once its run ended (``status``, by default the
+        run's); the card moves only on done."""
+        status = status or run.status
+        record["status"] = status
         record["finished"] = self.now().isoformat()
         record["tools"] = [{"name": e.get("name"), "input": e.get("input")}
                            for e in run.events if e.get("type") == "tool_call"]
-        if run.status == "done" and run.answer is not None:
+        if status == "done" and run.answer is not None:
             record["answer"] = run.answer["text"]
             outcome = (run.memory or {}).get("outcome")
             if outcome is not None:
@@ -401,9 +414,16 @@ class AskService:
         if isinstance(document.get("state"), dict):
             state.update(document["state"])
         turns = [item for item in document.get("turns") or [] if isinstance(item, dict)]
+        read_only = bool(document.get("read_only"))
+        try:
+            memory.render_card(state, turn=len(turns) + 1, catalog="")
+            memory.view(state)
+        except Exception as error:  # noqa: BLE001 -- a record of another shape is read, not continued
+            LOG.warning("ask store: %s has a state this build cannot read (%s: %s); opened read-only",
+                        conversation_id, type(error).__name__, error)
+            state, read_only = memory.new_state(), True
         conversation = Conversation(conversation_id, now, now, turns=turns[-MAX_TURNS:], state=state,
-                                    started_at=document.get("created"),
-                                    read_only=bool(document.get("read_only")))
+                                    started_at=document.get("created"), read_only=read_only)
         self._conversations[conversation.id] = conversation
         return conversation
 

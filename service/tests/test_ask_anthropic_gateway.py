@@ -209,7 +209,7 @@ def test_a_gateway_sending_null_thinking_still_gives_the_turn() -> None:
     assert result["content"][0]["thinking"] == "想" and result["content"][1]["text"] == "答案"
 
 
-def test_cleaning_touches_only_a_null_text_or_thinking() -> None:
+def test_cleaning_touches_only_what_the_sdk_needs() -> None:
     clean = anthropic_model.clean_event_data
     start = b'{"type":"content_block_start","index":0,"content_block":{"type":"text","text":null}}'
     assert json.loads(clean(start))["content_block"]["text"] == ""
@@ -218,7 +218,7 @@ def test_cleaning_touches_only_a_null_text_or_thinking() -> None:
     for same in (
         b'{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}',
         b'{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","input":null}}',
-        b'{"type":"message_delta","delta":{"stop_reason":null}}',
+        b'{"type":"message_delta","delta":{"stop_reason":null},"usage":{"output_tokens":1}}',
         b"[DONE]",
         b"not json",
     ):

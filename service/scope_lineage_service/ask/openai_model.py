@@ -36,6 +36,7 @@ import os
 from typing import Callable
 
 from .loop import Cancelled, InvalidToolInput, ModelError
+from .transport import BAD_SHAPE, close_on_stop, timeout, transport_errors
 
 MIN_SDK = (1, 40, 0)
 SDK_RANGE = ">=1.40,<3"
@@ -61,7 +62,8 @@ def load_spec(spec, environ=None, *, max_retries: int = 2):
         if not key:
             return None, "its API key variable (api_key_env) is not set in the server's environment"
     try:
-        client = openai.OpenAI(base_url=spec.base_url, api_key=key, max_retries=max_retries)
+        options = {"timeout": timeout(openai)} if hasattr(openai, "Timeout") else {}
+        client = openai.OpenAI(base_url=spec.base_url, api_key=key, max_retries=max_retries, **options)
     except openai.OpenAIError as error:
         return None, f"the openai client could not start: {error}"
     return OpenAICompatibleModel(openai, client, spec), None
@@ -172,20 +174,38 @@ class OpenAICompatibleModel:
                 return self._turn(request, should_stop)
         except (Cancelled, InvalidToolInput, ModelError):
             raise
+        except Exception as error:  # noqa: BLE001 -- mapped below; a stop wins over the error
+            if should_stop():
+                raise Cancelled() from None
+            raise self._mapped(error) from None
+
+    def _mapped(self, error: Exception) -> Exception:
+        """The loop's exception for what the SDK or the wire raised."""
+        sdk = self._sdk
+        try:
+            raise error
         except (sdk.AuthenticationError, sdk.PermissionDeniedError) as error:
-            raise ModelError("credentials", _say(error)) from None
+            return ModelError("credentials", _say(error))
         except sdk.NotFoundError as error:
-            raise ModelError("not_found", _say(error)) from None
+            return ModelError("not_found", _say(error))
         except sdk.RateLimitError as error:
-            raise ModelError("rate_limited", _say(error)) from None
+            return ModelError("rate_limited", _say(error))
         except sdk.BadRequestError as error:
-            raise ModelError("bad_request", _say(error)) from None
+            return ModelError("bad_request", _say(error))
         except sdk.APIStatusError as error:
-            raise ModelError("api_error", f"HTTP {error.status_code}: {_say(error)}") from None
+            return ModelError("api_error", f"HTTP {error.status_code}: {_say(error)}")
         except sdk.APIConnectionError as error:
-            raise ModelError("connection", _say(error)) from None
+            return ModelError("connection", _say(error))
         except sdk.OpenAIError as error:
-            raise ModelError("sdk_error", _say(error)) from None
+            return ModelError("sdk_error", _say(error))
+        except transport_errors(sdk) as error:
+            return ModelError("connection", f"{type(error).__name__}: {error}")
+        except BAD_SHAPE as error:
+            # a data line that is not JSON, a field of the wrong type
+            return ModelError("bad_response", "the endpoint's reply is not a chat-completions stream "
+                                              f"({type(error).__name__}: {error})")
+        except Exception as error:  # noqa: BLE001 -- anything else stays the service's fault
+            return error
 
     def _turn(self, request: dict, should_stop: Callable[[], bool]) -> dict:
         if should_stop():
@@ -193,7 +213,7 @@ class OpenAICompatibleModel:
         params = self.params(request)
         text, refusal, calls = [], [], {}
         finish = usage = model = None
-        with self._client.chat.completions.create(**params) as stream:
+        with self._client.chat.completions.create(**params) as stream, close_on_stop(stream, should_stop):
             for chunk in stream:
                 if should_stop():
                     raise Cancelled()
@@ -206,20 +226,23 @@ class OpenAICompatibleModel:
                     delta = choice.delta
                     if delta is not None:
                         if delta.content:
-                            text.append(delta.content)
+                            text.append(_text_piece(delta.content))
                         if getattr(delta, "refusal", None):
-                            refusal.append(delta.refusal)
+                            refusal.append(_text_piece(delta.refusal))
                         for piece in delta.tool_calls or []:
-                            call = calls.setdefault(piece.index, {"id": None, "name": "", "args": []})
+                            call = calls.setdefault(_call_key(calls, piece),
+                                                    {"id": None, "name": "", "args": []})
                             if piece.id:
                                 call["id"] = piece.id
                             if piece.function is not None:
                                 if piece.function.name:
                                     call["name"] += piece.function.name
                                 if piece.function.arguments:
-                                    call["args"].append(piece.function.arguments)
+                                    call["args"].append(_arguments_piece(piece.function.arguments))
                     if choice.finish_reason:
                         finish = choice.finish_reason
+        if should_stop():
+            raise Cancelled()
         if finish is None:
             raise ModelError("api_error", "the endpoint's stream ended without a finish reason")
         return self._result(request, "".join(text), "".join(refusal), calls, finish, usage, model)
@@ -235,7 +258,7 @@ class OpenAICompatibleModel:
                        else None,
                        "explanation": refusal or "the endpoint's content filter stopped the reply"}
         else:
-            content += [self._tool_use(index, calls[index]) for index in sorted(calls)]
+            content += [self._tool_use(number, call) for number, call in enumerate(calls.values())]
             stop = "tool_use" if calls else "end_turn"
         result = {"content": content, "stop_reason": stop, "stop_details": details,
                   "usage": _usage(usage), "model": model or self.name}
@@ -263,6 +286,36 @@ class OpenAICompatibleModel:
         said = text + "".join("".join(call["args"]) + call["name"] for call in calls.values())
         return {"input_tokens": math.ceil(len(sent) / 3), "output_tokens": max(1, math.ceil(len(said) / 3)),
                 "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
+
+
+def _call_key(calls: dict, piece):
+    """Which call a streamed tool-call piece belongs to: its ``index``, as the API sends it.
+    Some compatible endpoints leave ``index`` out: then a piece with an id not seen yet starts
+    a call of its own, and a piece without one continues the latest call."""
+    index = getattr(piece, "index", None)
+    if index is not None:
+        return ("index", index)
+    if piece.id:
+        for key, call in calls.items():
+            if call["id"] == piece.id:
+                return key
+        return ("id", piece.id)
+    return next(reversed(calls), ("index", 0))
+
+
+def _text_piece(value) -> str:
+    """A streamed text piece: a string, or a list of content parts (``{"type": "text",
+    "text": ...}``) from endpoints that send parts."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return "".join(part.get("text") or "" if isinstance(part, dict) else str(part) for part in value)
+    return str(value)
+
+
+def _arguments_piece(value) -> str:
+    """A tool call's streamed arguments: a JSON text, or an object some endpoints send whole."""
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
 
 
 def _usage(usage) -> dict:
