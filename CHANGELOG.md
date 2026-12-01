@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.22.0
 - **Changed (prompt): the catalog drafting template T5 leaves values already in the catalog alone.** A new section
   at the head of 「写什么」, for both modes, says what may be added to an entry the starting catalog already has (a new
   spelling, a rule number and table on a constraint's `rules` / `evidence`, an attribute or identifier on a concept)
