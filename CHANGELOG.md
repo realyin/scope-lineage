@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+- **Fixed (service): the ask panel no longer fails on a gateway that streams a null block text.** A gateway
+  (`base_url`) that starts a streamed text or thinking block with `"text": null` / `"thinking": null` (or sends a
+  null delta) made the `anthropic` SDK fail adding the first delta, and the panel showed 服务内部错误 (`TypeError:
+  unsupported operand type(s) for +=: 'NoneType' and 'str'`). For a gateway model the service now gives the SDK its
+  default HTTP client over a transport that turns those nulls into `""` before the SDK reads them; other events and
+  the official API are unchanged.
+
 ## 0.22.1
 - **Added (example): `examples/ontology-collab-repo/`, a GitLab repository template for several people building
   one catalog, one business domain each.** It holds the collaboration spec (in Chinese), an offline CI pipeline for

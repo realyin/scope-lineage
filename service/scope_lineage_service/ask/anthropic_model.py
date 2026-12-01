@@ -37,6 +37,7 @@ them only through a stand-in module of the same shape, never against the real AP
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Callable
@@ -115,6 +116,10 @@ def load_model(model: str = DEFAULT_MODEL, effort: str | None = DEFAULT_EFFORT, 
         if source is None:
             return None, ("no Anthropic credential in the server's environment: set ANTHROPIC_API_KEY "
                           "or ANTHROPIC_AUTH_TOKEN, or run `ant auth login`, then restart")
+    if base_url and hasattr(anthropic, "DefaultHttpxClient"):
+        # a gateway may start a streamed text / thinking block with null instead of ""; the
+        # SDK then fails adding the first delta to it, so its events are cleaned on the way in
+        options["http_client"] = _gateway_client(anthropic)
     try:
         client = anthropic.Anthropic(**options)
     except anthropic.AnthropicError as error:
@@ -211,3 +216,89 @@ class AnthropicModel:
 
 def _say(error) -> str:
     return str(getattr(error, "message", None) or error)
+
+
+# ---------------------------------------------------- a gateway's null block text, cleaned
+
+# streamed event -> (where the block or delta sits, its type -> the text field)
+_TEXT_FIELDS = {
+    "content_block_start": ("content_block", {"text": "text", "thinking": "thinking"}),
+    "content_block_delta": ("delta", {"text_delta": "text", "thinking_delta": "thinking"}),
+}
+
+
+def clean_event_data(data: bytes) -> bytes:
+    """One server-sent event's ``data`` with a null text / thinking (at a block's start or in
+    a delta) made ``""``: the Messages API sends strings there, and the SDK appends deltas
+    to them. Anything else, or data that is not such an event, comes back unchanged."""
+    try:
+        event = json.loads(data)
+    except ValueError:
+        return data
+    if not isinstance(event, dict) or event.get("type") not in _TEXT_FIELDS:
+        return data
+    where, fields = _TEXT_FIELDS[event["type"]]
+    part = event.get(where)
+    field = fields.get(part.get("type")) if isinstance(part, dict) else None
+    if field is None or field not in part or part[field] is not None:
+        return data
+    part[field] = ""
+    return json.dumps(event, ensure_ascii=False).encode()
+
+
+def _clean_lines(chunks):
+    """The response body's lines, each ``data:`` line passed through ``clean_event_data``."""
+    pending = b""
+    for chunk in chunks:
+        pending += chunk
+        *lines, pending = pending.split(b"\n")
+        for line in lines:
+            yield _clean_line(line) + b"\n"
+    if pending:
+        yield _clean_line(pending)
+
+
+def _clean_line(line: bytes) -> bytes:
+    if not line.startswith(b"data:"):
+        return line
+    body = line[5:]
+    end = b"\r" if body.endswith(b"\r") else b""
+    body = body[: len(body) - len(end)]
+    lead = b" " if body.startswith(b" ") else b""
+    cleaned = clean_event_data(body[len(lead):])
+    return line if cleaned is body[len(lead):] else b"data:" + lead + cleaned + end
+
+
+def _gateway_client(sdk):
+    """The SDK's default HTTP client over a transport that cleans streamed events. The HTTP
+    library is the one the SDK's client is built on (``httpx``, or ``httpx2`` in newer SDKs)."""
+    import importlib
+
+    httpx = importlib.import_module(sdk.DefaultHttpxClient.__mro__[1].__module__.split(".")[0])
+
+    class Body(httpx.SyncByteStream):
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __iter__(self):
+            yield from _clean_lines(self._inner)
+
+        def close(self):
+            self._inner.close()
+
+    class Transport(httpx.BaseTransport):
+        def __init__(self):
+            self._inner = httpx.HTTPTransport()
+
+        def handle_request(self, request):
+            response = self._inner.handle_request(request)
+            if not response.headers.get("content-type", "").startswith("text/event-stream"):
+                return response
+            return httpx.Response(response.status_code, headers=response.headers,
+                                  stream=Body(response.stream), extensions=response.extensions,
+                                  request=request)
+
+        def close(self):
+            self._inner.close()
+
+    return sdk.DefaultHttpxClient(transport=Transport())
