@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.22.2
 - **Fixed (service): the ask panel no longer fails as 服务内部错误 on replies, inputs and records of a shape it did not
   expect.**
   - A gateway that leaves a key out of a streamed event (a text / thinking block's `text`, a delta's `text` or
