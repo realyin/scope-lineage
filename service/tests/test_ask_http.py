@@ -532,3 +532,13 @@ def test_the_single_model_status_keeps_its_fields_and_adds_the_list(server) -> N
 
     assert body["model"] == "dev-fake-model" and body["default"] == "default"
     assert [m["id"] for m in body["models"]] == ["default"] and body["models"][0]["fake"]
+
+
+def test_an_unexpected_error_in_a_handler_is_a_500_reply_not_a_dropped_connection(server, monkeypatch) -> None:
+    def broken(conversation_id):
+        raise KeyError("conditions")
+
+    monkeypatch.setattr(server.ask, "conversation", broken)
+    status, payload = _get(server, "/api/ask/conversation", conversation="abc")
+    assert status == 500
+    assert payload["error"]["kind"] == "internal" and "KeyError" in payload["error"]["message"]

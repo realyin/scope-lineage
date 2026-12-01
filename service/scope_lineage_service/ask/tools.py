@@ -144,6 +144,15 @@ class ToolOutcome:
     exit_code: int | None = None
 
 
+def without_nulls(schema: dict, args):
+    """``args`` without the optional arguments given as null: many models send ``null`` for
+    a field they mean to leave out. A required argument given as null is kept (and refused)."""
+    if not isinstance(args, dict):
+        return args
+    required = set(schema.get("required") or [])
+    return {name: value for name, value in args.items() if value is not None or name in required}
+
+
 def check_input(schema: dict, args) -> str | None:
     """Why ``args`` does not fit ``schema`` (the subset of JSON Schema used above), or None."""
     if not isinstance(args, dict):
@@ -211,6 +220,7 @@ class ToolBox:
         if tool is None:
             return ToolOutcome(False, f"no tool named {name!r}")
         note = None
+        args = without_nulls(tool["input_schema"], args)
         if name == "search_catalog" and isinstance(args, dict) and "kind" in args and "kinds" not in args:
             kind = args["kind"]
             args = {**{k: v for k, v in args.items() if k != "kind"},
@@ -375,6 +385,7 @@ class ConversationTools:
     def call(self, name: str, args) -> ToolOutcome:
         if name != "recall":
             return self.toolbox.call(name, args)
+        args = without_nulls(RECALL["input_schema"], args)
         problem = check_input(RECALL["input_schema"], args)
         if problem is None and "turn" not in args and "topic" not in args:
             problem = "give turn, or topic (and version)"

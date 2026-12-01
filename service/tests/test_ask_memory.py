@@ -503,12 +503,14 @@ def ask(service, question, conversation=None):
 
 
 def service_thread_done(service, conv):
-    # the record is finished under the service lock right after the run ends
+    # the record is committed before the run ends; the trace's run line follows `finished`
+    import time
     for _ in range(200):
         with service._lock:
-            if all(item["status"] != "running" for item in conv.turns):
-                return
-        import time
+            committed = all(item["status"] != "running" for item in conv.turns)
+            finished = all(any(e["type"] == "finished" for e in run.events) for run in conv.runs)
+        if committed and finished:
+            return
         time.sleep(0.01)
 
 

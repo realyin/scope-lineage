@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Callable
 
 from .loop import Cancelled, InvalidToolInput, ModelError
+from .transport import BAD_SHAPE, close_on_stop, sdk_http, timeout, transport_errors
 
 DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULT_EFFORT = "high"
@@ -116,9 +117,11 @@ def load_model(model: str = DEFAULT_MODEL, effort: str | None = DEFAULT_EFFORT, 
         if source is None:
             return None, ("no Anthropic credential in the server's environment: set ANTHROPIC_API_KEY "
                           "or ANTHROPIC_AUTH_TOKEN, or run `ant auth login`, then restart")
+    if hasattr(anthropic, "Timeout"):
+        options["timeout"] = timeout(anthropic)
     if base_url and hasattr(anthropic, "DefaultHttpxClient"):
-        # a gateway may start a streamed text / thinking block with null instead of ""; the
-        # SDK then fails adding the first delta to it, so its events are cleaned on the way in
+        # a gateway may leave a key out of a streamed event or send null where the SDK adds
+        # to a string or reads a field, so its events are filled in on the way in
         options["http_client"] = _gateway_client(anthropic)
     try:
         client = anthropic.Anthropic(**options)
@@ -177,33 +180,21 @@ class AnthropicModel:
         return params
 
     def turn(self, request: dict, should_stop: Callable[[], bool]) -> dict:
-        sdk = self._sdk
         api = self._client.beta.messages if self.fallback else self._client.messages
         try:
-            with api.stream(**self.params(request)) as stream:
+            with api.stream(**self.params(request)) as stream, close_on_stop(stream, should_stop):
                 for _event in stream:
                     if should_stop():
                         raise Cancelled()
+                if should_stop():
+                    raise Cancelled()
                 message = stream.get_final_message()
         except Cancelled:
             raise
-        except (sdk.AuthenticationError, sdk.PermissionDeniedError) as error:
-            raise ModelError("credentials", _say(error)) from None
-        except sdk.NotFoundError as error:
-            raise ModelError("not_found", _say(error)) from None
-        except sdk.RateLimitError as error:
-            raise ModelError("rate_limited", _say(error)) from None
-        except sdk.BadRequestError as error:
-            raise ModelError("bad_request", _say(error)) from None
-        except sdk.APIStatusError as error:
-            raise ModelError("api_error", f"HTTP {error.status_code}: {_say(error)}") from None
-        except sdk.APIConnectionError as error:
-            raise ModelError("connection", _say(error)) from None
-        except sdk.AnthropicError as error:
-            raise ModelError("sdk_error", _say(error)) from None
-        except ValueError as error:
-            # a streamed tool input the SDK could not parse at all: no call to answer
-            raise InvalidToolInput(str(error)) from None
+        except Exception as error:  # noqa: BLE001 -- mapped below; a stop wins over the error
+            if should_stop():
+                raise Cancelled() from None
+            raise self._mapped(error) from None
         data = message.to_dict()
         return {
             "content": data.get("content") or [],
@@ -213,36 +204,88 @@ class AnthropicModel:
             "model": data.get("model"),
         }
 
+    def _mapped(self, error: Exception) -> Exception:
+        """The loop's exception for what the SDK or the wire raised."""
+        sdk = self._sdk
+        try:
+            raise error
+        except (sdk.AuthenticationError, sdk.PermissionDeniedError) as error:
+            return ModelError("credentials", _say(error))
+        except sdk.NotFoundError as error:
+            return ModelError("not_found", _say(error))
+        except sdk.RateLimitError as error:
+            return ModelError("rate_limited", _say(error))
+        except sdk.BadRequestError as error:
+            return ModelError("bad_request", _say(error))
+        except sdk.APIStatusError as error:
+            return ModelError("api_error", f"HTTP {error.status_code}: {_say(error)}")
+        except sdk.APIConnectionError as error:
+            return ModelError("connection", _say(error))
+        except sdk.AnthropicError as error:
+            return ModelError("sdk_error", _say(error))
+        except transport_errors(sdk) as error:
+            # the stream broke while it was read (a proxy's timeout, a gateway restart)
+            return ModelError("connection", f"{type(error).__name__}: {error}")
+        except ValueError as error:
+            if "tool parameter JSON" in str(error):
+                # a streamed tool input the SDK could not parse at all: no call to answer
+                return InvalidToolInput(str(error))
+            return _bad_shape(error)
+        except BAD_SHAPE as error:
+            return _bad_shape(error)
+        except Exception as error:  # noqa: BLE001 -- anything else stays the service's fault
+            return error
+
 
 def _say(error) -> str:
     return str(getattr(error, "message", None) or error)
 
 
+def _bad_shape(error: Exception) -> ModelError:
+    return ModelError("bad_response", "the endpoint's reply is not a Messages API stream "
+                                      f"({type(error).__name__}: {error})".replace(" ()", ""))
+
+
 # ---------------------------------------------------- a gateway's null block text, cleaned
 
-# streamed event -> (where the block or delta sits, its type -> the text field)
+# streamed event -> (where the block or delta sits, its type -> the field the SDK adds to)
 _TEXT_FIELDS = {
     "content_block_start": ("content_block", {"text": "text", "thinking": "thinking"}),
-    "content_block_delta": ("delta", {"text_delta": "text", "thinking_delta": "thinking"}),
+    "content_block_delta": ("delta", {"text_delta": "text", "thinking_delta": "thinking",
+                                      "input_json_delta": "partial_json"}),
 }
+_NO_USAGE = {"input_tokens": 0, "output_tokens": 0}
 
 
 def clean_event_data(data: bytes) -> bytes:
-    """One server-sent event's ``data`` with a null text / thinking (at a block's start or in
-    a delta) made ``""``: the Messages API sends strings there, and the SDK appends deltas
-    to them. Anything else, or data that is not such an event, comes back unchanged."""
+    """One server-sent event's ``data`` with what the SDK needs filled in where a gateway
+    left it out or sent null: a block's or delta's text / thinking / partial JSON (``""``:
+    the SDK adds deltas to it), a message start's ``content`` (``[]``) and ``usage``, and a
+    message delta's ``usage`` (zero tokens). Anything else, or data that is not such an
+    event, comes back unchanged (the same bytes)."""
     try:
         event = json.loads(data)
     except ValueError:
         return data
-    if not isinstance(event, dict) or event.get("type") not in _TEXT_FIELDS:
+    if not isinstance(event, dict):
         return data
-    where, fields = _TEXT_FIELDS[event["type"]]
-    part = event.get(where)
-    field = fields.get(part.get("type")) if isinstance(part, dict) else None
-    if field is None or field not in part or part[field] is not None:
+    kind, changed = event.get("type"), False
+    if kind in _TEXT_FIELDS:
+        where, fields = _TEXT_FIELDS[kind]
+        part = event.get(where)
+        field = fields.get(part.get("type")) if isinstance(part, dict) else None
+        if field is not None and part.get(field) is None:
+            part[field], changed = "", True
+    elif kind == "message_start" and isinstance(event.get("message"), dict):
+        message = event["message"]
+        if not isinstance(message.get("content"), list):
+            message["content"], changed = [], True
+        if not isinstance(message.get("usage"), dict):
+            message["usage"], changed = dict(_NO_USAGE), True
+    elif kind == "message_delta" and not isinstance(event.get("usage"), dict):
+        event["usage"], changed = {"output_tokens": 0}, True
+    if not changed:
         return data
-    part[field] = ""
     return json.dumps(event, ensure_ascii=False).encode()
 
 
@@ -272,9 +315,7 @@ def _clean_line(line: bytes) -> bytes:
 def _gateway_client(sdk):
     """The SDK's default HTTP client over a transport that cleans streamed events. The HTTP
     library is the one the SDK's client is built on (``httpx``, or ``httpx2`` in newer SDKs)."""
-    import importlib
-
-    httpx = importlib.import_module(sdk.DefaultHttpxClient.__mro__[1].__module__.split(".")[0])
+    httpx = sdk_http(sdk)
 
     class Body(httpx.SyncByteStream):
         def __init__(self, inner):

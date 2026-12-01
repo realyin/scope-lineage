@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 import sys
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -96,6 +97,8 @@ from .state import (
     PendingNotConfigured,
     ProbesNotConfigured,
 )
+
+LOG = logging.getLogger(__name__)
 
 EXIT_HEADER = "X-Scope-Lineage-Exit-Code"
 DEFAULT_MAX_BODY = 1024 * 1024
@@ -558,6 +561,9 @@ class CatalogHandler(BaseHTTPRequestHandler):
             self._send_error(RequestError(error.status, error.kind, error.message))
         except AskError as error:
             self._send_error(RequestError(error.status, error.kind, error.message))
+        except Exception as error:  # noqa: BLE001 -- a bug answers 500, never a dropped connection
+            LOG.exception("http: %s %s failed", method, self.path.partition("?")[0])
+            self._send_error(RequestError(500, "internal", f"{type(error).__name__}: {error}"))
 
     def _routes(self) -> dict:
         routes = {

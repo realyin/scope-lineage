@@ -1,6 +1,27 @@
 # Changelog
 
 ## Unreleased
+- **Fixed (service): the ask panel no longer fails as 服务内部错误 on replies, inputs and records of a shape it did not
+  expect.**
+  - A gateway that leaves a key out of a streamed event (a text / thinking block's `text`, a delta's `text` or
+    `partial_json`, a message start's `content` or `usage`, a message delta's `usage`) or sends null there: the
+    gateway transport fills it in before the `anthropic` SDK reads it (the entry below covered a null text only).
+  - A stream cut mid-way is a `connection` error; a reply that is not a Messages API / chat-completions stream (no
+    `event:` lines, a whole JSON body, a delta for a block never started, a data line that is not JSON) is the new
+    `bad_response` error. Only the SDK's own "tool parameter JSON" error still means an invalid tool input.
+  - Both model seams read with a 300-second timeout (the SDKs wait 600) and close a stalled stream when the stop
+    button or the question's time cap fires, instead of waiting on the network.
+  - A tool call without an id gets one; one without a name is asked again (`invalid_tool_input`). An empty reply
+    (no text, or thinking only) is asked again once, then ends as `empty_reply`; a stop reason the loop does not
+    know (the context window, a provider's own limit) ends as `stop_reason` instead of showing a cut answer as done.
+  - OpenAI-compatible endpoints: tool-call pieces without `index` stay separate calls; object arguments and list
+    content are read.
+  - A null optional tool argument reads as left out.
+  - A follow-up asked the moment the page sees `finished` reads the state that answer left: the turn's record is
+    committed before the run ends, and the status changes with the `finished` event in one step.
+  - A stored conversation of a shape this build cannot read opens read-only instead of failing; an unexpected
+    error in an HTTP handler answers 500 `internal` instead of dropping the connection.
+
 - **Fixed (service): the ask panel no longer fails on a gateway that streams a null block text.** A gateway
   (`base_url`) that starts a streamed text or thinking block with `"text": null` / `"thinking": null` (or sends a
   null delta) made the `anthropic` SDK fail adding the first delta, and the panel showed 服务内部错误 (`TypeError:

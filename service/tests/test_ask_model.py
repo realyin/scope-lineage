@@ -169,8 +169,16 @@ def test_sdk_errors_become_model_errors(error, kind) -> None:
 
 
 def test_unparseable_tool_input_is_asked_again() -> None:
+    error = ValueError("Unable to parse tool parameter JSON from model. Please retry your request "
+                       "or adjust your prompt. Error: bad. JSON: {")
     with pytest.raises(InvalidToolInput):
-        model(sdk(raise_in_stream=ValueError("bad JSON"))).turn(REQUEST, lambda: False)
+        model(sdk(raise_in_stream=error)).turn(REQUEST, lambda: False)
+
+
+def test_another_value_error_is_a_bad_response_not_a_tool_input() -> None:
+    with pytest.raises(ModelError) as caught:
+        model(sdk(raise_in_stream=ValueError("Expecting value: line 1 column 1"))).turn(REQUEST, lambda: False)
+    assert caught.value.kind == "bad_response"
 
 
 # ------------------------------------------------------------------ availability
