@@ -752,3 +752,38 @@ def test_only_the_tables_where_it_repeats_are_listed(tmp_path):
 def test_without_a_digest_nothing_is_compared(tmp_path):
     result = _check_with(_save(tmp_path, _repeat_catalog()))
     assert _lines(result, REPEATS) == []
+
+
+# ---- suggest lines: T5 records a wanted change to an existing entry without making it ----
+
+def test_a_suggest_line_clears_no_finding(tmp_path):
+    """In new mode T5 leaves an existing entry's values alone and writes ``<file> <id> suggest: …``
+    into ``catalog_changes.md`` instead. Only ``… skip`` lines clear a finding; a suggest line
+    naming the very same ids must leave every finding standing."""
+    ontology = _repeat_catalog()
+    task = _concept(ontology, "concept:task")
+    task["attributes"].append({"id": "attr:task.status", "name": "状态", "category": "state", "code_set": "code:task_status"})
+    _concept(ontology, "concept:queue")["attributes"] = []
+    _bindings(ontology, "demo_dwd.task_det").remove(
+        {"column": "queue_desc", "to": "foreign_attribute", "ref": "attr:queue.desc"}
+    )
+    _bindings(ontology, "demo_dwd.task_det").append({"column": "queue_code", "to": "attribute", "ref": "attr:task.queue"})
+    digest = _repeat_digest()
+    digest["tables"][0]["rules"] = DIGEST["tables"][0]["rules"]
+    path, digest_path = _save(tmp_path, ontology), _save_digest(tmp_path, digest)
+    bare = _check_with(path, "--digest", str(digest_path))
+    kinds = {line.split()[0] for line in bare.stdout.splitlines() if line and not line[0].isdigit()}
+    assert {"empty_concept", "state_without_states", "code_attribute_without_relation",
+            "unabsorbed_rule", REPEATS} <= kinds, bare.stdout
+    changes = tmp_path / "catalog_changes.md"
+    changes.write_text(
+        "- concepts/demo.json concept:queue suggest: 补一句定义；依据：digest demo_dwd.task_det 的 What\n"
+        "- concepts/demo.json concept:task suggest: notes 改成按状态列区分；依据：digest demo_dwd.task_det 的 Watch\n"
+        "- `concepts/demo.json` `attr:task.amount` suggest: additivity 改 semi_additive；依据：digest demo_dwd.task_det 的 Grain\n"
+        "- constraints.json demo_dwd.task_det#r1 suggest: 并进已有约束的 rules；依据：digest demo_dwd.task_det#r1\n"
+        "- concepts/demo.json demo_dwd.task_det.queue_code suggest: 改绑到队列；依据：digest demo_dwd.task_det 的 Keys\n",
+        encoding="utf-8",
+    )
+    with_suggest = _check_with(path, "--digest", str(digest_path), "--changes", str(changes))
+    assert with_suggest.returncode == bare.returncode == 1
+    assert with_suggest.stdout == bare.stdout
