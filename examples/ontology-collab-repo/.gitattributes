@@ -1,0 +1,3 @@
+* text=auto eol=lf
+semantics/**/docs/*.json -text
+vendor/wheels/*.whl binary

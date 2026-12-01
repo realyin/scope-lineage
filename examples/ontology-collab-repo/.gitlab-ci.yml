@@ -1,0 +1,56 @@
+# 本体仓库的自动检查（离线版：不访问外网，工具从 vendor/ 安装）
+# 说明见 docs/协作规范.md 第 12 节。
+
+variables:
+  GIT_DEPTH: "0"          # 要和合并目标比较改了哪些文件，需要完整历史
+# 流水线镜像：Linux x86_64，自带 git 和 Python 3.11–3.13（glibc 2.28 及以上）。
+# 作业里不需要联网，也不用 pip：工具从 vendor/wheels 用 tools/vendor_install.py 解包。
+# 建仓库时把下面换成你们镜像仓库里满足这些条件的镜像（固定一个自己的 tag）。
+.image: &image
+  image: <镜像仓库>/<带 git 和 Python 3.11 的镜像>:<tag>
+
+.python: &python
+  # 这类系统上 python3 可能是 3.6，优先用 python3.11；后面的命令都用 $PY
+  - PY=$(command -v python3.11 || command -v python3)
+  - $PY -c 'import sys; assert sys.version_info >= (3, 11), "需要 Python 3.11+，现在是 " + sys.version'
+  - command -v git >/dev/null || { echo "镜像里没有 git，tools/ 的检查要用它：换一个带 git 的镜像"; exit 1; }
+  - git config --global --add safe.directory "$CI_PROJECT_DIR"
+
+.setup: &setup
+  <<: *image
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  before_script:
+    - *python
+    - V=$($PY -c 'import json; print(json.load(open("VERSIONS.json"))["scope_lineage"])')
+    # 不用 pip：把 vendor/wheels 里对得上的安装包解到 .vendor/（只用标准库）
+    - $PY tools/vendor_install.py vendor/wheels .vendor "scope-lineage==$V"
+    - export PATH="$PWD/.vendor/bin:$PATH"
+    - SKILL=vendor/skills/scope-lineage-ontology
+
+check:
+  <<: *setup
+  script:
+    # 和合并人本机复查（tools/approval_check.py）跑的是同一套：格式、目录合法与构建、漏做检查（弱版）、
+    # 本地报告、onto/<域>/<轮次> 分支的「只加不改」。流水线结果只是给作者的提醒，合并以本机复查为准。
+    - $PY tools/run_checks.py "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-HEAD~1}" --branch "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-$CI_COMMIT_BRANCH}" --out onto
+  artifacts:
+    paths: [onto/]
+
+stale:
+  <<: *setup
+  allow_failure: true     # 只提示，不拦合并；发布前总负责人确认它是绿的
+  script:
+    - $PY tools/reports.py stale
+
+reviewers:
+  <<: *image              # 只用标准库，不用装工具
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  allow_failure: true     # 只提示：打印这个 MR 该谁批；某组没人能批时变黄
+  before_script:
+    - *python
+  script:
+    # GITLAB_USER_LOGIN 是触发这条流水线的人，通常就是 MR 作者
+    - $PY tools/reviewers.py "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --author "$GITLAB_USER_LOGIN"

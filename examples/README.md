@@ -14,6 +14,7 @@ examples/
 ├── catalog-fragments/      # a catalog fragment (catalog-fragment/1) adding one table to that catalog, for catalog merge
 ├── table-semantics/        # a hand-written table-semantics/1 document for a demo table, and confirmations for it
 ├── domain-profile/         # a domain-profile/1 file: qualifiers, concept words, table-name suffix convention
+├── ontology-collab-repo/   # a GitLab repository template for several people building one catalog, one business domain each (spec in Chinese)
 ├── metadata/
     ├── schema_info.json    # recommended: field indexes, DDL, types, and comments
     ├── schema_info.csv     # fallback: a compatible format read in row order
