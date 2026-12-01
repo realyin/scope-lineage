@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+- **Changed (prompt): the catalog drafting template T5 leaves values already in the catalog alone.** A new section
+  at the head of 「写什么」, for both modes, says what may be added to an entry the starting catalog already has (a new
+  spelling, a rule number and table on a constraint's `rules` / `evidence`, an attribute or identifier on a concept)
+  and that none of its existing values (`notes`, `definition`, `expression`, `scope`, `name` …) is rewritten,
+  extended or removed, nor a descriptive field it lacked added. In new mode, a mismatch with the digest or a sentence
+  the drafter wants to add becomes one line `<file> <id> suggest: <change>；依据：<where in the digest>` in
+  `catalog_changes.md`, counted in a new 「建议」 reply line. The incremental section now says outright that none of
+  it applies in new mode and that in-place edits are limited to the listed entries. A suggest line clears no
+  `catalog_check` finding (only `… skip` lines do); a test pins this.
+
 ## 0.21.0
 - **Changed (prompt): `table-semantics-prompt@17` keeps `good_for` off columns whose meaning is undefined.** A use is
   not written as "compute with this column" when the material leaves the column's meaning, basis or unit open (a
