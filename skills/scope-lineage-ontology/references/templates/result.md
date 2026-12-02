@@ -34,11 +34,6 @@
 
 ## 六、文件
 
-| 内容 | 位置 |
-| --- | --- |
-| 表语义、审读、校验 | `docs/`、`reviews/`、`validation.json` |
-| 目录 | `catalog/`、`fragments/`、`merged/`、`onto/` |
-| 页面 | `site/`（表语义页在 `site/semantics/`） |
-| 验收 | `round1/`（几套题就几个 ROUND 目录） |
-| 账本与提示词存档 | `ledger.md`、`<SCRATCH>/prompts/` |
+见同目录的 `RUN_MAP.md`（`run_map.py` 生成）：每个文件和文件夹是什么、问数要哪三样、页面在哪。这里不再手写清单；
+只补地图里没有的：提示词存档在 `<SCRATCH>/prompts/`。
 ```

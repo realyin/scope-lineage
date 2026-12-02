@@ -14,6 +14,7 @@ asker agrees (the ask panel's own model has no such tool).
 from __future__ import annotations
 
 import json
+import logging
 from typing import Annotated, Literal
 
 from mcp.server import MCPServer
@@ -256,5 +257,17 @@ def _add_pending_tools(server: MCPServer, state: CatalogState, run_record=None) 
         return f"Appended {len(lines)} missing definition(s) -> {state.pending_path}\n"
 
 
+HTTP_LOGGERS = ("httpx", "httpx2", "httpcore")
+
+
+def quiet_http_logs() -> None:
+    """The SDK's ``MCPServer`` sets the root logger to INFO, so the model SDK's HTTP client would print a line
+    per request on stderr; keep those loggers at WARNING (errors still show)."""
+    for name in HTTP_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 def serve_stdio(state: CatalogState, ask=None, *, catalog_tools: bool = True, wait: int | None = None) -> None:
-    build_server(state, ask, catalog_tools=catalog_tools, wait=wait).run(transport="stdio")
+    server = build_server(state, ask, catalog_tools=catalog_tools, wait=wait)
+    quiet_http_logs()
+    server.run(transport="stdio")

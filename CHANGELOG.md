@@ -7,6 +7,19 @@
   are now listed instead, each marked 「汇总表」 or 「标识映射表」 (the overview's `data` items carry a `note`), and
   they drop out of the 「另有 N 张表带本概念的标识」 count. Entities with a core or extension table, events and roles
   are unchanged, and the catalog is not rewritten.
+- **Added (skill): a run-directory map.** `skills/scope-lineage-ontology/scripts/run_map.py RUN` writes what each
+  item of a run directory is, which step wrote it and whether it is a deliverable, a process file or a setting,
+  from one fixed table; it opens with where to look for each use (the three files 问数 needs, with the
+  `scope-lineage-service http/mcp` and `catalog search` commands filled in, creating an absent pending file
+  first) and lists items the table does not know instead of guessing. S13 writes it to `$RUN/RUN_MAP.md`, and
+  the delivery report links it instead of a hand-written file list. A test keeps every `$RUN/<name>` the skill
+  mentions in the table.
+- **Changed (ask walk): a reference to the previous result keeps its rows.** 「同一批」「这些」「上面那 20 个」 now
+  mean the rows of the last answer, its ordering and `LIMIT` / `TOP` / `HAVING` included (as a CTE or
+  `IN (subquery)`), with the all-rows reading given as an assumption; 「同样的表」 still means the same query with
+  new conditions. Before, a follow-up about 「同一批项目」 usually re-ran the filter over all rows.
+- **Fixed (service): `mcp` no longer logs every HTTP request to stderr.** The MCP SDK sets the root logger to
+  INFO, which made the model client print a line per request; the HTTP client loggers now stay at WARNING.
 
 ## 0.23.0
 **Upgrade note:** the ask panel (`scope-lineage-service http --ask`, and now `mcp --ask`) writes every

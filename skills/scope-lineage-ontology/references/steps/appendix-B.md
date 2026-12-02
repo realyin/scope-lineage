@@ -43,6 +43,7 @@ $RUN/
   catalog_touched.txt        旧目录里提到本轮表的条目（S10a 走 C 时）
   confirmations/<日期>.json   owner 的回答（S12）
   RESULT.md                  交付报告（S13）
+  RUN_MAP.md                 运行目录地图（S13，scripts/run_map.py 生成；这一节的说明就是它的那张表）
 $SCRATCH/<表>/               该表子代理的私有临时目录（目录名含表名）
 $SCRATCH/<组名>/、check-<组名>/  片段子代理的临时目录与自检目录
 ```
