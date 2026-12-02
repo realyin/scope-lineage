@@ -29,6 +29,15 @@
   `SELECT` list or `LATERAL VIEW` (unaliased: `col0..`). A generator that reads a column, an array that is not a
   literal `ARRAY` of `STRUCT`s of one width, or a `STACK` whose values do not fill its rows keeps the previous
   shape.
+- **Fixed (contract): a JOIN key pair's right side carries that JOIN's own alias (L1-c).** Off the self-join
+  path, `join_relation_detail.join_key_pairs` matched the two sides of an equality by source id only. When the
+  joined source is also read under another alias, an equality naming that other alias became this JOIN's key: in
+  `FROM t_a a JOIN t_d b ON a.k1 = b.v JOIN t_d c ON c.v = a.k2 AND b.p = a.x`, the JOIN of `c` listed
+  `(a.x, b.p)` as a key with `b` on its right, and a JOIN whose ON names only another alias of its source got a
+  key it does not have. A qualified ref on the right must now carry the JOIN's own alias; otherwise the equality
+  is a `condition_filters` entry (and a JOIN left with no key is `partial` with `missing_join_key_pairs`, as any
+  JOIN without a key is). Unqualified refs, keys across different sources or CTE / subquery branches, and the
+  self-join paths are unchanged. No golden output changes.
 
 ## 0.24.0
 - **Changed (catalog): an entity with no core or extension table lists its summary and identifier-map tables.**

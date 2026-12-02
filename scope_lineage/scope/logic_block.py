@@ -1015,6 +1015,16 @@ def _join_key_pair_from_expr(
             left_ref, right_ref = right_ref, left_ref
     else:
         return None
+    # L1-c: the source id alone does not say the ref is this JOIN's side. A source read
+    # under several aliases matches the right input under each of them, so `b.p = a.x` in
+    # the ON of `JOIN t_d c` would become c's key with `b` on its right. A qualified ref
+    # must carry this JOIN's own alias; an unqualified one keeps the source-id match.
+    if (
+        right_alias
+        and right_ref.qualifier
+        and right_ref.qualifier.lower() != right_alias.lower()
+    ):
+        return None
     return _join_key_pair_dict(expr, left_ref, right_ref)
 
 
