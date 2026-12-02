@@ -3373,7 +3373,10 @@ def _derivation(document: dict, chain: dict | None, context: dict) -> list[dict]
                     has_udf=has_udf,
                     column_types=context["column_types"],
                     values_filter=(
-                        _values_filter(document, ordered, position)
+                        _values_filter(
+                            document, ordered, position,
+                            (chain or {}).get("root_source_fields") or (),
+                        )
                         if step.get("step_type") == "constant"
                         else None
                     ),
@@ -3385,12 +3388,50 @@ def _derivation(document: dict, chain: dict | None, context: dict) -> list[dict]
 
 
 def _values_filter(
-    document: dict, steps: Sequence[dict], position: int
+    document: dict, steps: Sequence[dict], position: int, roots: Sequence[str] = ()
 ) -> tuple[list[int], list[str], int] | None:
-    """C-P6's WHERE reading of a VALUES list, else the contract's ``row_filter`` (L3-b)."""
-    return _where_values_filter(document, steps, position) or _published_values_filter(
-        document, steps, position, str(steps[position].get("scope_id"))
+    """C-P6's WHERE reading of a VALUES list, else the contract's ``row_filter`` (L3-b).
+
+    C-P6 reads WHERE pins on single-input chains only. When its rows disagree with what
+    the field traces to -- a filtered hop under a JOIN pin narrows further -- the
+    contract's reading, which applies every layer, is used instead.
+    """
+    cells = _values_cells(steps[position])
+    where = _where_values_filter(document, steps, position)
+    if where is not None and cells is not None and _rows_agree_with_roots(cells, where[0], roots):
+        return where
+    return _published_values_filter(
+        document, steps, position, str(steps[position].get("scope_id")), roots
     )
+
+
+def _values_cells(step: Mapping) -> list[exp.Expression] | None:
+    expression = str(step.get("expression_sql") or "")
+    node = semantic_text.parse_expression(expression) if expression.startswith("(") else None
+    return list(node.expressions) if isinstance(node, exp.Tuple) else None
+
+
+def _rows_agree_with_roots(
+    cells: Sequence[exp.Expression], kept: Sequence[int], roots: Sequence[str]
+) -> bool:
+    """Whether a row reading matches the literals the field traces to.
+
+    Every kept literal must be among the field's roots, and no literal only the dropped
+    rows hold may be. Without roots (no chain) there is nothing to check against.
+    """
+    if not roots:
+        return True
+    root_set = set(roots)
+    literal = {
+        index: f"CONSTANT.{cell.sql(dialect=semantic_text.DIALECT)}"
+        for index, cell in enumerate(cells)
+        if isinstance(cell, exp.Literal)
+    }
+    kept_ids = {literal[index] for index in kept if index in literal}
+    dropped_only = {
+        text for index, text in literal.items() if index not in kept
+    } - kept_ids
+    return kept_ids <= root_set and not dropped_only & root_set
 
 
 def _where_values_filter(
@@ -3443,16 +3484,23 @@ def _where_values_filter(
 
 
 def _published_values_filter(
-    document: dict, steps: Sequence[dict], position: int, bottom: str
+    document: dict,
+    steps: Sequence[dict],
+    position: int,
+    bottom: str,
+    roots: Sequence[str] = (),
 ) -> tuple[list[int], list[str], int] | None:
-    """L3-b: the rows the contract's ``row_filter`` says this chain reads, or None.
+    """L3-b: the rows the contract's ``row_filter`` marks say this chain reads, or None.
 
-    The contract marks a read of a constant row set under a pinning JOIN ON / WHERE with
-    the rows it sees. Taken only when every such mark on the chain's later steps agrees.
+    Every mark on the chain's later steps is a read of the row set; nested reads (an
+    outer read through a filtered hop) narrow each other, so their rows must form a chain
+    of subsets: the smallest is kept and every condition is named. Reads whose rows are
+    not nested (two aliases with different pins) give None. So does a field whose
+    ``root_source_fields`` still hold a literal only the dropped rows supply: a read
+    without a mark (another UNION branch, say) sees those rows too.
     """
-    expression = str(steps[position].get("expression_sql") or "")
-    cells = semantic_text.parse_expression(expression) if expression.startswith("(") else None
-    if not isinstance(cells, exp.Tuple):
+    cells = _values_cells(steps[position])
+    if cells is None:
         return None
     scopes = _scopes(document)
     readings: set[tuple[tuple[int, ...], tuple[str, ...]]] = set()
@@ -3471,12 +3519,24 @@ def _published_values_filter(
                         tuple(int(row) for row in row_filter.get("rows") or []),
                         tuple(str(text) for text in row_filter.get("conditions") or []),
                     ))
-    if len(readings) != 1:
+    if not readings:
         return None
-    rows, conditions = readings.pop()
-    if not rows or not conditions or any(row < 1 or row > len(cells.expressions) for row in rows):
+    ordered = sorted(readings, key=lambda reading: len(reading[0]))
+    if any(not set(inner[0]) <= set(outer[0]) for inner, outer in zip(ordered, ordered[1:])):
         return None
-    return [row - 1 for row in rows], list(conditions), len(cells.expressions)
+    rows = ordered[0][0]
+    count = len(cells)
+    if not rows or any(row < 1 or row > count for row in rows):
+        return None
+    conditions: list[str] = []
+    for _rows, texts in reversed(ordered):
+        conditions.extend(text for text in texts if text not in conditions)
+    if not conditions:
+        return None
+    kept = [row - 1 for row in rows]
+    if not _rows_agree_with_roots(cells, kept, roots):
+        return None
+    return kept, conditions, count
 
 
 def _group_by_keys(document: dict, scope_id: str) -> list[str]:

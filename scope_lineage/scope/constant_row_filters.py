@@ -58,6 +58,8 @@ class _RowSetPath:
     scope: str
     cells: tuple
     hops: tuple
+    # 0-based rows the path can read: every row, less those a filtered hop already drops
+    visible: tuple = ()
 
 
 def apply_constant_row_filters(result: ScopeLineageResult, all_scopes: list) -> None:
@@ -153,8 +155,14 @@ def _pin(conjunct: exp.Expression) -> tuple[str, _Pin] | None:
 def _row_set_path(
     result: ScopeLineageResult, scope_id: str, column_name: str
 ) -> _RowSetPath | None:
-    """Follow pure projections from ``scope_id.column_name`` down to a row-set column."""
+    """Follow pure projections from ``scope_id.column_name`` down to a row-set column.
+
+    A hop whose own read of the set is already filtered (``row_filter`` on its source ref)
+    narrows the rows the path can see; the scopes are visited inner first, so that filter
+    is in place before an outer SELECT reads through the hop.
+    """
     hops: list[str] = []
+    hop_filters: list[RowFilter] = []
     for _ in range(_MAX_HOPS):
         scope = result.scopes.get(scope_id)
         if scope is None:
@@ -163,7 +171,13 @@ def _row_set_path(
         if column is None:
             return None
         if column.row_cells:
-            return _RowSetPath(scope_id, tuple(column.row_cells), tuple(hops))
+            visible = set(range(len(column.row_cells)))
+            for hop_filter in hop_filters:
+                if hop_filter.scope == scope_id:
+                    visible &= {row - 1 for row in hop_filter.rows}
+            return _RowSetPath(
+                scope_id, tuple(column.row_cells), tuple(hops), tuple(sorted(visible))
+            )
         if (
             column.transform != "DIRECT"
             or len(column.sources) != 1
@@ -173,6 +187,8 @@ def _row_set_path(
         ):
             return None
         hops.append(scope_id)
+        if column.sources[0].row_filter is not None:
+            hop_filters.append(column.sources[0].row_filter)
         scope_id, column_name = column.sources[0].scope, column.sources[0].column
     return None
 
@@ -218,14 +234,13 @@ def _filter_reads(
     target = resolved[0][1]
     resolved = [
         (pin, path) for pin, path in resolved
-        if path.scope == target.scope and path.hops == target.hops
-        and len(path.cells) == len(target.cells)
+        if _same_path(path, target)
     ]
     kept = [
-        index for index in range(len(target.cells))
+        index for index in target.visible
         if all(_cell_may_match(path.cells[index], pin.keys) for pin, path in resolved)
     ]
-    if len(kept) == len(target.cells):
+    if len(kept) == len(target.visible):
         return
     conditions = " AND ".join(pin.text for pin, _ in resolved)
     if not kept:
@@ -234,7 +249,7 @@ def _filter_reads(
             scope=scope_id,
             msg=(
                 f"{conditions} matches no row of the constant row set {target.scope} "
-                f"read as {alias}; every row is kept"
+                f"read as {alias}; every row it can read is kept"
             ),
         ))
         return
@@ -243,28 +258,45 @@ def _filter_reads(
         column.sources = [
             _filtered_ref(result, ref, target, kept, tuple(pin.text for pin, _ in resolved))
             if ref.scope == source_scope and ref.row_filter is None
+            # bound in this SELECT: a scalar / IN subquery reading the set again under
+            # the same alias is bound in its own scope and sees every row; a correlated
+            # reference to this SELECT's alias inside it is bound here and is filtered
+            and ref.binding_scope_id in (None, scope_id)
             and (ref.qualifier == alias or (ref.qualifier is None and shared_alias))
             else ref
             for ref in column.sources
         ]
 
 
+def _same_path(path: _RowSetPath, target: _RowSetPath) -> bool:
+    return (
+        path.scope == target.scope and path.hops == target.hops
+        and len(path.cells) == len(target.cells) and path.visible == target.visible
+    )
+
+
+def _row_list(texts: list[str]) -> str:
+    return texts[0] if len(texts) == 1 else "(" + ", ".join(texts) + ")"
+
+
 def _filtered_ref(result, ref, target: _RowSetPath, kept: list[int], conditions: tuple):
     path = _row_set_path(result, ref.scope, ref.column)
-    if path is None or path.scope != target.scope or path.hops != target.hops \
-            or len(path.cells) != len(target.cells):
+    if path is None or not _same_path(path, target):
         return ref
     kept_leaves = {
         (leaf.scope, leaf.column) for index in kept for leaf in path.cells[index].sources
     }
-    all_leaves = {(leaf.scope, leaf.column) for cell in path.cells for leaf in cell.sources}
-    kept_texts = [path.cells[index].text for index in kept]
+    visible_leaves = {
+        (leaf.scope, leaf.column) for index in path.visible for leaf in path.cells[index].sources
+    }
     return dataclasses.replace(ref, row_filter=RowFilter(
         scope=target.scope,
         rows=tuple(index + 1 for index in kept),
-        excluded=frozenset(all_leaves - kept_leaves),
-        full_expression="(" + ", ".join(cell.text for cell in path.cells) + ")",
-        expression=kept_texts[0] if len(kept_texts) == 1 else "(" + ", ".join(kept_texts) + ")",
+        excluded=frozenset(visible_leaves - kept_leaves),
+        # what an expansion through the ref shows before this filter: the row set's
+        # expression over the rows the path can read (a filtered hop shows only its own)
+        full_expression=_row_list([path.cells[index].text for index in path.visible]),
+        expression=_row_list([path.cells[index].text for index in kept]),
         conditions=conditions,
     ))
 

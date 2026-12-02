@@ -862,7 +862,7 @@ supply; the row-set scope itself keeps every row. Only top-level `AND` conjuncts
 shape `<alias>.<col> = <literal>` or `<alias>.<col> IN (<literals>)` count, ON conjuncts
 only on a side the join does not preserve (any alias of an `INNER JOIN`, the joined alias
 of a `LEFT JOIN`; never `RIGHT` / `FULL`), and a cell or comparison that cannot be
-decided statically keeps its row. A condition no row satisfies keeps every row and adds a
+decided statically keeps its row. A pin applies only to refs bound in its own `SELECT` (a scalar or `IN` subquery reading the set again sees every row; a correlated reference to the outer alias is filtered), and a read through a hop that is itself filtered counts only that hop's rows. A condition no row satisfies keeps every row and adds a
 `constant_row_filter_matches_no_row` warning instead of emptying the lineage.
 
 ## 13. `scope_profile`: a deterministic summary suited to AI retrieval

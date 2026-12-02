@@ -100,6 +100,7 @@ scope_lineage/schemas/diagnostics.schema.json
 | `column_not_found` | 字段不在任何已知来源中（表达式里的子查询：既不在它自己的来源里，也不在按 Spark 外层引用规则逐层找到的外层查询来源里）。 | 检查字段名和 Schema 完整性。 |
 | `ambiguous_unqualified` | 未限定字段匹配多个输入。 | 给 SQL 字段增加 qualifier；不得任选来源。 |
 | `lateral_alias_ambiguous` | 投影里的名字和同一 SELECT 里更早的别名同名，按别名读了；但有个来源的列未知，可能也有这一列，而 Spark 会先读源列。`msg` 写明列名。 | 给该来源补 Schema（或在 SQL 里给列加限定）；证明有这一列后，输出读源列。 |
+| `constant_row_filter_matches_no_row` | `JOIN ... ON` 或 `WHERE` 把常量行集（多行 `VALUES`，或对字面量的 `INLINE` / `STACK`）的列钉成字面量，但这次读取能看到的行没有一行满足；`msg` 写明条件、行集 scope 与别名。为免把字段血缘清空，保留该读取能看到的全部行，不设 `row_filter`。 | 对照行集的取值检查条件（常见原因是笔误或过时的码值）；条件对上之前，该字段的常量来源是个超集。 |
 | `merge_delete_ignored` | `WHEN ... THEN DELETE` 是行级操作，不产出 `ROOT` 输出字段；`msg` 指明它来自 `MATCHED` 还是 `NOT MATCHED BY SOURCE` 分支。 | 无需处理；字段级覆盖率不要把该分支算作缺失。 |
 | `merge_branch_not_representable` | 该写入来自 `WHEN NOT MATCHED BY SOURCE`——Spark 三种 WHEN 子句中的第三种，契约 1.0 的 `merge_branch` 枚举只命名两种。 | 读 `merge_branch_qualifier` 取子句种类；不要把 `merge_branch` 的缺席理解为「这不是一条 MERGE 写入」（语句种类见顶层 `stmt_kind`）。 |
 | `identifiers_quoted_for_parse` | 列名与 SQL 关键字撞名（如 `not`、`like`、`out`、`using`）且原文未加引号，工具为完成解析给这些标识符补了反引号；`msg` 列出补引号的全部标识符。 | 无需处理，血缘正常。建议在源 SQL 中给这些列名加引号，避免依赖工具修补。 |

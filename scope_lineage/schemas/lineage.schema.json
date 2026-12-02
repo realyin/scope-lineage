@@ -984,7 +984,8 @@
                       },
                       "column": {
                         "type": "string"
-                      }
+                      },
+                      "row_filter": {"$ref": "#/definitions/row_filter"}
                     }
                   }
                 },
@@ -1363,16 +1364,7 @@
                         "type": "boolean",
                         "description": "Present (true) only on the column='*' refs of a source-free row-count/row-position expression (COUNT(*), ROW_NUMBER()...): a row-set dependency that reads no columns. Distinguishes it from the unexpandable SELECT-* fallback star, whose '*' means all columns flow."
                       },
-                      "row_filter": {
-                        "type": "object",
-                        "description": "Only on a read of a constant row set (multi-row VALUES, INLINE / STACK over literals) whose JOIN ON or WHERE pins the set's columns to literals: the rows this read can see. Traces through the ref leave out the values only the other rows supply.",
-                        "required": ["scope", "rows", "conditions"],
-                        "properties": {
-                          "scope": {"type": "string", "description": "The constant row-set scope."},
-                          "rows": {"type": "array", "items": {"type": "integer", "minimum": 1}, "description": "1-based positions kept, in the order of the row-set column's (<row 1>, <row 2>, ...) expression."},
-                          "conditions": {"type": "array", "items": {"type": "string"}, "description": "The conjuncts that decided it."}
-                        }
-                      }
+                      "row_filter": {"$ref": "#/definitions/row_filter"}
                     }
                   }
                 },
@@ -1619,16 +1611,7 @@
                         "type": "boolean",
                         "description": "Present (true) only on the column='*' refs of a source-free row-count/row-position expression (COUNT(*), ROW_NUMBER()...): a row-set dependency that reads no columns. Distinguishes it from the unexpandable SELECT-* fallback star, whose '*' means all columns flow."
                       },
-                      "row_filter": {
-                        "type": "object",
-                        "description": "Only on a read of a constant row set (multi-row VALUES, INLINE / STACK over literals) whose JOIN ON or WHERE pins the set's columns to literals: the rows this read can see. Traces through the ref leave out the values only the other rows supply.",
-                        "required": ["scope", "rows", "conditions"],
-                        "properties": {
-                          "scope": {"type": "string", "description": "The constant row-set scope."},
-                          "rows": {"type": "array", "items": {"type": "integer", "minimum": 1}, "description": "1-based positions kept, in the order of the row-set column's (<row 1>, <row 2>, ...) expression."},
-                          "conditions": {"type": "array", "items": {"type": "string"}, "description": "The conjuncts that decided it."}
-                        }
-                      }
+                      "row_filter": {"$ref": "#/definitions/row_filter"}
                     }
                   }
                 },
@@ -1680,6 +1663,17 @@
     }
   },
   "definitions": {
+    "row_filter": {
+      "type": "object",
+      "description": "Only on a read of a constant row set (multi-row VALUES, INLINE / STACK over literals) whose JOIN ON or WHERE pins the set's columns to literals: the rows this read can see. Traces through the ref leave out the values only the other rows supply. The same ref carries it wherever it is listed: scopes.*.columns[].sources[], scopes.*.outputs[].sources[] and scopes.*.logic_blocks[].fields[].",
+      "required": ["scope", "rows", "conditions"],
+      "additionalProperties": false,
+      "properties": {
+        "scope": {"type": "string", "description": "The constant row-set scope."},
+        "rows": {"type": "array", "items": {"type": "integer", "minimum": 1}, "description": "1-based positions kept, in the order of the row-set column's (<row 1>, <row 2>, ...) expression."},
+        "conditions": {"type": "array", "items": {"type": "string"}, "description": "The conjuncts that decided it."}
+      }
+    },
     "field_mapping_chain": {
       "type": "object",
       "required": [

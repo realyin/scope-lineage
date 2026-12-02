@@ -16,9 +16,14 @@
   `AND` conjuncts `<alias>.<col> = <literal>` / `IN (<literals>)` count, ON conjuncts only on a side the join
   does not preserve, and whatever cannot be decided statically (another operator, a cross-type comparison, a
   non-literal cell, `RIGHT` / `FULL` joins) keeps every row. A condition no row satisfies keeps every row and
-  adds a `constant_row_filter_matches_no_row` warning. The semantic profile restates the filtered rows and still
-  publishes no `value_domain` for such a field. A `UNION ALL` dictionary is not filtered. The schema and
-  lineage-json.md (zh/en) document `row_filter`.
+  adds a `constant_row_filter_matches_no_row` warning. A pin filters only the refs bound in its own `SELECT`: a
+  scalar or `IN` subquery that reads the set again sees every row, while a correlated reference to the outer
+  alias stays filtered. A read through a hop that is itself filtered counts only the hop's rows. The semantic
+  profile restates the filtered rows only when they agree with what the field traces to (not, say, when another
+  `UNION` branch reads every row), and still publishes no `value_domain` for such a field. A `UNION ALL`
+  dictionary is not filtered. `row_filter` is declared once in the schema (`definitions.row_filter`) for
+  `columns[].sources[]`, `outputs[].sources[]` and `logic_blocks[].fields[]`; lineage-json.md and
+  diagnostics-json.md (zh/en) document it and the warning.
 - **Fixed (contract): `INLINE` / `STACK` over literals is a constant row set, like a multi-row `VALUES` (L3-c).**
   `SELECT INLINE(ARRAY(STRUCT(...), ...)) AS (c1, c2, ...)` used as an inline dictionary minted every column with
   no source, so a field reading it had `root_source_fields == []` and no generated sources. Each column now takes

@@ -256,3 +256,164 @@ def test_the_row_filter_validates_against_the_schema():
     document["scopes"]["ROOT"]["outputs"][1]["sources"][0]["row_filter"]["rows"] = [0]
     with pytest.raises(jsonschema.ValidationError):
         validate_lineage_document(document)
+
+
+# -- review follow-ups ------------------------------------------------------------------
+# A pin filters only the refs bound in its own SELECT: a scalar or IN subquery that reads
+# the row set again under the same alias (or both unaliased) sees every row. A correlated
+# reference to the outer alias inside a subquery is bound in the outer SELECT and stays
+# filtered.
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "INSERT OVERWRITE TABLE dw.t_out SELECT g.id, (SELECT MAX(g.label) FROM dict g)"
+        " AS status_label FROM dict g WHERE g.kind = 'TypeB'",
+        "INSERT OVERWRITE TABLE dw.t_out SELECT dict.id, (SELECT MAX(label) FROM dict)"
+        " AS status_label FROM dict WHERE dict.kind = 'TypeB'",
+    ],
+    ids=["same_alias", "unaliased"],
+)
+def test_a_scalar_subquery_over_the_same_row_set_sees_every_row(sql):
+    document = _document(DICT + sql)
+    assert _roots(document) == ALL_ROWS
+    resolution = _root_output(document)["expression_resolution"]
+    assert {s["value"] for s in resolution["generated_sources"]} == {"'Zero'", "'One'", "'Nil'"}
+    assert all("row_filter" not in s for s in _root_output(document)["sources"])
+    # the outer read of the same row set is still filtered
+    assert _root_output(document, "id")["sources"][0]["row_filter"]["rows"] == [3]
+
+
+def test_an_in_subquery_over_the_same_row_set_sees_every_row():
+    document = _document(_read(
+        "JOIN dict g ON a.status = g.code AND g.kind = 'TypeB'",
+        "CASE WHEN a.kind IN (SELECT g.label FROM dict g) THEN 'y' END AS status_label",
+    ))
+    assert _roots(document) == {"src.t_a.kind", *ALL_ROWS}
+
+
+def test_a_correlated_outer_reference_inside_a_subquery_stays_filtered():
+    document = _document(
+        DICT + "INSERT OVERWRITE TABLE dw.t_out SELECT g.id,"
+        " (SELECT MAX(a.id) FROM src.t_a a WHERE a.status = g.label) AS status_label"
+        " FROM dict g WHERE g.kind = 'TypeB'"
+    )
+    assert _roots(document) == {"src.t_a.id", "src.t_a.status", "CONSTANT.'Nil'"}
+
+
+def test_a_read_through_a_filtered_hop_counts_only_the_hops_rows():
+    document = _document(_read(
+        "LEFT JOIN (SELECT d.label, d.kind, d.code FROM dict d WHERE d.code = '0') s"
+        " ON a.status = s.code AND s.kind = 'TypeA'",
+        "s.label AS status_label",
+    ))
+    assert _roots(document) == {"CONSTANT.'Zero'"}
+    output = _root_output(document)
+    assert output["sources"][0]["row_filter"]["rows"] == [1]
+    assert output["expression_resolution"]["expanded_expression"] == "'Zero'"
+
+
+def test_a_pin_the_filtered_hop_already_satisfies_adds_no_row_filter():
+    document = _document(_read(
+        "LEFT JOIN (SELECT d.label, d.kind, d.code FROM dict d WHERE d.kind = 'TypeA') s"
+        " ON a.status = s.code AND s.kind = 'TypeA'",
+        "s.label AS status_label",
+    ))
+    assert _roots(document) == {"CONSTANT.'Zero'", "CONSTANT.'One'"}
+    assert "row_filter" not in _root_output(document)["sources"][0]
+    assert not _warnings(document)
+
+
+def test_a_pin_that_no_row_of_a_filtered_hop_meets_warns_and_keeps_the_hops_rows():
+    document = _document(_read(
+        "LEFT JOIN (SELECT d.label, d.kind, d.code FROM dict d WHERE d.code = '0') s"
+        " ON a.status = s.code AND s.code = '1'",
+        "s.label AS status_label",
+    ))
+    assert _roots(document) == {"CONSTANT.'Zero'", "CONSTANT.'Nil'"}
+    assert "row_filter" not in _root_output(document)["sources"][0]
+    assert len(_warnings(document)) == 1
+
+
+def test_logic_block_fields_carrying_a_row_filter_are_declared_by_the_schema():
+    import json
+
+    import jsonschema
+    from importlib import resources
+
+    schema = json.loads(
+        resources.files("scope_lineage.schemas").joinpath("lineage.schema.json")
+        .read_text(encoding="utf-8")
+    )
+    scope = schema["properties"]["scopes"]["additionalProperties"]["properties"]
+    ref = {"$ref": "#/definitions/row_filter"}
+    field = scope["logic_blocks"]["items"]["properties"]["fields"]["items"]
+    assert field["properties"]["row_filter"] == ref
+    for key in ("columns", "outputs"):
+        assert scope[key]["items"]["properties"]["sources"]["items"]["properties"][
+            "row_filter"
+        ] == ref
+    from scope_lineage.contract.validation import validate_lineage_document
+
+    # a CASE block lists the filtered ref in its fields[], row_filter included
+    document = _document(_read(
+        "LEFT JOIN dict g ON a.status = g.code AND g.kind = 'TypeA'",
+        "CASE WHEN g.label = 'x' THEN 1 END AS status_label",
+    ))
+    fields = [
+        item
+        for block in document["scopes"]["ROOT"]["logic_blocks"]
+        for item in block.get("fields") or []
+        if "row_filter" in item
+    ]
+    assert fields and fields[0]["row_filter"]["rows"] == [1, 2]
+    validate_lineage_document(document)
+    fields[0]["row_filter"]["extra"] = True
+    with pytest.raises(jsonschema.ValidationError):
+        validate_lineage_document(document)
+
+
+# -- the profile's restatement of a filtered read (_published_values_filter) -------------
+
+
+def _profile_field(document: dict) -> dict:
+    return next(
+        f for f in build_semantic_profile(document)["fields"]
+        if f["column"].split(".")[-1] == "status_label"
+    )
+
+
+def test_the_profile_does_not_narrow_a_field_that_also_reads_every_row():
+    # one UNION branch reads the dictionary under a pin, the other reads every row: the
+    # field traces to 'Nil' too, so the restated rows must not stop at 'Zero' and 'One'
+    document = _document(
+        DICT + "INSERT OVERWRITE TABLE dw.t_out SELECT a.id, g.label AS status_label"
+        " FROM src.t_a a JOIN dict g ON a.status = g.code AND g.kind = 'TypeA'"
+        " UNION ALL SELECT a.id, g.label AS status_label"
+        " FROM src.t_a a JOIN dict g ON a.status = g.code"
+    )
+    assert _roots(document) == ALL_ROWS
+    assert "过滤后" not in _profile_field(document)["summary"]
+
+
+def test_the_profile_restates_a_read_through_a_filtered_hop_by_both_conditions():
+    document = _document(_read(
+        "LEFT JOIN (SELECT d.label, d.kind, d.code FROM dict d WHERE d.code = '0') s"
+        " ON a.status = s.code AND s.kind = 'TypeA'",
+        "s.label AS status_label",
+    ))
+    summary = _profile_field(document)["summary"]
+    assert "过滤后 1 个字面量" in summary and "'Nil'" not in summary
+    assert "d.code = '0'" in summary and "s.kind = 'TypeA'" in summary
+
+
+def test_the_profile_does_not_narrow_two_reads_with_different_rows():
+    document = _document(
+        DICT + "INSERT OVERWRITE TABLE dw.t_out SELECT a.id,"
+        " COALESCE(g1.label, g2.label) AS status_label FROM src.t_a a"
+        " LEFT JOIN dict g1 ON a.status = g1.code AND g1.kind = 'TypeA'"
+        " LEFT JOIN dict g2 ON a.status = g2.code AND g2.kind = 'TypeB'"
+    )
+    assert _roots(document) == ALL_ROWS
+    assert "过滤后" not in _profile_field(document)["summary"]

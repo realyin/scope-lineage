@@ -792,7 +792,7 @@ additive 且**带标记**的——被补丁写过的列多一个 `comment_source
 `expression_resolution` 与 `expanded_expression`）只保留这些行提供的值；行集 scope 本身仍保留
 全部行。只认顶层 `AND` 合取项中形如 `<别名>.<列> = <字面量>` 或 `<别名>.<列> IN (<字面量>…)`
 的条件；ON 里的条件只对 JOIN 不保留的一侧起作用（`INNER JOIN` 的任一侧、`LEFT JOIN` 的被连接
-一侧；`RIGHT` / `FULL` 从不）；静态判断不了的单元格或比较保留该行。没有任何行满足的条件保留
+一侧；`RIGHT` / `FULL` 从不）；静态判断不了的单元格或比较保留该行。条件只作用于绑定在本 `SELECT` 的引用（标量或 `IN` 子查询再次读取该行集时看到全部行；子查询里对外层别名的关联引用仍被过滤），经过一个本身已被过滤的中间层读取时只算该层的行。没有任何行满足的条件保留
 全部行，并加一条 `constant_row_filter_matches_no_row` 警告，而不是把血缘清空。
 
 ## 13. `scope_profile`：适合 AI 检索的确定性简表
