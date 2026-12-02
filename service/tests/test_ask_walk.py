@@ -165,3 +165,13 @@ def test_the_preamble_explains_the_unverified_basis_and_the_asker_values() -> No
     text = walk.preamble(pending=True)
 
     assert "「上轮写的依据」没在本轮核对过" in text and "「提问者给的取值」" in text
+
+
+def test_a_reference_to_the_last_result_keeps_its_rows() -> None:
+    answers = walk.walk_text("catalog-answers.md")
+    rule = answers.split("- 指代上一版**结果**", 1)[1].split("\n- ", 1)[0]
+
+    assert "「同一批」" in rule and "上一版结果里的那些行" in rule
+    assert "`LIMIT` / `TOP` / `HAVING` 一起沿用" in rule
+    assert "不是只沿用筛选条件后的全部行" in rule
+    assert "「同样的表」「再出一份」说的是同一种写法换条件" in rule

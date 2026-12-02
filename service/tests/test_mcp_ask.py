@@ -186,3 +186,13 @@ def test_the_command_serves_ask_over_stdio(inputs, tmp_path) -> None:
     assert names == {"ask", "ask_result"}
     assert "status=done" in text.splitlines()[0]
     assert len(list((tmp_path / "s").glob("*.json"))) == 1
+
+
+def test_the_stdio_server_keeps_http_client_logs_quiet(state, tmp_path) -> None:
+    import logging
+
+    from scope_lineage_service.mcp_server import HTTP_LOGGERS, quiet_http_logs
+
+    build_server(state, _service(state, tmp_path), catalog_tools=False)
+    quiet_http_logs()
+    assert all(logging.getLogger(name).level == logging.WARNING for name in HTTP_LOGGERS)

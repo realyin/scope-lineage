@@ -112,7 +112,8 @@ def test_the_lineage_skill_is_a_router_with_one_file_per_workflow():
 
 def test_the_ontology_skill_holds_the_procedure_and_the_lineage_skill_does_not():
     for name in ("references/runbook.md", "references/runbook-templates.md", "scripts/init_run.py", "scripts/runlib.sh",
-                 "scripts/fill.py", "scripts/next_step.py", "scripts/catalog_check.py", "scripts/make_corrections.py"):
+                 "scripts/fill.py", "scripts/next_step.py", "scripts/catalog_check.py", "scripts/make_corrections.py",
+                 "scripts/run_map.py"):
         assert (SKILL / name).is_file(), name
         assert not (LINEAGE / name).exists(), name
     assert not (LINEAGE / "references" / "steps").exists() and not (LINEAGE / "references" / "templates").exists()
