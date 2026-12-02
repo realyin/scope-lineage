@@ -137,6 +137,8 @@ class Run:
     # ``finished`` is emitted (it commits the turn's record), so no one sees the run done
     # before its record is.
     on_finish: Callable[[str], None] | None = field(default=None, repr=False, compare=False)
+    # set by on_finish when the record could not be written: the finished event carries it
+    store_problem: str | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         self.started = self.clock()
@@ -176,6 +178,8 @@ class Run:
                 self.on_finish(status)
             except Exception as error:  # noqa: BLE001 -- the page must still see the end
                 LOG.warning("ask: committing the run's record failed: %s", error)
+        if self.store_problem:
+            data["store_problem"] = self.store_problem
         self.emit("finished", status=status, model_id=self.model_id, **data)
 
     @property

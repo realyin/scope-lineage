@@ -7,6 +7,12 @@
   its owner only on POSIX), and a save that fails for any reason now removes its temporary file. The check
   whether another process still answers in a shared store used `os.kill(pid, 0)`, which on Windows sends
   Ctrl+C or terminates that process instead of probing it; on Windows it now looks the process up.
+- **Fixed (service): a conversation that could not be written says so.** Windows refuses to replace a file another
+  process holds open (a page and an MCP server reading the same record), and a failed write was only logged, so
+  the asker never knew the answer was not in the history. Replacing is now tried again for about two seconds on
+  Windows; if the record still cannot be written, the turn's `finished` event carries `store_problem` (the page
+  shows it under the answer, an MCP `ask` reply passes it on), and a rename, mark or delete answers 503
+  `not_saved` instead of 500 `internal`.
 - **Changed (catalog): an entity whose only own tables are state-history tables lists them.** After 0.24.0's
   fallback (summary and identifier-map tables), an entity the catalog sees only through state-history tables still
   showed an empty 「数据在哪」. As a last resort those tables are now listed, each marked 「状态历史表」, and they

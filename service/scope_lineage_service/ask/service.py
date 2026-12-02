@@ -45,7 +45,7 @@ from scope_lineage.cli_catalog_answers import CatalogAnswerError
 from . import history_search, memory
 from .loop import Limits, Model, Run, run_question
 from .models import ModelEntry, ModelSet
-from .store import MAX_TURNS, Store, summary
+from .store import MAX_TURNS, Store, not_saved, summary
 from .store import SCHEMA as STORE_SCHEMA
 from .tools import ConversationTools, ToolBox
 from .walk import system_blocks
@@ -255,7 +255,7 @@ class AskService:
                 conversation.used = self.clock()
                 if run.answer is not None:
                     conversation.brief = run.answer["brief"]
-                self._finish_record(conversation, run, record, status)
+                run.store_problem = self._finish_record(conversation, run, record, status)
                 if self.store is not None:
                     self.store.clear_running(conversation.id, run.id)
 
@@ -321,7 +321,7 @@ class AskService:
                 raise AskError(409, "read_only", "this conversation's record has an older format: "
                                                  "it can be read, not renamed")
             conversation.title = title
-            self._save(conversation)
+            self._save_or_refuse(conversation)
             return {**summary({**self._document(conversation), "schema": STORE_SCHEMA}),
                     "running": conversation.running is not None}
 
@@ -335,7 +335,10 @@ class AskService:
             if self.store is not None and self.store.running_elsewhere(conversation_id or ""):
                 raise AskError(409, "busy", "another process is answering in this conversation; "
                                             "wait for it")
-            moved = self.store.delete(conversation_id or "") if self.store is not None else False
+            try:
+                moved = self.store.delete(conversation_id or "") if self.store is not None else False
+            except OSError as error:
+                raise AskError(503, "not_saved", not_saved(error).replace("这次的改动没有存进历史", "没有删掉")) from error
             if conversation is None and not moved:
                 raise AskError(404, "conversation_gone", "no such conversation")
             self._conversations.pop(conversation_id, None)
@@ -367,7 +370,7 @@ class AskService:
             else:
                 record["mark"] = {"level": level, "at": self.now().isoformat(), "by": _local_user(),
                                   **({"note": note} if note else {})}
-            self._save(conversation)
+            self._save_or_refuse(conversation)
             return {"conversation": conversation.id, "run": run_id, "turn": record.get("turn"),
                     "mark": record.get("mark")}
 
@@ -502,7 +505,7 @@ class AskService:
     # ------------------------------------------------------------------ the record
 
     def _finish_record(self, conversation: Conversation, run: Run, record: dict,
-                       status: str | None = None) -> None:
+                       status: str | None = None) -> str | None:
         """With the lock held: the turn's record once its run ended (``status``, by default the
         run's); the card moves only on done."""
         status = status or run.status
@@ -523,7 +526,7 @@ class AskService:
                 record.update(segments=[{"index": i, "sql": sql, "role": None, "version": None, "topic": None}
                                         for i, sql in enumerate(memory.sql_segments(run.answer["text"]), 1)],
                               block_status="unread")
-        self._save(conversation)
+        return self._save(conversation)
 
     def _document(self, conversation: Conversation) -> dict:
         document = {"conversation": conversation.id, "created": conversation.started_at,
@@ -535,14 +538,22 @@ class AskService:
             document["owner"] = conversation.owner
         return document
 
-    def _save(self, conversation: Conversation) -> None:
+    def _save(self, conversation: Conversation) -> str | None:
+        """Write the record; a line for the asker when it could not be written."""
         if self.store is None or conversation.read_only:
-            return
+            return None
         now = self.store.stat_key(conversation.id)
         if conversation.disk_key is not None and now is not None and now != conversation.disk_key:
             self._merge_from_disk(conversation)
-        self.store.save(self._document(conversation))
+        problem = self.store.save(self._document(conversation))
         conversation.disk_key = self.store.stat_key(conversation.id)
+        return problem
+
+    def _save_or_refuse(self, conversation: Conversation) -> None:
+        """For a change the asker made by hand (a title, a mark): say so when it was not written."""
+        problem = self._save(conversation)
+        if problem:
+            raise AskError(503, "not_saved", problem)
 
     def _merge_from_disk(self, conversation: Conversation) -> None:
         """Another process changed the record while this one held it (only while a question

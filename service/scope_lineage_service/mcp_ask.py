@@ -223,6 +223,8 @@ def _result(service: AskService, conversation: str, run: Run, steps: int, last: 
     if holes:
         lines.append(f"待确认占位 {len(holes)} 处：要记入待确认，先问提问者，同意后用 "
                      f"add_pending(conversation={conversation}, run={run.id})")
+    if finished.get("store_problem"):
+        lines.append(str(finished["store_problem"]))
     usage = finished.get("usage") or {}
     if usage:
         lines.append(f"用量：输入 {usage.get('input_tokens', 0)}、输出 {usage.get('output_tokens', 0)} token，"

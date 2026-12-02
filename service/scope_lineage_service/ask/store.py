@@ -60,6 +60,22 @@ RUNNING = ".running"
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _ERROR_ACCESS_DENIED = 5
 _STILL_ACTIVE = 259
+# Windows refuses to replace a file another process holds open (a page or an MCP server reading
+# the same record): wait and try again, about two seconds in all, before giving up.
+_REPLACE_TRIES = 8
+_REPLACE_WAIT = 0.05
+
+
+def _replace(source: Path | str, target: Path) -> None:
+    """``os.replace``, tried again on Windows while the target is held open elsewhere."""
+    for attempt in range(_REPLACE_TRIES):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt == _REPLACE_TRIES - 1:
+                raise
+            time.sleep(_REPLACE_WAIT * 2 ** attempt)
 
 
 def _windows_process_alive(pid: int) -> bool:
@@ -102,6 +118,12 @@ def _alive(pid: int) -> bool:
     except OSError:
         return False
     return True
+
+
+def not_saved(error: OSError) -> str:
+    held = isinstance(error, PermissionError)
+    why = "记录文件正被别的程序打开（另一个问数页面或 MCP 服务在读它）" if held else f"{type(error).__name__}: {error}"
+    return f"这次的改动没有存进历史：{why}。服务重启前这个对话仍在内存里；下一次改动会再写一次。"
 
 
 def default_directory(ontology_path: str | os.PathLike) -> Path:
@@ -155,12 +177,13 @@ class Store:
             return None
         return self.directory / f"{conversation_id}.json"
 
-    def save(self, document: dict) -> None:
-        """Write one conversation's document whole (atomic); a failure is logged, not raised."""
+    def save(self, document: dict) -> str | None:
+        """Write one conversation's document whole (atomic). A failure is logged, not raised,
+        and returned as a line for the asker (None when written)."""
         path = self.path(document.get("conversation", ""))
         if path is None:
             LOG.warning("ask store: not a conversation id, nothing written")
-            return
+            return "这次的改动没有存进历史：对话编号不合规"
         data = json.dumps({**document, "schema": SCHEMA}, ensure_ascii=False, indent=1).encode("utf-8")
         try:
             with self._lock:
@@ -175,13 +198,15 @@ class Store:
                         os.fsync(fd)
                     finally:
                         os.close(fd)
-                    os.replace(temporary, path)
+                    _replace(temporary, path)
                 except BaseException:
                     with contextlib.suppress(OSError):
                         os.unlink(temporary)
                     raise
         except OSError as error:
             LOG.warning("ask store: could not write %s: %s", path.name, error)
+            return not_saved(error)
+        return None
 
     def stat_key(self, conversation_id: str) -> tuple[int, int] | None:
         """The record file's size and modification time, or None when there is none."""
@@ -355,6 +380,6 @@ class Store:
             target = trash / path.name
             if target.exists():
                 target = trash / f"{path.stem}-{time.strftime('%Y%m%d%H%M%S')}-{os.getpid()}-{time.monotonic_ns()}.json"
-            os.replace(path, target)
+            _replace(path, target)
         self._cache.pop(conversation_id, None)
         return True

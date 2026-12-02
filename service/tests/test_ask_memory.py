@@ -514,6 +514,21 @@ def service_thread_done(service, conv):
         time.sleep(0.01)
 
 
+def trace_runs(path, count):
+    """The trace's run lines once ``count`` are there: the observer writes a run's line after
+    the ``finished`` event, outside the run's lock, so a reader can be a moment early."""
+    import time
+    runs = []
+    for _ in range(300):
+        if path.exists():
+            runs = [json.loads(line) for line in path.read_text().splitlines()]
+            runs = [line for line in runs if line["kind"] == "run"]
+            if len(runs) >= count:
+                return runs
+        time.sleep(0.01)
+    return runs
+
+
 def _first_text(request):
     return request["messages"][0]["content"][0]["text"]
 
@@ -678,8 +693,7 @@ def test_the_trace_records_the_block_card_size_and_guard(toolbox, tmp_path) -> N
     conv, _ = ask(service, "客户数")
     ask(service, "按性别分", conv.id)
 
-    lines = [json.loads(line) for line in (tmp_path / "t" / f"{conv.id}.jsonl").read_text().splitlines()]
-    runs = [line for line in lines if line["kind"] == "run"]
+    runs = trace_runs(tmp_path / "t" / f"{conv.id}.jsonl", 2)
     first, second = runs[0]["memory"], runs[1]["memory"]
     assert first["block"] == "ok" and first["turn"] == 1 and first["card_chars"] > 0
     assert first["card_chars_next"] > first["card_chars"] and first["guard"] == []
@@ -697,8 +711,7 @@ def test_the_answer_and_the_trace_show_a_table_switch(toolbox, tmp_path) -> None
     line = f"这一版换了表：去掉 {CUSTOMER}，加了 {LOAN}——取数范围可能变了，上一版是 #1 v1。"
     assert event["text"].endswith(line)
     assert event["memory"]["table_switch"]["removed"] == [CUSTOMER]
-    lines = [json.loads(item) for item in (tmp_path / "t" / f"{conv.id}.jsonl").read_text().splitlines()]
-    second = [item for item in lines if item["kind"] == "run"][1]["memory"]
+    second = trace_runs(tmp_path / "t" / f"{conv.id}.jsonl", 2)[1]["memory"]
     assert second["table_switch"]["added"] == [LOAN] and line in second["notices"]
 
 

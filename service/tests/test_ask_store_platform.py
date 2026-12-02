@@ -116,3 +116,116 @@ def test_the_windows_lookup_reads_the_exit_code(monkeypatch, kernel, alive):
     monkeypatch.setattr(ctypes, "get_last_error", lambda: kernel.last_error, raising=False)
     assert store_module._windows_process_alive(1234) is alive
     assert kernel.closed == ([7] if kernel.handle else [])
+
+
+# ---------------------------------------------------------------------- a record held open (Windows)
+
+import time  # noqa: E402
+
+from scope_lineage_service.ask.fake_model import FakeModel  # noqa: E402
+from scope_lineage_service.ask.service import AskError, AskService  # noqa: E402
+from scope_lineage_service.ask.tools import ToolBox  # noqa: E402
+from scope_lineage_service.state import CatalogState  # noqa: E402
+
+
+def _flaky_replace(monkeypatch, failures: int) -> list:
+    real, calls = os.replace, []
+
+    def replace(source, target):
+        calls.append(target)
+        if len(calls) <= failures:
+            raise PermissionError(13, "The process cannot access the file because it is being used")
+        real(source, target)
+
+    monkeypatch.setattr(store_module.os, "replace", replace)
+    monkeypatch.setattr(store_module, "_REPLACE_WAIT", 0)
+    return calls
+
+
+def test_on_windows_a_held_record_is_replaced_once_it_is_let_go(tmp_path, monkeypatch):
+    store = Store(tmp_path / "ask")
+    monkeypatch.setattr(store_module.os, "name", "nt")
+    calls = _flaky_replace(monkeypatch, failures=3)
+    assert store.save(_document()) is None
+    assert len(calls) == 4 and store.load("c1")["conversation"] == "c1"
+
+
+def test_on_posix_a_refused_replace_is_not_tried_again(tmp_path, monkeypatch):
+    store = Store(tmp_path / "ask")
+    monkeypatch.setattr(store_module.os, "name", "posix")
+    calls = _flaky_replace(monkeypatch, failures=1)
+    assert "没有存进历史" in (store.save(_document()) or "")
+    assert len(calls) == 1
+    assert sorted(p.name for p in (tmp_path / "ask").iterdir()) == []
+
+
+def test_a_record_held_too_long_is_reported_not_raised(tmp_path, monkeypatch):
+    store = Store(tmp_path / "ask")
+    monkeypatch.setattr(store_module.os, "name", "nt")
+    calls = _flaky_replace(monkeypatch, failures=99)
+    problem = store.save(_document())
+    assert problem and "正被别的程序打开" in problem
+    assert len(calls) == store_module._REPLACE_TRIES
+    assert sorted(p.name for p in (tmp_path / "ask").iterdir()) == []
+
+
+@pytest.fixture
+def held_service(inputs, tmp_path, monkeypatch):
+    state = CatalogState(str(inputs["ontology"]), semantics=str(inputs["semantics"]),
+                         pending=str(inputs["pending"]))
+    service = AskService(ToolBox(state, max_sql=8192), FakeModel(state, delay=0), store=Store(tmp_path / "s"))
+    monkeypatch.setattr(store_module, "_REPLACE_WAIT", 0)
+    return service
+
+
+def _ask(service, question):
+    conversation, run = service.ask(question, None)
+    done = False
+    while not done:
+        _, done = run.wait_events(0, 5)
+    for _ in range(200):
+        with service._lock:
+            if all(item["status"] != "running" for item in conversation.turns):
+                break
+        time.sleep(0.01)
+    return conversation, run
+
+
+def _hold_every_record(monkeypatch):
+    def refuse(source, target):
+        raise PermissionError(13, "being used by another process")
+    monkeypatch.setattr(store_module.os, "name", "nt")
+    monkeypatch.setattr(store_module.os, "replace", refuse)
+
+
+def test_an_answer_that_was_not_stored_says_so_in_its_finished_event(held_service, monkeypatch):
+    _hold_every_record(monkeypatch)
+    _, run = _ask(held_service, "客户数")
+    finished = [e for e in run.events if e["type"] == "finished"][-1]
+    assert finished["status"] == "done"
+    assert "没有存进历史" in finished["store_problem"]
+
+
+def test_a_stored_answer_carries_no_store_problem(held_service):
+    _, run = _ask(held_service, "客户数")
+    assert "store_problem" not in [e for e in run.events if e["type"] == "finished"][-1]
+
+
+def test_a_rename_a_mark_and_a_delete_that_were_not_stored_answer_503(held_service, monkeypatch):
+    conversation, run = _ask(held_service, "客户数")
+    _hold_every_record(monkeypatch)
+    for call in (lambda: held_service.rename(conversation.id, "新名字"),
+                 lambda: held_service.mark(conversation.id, run.id, "helpful"),
+                 lambda: held_service.delete(conversation.id)):
+        with pytest.raises(AskError) as caught:
+            call()
+        assert (caught.value.status, caught.value.kind) == (503, "not_saved")
+        assert "正被别的程序打开" in caught.value.message
+
+
+def test_the_mcp_reply_passes_the_store_problem_on(held_service, monkeypatch):
+    from scope_lineage_service.mcp_ask import _result
+
+    _hold_every_record(monkeypatch)
+    conversation, run = _ask(held_service, "客户数")
+    assert "没有存进历史" in _result(held_service, conversation.id, run, 0, None)
