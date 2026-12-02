@@ -536,7 +536,7 @@ def test_every_question_starts_with_todays_date_and_the_system_prompt_never_chan
     systems = {json.dumps(r["system"], ensure_ascii=False) for r in model.requests}
     tools = {json.dumps(r["tools"], ensure_ascii=False) for r in model.requests}
     assert len(systems) == 1 and len(tools) == 1
-    assert [t["name"] for t in model.requests[0]["tools"]][-1] == "recall"
+    assert [t["name"] for t in model.requests[0]["tools"]][-2:] == ["recall", "search_cases"]
     assert not any("（时区 +08:00）" in block_["text"] for block_ in model.requests[0]["system"])
 
 

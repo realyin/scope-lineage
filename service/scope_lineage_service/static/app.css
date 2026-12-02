@@ -190,6 +190,14 @@ ul.plain li { padding: 0.15rem 0; }
 .ask-history-title { display: block; overflow-wrap: anywhere; }
 .ask-history-title[aria-current="true"] { font-weight: 600; }
 .ask-history-meta { font-size: 0.85em; }
+.ask-history-search { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; margin: 0.3rem 0; }
+.ask-history-search input[type="search"] { flex: 1 1 8rem; min-width: 0; }
+.ask-history-search label { font-size: 0.85em; flex-basis: 100%; }
+.ask-history-snippet { font-size: 0.85em; overflow-wrap: anywhere; color: var(--muted, inherit); }
+.ask-mark { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; margin-top: 0.6rem;
+  padding-top: 0.5rem; border-top: 1px dashed var(--line); }
+.ask-mark-confirm { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; width: 100%; }
+.ask-mark-confirm input { flex: 1 1 12rem; min-width: 0; }
 .ask-history-actions { display: flex; gap: 0.6rem; font-size: 0.85em; }
 .ask-history-rename { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
 .ask-history-rename input { flex: 1 1 8rem; min-width: 0; font: inherit; color: var(--text); background: var(--panel);

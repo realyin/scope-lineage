@@ -9,7 +9,7 @@ import pytest
 from service_paths import REPO
 
 from scope_lineage_service.ask import walk
-from scope_lineage_service.ask.tools import CHECK_SQL, CONTEXT, QUERY, RECALL, SEARCH
+from scope_lineage_service.ask.tools import CHECK_SQL, CONTEXT, QUERY, RECALL, SEARCH, SEARCH_CASES
 
 SOURCES = {
     "catalog-answers.md": REPO / "skills" / "scope-lineage-ask" / "references" / "catalog-answers.md",
@@ -46,7 +46,7 @@ def test_the_preamble_maps_commands_and_states_limits_without_restating_steps() 
     for limit in ("不执行 SQL", "读不到任何文件", "提问者的语言"):
         assert limit in text
     named = set(re.findall(r"`([a-z_]+)\(", text))
-    offered = {tool["name"] for tool in (SEARCH, CONTEXT, QUERY, CHECK_SQL, RECALL)}
+    offered = {tool["name"] for tool in (SEARCH, CONTEXT, QUERY, CHECK_SQL, RECALL, SEARCH_CASES)}
     assert named == offered
 
 

@@ -292,6 +292,8 @@ export function historyMeta(row, now, offset) {
     else if (when.date.slice(0, 4) === today.date.slice(0, 4)) parts.push(`${when.date.slice(5)} ${when.time}`);
     else parts.push(when.date);
   }
+  if (row.confirmed) parts.push(`已确认 ${row.confirmed}`);
+  if (row.helpful) parts.push(`有用 ${row.helpful}`);
   if (row.running) parts.push("回答中");
   if (row.read_only) parts.push("旧格式，只读");
   return parts.join(" · ");
@@ -310,4 +312,12 @@ function localParts(iso, offset) {
   }
   const text = shifted.toISOString();
   return { date: text.slice(0, 10), time: text.slice(11, 16) };
+}
+
+// What a mark on an answer says: the level as the page names it, the date and the note.
+export function markText(mark) {
+  if (!mark || !mark.level) return null;
+  const level = mark.level === "confirmed" ? "已确认为标准答案" : "标为有用（未确认）";
+  const day = typeof mark.at === "string" ? mark.at.slice(0, 10) : "";
+  return [level, day, mark.note ? `依据：${mark.note}` : ""].filter(Boolean).join(" · ");
 }

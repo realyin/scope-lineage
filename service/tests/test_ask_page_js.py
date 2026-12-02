@@ -256,3 +256,15 @@ def test_the_answer_keeps_the_process_view_the_server_built() -> None:
 ])
 def test_a_history_row_says_how_many_questions_and_when(row, expected) -> None:
     assert _call("historyMeta", row, "2026-12-01T20:00:00+08:00", "+08:00") == expected
+
+
+def test_a_mark_reads_as_its_level_date_and_note() -> None:
+    assert _call("markText", None) is None
+    assert _call("markText", {"level": "helpful", "at": "2026-12-01T10:00:00+08:00"}) == "标为有用（未确认） · 2026-12-01"
+    assert _call("markText", {"level": "confirmed", "at": "2026-12-01T10:00:00+08:00", "note": "和月报核对过"}) \
+        == "已确认为标准答案 · 2026-12-01 · 依据：和月报核对过"
+
+
+def test_the_history_row_counts_marked_answers() -> None:
+    row = {"turns": 3, "confirmed": 1, "helpful": 2}
+    assert _call("historyMeta", row) == "3 问 · 已确认 1 · 有用 2"

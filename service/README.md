@@ -490,7 +490,7 @@ refused on an address other than loopback (it spends money and the server has no
 | `--ask-trace DIR` | off | append a record of every question run to `DIR/<conversation id>.jsonl`, see below |
 | `--ask-store DIR` | `$SCOPE_LINEAGE_HOME/ask/<folder>-<hash>/` | where every conversation's full record is kept (`<conversation id>.json`), so it survives a restart, see [Conversation history](#conversation-history) |
 | `--no-ask-store` | off | keep conversations in memory only: nothing written to disk |
-| `--ask-allow-remote` | off | answer the conversation list, rename and delete on a server others reach (`--allow-host`) |
+| `--ask-allow-remote` | off | answer the conversation list, search, rename, delete and marks on a server others reach (`--allow-host`) |
 | `--ask-card-budget N` | 6000 | characters the conversation state card may take before older topics are archived (at least 500) |
 | `--ask-today YYYY-MM-DD` | the server clock | the date every question is told is today (for tests and evaluation runs) |
 
@@ -535,6 +535,8 @@ How it runs:
 | GET | `/api/ask/conversations` | `limit` (default 50): every conversation, the most recently updated first -- `conversation`, `title` (the asker's, or the first question's first 40 characters), `titled`, `created`, `updated`, `turns`, `last_question`, `owner`, `read_only`, `running` -- with `total` and `stored`; 403 `forbidden_remote` on a server other machines reach, unless started with `--ask-allow-remote` |
 | POST | `/api/ask/conversation/title` | `application/json`: `conversation`, `title` (1 to 80 characters); 200 with the list row, 409 `read_only` for an older record; 403 as above |
 | POST | `/api/ask/conversation/delete` | `application/json`: `conversation`; the record moves to the store's `trash/` folder (never removed); 409 `busy` while it is answering, 404 when there is no such conversation; 403 as above |
+| GET | `/api/ask/search` | `q` (required), `cases=1` (only marked answers), `limit` (default 20, at most 50): turns of every conversation that share words with `q` -- question weighted first, then SQL, then answer -- best first: `conversation`, `title`, `turn`, `run`, `question`, `snippet`, `mark`, `updated`, with `total` and `stored`; deleted conversations are left out; 403 as above |
+| POST | `/api/ask/mark` | `application/json`: `conversation`, `run` (required), `level` (`helpful`, `confirmed`, or null to clear), `note` (up to 200 characters); marks a finished answer, 200 with the mark; 409 `not_answered` for an answer not finished, 409 `read_only` for an older record; 403 as above |
 
 ### Conversation history
 
@@ -556,6 +558,26 @@ The ask panel keeps every conversation on disk unless told not to:
 - **Reach.** The list shows every conversation to whoever reaches the port. `--ask` binds a loopback address
   only, but `--allow-host` (a proxy or a tunnel) lets others in; then the list, rename and delete answer 403
   unless the server was started with `--ask-allow-remote`. Opening a conversation still needs its id.
+- **Search.** A box above the list finds turns of every conversation by their words (question, SQL, answer);
+  "只看已标记的回答" keeps the marked ones. The search reads the records in memory (no index is built).
+
+### Reference cases
+
+Under each finished answer the asker can mark it **有用** (one click) or **确认为标准答案** (with an optional
+note of up to 200 characters, such as how it was checked), or clear the mark. The mark is kept on that turn of
+the record: `mark: {level: helpful | confirmed, at, by, note}`, `by` being the local user. Both levels are
+clicked by whoever uses the panel; on a single-person panel that is the catalog owner checking an answer or
+the asker finding it useful, and the two are labelled apart wherever they show.
+
+Marked answers are what the model's sixth panel-only tool returns. `search_cases(text)` looks through the
+other conversations' marked turns for words shared with `text` and returns at most three: the question, the
+level and date (and the note), the catalog version then and now, and the SQL then -- never the answer text.
+Nothing is put into the prompt on its own; the model calls the tool. The preamble tells it to call it once
+after `search_catalog`, to treat a case as a lead and not a source (every table, column and condition taken
+from it is checked again with `catalog_context` and cited from this turn's material, the SQL still goes
+through `check_sql`), to follow this turn's material when a case disagrees and say how, never to let a 有用
+case stand alone as the basis of a rule, and to write 「参考了案例：…」 when it used one. A case from another
+catalog version says 目录已变. Each turn now records the catalog version it was answered under (`catalog`).
 
 ### Conversation memory
 

@@ -19,8 +19,8 @@ block), ``block_status``, ``topic``, ``card_after`` (the card the next question 
 (set when the asker renames the conversation; the list otherwise shows the first question)
 and ``owner`` (the local user who started it; recorded, not yet used to filter).
 
-``list`` summarises every record, newest first, reading a file again only when its size or
-modification time changed. ``delete`` moves a record into ``DIR/trash/`` (mode 0700), never
+``list`` summarises every record, newest first, and ``records`` gives the records themselves
+(for search); both read a file again only when its size or modification time changed. ``delete`` moves a record into ``DIR/trash/`` (mode 0700), never
 removes it: emptying the trash is the person's.
 
 A file of another schema version is read but never written: the conversation can be shown
@@ -65,6 +65,7 @@ def summary(document: dict) -> dict:
     first = next((str(item.get("question") or "") for item in turns if item.get("question")), "")
     last = next((str(item.get("question") or "") for item in reversed(turns) if item.get("question")), "")
     title = document.get("title") if isinstance(document.get("title"), str) else None
+    levels = [item["mark"].get("level") for item in turns if isinstance(item.get("mark"), dict)]
     return {
         "conversation": document.get("conversation"),
         "title": title or first[:TITLE_CHARS] or "（空对话）",
@@ -75,6 +76,8 @@ def summary(document: dict) -> dict:
         "last_question": last[:LAST_QUESTION_CHARS],
         "owner": document.get("owner") if isinstance(document.get("owner"), str) else None,
         "read_only": document.get("schema") != SCHEMA,
+        "confirmed": levels.count("confirmed"),
+        "helpful": levels.count("helpful"),
     }
 
 
@@ -89,7 +92,7 @@ class Store:
         elif not self.directory.is_dir():
             raise NotADirectoryError(f"{directory} is not a directory")
         self._lock = threading.Lock()
-        self._summaries: dict[str, tuple[tuple[int, int], dict]] = {}
+        self._cache: dict[str, tuple[tuple[int, int], dict, dict]] = {}
 
     def path(self, conversation_id: str) -> Path | None:
         if not _SAFE_ID.fullmatch(conversation_id or ""):
@@ -148,10 +151,10 @@ class Store:
             self.save({key: value for key, value in document.items() if key != "read_only"})
         return document
 
-    def list(self) -> list[dict]:
-        """Every record's summary, the most recently updated first; a file that cannot be
-        read is skipped (and logged)."""
-        rows = []
+    def _read_all(self) -> list[tuple[dict, dict]]:
+        """Every readable record with its summary; a file that cannot be read is skipped (and
+        logged), one unchanged since the last read comes from the cache."""
+        found = []
         seen = set()
         for path in self.directory.glob("*.json"):
             name = path.stem
@@ -163,9 +166,9 @@ class Store:
                 continue
             key = (stat.st_size, stat.st_mtime_ns)
             seen.add(name)
-            cached = self._summaries.get(name)
+            cached = self._cache.get(name)
             if cached is not None and cached[0] == key:
-                rows.append(cached[1])
+                found.append((cached[1], cached[2]))
                 continue
             try:
                 document = json.loads(path.read_text(encoding="utf-8"))
@@ -176,11 +179,20 @@ class Store:
                 LOG.warning("ask store: %s is not a conversation's record", path.name)
                 continue
             row = summary(document)
-            self._summaries[name] = (key, row)
-            rows.append(row)
-        for name in set(self._summaries) - seen:
-            del self._summaries[name]
+            self._cache[name] = (key, row, document)
+            found.append((row, document))
+        for name in set(self._cache) - seen:
+            del self._cache[name]
+        return found
+
+    def list(self) -> list[dict]:
+        """Every record's summary, the most recently updated first."""
+        rows = [row for row, _ in self._read_all()]
         return sorted(rows, key=lambda row: str(row.get("updated") or ""), reverse=True)
+
+    def records(self) -> list[dict]:
+        """Every readable record (shared with the cache: read, never change)."""
+        return [document for _, document in self._read_all()]
 
     def delete(self, conversation_id: str) -> bool:
         """Move the record into the trash; False when there is no such record."""
@@ -196,5 +208,5 @@ class Store:
             if target.exists():
                 target = trash / f"{path.stem}-{time.strftime('%Y%m%d%H%M%S')}-{os.getpid()}-{time.monotonic_ns()}.json"
             os.replace(path, target)
-        self._summaries.pop(conversation_id, None)
+        self._cache.pop(conversation_id, None)
         return True

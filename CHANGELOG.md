@@ -13,6 +13,15 @@
   `POST /api/ask/conversation/title` and `POST /api/ask/conversation/delete`; on a server others reach
   (`--allow-host`) they answer 403 unless started with `--ask-allow-remote`. Records gain two optional fields,
   `title` and `owner` (the local user, recorded only); older records are read and continued as they are.
+- **Added (service): mark answers, search the history, and let the model find marked answers as leads.**
+  Under a finished answer the asker can mark it 有用 or 确认为标准答案 (with an optional note), or clear the mark;
+  the mark is kept on that turn of the record, and the list counts marked answers. A search box above the list
+  finds turns of every conversation by their words. A new panel-only tool, `search_cases(text)`, returns at most
+  three marked answers of other conversations -- question, level, date, catalog version then and now, and the SQL,
+  never the answer text; the preamble tells the model to treat them as leads to check again, never as sources, and
+  to say when it used one. Nothing is injected without the tool call. New endpoints `GET /api/ask/search` and
+  `POST /api/ask/mark` (403 on a server others reach unless `--ask-allow-remote`); each turn now records the
+  catalog version it was answered under. The packaged walk is unchanged: the rule lives in the service preamble.
 - **Changed (skills): 问数 is its own skill, `skills/scope-lineage-ask/`.** Its `SKILL.md` triggers on data questions
   against an ontology catalog and holds the walk (`references/catalog-answers.md`, moved from
   `skills/scope-lineage/workflows/`) and the "what is X" reference (`references/catalog-questions.md`, moved from
