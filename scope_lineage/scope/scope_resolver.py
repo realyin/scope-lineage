@@ -32,7 +32,7 @@ from ._constants import DIALECT, _SCOPE_ID_ATTR
 from .set_operations import value_branch_ids
 from .sqlglot_walk import _classify_extended, _inside_nested_set_op, _source_free_leaf_sources
 from .constant_row_filters import apply_constant_row_filters
-from .constant_rows import constant_row_columns
+from .constant_rows import constant_generator_rows, constant_row_columns
 from .column_ref_resolver import _ambiguous_ref, _materialized_star_column_state, _resolve_column_refs_in_expr  # noqa: F401
 from .sqlglot_walk import _REGEX_COLUMN_METACHARACTERS, _compiled_column_pattern
 from .select_scope import _resolve_select_scope, _star_modifiers  # noqa: F401
@@ -262,6 +262,12 @@ def _resolve_lateral_scope(
     names = [c.name if hasattr(c, "name") else str(c) for c in alias_columns]
 
     inner = lateral.this
+    # L3-c: INLINE / STACK over literals is a constant row set, as a multi-row VALUES is.
+    constant_rows = constant_generator_rows(inner)
+    if constant_rows is not None and (not names or len(names) == len(constant_rows[0])):
+        names = names or list(constant_rows[0])
+    else:
+        constant_rows = None
     if not names:
         names = _infer_lateral_output_names(inner)
     if not names:
@@ -274,6 +280,10 @@ def _resolve_lateral_scope(
             "expression": _compact_sql(inner),
             "output_columns": list(names),
         })
+
+    if constant_rows is not None:
+        scope_data.columns.extend(constant_row_columns(names, constant_rows[1]))
+        return
 
     # A LATERAL VIEW generator is evaluated against the FROM/JOIN namespace of its
     # containing SELECT. Resolving an originally unqualified input against the synthetic

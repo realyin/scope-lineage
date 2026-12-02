@@ -19,6 +19,16 @@
   adds a `constant_row_filter_matches_no_row` warning. The semantic profile restates the filtered rows and still
   publishes no `value_domain` for such a field. A `UNION ALL` dictionary is not filtered. The schema and
   lineage-json.md (zh/en) document `row_filter`.
+- **Fixed (contract): `INLINE` / `STACK` over literals is a constant row set, like a multi-row `VALUES` (L3-c).**
+  `SELECT INLINE(ARRAY(STRUCT(...), ...)) AS (c1, c2, ...)` used as an inline dictionary minted every column with
+  no source, so a field reading it had `root_source_fields == []` and no generated sources. Each column now takes
+  its per-row constants, the expression `(<row 1>, <row 2>, ...)` and the `VALUES` classification rule, and a
+  pinning JOIN filter narrows it (L3-b). The same holds for the `LATERAL VIEW INLINE(...) t AS ...` spelling
+  (which traced every column to the whole call as one constant), an unaliased `SELECT INLINE(...)` (one column
+  named by the call; now one column per struct field, `col1..` for unnamed fields), and `STACK(n, ...)` in a
+  `SELECT` list or `LATERAL VIEW` (unaliased: `col0..`). A generator that reads a column, an array that is not a
+  literal `ARRAY` of `STRUCT`s of one width, or a `STACK` whose values do not fill its rows keeps the previous
+  shape.
 
 ## 0.24.0
 - **Changed (catalog): an entity with no core or extension table lists its summary and identifier-map tables.**
