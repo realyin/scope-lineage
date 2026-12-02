@@ -278,3 +278,36 @@ export function memoryView(memory) {
     statements, assumptions, problem,
   };
 }
+
+// One line under a conversation's title in the history list: how many questions, when it was
+// last updated (today: the time; this year: month-day and time; else the date), and whether it
+// is answering now or an older record that can only be read. ``now`` and ``offset`` are for
+// tests; the page passes neither and gets the browser's clock and time zone.
+export function historyMeta(row, now, offset) {
+  const parts = [`${Number(row.turns) || 0} 问`];
+  const when = row.updated ? localParts(row.updated, offset) : null;
+  if (when) {
+    const today = localParts(now || new Date().toISOString(), offset);
+    if (when.date === today.date) parts.push(`今天 ${when.time}`);
+    else if (when.date.slice(0, 4) === today.date.slice(0, 4)) parts.push(`${when.date.slice(5)} ${when.time}`);
+    else parts.push(when.date);
+  }
+  if (row.running) parts.push("回答中");
+  if (row.read_only) parts.push("旧格式，只读");
+  return parts.join(" · ");
+}
+
+function localParts(iso, offset) {
+  const moment = new Date(iso);
+  if (Number.isNaN(moment.getTime())) return null;
+  let shifted = moment;
+  if (offset) {
+    const sign = offset.startsWith("-") ? -1 : 1;
+    const [hours, minutes] = offset.slice(1).split(":").map(Number);
+    shifted = new Date(moment.getTime() + sign * (hours * 60 + minutes) * 60000);
+  } else {
+    shifted = new Date(moment.getTime() - moment.getTimezoneOffset() * 60000);
+  }
+  const text = shifted.toISOString();
+  return { date: text.slice(0, 10), time: text.slice(11, 16) };
+}

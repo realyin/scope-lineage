@@ -746,9 +746,9 @@ def test_the_memory_options_reach_the_service(inputs, tmp_path) -> None:
     assert "ask store:" in notice and "2026-01-31" in notice
 
     plain, notice = _ask_service(_parser().parse_args(["http", str(inputs["ontology"]),
-                                                       "--ask-dev-fake-model"]), state)
+                                                       "--ask-dev-fake-model", "--no-ask-store"]), state)
     assert plain.store is None and plain.card_budget == memory.DEFAULT_CARD_BUDGET
-    assert "ask store" not in notice
+    assert "ask store: off" in notice
     with pytest.raises(CatalogAnswerError):
         _ask_service(_parser().parse_args(["http", str(inputs["ontology"]), "--ask-dev-fake-model",
                                            "--ask-today", "31/01/2026"]), state)

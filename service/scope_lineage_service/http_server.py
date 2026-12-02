@@ -128,6 +128,12 @@ ASK_NOT_CONFIGURED = (
 ASK_FIELDS = {"question": str, "conversation": str, "model": str}
 ANSWER_FIELDS = {"table", "question", "asked", "seen", "kind", "answer", "reason", "choice",
                  "to", "by", "target", "value"}
+ASK_HISTORY_REMOTE_REFUSED = (
+    "this server can be reached from other machines (--allow-host): the conversation list, rename "
+    "and delete would show and change every conversation for whoever reaches it; start it with "
+    "--ask-allow-remote to answer them anyway"
+)
+DEFAULT_LIST_LIMIT = 50
 ANSWERS_REMOTE_REFUSED = (
     "this server can be reached from other machines (a non-loopback --host, or --allow-host): "
     "it takes no answers, whose text reaches the context pack, the ask panel's model and MCP; "
@@ -290,6 +296,28 @@ ENDPOINTS = [
                         "brief, the state card as the page shows it (memory), read_only (an older "
                         "record format: shown, not continued) and stored (--ask-store). JSON only."),
         "params": {"conversation": "required: the conversation id"},
+    },
+    {
+        "method": "GET", "path": "/api/ask/conversations", "ask": True,
+        "description": ("Every conversation, the most recently updated first: id, title (the asker's, "
+                        "or the first question), created, updated, turns, last question, owner, "
+                        "read_only, running; total and stored (on disk, or memory only). 403 on a "
+                        "server other machines reach, unless started with --ask-allow-remote. JSON only."),
+        "params": {"limit": f"how many to return (default {DEFAULT_LIST_LIMIT})"},
+    },
+    {
+        "method": "POST", "path": "/api/ask/conversation/title", "ask": True,
+        "description": ("Rename a conversation (1 to 80 characters); 200 with its list row. 409 for an "
+                        "older record format. 403 on a server other machines reach, unless started "
+                        "with --ask-allow-remote."),
+        "params": {"body": "application/json: conversation (required), title (required)"},
+    },
+    {
+        "method": "POST", "path": "/api/ask/conversation/delete", "ask": True,
+        "description": ("Delete a conversation: its record moves to the store's trash folder (never "
+                        "removed). 409 while it is answering, 404 when there is no such conversation. "
+                        "403 on a server other machines reach, unless started with --ask-allow-remote."),
+        "params": {"body": "application/json: conversation (required)"},
     },
     {
         "method": "POST", "path": "/api/answers", "answers": True,
@@ -597,6 +625,9 @@ class CatalogHandler(BaseHTTPRequestHandler):
             "/api/ask/events": {"GET": self._ask_events},
             "/api/ask/cancel": {"POST": self._ask_cancel},
             "/api/ask/conversation": {"GET": self._ask_conversation},
+            "/api/ask/conversations": {"GET": self._ask_conversations},
+            "/api/ask/conversation/title": {"POST": self._ask_title},
+            "/api/ask/conversation/delete": {"POST": self._ask_delete},
         }
         return routes
 
@@ -985,6 +1016,39 @@ class CatalogHandler(BaseHTTPRequestHandler):
         service = self._asking()
         self._send_json(200, service.conversation(params.one("conversation", required=True)))
 
+    def _ask_history(self):
+        service = self._asking()
+        if self.server.ask_history_refused:
+            raise RequestError(403, "forbidden_remote", ASK_HISTORY_REMOTE_REFUSED)
+        return service
+
+    def _ask_conversations(self, query: str) -> None:
+        params = _Params(query, {"limit"})
+        params.json_only()
+        service = self._ask_history()
+        limit = params.integer("limit", DEFAULT_LIST_LIMIT)
+        if limit < 1:
+            raise _bad("limit takes an integer >= 1")
+        listed = service.conversations()
+        rows = listed["conversations"]
+        self._send_json(200, {**listed, "conversations": rows[:limit], "total": len(rows)})
+
+    def _ask_title(self, query: str) -> None:
+        _Params(query, set())
+        service = self._ask_history()
+        payload = self._json_request({"conversation": str, "title": str})
+        if not isinstance(payload.get("conversation"), str) or not isinstance(payload.get("title"), str):
+            raise _bad("conversation and title are required")
+        self._send_json(200, service.rename(payload["conversation"], payload["title"]))
+
+    def _ask_delete(self, query: str) -> None:
+        _Params(query, set())
+        service = self._ask_history()
+        payload = self._json_request({"conversation": str})
+        if not isinstance(payload.get("conversation"), str):
+            raise _bad("conversation is required")
+        self._send_json(200, service.delete(payload["conversation"]))
+
     def _json_request(self, fields: dict) -> dict:
         """A JSON object body holding only ``fields`` (name -> type; null means absent)."""
         body, content_type = self._read_body()
@@ -1189,10 +1253,11 @@ class CatalogHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, address, state: CatalogState, *, max_body: int, allowed_hosts, quiet,
-                 ask=None, answers_remote_refused=False):
+                 ask=None, answers_remote_refused=False, ask_history_refused=False):
         self.state = state
         self.ask = ask
         self.answers_remote_refused = answers_remote_refused
+        self.ask_history_refused = ask_history_refused
         self.max_body = max_body
         self.allowed_hosts = frozenset(allowed_hosts)
         self.quiet = quiet
@@ -1209,14 +1274,17 @@ def make_server(
     quiet: bool = False,
     ask=None,
     answers_allow_remote: bool = False,
+    ask_allow_remote: bool = False,
 ) -> CatalogHTTPServer:
     """A server bound to ``host:port`` (port 0: any free port); call ``serve_forever``.
     ``ask`` is an ``ask.service.AskService``, or None for no ask endpoints.
     ``answers_allow_remote`` lets the answers endpoints write on a server other machines
-    can reach (``_reachable_from_elsewhere``)."""
+    can reach (``_reachable_from_elsewhere``); ``ask_allow_remote`` does the same for the ask
+    panel's conversation list, rename and delete."""
     allowed = set(LOOPBACK) | {_host_of(host)} | {_host_of(item) for item in allow_hosts}
-    refused = _reachable_from_elsewhere(host, allow_hosts) and not answers_allow_remote
+    elsewhere = _reachable_from_elsewhere(host, allow_hosts)
     return CatalogHTTPServer(
         (host, port), state, max_body=max_body, allowed_hosts=allowed, quiet=quiet, ask=ask,
-        answers_remote_refused=refused,
+        answers_remote_refused=elsewhere and not answers_allow_remote,
+        ask_history_refused=elsewhere and not ask_allow_remote,
     )

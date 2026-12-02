@@ -244,3 +244,15 @@ def test_the_answer_keeps_the_process_view_the_server_built() -> None:
     ]
     vm = _call("viewModel", events)
     assert vm["answer"]["process"] == process
+
+
+@pytest.mark.parametrize("row, expected", [
+    ({"turns": 3, "updated": "2026-12-01T14:05:09+08:00"}, "3 问 · 今天 14:05"),
+    ({"turns": 1, "updated": "2026-11-30T09:30:00+08:00"}, "1 问 · 11-30 09:30"),
+    ({"turns": 2, "updated": "2025-06-01T09:30:00+08:00"}, "2 问 · 2025-06-01"),
+    ({"turns": 0, "updated": None}, "0 问"),
+    ({"turns": 2, "updated": "2026-12-01T08:00:00+08:00", "running": True}, "2 问 · 今天 08:00 · 回答中"),
+    ({"turns": 1, "updated": "2026-12-01T08:00:00+08:00", "read_only": True}, "1 问 · 今天 08:00 · 旧格式，只读"),
+])
+def test_a_history_row_says_how_many_questions_and_when(row, expected) -> None:
+    assert _call("historyMeta", row, "2026-12-01T20:00:00+08:00", "+08:00") == expected

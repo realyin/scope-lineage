@@ -1,8 +1,11 @@
-"""``--ask-store DIR``: every conversation's full record on disk, so it survives a restart.
+"""The ask store: every conversation's full record on disk, so it survives a restart.
 
-Off unless the option names a directory; there is no default place (the record holds the
-asker's words, pasted SQL and pasted results, and the catalog directory is often in a
-repository or on a shared drive). The directory is created with mode 0700; each conversation
+On by default, in ``default_directory``: ``$SCOPE_LINEAGE_HOME/ask/<folder>-<hash>/`` (the
+home is ``~/.scope-lineage`` when the variable is unset), one folder per catalog, keyed by the
+absolute path of its ``ontology.json`` -- never beside the catalog, which is often in a
+repository or on a shared drive, while the record holds the asker's words, pasted SQL and
+pasted results. ``--ask-store DIR`` names another place, ``--no-ask-store`` keeps
+conversations in memory only. The directory is created with mode 0700; each conversation
 is one file, ``DIR/<conversation id>.json``, mode 0600, rewritten whole after every change
 through a temporary file and ``os.replace`` (a crash leaves the old or the new file, never half).
 
@@ -12,7 +15,13 @@ state card's state (``memory.py``) and ``turns``: per question its number, ``sta
 with its role and the version code gave the current one), ``block`` (the parsed increment
 block), ``block_status``, ``topic``, ``card_after`` (the card the next question carries),
 ``tools`` (each call's name and arguments, never the result text), ``model``, ``started`` and
-``finished``. At most ``MAX_TURNS`` questions a conversation.
+``finished``. At most ``MAX_TURNS`` questions a conversation. Two optional fields: ``title``
+(set when the asker renames the conversation; the list otherwise shows the first question)
+and ``owner`` (the local user who started it; recorded, not yet used to filter).
+
+``list`` summarises every record, newest first, reading a file again only when its size or
+modification time changed. ``delete`` moves a record into ``DIR/trash/`` (mode 0700), never
+removes it: emptying the trash is the person's.
 
 A file of another schema version is read but never written: the conversation can be shown
 and recalled, not continued. A question still ``running`` when the file is read (the server
@@ -21,18 +30,52 @@ stopped mid-answer) is marked ``interrupted``; it never updated the card.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import re
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 LOG = logging.getLogger(__name__)
 SCHEMA = "ask-store/1"
 MAX_TURNS = 200
 _SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+TITLE_CHARS = 40
+LAST_QUESTION_CHARS = 60
+TRASH = "trash"
+
+
+def default_directory(ontology_path: str | os.PathLike) -> Path:
+    """Where a catalog's conversations go when no ``--ask-store`` is given."""
+    home = os.environ.get("SCOPE_LINEAGE_HOME")
+    root = Path(home) if home else Path.home() / ".scope-lineage"
+    catalog = Path(ontology_path).resolve()
+    folder = re.sub(r"[^\w.-]", "_", catalog.parent.name)[:40] or "catalog"
+    digest = hashlib.sha256(str(catalog).encode("utf-8")).hexdigest()[:8]
+    return root / "ask" / f"{folder}-{digest}"
+
+
+def summary(document: dict) -> dict:
+    """What the list shows of one record."""
+    turns = [item for item in document.get("turns") or [] if isinstance(item, dict)]
+    first = next((str(item.get("question") or "") for item in turns if item.get("question")), "")
+    last = next((str(item.get("question") or "") for item in reversed(turns) if item.get("question")), "")
+    title = document.get("title") if isinstance(document.get("title"), str) else None
+    return {
+        "conversation": document.get("conversation"),
+        "title": title or first[:TITLE_CHARS] or "（空对话）",
+        "titled": bool(title),
+        "created": document.get("created"),
+        "updated": document.get("updated") or document.get("created"),
+        "turns": len(turns),
+        "last_question": last[:LAST_QUESTION_CHARS],
+        "owner": document.get("owner") if isinstance(document.get("owner"), str) else None,
+        "read_only": document.get("schema") != SCHEMA,
+    }
 
 
 class Store:
@@ -46,6 +89,7 @@ class Store:
         elif not self.directory.is_dir():
             raise NotADirectoryError(f"{directory} is not a directory")
         self._lock = threading.Lock()
+        self._summaries: dict[str, tuple[tuple[int, int], dict]] = {}
 
     def path(self, conversation_id: str) -> Path | None:
         if not _SAFE_ID.fullmatch(conversation_id or ""):
@@ -103,3 +147,54 @@ class Store:
         if changed and not read_only:
             self.save({key: value for key, value in document.items() if key != "read_only"})
         return document
+
+    def list(self) -> list[dict]:
+        """Every record's summary, the most recently updated first; a file that cannot be
+        read is skipped (and logged)."""
+        rows = []
+        seen = set()
+        for path in self.directory.glob("*.json"):
+            name = path.stem
+            if not _SAFE_ID.fullmatch(name):
+                continue
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            key = (stat.st_size, stat.st_mtime_ns)
+            seen.add(name)
+            cached = self._summaries.get(name)
+            if cached is not None and cached[0] == key:
+                rows.append(cached[1])
+                continue
+            try:
+                document = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as error:
+                LOG.warning("ask store: could not read %s: %s", path.name, error)
+                continue
+            if not isinstance(document, dict) or document.get("conversation") != name:
+                LOG.warning("ask store: %s is not a conversation's record", path.name)
+                continue
+            row = summary(document)
+            self._summaries[name] = (key, row)
+            rows.append(row)
+        for name in set(self._summaries) - seen:
+            del self._summaries[name]
+        return sorted(rows, key=lambda row: str(row.get("updated") or ""), reverse=True)
+
+    def delete(self, conversation_id: str) -> bool:
+        """Move the record into the trash; False when there is no such record."""
+        path = self.path(conversation_id)
+        if path is None or not path.is_file():
+            return False
+        trash = self.directory / TRASH
+        with self._lock:
+            if not trash.exists():
+                trash.mkdir(mode=0o700)
+                os.chmod(trash, 0o700)
+            target = trash / path.name
+            if target.exists():
+                target = trash / f"{path.stem}-{time.strftime('%Y%m%d%H%M%S')}-{os.getpid()}-{time.monotonic_ns()}.json"
+            os.replace(path, target)
+        self._summaries.pop(conversation_id, None)
+        return True

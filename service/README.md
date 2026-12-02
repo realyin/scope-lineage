@@ -488,7 +488,9 @@ refused on an address other than loopback (it spends money and the server has no
 | `--ask-idle-minutes` | 60 | an idle conversation is dropped after this |
 | `--ask-dev-fake-model` | off | **development aid**, see below |
 | `--ask-trace DIR` | off | append a record of every question run to `DIR/<conversation id>.jsonl`, see below |
-| `--ask-store DIR` | off | keep every conversation's full record in `DIR/<conversation id>.json`, so it survives a restart, see [Conversation memory](#conversation-memory) |
+| `--ask-store DIR` | `$SCOPE_LINEAGE_HOME/ask/<folder>-<hash>/` | where every conversation's full record is kept (`<conversation id>.json`), so it survives a restart, see [Conversation history](#conversation-history) |
+| `--no-ask-store` | off | keep conversations in memory only: nothing written to disk |
+| `--ask-allow-remote` | off | answer the conversation list, rename and delete on a server others reach (`--allow-host`) |
 | `--ask-card-budget N` | 6000 | characters the conversation state card may take before older topics are archived (at least 500) |
 | `--ask-today YYYY-MM-DD` | the server clock | the date every question is told is today (for tests and evaluation runs) |
 
@@ -513,9 +515,10 @@ How it runs:
   each question (input, cache reads and writes, output).
 - **Follow-ups** carry the conversation's state card, not the transcript: every question's message starts
   with today's date and the card (see [Conversation memory](#conversation-memory)), and the model can fetch
-  an earlier turn with `recall`. Conversations live in server memory under an unguessable id; without
-  `--ask-store` a restart loses them, and the page says so. One question runs at a time per conversation;
-  **停止** cancels it (at the next model event or tool call).
+  an earlier turn with `recall`. Conversations live under an unguessable id and are kept on disk (see
+  [Conversation history](#conversation-history)), so a refresh or a restart picks them up again; with
+  `--no-ask-store` they live in server memory only, a restart loses them, and the page says so. One question
+  runs at a time per conversation; **停止** cancels it (at the next model event or tool call).
 - **Safety.** Every POST must be JSON from this page's own origin (`Origin` exactly this host and port,
   `Sec-Fetch-Site: same-origin`, on top of the Host check), so no other site open in the browser can spend
   money or write the pending file; the page polls `GET /api/ask/events` (long polling, plain JSON responses
@@ -528,7 +531,31 @@ How it runs:
 | POST | `/api/ask` | `application/json`: `question` (at most 20,000 characters after trimming, enough for a pasted SQL; longer is 400 `bad_input`, and the page, which shows the limit from the status's `max_question_chars`, asks for the paste in parts before sending), `conversation` for a follow-up, `model` (an id from the status; default the server's default; a follow-up may name another); 202 with the conversation and run ids and the model, 400 for an unknown model, 409 for one that cannot answer now, while that conversation is still answering (`busy`), when it holds its 200 questions (`conversation_full`) or when its stored record has an older format (`read_only`) |
 | GET | `/api/ask/events` | `conversation`, `run`, `after` (last event number seen), `wait` (0-25 s, default 20) |
 | POST | `/api/ask/cancel` | `application/json`: `conversation` |
-| GET | `/api/ask/conversation` | `conversation`: its runs still in memory, `turns` (every question of its record: `turn`, `question`, `status`, `topic`, `version`, `answer`, `notices`), the last `brief`, `memory` (the state card as the page shows it: current topic and SQL version, conditions, assumptions, statements, withdrawn statements, topic index, open question), `read_only` and `stored` |
+| GET | `/api/ask/conversation` | `conversation`: its runs still in memory, `turns` (every question of its record: `turn`, `question`, `status`, `topic`, `version`, `answer`, `notices`), the last `brief`, `memory` (the state card as the page shows it: current topic and SQL version, conditions, assumptions, statements, withdrawn statements, topic index, open question), `read_only`, `stored` and `title` |
+| GET | `/api/ask/conversations` | `limit` (default 50): every conversation, the most recently updated first -- `conversation`, `title` (the asker's, or the first question's first 40 characters), `titled`, `created`, `updated`, `turns`, `last_question`, `owner`, `read_only`, `running` -- with `total` and `stored`; 403 `forbidden_remote` on a server other machines reach, unless started with `--ask-allow-remote` |
+| POST | `/api/ask/conversation/title` | `application/json`: `conversation`, `title` (1 to 80 characters); 200 with the list row, 409 `read_only` for an older record; 403 as above |
+| POST | `/api/ask/conversation/delete` | `application/json`: `conversation`; the record moves to the store's `trash/` folder (never removed); 409 `busy` while it is answering, 404 when there is no such conversation; 403 as above |
+
+### Conversation history
+
+The ask panel keeps every conversation on disk unless told not to:
+
+- **Where.** Without options, in `$SCOPE_LINEAGE_HOME/ask/<folder>-<hash>/` (`~/.scope-lineage` when the
+  variable is unset): one folder per catalog, `<folder>` being the name of the directory holding
+  `ontology.json` and `<hash>` the first 8 hex digits of the sha256 of its absolute path. Never beside the
+  catalog, which is often in a repository or on a shared drive: the record holds the asker's words, pasted SQL
+  and pasted results. `--ask-store DIR` puts it elsewhere; `--no-ask-store` keeps conversations in memory only
+  (nothing written; a restart or an hour idle loses them). The start message prints the place.
+- **What.** One file a conversation, `<id>.json` (`ask-store/1`, written whole and atomically, directory mode
+  0700, files 0600): the turns, the state card, and two optional fields -- `title` when the asker renames it
+  and `owner`, the local user who started it (recorded, not used to filter: the panel is for one person on one
+  machine). A record written before these fields is read and continued as it is.
+- **The page.** A list beside the panel (folded above it on a narrow screen) shows every conversation with its
+  title, number of questions and last update; opening one continues it, and each can be renamed or deleted.
+  Delete moves the file into `trash/` in the same folder; emptying it is the person's.
+- **Reach.** The list shows every conversation to whoever reaches the port. `--ask` binds a loopback address
+  only, but `--allow-host` (a proxy or a tunnel) lets others in; then the list, rename and delete answer 403
+  unless the server was started with `--ask-allow-remote`. Opening a conversation still needs its id.
 
 ### Conversation memory
 
@@ -606,17 +633,18 @@ from one question to the next, all kept by the service's code -- no extra model 
 The page shows each answer's topic and SQL version, the lines the guard and the budget added, and (folded)
 the statements and assumptions in effect after it.
 
-**`--ask-store DIR`** keeps each conversation's full record on disk, off unless given and with no default
-place. The directory is created with mode 0700; each conversation is `DIR/<conversation id>.json`, mode 0600,
+**The ask store** keeps each conversation's full record on disk: in the default place of
+[Conversation history](#conversation-history), or in `--ask-store DIR`; `--no-ask-store` turns it off. The directory is created with mode 0700; each conversation is `DIR/<conversation id>.json`, mode 0600,
 rewritten whole through a temporary file and a rename after every change. Per question it holds the asker's
 text, the answer shown, every SQL block with its role and version, the parsed increment block, the card after
 the turn, and each tool call's name and arguments -- never a tool's result (catalog text), the system prompt or
-a key. **It stores the question text, including any SQL or result data pasted into it**, so name a place
-outside any repository or shared drive; delete a file to forget a conversation. The record format is
+a key. **It stores the question text, including any SQL or result data pasted into it**, so a place given with
+`--ask-store` belongs outside any repository or shared drive; delete a conversation on the page (or its file) to
+forget it. The record format is
 versioned (`schema: "ask-store/1"`); a file of another version is shown and recalled but never continued or
 rewritten. After a restart a conversation is read back when its id is next used; a question that was running
 is marked `interrupted` and never updated the card. At most 200 questions a conversation (409
-`conversation_full`). Without `--ask-store` the same record lives in memory, and the card, the date, the
+`conversation_full`). With `--no-ask-store` the same record lives in memory, and the card, the date, the
 guard and `recall` work the same until the conversation is dropped.
 
 ### Several models (`--ask-models`)
