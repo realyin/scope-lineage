@@ -1163,6 +1163,7 @@ _WARNING_GLOSSES = {
     "star_not_expanded": "SELECT * 未能展开（缺少 schema 元数据）",
     "ambiguous_unqualified": "未限定列有多个可行来源，保持歧义未归属",
     "lateral_alias_ambiguous": "投影里的名字按同层别名读了，但列未知的来源可能也有这一列（Spark 先读源列）",
+    "constant_row_filter_matches_no_row": "JOIN ON / WHERE 对常量行集（VALUES 等）的条件没有一行满足，按全部行保留",
 }
 
 WARNINGS_DOC_FORMAT = "warnings-md/1"

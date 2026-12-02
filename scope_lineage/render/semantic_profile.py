@@ -3373,7 +3373,10 @@ def _derivation(document: dict, chain: dict | None, context: dict) -> list[dict]
                     has_udf=has_udf,
                     column_types=context["column_types"],
                     values_filter=(
-                        _values_filter(document, ordered, position)
+                        _values_filter(
+                            document, ordered, position,
+                            (chain or {}).get("root_source_fields") or (),
+                        )
                         if step.get("step_type") == "constant"
                         else None
                     ),
@@ -3385,6 +3388,53 @@ def _derivation(document: dict, chain: dict | None, context: dict) -> list[dict]
 
 
 def _values_filter(
+    document: dict, steps: Sequence[dict], position: int, roots: Sequence[str] = ()
+) -> tuple[list[int], list[str], int] | None:
+    """C-P6's WHERE reading of a VALUES list, else the contract's ``row_filter`` (L3-b).
+
+    C-P6 reads WHERE pins on single-input chains only. When its rows disagree with what
+    the field traces to -- a filtered hop under a JOIN pin narrows further -- the
+    contract's reading, which applies every layer, is used instead.
+    """
+    cells = _values_cells(steps[position])
+    where = _where_values_filter(document, steps, position)
+    if where is not None and cells is not None and _rows_agree_with_roots(cells, where[0], roots):
+        return where
+    return _published_values_filter(
+        document, steps, position, str(steps[position].get("scope_id")), roots
+    )
+
+
+def _values_cells(step: Mapping) -> list[exp.Expression] | None:
+    expression = str(step.get("expression_sql") or "")
+    node = semantic_text.parse_expression(expression) if expression.startswith("(") else None
+    return list(node.expressions) if isinstance(node, exp.Tuple) else None
+
+
+def _rows_agree_with_roots(
+    cells: Sequence[exp.Expression], kept: Sequence[int], roots: Sequence[str]
+) -> bool:
+    """Whether a row reading matches the literals the field traces to.
+
+    Every kept literal must be among the field's roots, and no literal only the dropped
+    rows hold may be. Without roots (no chain) there is nothing to check against.
+    """
+    if not roots:
+        return True
+    root_set = set(roots)
+    literal = {
+        index: f"CONSTANT.{cell.sql(dialect=semantic_text.DIALECT)}"
+        for index, cell in enumerate(cells)
+        if isinstance(cell, exp.Literal)
+    }
+    kept_ids = {literal[index] for index in kept if index in literal}
+    dropped_only = {
+        text for index, text in literal.items() if index not in kept
+    } - kept_ids
+    return kept_ids <= root_set and not dropped_only & root_set
+
+
+def _where_values_filter(
     document: dict, steps: Sequence[dict], position: int
 ) -> tuple[list[int], list[str], int] | None:
     """C-P6: the rows of an inline VALUES list this field can still read, or None.
@@ -3431,6 +3481,62 @@ def _values_filter(
     if not pins or len(kept) == len(rows):
         return None
     return kept, [f"{columns[column]} = '{value}'" for column, value in pins], len(rows)
+
+
+def _published_values_filter(
+    document: dict,
+    steps: Sequence[dict],
+    position: int,
+    bottom: str,
+    roots: Sequence[str] = (),
+) -> tuple[list[int], list[str], int] | None:
+    """L3-b: the rows the contract's ``row_filter`` marks say this chain reads, or None.
+
+    Every mark on the chain's later steps is a read of the row set; nested reads (an
+    outer read through a filtered hop) narrow each other, so their rows must form a chain
+    of subsets: the smallest is kept and every condition is named. Reads whose rows are
+    not nested (two aliases with different pins) give None. So does a field whose
+    ``root_source_fields`` still hold a literal only the dropped rows supply: a read
+    without a mark (another UNION branch, say) sees those rows too.
+    """
+    cells = _values_cells(steps[position])
+    if cells is None:
+        return None
+    scopes = _scopes(document)
+    readings: set[tuple[tuple[int, ...], tuple[str, ...]]] = set()
+    for step in steps[position + 1:]:
+        scope_id = str(step.get("scope_id"))
+        output_field = str(step.get("output_field") or "")
+        for output in (scopes.get(scope_id) or {}).get("outputs") or []:
+            if output_field not in {
+                f"{scope_id}.{output.get('name')}", *(output.get("target_columns") or [])
+            }:
+                continue
+            for source in output.get("sources") or []:
+                row_filter = source.get("row_filter") or {}
+                if row_filter.get("scope") == bottom:
+                    readings.add((
+                        tuple(int(row) for row in row_filter.get("rows") or []),
+                        tuple(str(text) for text in row_filter.get("conditions") or []),
+                    ))
+    if not readings:
+        return None
+    ordered = sorted(readings, key=lambda reading: len(reading[0]))
+    if any(not set(inner[0]) <= set(outer[0]) for inner, outer in zip(ordered, ordered[1:])):
+        return None
+    rows = ordered[0][0]
+    count = len(cells)
+    if not rows or any(row < 1 or row > count for row in rows):
+        return None
+    conditions: list[str] = []
+    for _rows, texts in reversed(ordered):
+        conditions.extend(text for text in texts if text not in conditions)
+    if not conditions:
+        return None
+    kept = [row - 1 for row in rows]
+    if not _rows_agree_with_roots(cells, kept, roots):
+        return None
+    return kept, conditions, count
 
 
 def _group_by_keys(document: dict, scope_id: str) -> list[str]:

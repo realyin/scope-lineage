@@ -26,6 +26,42 @@ AMBIGUOUS_SCOPE_ID = "AMBIGUOUS"
 NON_PHYSICAL_SOURCE_SCOPES = frozenset({"UNKNOWN", CONSTANT_SCOPE_ID, SYSTEM_SCOPE_ID, AMBIGUOUS_SCOPE_ID})
 
 
+@dataclass(frozen=True)
+class RowFilter:
+    """Which rows of a constant row set one read can see (L3-b).
+
+    Set on the SourceRef a SELECT reads a constant row set through (a multi-row VALUES,
+    or INLINE / STACK over literals) when its JOIN ON or WHERE pins a column of that row
+    set to literals. ``rows`` are the 1-based positions kept, in the order of the row-set
+    column's ``(<row 1>, <row 2>, ...)`` expression. ``excluded`` are the leaf sources
+    (scope, column) only the dropped rows supply for the column this ref reads: a trace
+    through the ref leaves them out. ``full_expression`` is that column's expression over
+    every row and ``expression`` the same over the kept rows (a bare cell for one row):
+    an expansion through the ref shows the second in place of the first. ``conditions``
+    are the conjuncts that decided it.
+    """
+    scope: str
+    rows: tuple
+    excluded: frozenset = frozenset()
+    full_expression: str = ""
+    expression: str = ""
+    # The conjuncts that decided it, as written (qualifiers kept, quotes dropped).
+    conditions: tuple = ()
+
+
+@dataclass(frozen=True)
+class RowCell:
+    """One row's cell of a constant row-set column (internal, not serialized).
+
+    ``literal`` is a comparable key for a plain literal cell -- ("string", text),
+    ("number", Decimal), ("boolean", bool) or ("null",) -- and None for any other cell,
+    which no condition can rule out statically.
+    """
+    text: str
+    literal: Optional[tuple]
+    sources: tuple = ()
+
+
 @dataclass
 class SourceRef:
     """A reference from a column to an upstream scope + column."""
@@ -45,6 +81,9 @@ class SourceRef:
     # from the unexpandable-SELECT-* fallback star, whose ``*`` really means "all
     # columns flow" — one shape carried both meanings and consumers had to guess.
     rowset: bool = field(default=False, compare=False)
+    # Set only on a read of a constant row set whose JOIN ON / WHERE pins one of its
+    # columns to literals: the rows this read can see (L3-b).
+    row_filter: Optional[RowFilter] = field(default=None, compare=False)
 
 
 @dataclass
@@ -89,6 +128,10 @@ class ScopeColumn:
     target_field_resolution: Optional[str] = None
     target_field_corrected: Optional[bool] = None
     target_metadata_table: Optional[str] = None
+    # Internal, not serialized: one cell per row when the column belongs to a constant row
+    # set of several rows (multi-row VALUES, INLINE / STACK over literals), in row order.
+    # A JOIN ON / WHERE over the row set evaluates its literal conditions against them.
+    row_cells: Optional[List[RowCell]] = None
 
 
 @dataclass

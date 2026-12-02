@@ -412,6 +412,13 @@ def _trace_column(
             source_trace = _trace_column(
                 result, source.scope, source_column, dominant, visited
             )
+            if source.row_filter is not None and source.row_filter.excluded:
+                # L3-b: this read sees only some rows of a constant row set.
+                excluded = source.row_filter.excluded
+                source_trace.sources = [
+                    item for item in source_trace.sources
+                    if (item[0], item[1]) not in excluded
+                ]
         traced.sources.extend(source_trace.sources)
         traced.window_context.extend(source_trace.window_context)
         traced.rowset_sources.extend(source_trace.rowset_sources)

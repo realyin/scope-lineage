@@ -315,3 +315,60 @@ def test_an_equality_between_two_earlier_aliases_of_a_repeated_source_stays_a_fi
     last = _join_details(result)[-1]
     assert _key_sides(last) == [("a", "b1")]
     assert [f["expression"] for f in last["condition_filters"]] == ["`b`.`p` = `c`.`p`"]
+
+
+# -- L1-c: a key pair's right side must carry this JOIN's own alias -------------------
+# Off the self-join path, `_join_key_pair_from_expr` matched the sides by source id only.
+# When the joined source is read under another alias too, an equality naming that other
+# alias was taken as this JOIN's key: in `JOIN t_d c ON c.v = a.k2 AND b.p = a.x`, the
+# JOIN of `c` listed `(a.x, b.p)` as a key whose right side is `b`.
+
+L1C_SCHEMA = {
+    "src.t_a": ["id", "k1", "k2", "x"],
+    "src.t_b": ["y", "k", "nm"],
+    "src.t_d": ["v", "ty", "nm", "p"],
+    "dw.t_out": ["id", "n1", "n2"],
+}
+
+
+def _l1c_details(sql):
+    return _join_details(parse_scope_lineage(sql, task_name="demo", schema=L1C_SCHEMA))
+
+
+def test_an_equality_on_another_alias_of_the_joined_source_is_not_this_joins_key():
+    details = _l1c_details(
+        "INSERT OVERWRITE TABLE dw.t_out SELECT a.id, b.nm AS n1, c.nm AS n2 "
+        "FROM src.t_a a JOIN src.t_d b ON a.k1 = b.v "
+        "JOIN src.t_d c ON c.v = a.k2 AND b.p = a.x"
+    )
+    assert _key_sides(details[1]) == [("a", "c")]
+    assert [f["expression"] for f in details[1]["condition_filters"]] == ["`b`.`p` = `a`.`x`"]
+    assert details[1]["trace_status"] == "complete"
+
+
+def test_a_join_whose_on_names_only_another_alias_of_its_source_has_no_key():
+    details = _l1c_details(
+        "INSERT OVERWRITE TABLE dw.t_out SELECT s.id, c.nm AS n1, d.nm AS n2 "
+        "FROM (SELECT id, k1 FROM src.t_a) s JOIN src.t_d c ON s.k1 = c.v "
+        "JOIN src.t_d d ON c.p = s.k1"
+    )
+    assert _key_sides(details[0]) == [("s", "c")]
+    assert details[1]["right_alias"] == "d"
+    assert details[1]["join_key_pairs"] == []
+    assert [f["expression"] for f in details[1]["condition_filters"]] == ["`c`.`p` = `s`.`k1`"]
+    assert details[1]["missing_reasons"] == ["missing_join_key_pairs"]
+
+
+def test_keys_across_sources_and_branches_are_unchanged():
+    chain = _l1c_details(
+        "INSERT OVERWRITE TABLE dw.t_out SELECT a.id, e.nm AS n1, c.nm AS n2 "
+        "FROM src.t_a a JOIN src.t_b e ON a.k1 = e.k JOIN src.t_d c ON e.y = c.v"
+    )
+    assert [_key_sides(d) for d in chain] == [[("a", "e")], [("e", "c")]]
+    branches = _l1c_details(
+        "WITH l AS (SELECT v, p FROM src.t_d WHERE ty = 'L'), "
+        "r AS (SELECT v, p FROM src.t_d WHERE ty = 'R') "
+        "INSERT OVERWRITE TABLE dw.t_out SELECT a.id, l.p AS n1, r.p AS n2 "
+        "FROM src.t_a a JOIN l ON a.k1 = l.v JOIN r ON l.p = r.v"
+    )
+    assert [_key_sides(d) for d in branches] == [[("a", "l")], [("l", "r")]]

@@ -24,6 +24,7 @@ from .scope_types import (
     DiagnosticWarning,
 )
 from ._constants import DIALECT, _SCOPE_ID_ATTR
+from .constant_rows import constant_generator_rows, constant_row_columns
 from ..function_catalog import KNOWN_FUNCTION_NAMES, _KNOWN_UDAFS
 from .sequences import _unique_ordered
 from .source_refs import _constant_sources, _source_ref_binding_key
@@ -192,6 +193,13 @@ def _resolve_projection(
     multi_alias_cols = _resolve_multi_alias_projection(proj, sg_scope, result, schema)
     if multi_alias_cols:
         return multi_alias_cols
+
+    if not isinstance(proj, (exp.Alias, exp.Aliases)):
+        # L3-c: an unaliased INLINE / STACK over literals takes the generator's own names
+        # (the struct field names; STACK's col0..) and its rows.
+        constant_rows = constant_generator_rows(inner)
+        if constant_rows is not None:
+            return constant_row_columns(*constant_rows)
 
     udtf_cols = _resolve_projection_udtf(inner, name, sg_scope, result, schema)
     if udtf_cols:
@@ -364,6 +372,11 @@ def _resolve_multi_alias_projection(
     names = [name for name in names if name]
     if not names:
         return []
+
+    # L3-c: INLINE / STACK over literals is a constant row set, as a multi-row VALUES is.
+    constant_rows = constant_generator_rows(inner)
+    if constant_rows is not None and len(constant_rows[0]) == len(names):
+        return constant_row_columns(names, constant_rows[1])
 
     sources = _resolve_column_refs_in_expr(inner, sg_scope, result, schema)
     expression = proj.sql(dialect=DIALECT)

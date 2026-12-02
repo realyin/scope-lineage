@@ -51,6 +51,7 @@ from .lineage_fact_gaps import (
     _root_gap_reasons_for_output,
 )
 from .passthrough_resolution import _propagate_passthrough_expression_resolution
+from .constant_row_filters import row_filter_of, row_filtered_expression, without_excluded_rows
 from .logic_block import _populate_logic_blocks, _populate_merge_root_logic_blocks  # noqa: F401
 
 
@@ -1093,16 +1094,25 @@ def _collect_field_mapping_steps(
     for source in output.sources:
         source_key = (source.scope, source.column)
         if source_key in output_lookup:
+            source_roots: list[str] = []
             _collect_field_mapping_steps(
                 result,
                 source.scope,
                 source.column,
                 output_lookup,
                 steps,
-                root_sources,
+                source_roots,
                 trace_state,
                 seen=set(seen),
             )
+            if source.row_filter is not None and source.row_filter.excluded:
+                # L3-b: this read sees only some rows of a constant row set.
+                excluded = {
+                    _scope_field_id(scope, column)
+                    for scope, column in source.row_filter.excluded
+                }
+                source_roots = [root for root in source_roots if root not in excluded]
+            _extend_unique(root_sources, source_roots)
         else:
             if (
                 _is_internal_scope_id(source.scope)
@@ -2183,6 +2193,15 @@ def _resolve_internal_scope_expression_resolution(result: ScopeLineageResult) ->
                     else:
                         upstream_expanded_expression = str(upstream.expanded_expression)
                     upstream_transform = str(upstream.transform or "")
+                # L3-b: a read of a constant row set under a pinning JOIN ON / WHERE sees
+                # only the rows the condition keeps.
+                row_filter = row_filter_of(output.sources, source_id, field, qualifier)
+                upstream_generated_sources = without_excluded_rows(
+                    list(upstream_generated_sources), row_filter
+                )
+                upstream_expanded_expression = row_filtered_expression(
+                    upstream_expanded_expression, row_filter
+                )
                 expanded_expression = budget.substitute(
                     expanded_expression,
                     upstream_expanded_expression,

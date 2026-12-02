@@ -65,6 +65,14 @@ def to_dict(obj: Any) -> Any:
             # Row-set dependency, not a column read; without the key a consumer cannot
             # tell this star from the all-columns SELECT-* fallback star.
             ref["rowset"] = True
+        if obj.row_filter is not None:
+            # A read of a constant row set under a JOIN ON / WHERE that pins its columns:
+            # the rows (1-based, in the row-set column's expression order) it can see.
+            ref["row_filter"] = {
+                "scope": obj.row_filter.scope,
+                "rows": list(obj.row_filter.rows),
+                "conditions": list(obj.row_filter.conditions),
+            }
         return ref
     if isinstance(obj, ScopeJoin):
         return _scope_join_to_dict(obj)
