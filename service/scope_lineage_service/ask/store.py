@@ -6,7 +6,8 @@ absolute path of its ``ontology.json`` -- never beside the catalog, which is oft
 repository or on a shared drive, while the record holds the asker's words, pasted SQL and
 pasted results. ``--ask-store DIR`` names another place, ``--no-ask-store`` keeps
 conversations in memory only. The directory is created with mode 0700; each conversation
-is one file, ``DIR/<conversation id>.json``, mode 0600, rewritten whole after every change
+is one file, ``DIR/<conversation id>.json``, mode 0600 (on Windows, which has no such modes, the
+folder's own access rights apply), rewritten whole after every change
 through a temporary file and ``os.replace`` (a crash leaves the old or the new file, never half).
 
 The file (``schema: "ask-store/1"``) holds ``conversation``, ``created``, ``updated``, the
@@ -37,6 +38,7 @@ gone is removed when next read. Each turn records where it was asked (``via``: `
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -55,11 +57,42 @@ TITLE_CHARS = 40
 LAST_QUESTION_CHARS = 60
 TRASH = "trash"
 RUNNING = ".running"
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_ERROR_ACCESS_DENIED = 5
+_STILL_ACTIVE = 259
+
+
+def _windows_process_alive(pid: int) -> bool:
+    """Whether a process exists and has not exited, asked without touching it (Windows)."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = getattr(ctypes, "WinDLL")("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:   # no such process, or one we may not open (alive, someone else's)
+        return getattr(ctypes, "get_last_error")() == _ERROR_ACCESS_DENIED
+    try:
+        code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return True
+        return code.value == _STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def _alive(pid: int) -> bool:
+    """Whether the process that wrote a ``.running`` marker still runs. On Windows
+    ``os.kill`` is no probe -- signal 0 is ``CTRL_C_EVENT`` there and any other number
+    terminates the process -- so the process is looked up instead."""
     if pid == os.getpid():
         return True
+    if os.name == "nt":
+        return _windows_process_alive(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -131,19 +164,21 @@ class Store:
         data = json.dumps({**document, "schema": SCHEMA}, ensure_ascii=False, indent=1).encode("utf-8")
         try:
             with self._lock:
+                # mkstemp creates the file readable and writable by its owner only (0600 on
+                # POSIX); no os.fchmod, which Windows does not have.
                 fd, temporary = tempfile.mkstemp(prefix=".tmp-", suffix=".json", dir=self.directory)
                 try:
-                    os.fchmod(fd, 0o600)
-                    view = memoryview(data)
-                    while view:
-                        view = view[os.write(fd, view):]
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
-                try:
+                    try:
+                        view = memoryview(data)
+                        while view:
+                            view = view[os.write(fd, view):]
+                        os.fsync(fd)
+                    finally:
+                        os.close(fd)
                     os.replace(temporary, path)
                 except BaseException:
-                    os.unlink(temporary)
+                    with contextlib.suppress(OSError):
+                        os.unlink(temporary)
                     raise
         except OSError as error:
             LOG.warning("ask store: could not write %s: %s", path.name, error)

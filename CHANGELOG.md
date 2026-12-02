@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- **Fixed (service): the ask store works on Windows.** Since 0.23.0 every saved conversation called `os.fchmod`,
+  which Windows does not have, so every question on the ask panel failed with `internal` (`AttributeError`) and
+  left an empty `.tmp-*.json` in the store. The call is gone (the temporary file is already created readable by
+  its owner only on POSIX), and a save that fails for any reason now removes its temporary file. The check
+  whether another process still answers in a shared store used `os.kill(pid, 0)`, which on Windows sends
+  Ctrl+C or terminates that process instead of probing it; on Windows it now looks the process up.
 - **Changed (catalog): an entity whose only own tables are state-history tables lists them.** After 0.24.0's
   fallback (summary and identifier-map tables), an entity the catalog sees only through state-history tables still
   showed an empty 「数据在哪」. As a last resort those tables are now listed, each marked 「状态历史表」, and they
