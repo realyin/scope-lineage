@@ -7,6 +7,18 @@
   drop out of the 「另有 N 张表」 count. An entity with a core, extension, summary or identifier-map table is
   unchanged (its state-history tables are not added beside them); intermediate and dependent tables are never
   listed there.
+- **Fixed (contract): a JOIN ON / WHERE that pins a constant row set's columns filters its rows (L3-b).** Since a
+  multi-row `VALUES` keeps every row, a field reading it under `LEFT JOIN dict g ON a.status = g.code AND
+  g.kind = 'TypeA'` still traced to the rows the condition rules out. The reading source ref now carries
+  `row_filter: {scope, rows, conditions}`, and `root_source_fields`, `end_to_end_lineage`, the reading output's
+  `expression_resolution.generated_sources` and its `expanded_expression` keep only the kept rows' values
+  (`('Zero', 'One')` instead of `('Zero', 'One', 'Nil')`); the row-set scope still lists every row. Only top-level
+  `AND` conjuncts `<alias>.<col> = <literal>` / `IN (<literals>)` count, ON conjuncts only on a side the join
+  does not preserve, and whatever cannot be decided statically (another operator, a cross-type comparison, a
+  non-literal cell, `RIGHT` / `FULL` joins) keeps every row. A condition no row satisfies keeps every row and
+  adds a `constant_row_filter_matches_no_row` warning. The semantic profile restates the filtered rows and still
+  publishes no `value_domain` for such a field. A `UNION ALL` dictionary is not filtered. The schema and
+  lineage-json.md (zh/en) document `row_filter`.
 
 ## 0.24.0
 - **Changed (catalog): an entity with no core or extension table lists its summary and identifier-map tables.**

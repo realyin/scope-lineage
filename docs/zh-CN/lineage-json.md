@@ -359,7 +359,7 @@ CTE 名按所在查询块的词法作用域绑定。例如，一个嵌套查询�
 | `name` | 当前 scope 的输出名。 |
 | `output_ordinal` | 从 0 开始的输出位置；重复字段名或 MERGE 多分支时不能只按 name 区分。 |
 | `transform` | 粗粒度变换：`DIRECT`、`EXPRESSION`、`AGGREGATE`、`WINDOW`、`CONDITIONAL`、`CONSTANT`、`UNION`、`EXPAND_ALL`。 |
-| `expression` | 当前 scope 中的 SQL 表达式。例外：多行 `VALUES`（如 `SELECT * FROM VALUES (...), (...) AS t(...)`、多行 `INSERT ... VALUES`）作用域的列，写成逐行取值的清单 `(<第1行>, <第2行>, …)`，每行一项、不去重——这是一列可能取的值，不是一个元组值；`sources[]` 是各行取值（去重），变换类型取各行一致的分类，不一致时为 `EXPRESSION`。单行 `VALUES` 仍是那一个值。 |
+| `expression` | 当前 scope 中的 SQL 表达式。例外：多行 `VALUES`（如 `SELECT * FROM VALUES (...), (...) AS t(...)`、多行 `INSERT ... VALUES`）作用域的列，写成逐行取值的清单 `(<第1行>, <第2行>, …)`，每行一项、不去重——这是一列可能取的值，不是一个元组值；`sources[]` 是各行取值（去重），变换类型取各行一致的分类，不一致时为 `EXPRESSION`。单行 `VALUES` 仍是那一个值。在钉住其列的 `JOIN ON` / `WHERE` 下读取该行集时可能只看到部分行：见第 12 节的 `row_filter`。 |
 | `display_expression` | 可选，仅当别名解析改变了文本时出现：把 `expression` 里本 scope 的本地 FROM 别名改写为真实表名后的展示用表达式——别名全部指向同一物理源时去掉限定符（裸列），跨多源时各列限定为真实表名。字符串常量、注释和大小写保持原文。只是展示形式，`expression` / `expression_resolution` 这两项血缘事实不受影响；mapping.md 渲染步骤表达式时优先读它。 |
 | `expanded_expression` | 尽可能展开到物理来源限定名后的表达式。 |
 | `expansion_truncated` | 仅为 true 时出现：该表达式在展开保护上限处被截断，文本以 `/* expansion truncated at <guard>=<limit> */` 结尾。被截断的只有文本——来源事实、链路和端到端血缘仍然完整。 |
@@ -783,6 +783,17 @@ additive 且**带标记**的——被补丁写过的列多一个 `comment_source
 表示该 `column="*"` 引用是 **行集依赖**（`COUNT(*)`、`ROW_NUMBER()` 等零列读取的
 表达式）——它不代表"全部列流动"；后者是 `SELECT *` 无法展开时的回落星号（无此键）。
 消费方不得把带 `rowset` 键的星号当成列使用。
+
+读取常量行集（多行 `VALUES`，或对字面量的 `INLINE` / `STACK`）的来源引用可能带 `row_filter`
+键：`{scope, rows, conditions}`。当读取它的 `SELECT` 在 `JOIN ... ON` 或 `WHERE` 里把该行集的
+列钉成字面量（`g.kind = 'TypeA'`、`g.kind IN ('A', 'B')`）时出现：`scope` 是行集 scope，`rows`
+是这次读取能看到的行（从 1 起，按行集列 `(<第1行>, <第2行>, …)` 表达式的顺序），`conditions`
+是起作用的合取项。经由该引用的血缘（`root_source_fields`、`end_to_end_lineage`、读取方输出的
+`expression_resolution` 与 `expanded_expression`）只保留这些行提供的值；行集 scope 本身仍保留
+全部行。只认顶层 `AND` 合取项中形如 `<别名>.<列> = <字面量>` 或 `<别名>.<列> IN (<字面量>…)`
+的条件；ON 里的条件只对 JOIN 不保留的一侧起作用（`INNER JOIN` 的任一侧、`LEFT JOIN` 的被连接
+一侧；`RIGHT` / `FULL` 从不）；静态判断不了的单元格或比较保留该行。没有任何行满足的条件保留
+全部行，并加一条 `constant_row_filter_matches_no_row` 警告，而不是把血缘清空。
 
 ## 13. `scope_profile`：适合 AI 检索的确定性简表
 

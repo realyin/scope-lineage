@@ -8,7 +8,8 @@ and two fields reading different rows of one dictionary traced to the same const
 A column of several rows now takes every row's leaf sources (deduplicated), a
 classification that does not depend on row order (the rows' shared one, else
 EXPRESSION), and the expression ``(<row 1>, <row 2>, ...)`` -- a row-wise list of the
-cells, not one value. A single-row VALUES is unchanged.
+cells, not one value. A single-row VALUES is unchanged. A JOIN ON / WHERE that pins the set's columns to
+literals filters the rows a read sees: see test_constant_row_filters.py (L3-b).
 """
 
 from __future__ import annotations
@@ -36,6 +37,12 @@ READ_DICT = (
     "INSERT OVERWRITE TABLE dw.t_out "
     "SELECT a.id, g.label AS status_label FROM src.t_a a "
     "LEFT JOIN dict g ON a.status = g.code AND g.kind = 'TypeA'"
+)
+# The same read without a condition on the dictionary's own columns: every row is visible.
+READ_DICT_UNPINNED = (
+    "INSERT OVERWRITE TABLE dw.t_out "
+    "SELECT a.id, g.label AS status_label FROM src.t_a a "
+    "LEFT JOIN dict g ON a.status = g.code"
 )
 
 
@@ -67,7 +74,7 @@ def _values_scope(document: dict) -> dict:
 
 
 def test_a_multi_row_dictionary_traces_to_every_row():
-    document = _document(DICT_VALUES + READ_DICT)
+    document = _document(DICT_VALUES + READ_DICT_UNPINNED)
     assert _chain_roots(document, "status_label") == [
         "CONSTANT.'Zero'", "CONSTANT.'One'", "CONSTANT.'Nil'",
     ]
@@ -88,8 +95,10 @@ def test_a_repeated_cell_is_one_source_but_keeps_its_row_in_the_expression():
 
 
 def test_the_values_and_union_all_spellings_trace_to_the_same_constants():
-    values = _document(DICT_VALUES + READ_DICT)
-    union = _document(DICT_UNION + READ_DICT)
+    # unpinned: a UNION ALL dictionary is not a constant row set, so a condition on its
+    # columns does not filter its branches (only VALUES / INLINE / STACK rows are filtered)
+    values = _document(DICT_VALUES + READ_DICT_UNPINNED)
+    union = _document(DICT_UNION + READ_DICT_UNPINNED)
     assert set(_chain_roots(values, "status_label")) == set(_chain_roots(union, "status_label"))
 
 
@@ -115,7 +124,7 @@ def test_the_classification_of_mixed_rows_does_not_depend_on_their_order(rows):
 
 
 def test_the_profile_restates_every_row_without_a_function_or_a_lost_lookup_role():
-    document = _document(DICT_VALUES + READ_DICT)
+    document = _document(DICT_VALUES + READ_DICT_UNPINNED)
     field = next(
         f for f in build_semantic_profile(document)["fields"]
         if f["column"].split(".")[-1] == "status_label"
@@ -128,10 +137,13 @@ def test_the_profile_restates_every_row_without_a_function_or_a_lost_lookup_role
     assert _values_scope(document)["role"] == "label"
 
 
-def test_a_field_fed_by_a_multi_row_dictionary_publishes_no_value_domain():
-    # the rows are not filtered by the JOIN condition (see the xfail below), so the
-    # profile publishes no domain rather than an unfiltered or a first-row one
-    document = _document(DICT_VALUES + READ_DICT)
+@pytest.mark.parametrize("read", [READ_DICT_UNPINNED, READ_DICT], ids=["all_rows", "filtered"])
+def test_a_field_fed_by_a_multi_row_dictionary_publishes_no_value_domain(read):
+    # Unfiltered, a domain would list rows the read cannot see. Filtered, the rows are the
+    # dictionary values a lookup can return, but a LEFT JOIN miss yields NULL and the
+    # column's expression is a row list, not one constant: the profile still publishes no
+    # domain rather than claim a closed set (L3-b keeps this conservative).
+    document = _document(DICT_VALUES + read)
     field = next(
         f for f in build_semantic_profile(document)["fields"]
         if f["column"].split(".")[-1] == "status_label"
@@ -160,10 +172,6 @@ def test_a_single_row_values_is_unchanged(sql):
     assert [s["column"] for s in label["sources"]] == ["'Zero'"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="L3-b: a JOIN condition does not filter the rows of a constant row set",
-)
 def test_a_dictionary_read_under_a_join_filter_traces_to_the_matching_rows_only():
     document = _document(DICT_VALUES + READ_DICT)  # g.kind = 'TypeA': rows k1, k2
     assert set(_chain_roots(document, "status_label")) == {"CONSTANT.'Zero'", "CONSTANT.'One'"}

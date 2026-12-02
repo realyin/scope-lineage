@@ -3387,6 +3387,15 @@ def _derivation(document: dict, chain: dict | None, context: dict) -> list[dict]
 def _values_filter(
     document: dict, steps: Sequence[dict], position: int
 ) -> tuple[list[int], list[str], int] | None:
+    """C-P6's WHERE reading of a VALUES list, else the contract's ``row_filter`` (L3-b)."""
+    return _where_values_filter(document, steps, position) or _published_values_filter(
+        document, steps, position, str(steps[position].get("scope_id"))
+    )
+
+
+def _where_values_filter(
+    document: dict, steps: Sequence[dict], position: int
+) -> tuple[list[int], list[str], int] | None:
     """C-P6: the rows of an inline VALUES list this field can still read, or None.
 
     A constant step over a VALUES column carries every row of the list, while the field
@@ -3431,6 +3440,43 @@ def _values_filter(
     if not pins or len(kept) == len(rows):
         return None
     return kept, [f"{columns[column]} = '{value}'" for column, value in pins], len(rows)
+
+
+def _published_values_filter(
+    document: dict, steps: Sequence[dict], position: int, bottom: str
+) -> tuple[list[int], list[str], int] | None:
+    """L3-b: the rows the contract's ``row_filter`` says this chain reads, or None.
+
+    The contract marks a read of a constant row set under a pinning JOIN ON / WHERE with
+    the rows it sees. Taken only when every such mark on the chain's later steps agrees.
+    """
+    expression = str(steps[position].get("expression_sql") or "")
+    cells = semantic_text.parse_expression(expression) if expression.startswith("(") else None
+    if not isinstance(cells, exp.Tuple):
+        return None
+    scopes = _scopes(document)
+    readings: set[tuple[tuple[int, ...], tuple[str, ...]]] = set()
+    for step in steps[position + 1:]:
+        scope_id = str(step.get("scope_id"))
+        output_field = str(step.get("output_field") or "")
+        for output in (scopes.get(scope_id) or {}).get("outputs") or []:
+            if output_field not in {
+                f"{scope_id}.{output.get('name')}", *(output.get("target_columns") or [])
+            }:
+                continue
+            for source in output.get("sources") or []:
+                row_filter = source.get("row_filter") or {}
+                if row_filter.get("scope") == bottom:
+                    readings.add((
+                        tuple(int(row) for row in row_filter.get("rows") or []),
+                        tuple(str(text) for text in row_filter.get("conditions") or []),
+                    ))
+    if len(readings) != 1:
+        return None
+    rows, conditions = readings.pop()
+    if not rows or not conditions or any(row < 1 or row > len(cells.expressions) for row in rows):
+        return None
+    return [row - 1 for row in rows], list(conditions), len(cells.expressions)
 
 
 def _group_by_keys(document: dict, scope_id: str) -> list[str]:

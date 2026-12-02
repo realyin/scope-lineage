@@ -30,8 +30,9 @@ from .scope_types import (
 )
 from ._constants import DIALECT, _SCOPE_ID_ATTR
 from .set_operations import value_branch_ids
-from .source_refs import _constant_sources
 from .sqlglot_walk import _classify_extended, _inside_nested_set_op, _source_free_leaf_sources
+from .constant_row_filters import apply_constant_row_filters
+from .constant_rows import constant_row_columns
 from .column_ref_resolver import _ambiguous_ref, _materialized_star_column_state, _resolve_column_refs_in_expr  # noqa: F401
 from .sqlglot_walk import _REGEX_COLUMN_METACHARACTERS, _compiled_column_pattern
 from .select_scope import _resolve_select_scope, _star_modifiers  # noqa: F401
@@ -135,6 +136,10 @@ def resolve_all(
         )
         _materialize_referenced_star_columns(result)
 
+    # Step 4b: a JOIN ON / WHERE that pins a constant row set's columns to literals
+    # narrows the rows each read of that set can see (L3-b).
+    apply_constant_row_filters(result, all_scopes)
+
     # Step 5: Populate depends_on and build scope_graph edges
     _build_depends_on_and_graph(result)
 
@@ -237,49 +242,10 @@ def _resolve_values_scope(
     else:
         names = [f"_col_{i}" for i in range(len(first_row))]
 
-    for i, name in enumerate(names):
-        cells = [
-            row.expressions[i]
-            for row in rows
-            if hasattr(row, "expressions") and i < len(row.expressions)
-        ]
-        if len(cells) > 1:
-            scope_data.columns.append(_values_column_over_rows(name, cells))
-            continue
-        expr = first_row[i] if i < len(first_row) else None
-        expression = expr.sql(dialect=DIALECT) if expr is not None else ""
-        transform = _classify_extended(expr) if expr is not None else "CONSTANT"
-        scope_data.columns.append(ScopeColumn(
-            name=name,
-            transform=transform,
-            expression=expression,
-            sources=_source_free_leaf_sources(expr, expression) if expr is not None else _constant_sources(expression),
-        ))
-
-
-def _values_column_over_rows(name: str, cells: list[exp.Expression]) -> ScopeColumn:
-    """One column of a VALUES with several rows: every row, not the first.
-
-    The column takes each row's cell as a leaf source (deduplicated, first seen first),
-    the classification the rows share -- EXPRESSION when they differ, so row order cannot
-    change it -- and the expression ``(<row 1>, <row 2>, ...)``: a row-wise list of the
-    cells, one per row, not a single value.
-    """
-    texts = [cell.sql(dialect=DIALECT) for cell in cells]
-    sources: list[SourceRef] = []
-    seen: set[tuple[str, str]] = set()
-    for cell, text in zip(cells, texts):
-        for ref in _source_free_leaf_sources(cell, text):
-            if (ref.scope, ref.column) not in seen:
-                seen.add((ref.scope, ref.column))
-                sources.append(ref)
-    kinds = {_classify_extended(cell) for cell in cells}
-    return ScopeColumn(
-        name=name,
-        transform=kinds.pop() if len(kinds) == 1 else "EXPRESSION",
-        expression="(" + ", ".join(texts) + ")",
-        sources=sources,
-    )
+    scope_data.columns.extend(constant_row_columns(
+        names,
+        [list(row.expressions) for row in rows if hasattr(row, "expressions")],
+    ))
 
 
 def _resolve_lateral_scope(

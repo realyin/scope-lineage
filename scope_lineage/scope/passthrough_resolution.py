@@ -22,6 +22,7 @@ from .expression_refs import PARSE_CACHE_SIZE, _cached_pattern
 from .expression_text import _qualifier_present, _replace_qualified_ref_with_expression, _replace_unqualified_ref_with_expression, _unexpanded_bound_aliases_in_expression
 from .source_refs import _dedupe_generated_source_dicts, _generated_sources_from_refs, _is_internal_scope_id, _qualified_physical_field_sql, _source_kind_for_resolution
 from .expansion_budget import ExpansionBudget
+from .constant_row_filters import row_filtered_expression, without_excluded_rows
 
 
 def _propagate_passthrough_expression_resolution(result: ScopeLineageResult) -> None:  # noqa: C901 - legacy exemption (WI-11): complexity 33, the pipeline convergence pass
@@ -268,4 +269,5 @@ def _resolved_output_source_fact(output_lookup: dict[tuple[str, str], ScopeOutpu
         return None
     if upstream_source_kind == 'rowset' and (not rowset_sources):
         rowset_sources = [{'source_type': 'rowset', 'scope': source.scope, 'field': source.column, 'expression': str(upstream.expanded_expression or upstream.expression or '')}]
-    return {'physical_source_fields': [dict(item) for item in physical_fields if isinstance(item, dict)], 'generated_sources': _dedupe_generated_source_dicts([dict(item) for item in generated_sources if isinstance(item, dict)]), 'rowset_sources': [dict(item) for item in rowset_sources if isinstance(item, dict)], 'resolution_type': resolution.get('resolution_type'), 'source_kind': upstream_source_kind, 'expanded_expression': resolution.get('expanded_expression') or upstream.expanded_expression or upstream.expression, 'source_scope_id': source.scope, 'source_output_field': source.column}
+    return {'physical_source_fields': [dict(item) for item in physical_fields if isinstance(item, dict)], 'generated_sources': _dedupe_generated_source_dicts(without_excluded_rows([dict(item) for item in generated_sources if isinstance(item, dict)], source.row_filter)), 'rowset_sources': [dict(item) for item in rowset_sources if isinstance(item, dict)], 'resolution_type': resolution.get('resolution_type'), 'source_kind': upstream_source_kind, 'expanded_expression': row_filtered_expression(resolution.get('expanded_expression') or upstream.expanded_expression or upstream.expression, source.row_filter), 'source_scope_id': source.scope, 'source_output_field': source.column}
+
