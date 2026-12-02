@@ -1011,7 +1011,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
         conversation, run = service.ask(payload["question"], payload.get("conversation"),
                                         payload.get("model"))
         self._send_json(202, {"conversation": conversation.id, "run": run.id,
-                              "follow_up": bool(run.brief), "model": run.model_id})
+                              "follow_up": run.is_follow_up, "model": run.model_id})
 
     def _ask_events(self, query: str) -> None:
         params = _Params(query, {"conversation", "run", "after", "wait"})

@@ -126,6 +126,13 @@ class Run:
     prelude: str | None = field(default=None, repr=False)
     on_answer: Callable[[str, list], dict | None] | None = field(default=None, repr=False, compare=False)
     memory: dict | None = field(default=None, repr=False, compare=False)
+    # Set by the service from the turn number: the brief is kept in memory only, so after a
+    # restart a follow-up has none. Without it, a run is a follow-up when it carries a brief.
+    follow_up: bool | None = None
+
+    @property
+    def is_follow_up(self) -> bool:
+        return self.follow_up if self.follow_up is not None else bool(self.brief)
     # Optional, set by the service: called with the final status before the run is done and
     # ``finished`` is emitted (it commits the turn's record), so no one sees the run done
     # before its record is.
@@ -448,7 +455,7 @@ class _Question:
 def run_question(run: Run, model: Model, tools: ToolBox, system: list, limits: Limits) -> None:
     """Answer ``run.question``; every step is an event on ``run``, the last one ``finished``."""
     job = _Question(run, model, tools, system, limits)
-    run.emit("started", question=run.question, follow_up=bool(run.brief),
+    run.emit("started", question=run.question, follow_up=run.is_follow_up,
              model=getattr(model, "name", None), model_id=run.model_id,
              model_label=run.model_label, limits=limits.as_dict())
     while True:

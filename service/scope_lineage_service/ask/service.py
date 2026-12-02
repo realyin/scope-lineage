@@ -202,7 +202,7 @@ class AskService:
             catalog = memory.catalog_version(self.tools.state.ontology_path)
             card = memory.render_card(conversation.state, turn=number, catalog=catalog)
             run = Run(secrets.token_urlsafe(12), question, conversation.brief,
-                      model_id=entry.id, model_label=entry.label, clock=self.clock,
+                      model_id=entry.id, model_label=entry.label, clock=self.clock, follow_up=number > 1,
                       prelude=memory.today_line(now) + "\n" + card)
             if self.trace is not None:
                 run.observer = self.trace.observer(conversation.id, run)
@@ -272,7 +272,7 @@ class AskService:
                 "conversation": conversation.id,
                 "brief": conversation.brief,
                 "runs": [{"run": run.id, "question": run.question, "status": run.status,
-                          "follow_up": bool(run.brief), "model": run.model_id,
+                          "follow_up": run.is_follow_up, "model": run.model_id,
                           "model_label": run.model_label} for run in conversation.runs],
                 "turns": [_turn_summary(item) for item in conversation.turns],
                 "memory": memory.view(conversation.state),

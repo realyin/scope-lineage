@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- **Changed (service): the reference-case rule is stricter.** With no case used or found, the answer writes no
+  「参考了案例」 line at all (no 「参考了案例：无」); every difference from a case it names cites this turn's material,
+  and a difference it cannot cite is no reason to rewrite.
+- **Fixed (service): a question asked after a restart shows as 追问 again.** Whether a run is a follow-up came
+  from the previous answer's brief, which lives in memory only, so the first question after a restart lost its 追问
+  badge (and `follow_up` read false in `POST /api/ask` and the events). The service now sets it from the turn number.
 - **Changed (service): the ask panel keeps its conversations on disk by default.** Without options the record goes
   to `$SCOPE_LINEAGE_HOME/ask/<folder>-<hash>/` (`~/.scope-lineage` when the variable is unset), one folder per
   catalog keyed by the absolute path of its `ontology.json`; before, nothing was written unless `--ask-store DIR`

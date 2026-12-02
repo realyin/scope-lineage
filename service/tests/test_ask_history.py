@@ -360,3 +360,14 @@ def test_a_server_others_reach_refuses_the_history_unless_allowed(state, tmp_pat
         for httpd in (refusing, allowing):
             httpd.shutdown()
             httpd.server_close()
+
+
+def test_a_question_after_a_restart_is_still_a_follow_up(state, tmp_path) -> None:
+    first = _ask(_service(state, Store(tmp_path / "s")), "客户数")
+    again = _service(state, Store(tmp_path / "s"))   # the server restarted: the brief was in memory only
+    conv, run = again.ask("按月分一下", first.id)
+    started = next(event for event in run.events if event["type"] == "started")
+    assert started["follow_up"] is True
+    assert again.conversation(conv.id)["runs"][0]["follow_up"] is True
+    fresh, run = again.ask("另一个问题")
+    assert next(e for e in run.events if e["type"] == "started")["follow_up"] is False
