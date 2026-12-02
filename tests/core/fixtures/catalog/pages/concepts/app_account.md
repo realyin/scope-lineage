@@ -12,7 +12,7 @@
 
 **数据在哪**：
 
-- 1 张表带本概念的标识，分布在 1 个域（见附录 A3）
+- `demo_dwd.dwd_party_account_map_df`（标识映射表；App account to customer map） ✓
 
 **关联的**：is opened in 渠道 ✓、is held by 客户 ✓
 

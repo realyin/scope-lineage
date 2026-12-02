@@ -18,6 +18,7 @@ from scope_lineage.render.catalog_overview import (
     arises_words,
     clip,
     concept_overview,
+    data_items,
     overview_lines,
     scope_words,
     state_flow,
@@ -133,6 +134,7 @@ def test_the_customer_overview(view: CatalogView) -> None:
         "about": "Customer master, one row per …",
         "replaced_by": None,
         "confirmed": True,
+        "note": None,
     }
     assert overview["carriers"] == {"tables": 4, "domains": 2}
     assert overview["owns"] == [{"text": "holds 应用账户", "confirmed": True}]
@@ -230,9 +232,57 @@ def test_an_event_with_an_event_detail_table_lists_only_those() -> None:
     assert [d["table"] for d in overview["data"]] == ["demo_dwd.dwd_lending_repayment_di"]
 
 
-def test_an_entity_with_no_core_or_extension_table_still_lists_none(view: CatalogView) -> None:
-    """The fallback is for events only: an entity is not given its identifier-map tables."""
-    assert concept_overview(view, "concept:app_account")["data"] == []
+def _account_tables(*kinds: str) -> CatalogView:
+    """The fixture with App 账号's tables replaced by one table per kind."""
+    document = json.loads(ONTOLOGY.read_text(encoding="utf-8"))
+    reps = document["representations"]
+    own = next(rep for rep in reps if rep["concept"] == "concept:app_account")
+    reps[:] = [rep for rep in reps if rep["concept"] != "concept:app_account"]
+    for n, kind in enumerate(kinds):
+        reps.append({**own, "kind": kind, "table": f"demo_dwd.account_{kind}{n}"})
+    return CatalogView(document)
+
+
+def test_an_entity_with_no_core_or_extension_table_lists_its_summary_and_identifier_map_tables(
+    view: CatalogView,
+) -> None:
+    """Without them the entity's 「数据在哪」 is empty; each is marked as what it is."""
+    overview = concept_overview(view, "concept:app_account")
+    assert [(d["table"], d["note"]) for d in overview["data"]] == [
+        (rep["table"], "标识映射表")
+        for rep in view.representations_of("concept:app_account")
+        if rep["kind"] == "identifier_map"
+    ]
+    assert overview["data"]
+
+    mixed = concept_overview(_account_tables("state_history", "identifier_map", "summary"), "concept:app_account")
+    assert [(d["table"], d["note"]) for d in mixed["data"]] == [
+        ("demo_dwd.account_summary2", "汇总表"),
+        ("demo_dwd.account_identifier_map1", "标识映射表"),
+    ]
+
+
+def test_an_entity_with_a_core_table_lists_only_core_and_extension_tables() -> None:
+    overview = concept_overview(_account_tables("summary", "core", "identifier_map"), "concept:app_account")
+    assert [(d["table"], d["note"]) for d in overview["data"]] == [("demo_dwd.account_core1", None)]
+
+
+def test_the_entity_fallback_marks_its_tables_on_the_page_line() -> None:
+    overview = concept_overview(_account_tables("summary"), "concept:app_account")
+    line = data_items(overview, lambda t: f"`{t}`")[0]
+    assert line.startswith("`demo_dwd.account_summary0`（汇总表")
+
+
+def test_an_entity_with_only_a_state_history_table_still_lists_none() -> None:
+    """Not part of the fallback: summary and identifier-map tables only."""
+    assert concept_overview(_account_tables("state_history"), "concept:app_account")["data"] == []
+
+
+def test_a_listed_summary_table_leaves_the_carrier_count() -> None:
+    """Once listed, a summary table is no longer one of the 「另有 N 张表」."""
+    base = concept_overview(_account_tables("core", "summary"), "concept:app_account")["carriers"]["tables"]
+    fallback = concept_overview(_account_tables("summary"), "concept:app_account")["carriers"]["tables"]
+    assert base == fallback + 1
 
 
 def test_a_role_overview_names_its_player_and_condition(view: CatalogView) -> None:
