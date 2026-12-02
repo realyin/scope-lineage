@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SKILLS = ROOT / "skills"
 LINEAGE = SKILLS / "scope-lineage"
 SKILL = SKILLS / "scope-lineage-ontology"      # the S0-S13 procedure lives here
+ASK = SKILLS / "scope-lineage-ask"             # 问数: the walk and the "what is X" reference
 REFS = SKILL / "references"
 STEPS = REFS / "steps"
 TEMPLATES = REFS / "templates"
@@ -66,7 +67,7 @@ def test_no_step_file_is_a_wall_of_text():
 
 def _skill_files():
     # catalog-elements.md is sections of docs/ontology-catalog.md, bundled as they are: its links are the docs' own
-    return [path for skill in ("scope-lineage", "scope-lineage-ontology") for path in (SKILLS / skill).rglob("*.md")
+    return [path for skill in ("scope-lineage", "scope-lineage-ontology", "scope-lineage-ask") for path in (SKILLS / skill).rglob("*.md")
             if path.name != "catalog-elements.md"]
 
 
@@ -134,4 +135,31 @@ def test_the_ontology_skill_uses_lineage_files_only_through_lineage_skill():
         for name in lineage_only:
             if re.search(r"(?:\$SKILL|\{SKILL\})/" + re.escape(name), text):
                 offenders.append(f"{path.relative_to(SKILLS)}: {name}")
+    assert offenders == []
+
+
+def test_the_ask_skill_holds_the_walk_and_the_lineage_skill_does_not():
+    for name in ("SKILL.md", "references/catalog-answers.md", "references/catalog-questions.md"):
+        assert (ASK / name).is_file(), name
+    assert not (LINEAGE / "workflows" / "catalog-answers.md").exists()
+    assert not (LINEAGE / "references" / "catalog-questions.md").exists()
+    entry = (ASK / "SKILL.md").read_text(encoding="utf-8")
+    assert entry.startswith("---\nname: scope-lineage-ask\n")
+    assert set(re.findall(r"\]\((references/[^)]+\.md)\)", entry)) == {
+        f"references/{path.name}" for path in (ASK / "references").glob("*.md")}
+
+
+def test_no_other_skill_points_at_a_file_inside_the_ask_skill():
+    # the other skills may name scope-lineage-ask or its SKILL.md, never reach into its files
+    reach = re.compile(r"scope-lineage-ask/(?:references|scripts)/")
+    offenders = [str(path.relative_to(SKILLS)) for root in (LINEAGE, SKILL) for path in root.rglob("*")
+                 if path.is_file() and path.suffix in {".md", ".py", ".sh"} and reach.search(path.read_text(encoding="utf-8"))]
+    assert offenders == []
+
+
+def test_the_ask_skill_stands_alone():
+    # installed by itself it must still work: no path into another skill, no variable naming one
+    reach = re.compile(r"scope-lineage(?:-ontology)?/(?:references|scripts|workflows)/|\$\{?LINEAGE_SKILL|\$\{?SKILL\b|\.\./")
+    offenders = [str(path.relative_to(SKILLS)) for path in ASK.rglob("*") if path.is_file()
+                 and reach.search(path.read_text(encoding="utf-8"))]
     assert offenders == []

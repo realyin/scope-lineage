@@ -31,7 +31,7 @@ def test_the_entry_names_three_branches_their_targets_and_the_fallback():
     section = _entry_section()
     for branch in BRANCHES:
         assert f"| **{branch}** |" in section, branch
-    for target in ("workflows/catalog-answers.md", "multi-turn", "scope-lineage-ontology", "next_step.py",
+    for target in ("scope-lineage-ask", "multi-turn", "scope-lineage-ontology", "next_step.py",
                    "catalog pending list", "/api/questions", "ask one short question"):
         assert target in section, target
     assert "one line naming it" in section and "分流：" in section

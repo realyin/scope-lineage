@@ -12,8 +12,8 @@ from scope_lineage_service.ask import walk
 from scope_lineage_service.ask.tools import CHECK_SQL, CONTEXT, QUERY, RECALL, SEARCH
 
 SOURCES = {
-    "catalog-answers.md": REPO / "skills" / "scope-lineage" / "workflows" / "catalog-answers.md",
-    "catalog-questions.md": REPO / "skills" / "scope-lineage" / "references" / "catalog-questions.md",
+    "catalog-answers.md": REPO / "skills" / "scope-lineage-ask" / "references" / "catalog-answers.md",
+    "catalog-questions.md": REPO / "skills" / "scope-lineage-ask" / "references" / "catalog-questions.md",
 }
 
 

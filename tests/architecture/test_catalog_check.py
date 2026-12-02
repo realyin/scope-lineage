@@ -409,7 +409,7 @@ def test_the_sentence_is_the_one_the_templates_prescribe_and_validate_reads():
 
 def test_the_answering_workflow_asks_for_a_metric_with_the_semantics():
     """Without ``--semantics`` a metric's unit is never compared with the material."""
-    workflow = (REPO / "skills" / "scope-lineage" / "workflows" / "catalog-answers.md").read_text(encoding="utf-8")
+    workflow = (REPO / "skills" / "scope-lineage-ask" / "references" / "catalog-answers.md").read_text(encoding="utf-8")
     commands = [line for line in workflow.splitlines() if "catalog context <O>" in line and "--concept" in line]
     assert commands and all("--semantics <S>" in line for line in commands)
     assert "材料未给" in workflow

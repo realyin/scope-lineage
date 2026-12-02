@@ -7,10 +7,11 @@ description: >-
   or column (impact analysis), and generate human-readable mapping.md documents. Use this
   skill whenever the user mentions 血缘 / lineage / 字段来源 / 加工步骤 / 影响分析 /
   mapping 文档 / 字段映射 / 任务画像 / 语义描述 / 表语义 / 字段含义 / 实体关系 / 本体 / 表关系 /
-  ER 图 / 验收 / 问题集 / 判分 / 问数 / 取数 SQL / 加表 / 看待办 / 待确认问题 / 缺口, asks "这个字段怎么算出来的", "这个任务在做什么", "谁依赖这张表",
+  ER 图 / 验收 / 问题集 / 判分 / 加表 / 看待办 / 待确认问题 / 缺口, asks "这个字段怎么算出来的", "这个任务在做什么", "谁依赖这张表",
   "这个 SQL 读了哪些表", "这批任务里的表是什么关系", or wants to analyze,
   document, or audit warehouse SQL transformations — even if they do not name the
-  scope-lineage tool.
+  scope-lineage tool. Data questions against an ontology catalog (问数、取数 SQL、问表、问字段)
+  are the scope-lineage-ask skill.
 ---
 
 # Scope Lineage
@@ -27,13 +28,13 @@ need to contain these files.
 ## Entry: route the request first
 
 This skill is the data agent's one entry in Claude Code (for the catalog owner). It adds no capability: read the
-request, pick ONE branch below, start the reply with one line naming it, e.g. `分流：问数 → workflows/catalog-answers.md`, `分流：建设 → scope-lineage-ontology（next_step.py）`, `分流：看待办 → catalog pending list`,
+request, pick ONE branch below, start the reply with one line naming it, e.g. `分流：问数 → scope-lineage-ask`, `分流：建设 → scope-lineage-ontology（next_step.py）`, `分流：看待办 → catalog pending list`,
 then follow that branch's procedure. Requests about lineage itself (字段来源、影响分析、mapping) skip this and use the
 table under "Workflows by question type".
 
 | Branch | The person wants | Hand to |
 | --- | --- | --- |
-| **问数** | a number or SQL from the catalog (问数、取数、统计某个数), what a table / column / concept means (问表、问字段), or a SQL reviewed or explained against the catalog | [`workflows/catalog-answers.md`](workflows/catalog-answers.md), including its multi-turn rules (one sub-agent per question, the brief) |
+| **问数** | a number or SQL from the catalog (问数、取数、统计某个数), what a table / column / concept means (问表、问字段), or a SQL reviewed or explained against the catalog the `scope-lineage-ask` skill (`../scope-lineage-ask/SKILL.md`): its walk, including the multi-turn rules (one sub-agent per question, the brief) |
 | **建设** | 加表、建本体、重跑某一步、接着上次的运行往下跑、扩展目录 | the `scope-lineage-ontology` skill: run its progress script (`next_step.py`) on the run directory and do the step it prints |
 | **看待办** | 看待办、待确认问题、缺口、负责人要回答什么 | `scope-lineage catalog pending list <P> --ontology <O> --semantics <S>`; if the service is running (`scope-lineage-service http`, default `http://127.0.0.1:8765`), also `GET /api/questions?status=open` for the table-semantics open questions; summarise for the owner: top items by hits, which already have a catalog object or a reply |
 | **不清楚** | none of the above is clear, or two fit equally | ask one short question and nothing else: 「你是要问数（查一个数或问表/字段）、加表建本体，还是看待办？」 |
@@ -91,7 +92,7 @@ fallback covers 0.2.0):
 | prompts `@12` / `@11` / `@8` (the packet's `join_condition` / 未读 labels and five new governance leads; review severity anchors), a catalog with `metrics`, constraint `rules` / `predicate`, attribute `additivity`, binding `time_role` | >= 0.11.0 |
 | filters that bind a bare `WHERE` column to its source when a SELECT alias shares its name (0.11.0 and older rewrote it into the alias expression) | >= 0.11.1 |
 | row conditions on constant columns closed rather than gaps, GROUP BY keys bound to source columns first, unbound `${…}` table names reported as `input_incomplete`, check 9's date-filter shapes (`period` / `snapshot_pick` / `cutoff`), and a runbook that runs from a pip install (`SKILL` / `SCHEMAS`) | >= 0.11.2 |
-| writing SQL from the catalog (`catalog search` / `context` / `check-sql` / `pending`, the walk in `workflows/catalog-answers.md`) | the release after 0.13.0 (0.13.0 has none of the four) |
+| writing SQL from the catalog (`catalog search` / `context` / `check-sql` / `pending`, the walk in the `scope-lineage-ask` skill) | the release after 0.13.0 (0.13.0 has none of the four) |
 | a task JSON's scheduling template and parameter list (`meta.task_sql` / `meta.task_parameters`, `parse --instance-sql`), the packet's 调度参数 line and the `parameter_equality` date-filter shape, prompts `@13` / `@12` / `@8` | 0.16.0 (0.15.0 reads `meta.sql` only; the prompts still work on its packets) |
 | the owner's confirmations held by validation and replayed after every write (`semantic facts`, `confirm --require-asked`), observations from platform queries (`summary.row.observed`, `observed_values`, `input:`), `semantic probes check` and step S9b, the digest's answered questions, prompts `@16` / `@14` / `@9` | 0.17.0 (0.16.0 validates without the confirmations files and knows no observations) |
 | a confirmation's `evidence` (the platform query it rests on) and drafting observations from pasted platform results (`semantics.probe_results`) | 0.18.0 (0.17.0 refuses an entry that carries `evidence`) |
@@ -141,7 +142,6 @@ A workflow that names another by its quoted heading means the file with that hea
 | 要业务本体（概念、关系、事件）时先看：该走哪条路 | [`workflows/business-ontology.md`](workflows/business-ontology.md) | "整理这批任务的实体关系 / 本体 / 这批表对应哪些业务概念" — business ontology: where to start |
 | 键折叠候选（旧 `ontology` 命令）：结构扫描、概念层评审 | [`workflows/key-fold.md`](workflows/key-fold.md) | 键折叠候选（旧 ontology）— key-fold candidates |
 | 某个概念改了会影响谁 | [`workflows/concept-impact.md`](workflows/concept-impact.md) | "这个概念改了会影响谁" — concept-level impact |
-| 用本体目录回答业务问题：写取数 SQL（问数、统计某个数），或问某个概念、表、字段是什么 | [`workflows/catalog-answers.md`](workflows/catalog-answers.md) | "按这个问题写 SQL / 这个数怎么取 / 这张表、这个字段是什么" — 用目录回答业务问题 |
 | 一张表是什么意思；给一批表写表语义 | [`workflows/table-semantics.md`](workflows/table-semantics.md) | "这张表是什么意思 / 给这批表写表语义" — table semantics |
 | 从表语义起草本体目录 | [`workflows/catalog-drafting.md`](workflows/catalog-drafting.md) | "从表语义起草本体目录" — drafting procedure (digest → fragments → merge) |
 | 页面能不能用；给页面打分 | [`workflows/acceptance.md`](workflows/acceptance.md) | "这些页面能不能用 / 给页面打分" — 验收 |
@@ -186,12 +186,9 @@ A workflow that names another by its quoted heading means the file with that hea
   business owner's time, and how the answers are filed back into
   `concepts.overrides.json`. Read when the user wants the key-fold concepts reviewed; which
   business concepts a corpus is about is answered by the catalog, not by this round.
-- `references/catalog-questions.md` — answering "what is X" questions from an ontology
-  catalog: which `catalog query` kind answers which question, when to fall back to the
-  rendered concept page, how to report status, evidence and conflicts, and what to say when
-  nothing matches. Read when a catalog (`catalog-yaml/1`) or its `ontology.json` exists; a
-  question answered by writing SQL follows `workflows/catalog-answers.md` (search → context →
-  SQL → check-sql → pending) and still reports by these rules.
+- `../scope-lineage-ask/` — answering data questions from an ontology catalog (问数: the SQL for a number,
+  what a table / column / concept means, a SQL checked against the catalog). Its walk and the "what is X"
+  reference moved out of this skill. Start from its `SKILL.md`.
 - `../scope-lineage-ontology/` — the table-semantics → ontology-catalog procedure (0.13.0 moved it
   out of this skill): the runbook and its step files, the sub-agent templates T1–T9, the table
   semantics write / review / fix prompts, the catalog fragment prompt and its examples, the

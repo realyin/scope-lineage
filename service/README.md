@@ -434,7 +434,7 @@ answers file without `observations` reads and writes byte for byte as before.
 ## Ask panel (opt-in)
 
 The page's **问数** view takes a data question and has a model answer it -- on the server, never in the
-browser -- by the skill's own walk (`skills/scope-lineage/workflows/catalog-answers.md`): search the catalog,
+browser -- by the skill's own walk (`skills/scope-lineage-ask/references/catalog-answers.md`): search the catalog,
 take one context pack, write the SQL, check it, list what the catalog lacks. The page shows each step as it
 happens: the candidates the search found, the tables and columns taken into the pack, every `check-sql` round
 with its findings, the final SQL, the basis given for each condition, and each `/* 待确认：… */` placeholder
