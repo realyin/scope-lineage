@@ -44,6 +44,12 @@ _PENDING_ON = """\
 不要说已记入或已替他记下。提问者在对话里说"记下来"时，也请他点按钮。
 """
 
+_PENDING_MCP = """\
+- `catalog pending add`：没有这个工具，你不能记入待确认文件。本服务这次是被另一个助手（经 MCP）调用的：答案会原样转给提问者，\
+提问者同意后由那个助手记。第 6 步照样把缺口列在「待确认」里，告诉提问者要记可以说一声；第 7 步每条写"未记入"，\
+不要说已记入或已替他记下。
+"""
+
 _PENDING_OFF = """\
 - `catalog pending add`：本服务没有待确认文件，没有这个工具，页面也不能记；第 6 步只把缺口列在「待确认」里，不问记不记，\
 第 7 步写"未记入（服务没有待确认文件）"。
@@ -98,14 +104,20 @@ def walk_text(name: str) -> str:
     return (resources.files(__package__) / name).read_text(encoding="utf-8")
 
 
-def preamble(pending: bool) -> str:
-    return _COMMANDS + (_PENDING_ON if pending else _PENDING_OFF) + _LIMITS
+def preamble(pending: bool, via: str = "page") -> str:
+    """The service's preamble; ``via`` is where the questions come from (``page`` or ``mcp``),
+    which only changes who records a gap the asker agrees to record."""
+    if not pending:
+        recording = _PENDING_OFF
+    else:
+        recording = _PENDING_MCP if via == "mcp" else _PENDING_ON
+    return _COMMANDS + recording + _LIMITS
 
 
-def system_blocks(pending: bool) -> list[dict]:
+def system_blocks(pending: bool, via: str = "page") -> list[dict]:
     """The ``system`` content: preamble, walk, reference; cached up to the last block."""
     return [
-        {"type": "text", "text": preamble(pending)},
+        {"type": "text", "text": preamble(pending, via)},
         {"type": "text", "text": walk_text("catalog-answers.md")},
         {
             "type": "text",

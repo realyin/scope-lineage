@@ -268,3 +268,8 @@ def test_a_mark_reads_as_its_level_date_and_note() -> None:
 def test_the_history_row_counts_marked_answers() -> None:
     row = {"turns": 3, "confirmed": 1, "helpful": 2}
     assert _call("historyMeta", row) == "3 问 · 已确认 1 · 有用 2"
+
+
+def test_the_history_row_says_an_agent_asked_over_mcp() -> None:
+    assert _call("historyMeta", {"turns": 1, "via": "mcp"}) == "1 问 · Agent 经 MCP 问的"
+    assert _call("historyMeta", {"turns": 1, "via": "page"}) == "1 问"

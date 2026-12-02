@@ -163,3 +163,10 @@ def test_the_ask_skill_stands_alone():
     offenders = [str(path.relative_to(SKILLS)) for path in ASK.rglob("*") if path.is_file()
                  and reach.search(path.read_text(encoding="utf-8"))]
     assert offenders == []
+
+
+def test_the_ask_skill_prefers_the_ask_tool_and_says_how_to_use_it() -> None:
+    text = (ASK / "SKILL.md").read_text(encoding="utf-8")
+    for needed in ("`ask` 工具（首选）", "原话", "原样", "ask_result", "add_pending(conversation, run)",
+                   "新问题不带", "提问者看不到工具输出", "不替服务改 SQL"):
+        assert needed in text, needed

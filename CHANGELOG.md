@@ -1,6 +1,19 @@
 # Changelog
 
 ## Unreleased
+- **Added (service): ask over MCP.** `scope-lineage-service mcp ... --ask` (with the `http` server's `--ask-*`
+  options) offers the 问数 page's service to another agent as `ask` and `ask_result`: the same walk, conversation
+  memory, service-side check-sql and reference cases, writing to the same store (turns record `via: "mcp"`, and
+  the page's history says so). `ask` waits up to `--ask-mcp-wait` seconds (default 45) and otherwise returns
+  `status=running` with the ids for `ask_result`; every tool call is reported as progress; a cancelled call
+  cancels the run. The answer comes between marked lines, after the rule that the asker sees only the calling
+  agent's reply: copy it in full, every SQL word for word. `add_pending(conversation, run)` records an answer's placeholders as the page's button does.
+  The catalog tools are left out unless `--with-catalog-tools`. The `scope-lineage-ask` skill now prefers the
+  `ask` tool when it exists (pass the asker's own words, pass the answer on unchanged).
+- **Changed (service): the page's server and an MCP server can share one ask store.** A question running in
+  one process keeps `<id>.running` in the store; the other neither marks it interrupted nor asks in that
+  conversation meanwhile, and reads a conversation again when another process changed its file, keeping marks
+  and titles made elsewhere.
 - **Changed (service): the reference-case rule is stricter.** With no case used or found, the answer writes no
   「参考了案例」 line at all (no 「参考了案例：无」); every difference from a case it names cites this turn's material,
   and a difference it cannot cite is no reason to rewrite.

@@ -87,6 +87,8 @@ def _parser() -> argparse.ArgumentParser:
             )
             mode.add_argument("--quiet", action="store_true", help="Do not log each request")
             _ask_options(mode)
+        else:
+            _ask_options(mode, mcp=True)
     answers = modes.add_parser("answers", help="Work with a --answers file without a server")
     actions = answers.add_subparsers(dest="action", required=True)
     export = actions.add_parser(
@@ -160,7 +162,7 @@ def _export(args) -> int:
     return 1 if unmatched else 0
 
 
-def _ask_options(mode: argparse.ArgumentParser) -> None:
+def _ask_options(mode: argparse.ArgumentParser, mcp: bool = False) -> None:
     from .ask.anthropic_model import DEFAULT_EFFORT, DEFAULT_MODEL, EFFORTS
     from .ask.loop import Limits
 
@@ -171,7 +173,13 @@ def _ask_options(mode: argparse.ArgumentParser) -> None:
         "--ask-models file names), costs money and sends the question and catalog text to the "
         "model provider. Credentials come from the server's environment (needs the [ask] "
         "extra; [ask-openai] for OpenAI-compatible endpoints). Loopback addresses only.")
-    ask.add_argument("--ask", action="store_true", help="Enable the ask panel and its endpoints")
+    if mcp:
+        ask.description = (
+            "Offer the 问数 page's service as the tools ask and ask_result: each question calls the "
+            "model on this machine, costs money and sends the question and catalog text to the model "
+            "provider; conversations go to the same store as the page's. Off unless --ask is given.")
+    ask.add_argument("--ask", action="store_true",
+                     help="Offer the ask and ask_result tools" if mcp else "Enable the ask panel and its endpoints")
     ask.add_argument("--ask-model", default=None,
                      help=f"The one model's id (default {DEFAULT_MODEL})")
     ask.add_argument("--ask-effort", choices=EFFORTS, default=None,
@@ -219,10 +227,19 @@ def _ask_options(mode: argparse.ArgumentParser) -> None:
         "--no-ask-store", action="store_true",
         help="Keep conversations in server memory only: nothing written to disk, and a restart "
              "or an hour idle loses them")
-    ask.add_argument(
-        "--ask-allow-remote", action="store_true",
-        help="Answer the conversation list, rename and delete on a server other machines reach "
-             "(--allow-host): the list shows every conversation to whoever reaches the port")
+    if mcp:
+        ask.add_argument("--ask-mcp-wait", type=int, default=45, metavar="SECONDS",
+                         help="How long ask (and ask_result) wait for an answer before returning "
+                              "status=running with the ids (default 45, at most 60)")
+        ask.add_argument("--with-catalog-tools", action="store_true",
+                         help="With --ask, offer the catalog tools (search_catalog, catalog_context, "
+                              "query_catalog, check_sql) too; by default only ask is offered, so the "
+                              "client's model goes through the service")
+    if not mcp:
+        ask.add_argument(
+            "--ask-allow-remote", action="store_true",
+            help="Answer the conversation list, rename and delete on a server other machines reach "
+                 "(--allow-host): the list shows every conversation to whoever reaches the port")
     ask.add_argument("--ask-card-budget", type=int, default=None, metavar="N",
                      help="Characters the conversation state card may take in each question's "
                           "message before older topics are archived (default 6000)")
@@ -231,7 +248,7 @@ def _ask_options(mode: argparse.ArgumentParser) -> None:
                           "server clock (for tests and evaluation runs)")
 
 
-def _ask_service(args, state: CatalogState):
+def _ask_service(args, state: CatalogState, via: str = "page"):
     """The ask service the options ask for, and the sentence to print at start."""
     from .ask.loop import Limits
     from .ask.tools import ToolBox
@@ -244,9 +261,9 @@ def _ask_service(args, state: CatalogState):
                     max_output_tokens=args.ask_max_output_tokens,
                     max_seconds=float(args.ask_max_seconds),
                     max_tokens_per_turn=min(Limits().max_tokens_per_turn, args.ask_max_output_tokens))
-    tools = ToolBox(state, max_sql=args.max_body)
+    tools = ToolBox(state, max_sql=getattr(args, "max_body", 1024 * 1024))
     options = dict(limits=limits, max_conversations=args.ask_max_conversations,
-                   max_idle_seconds=args.ask_idle_minutes * 60.0)
+                   max_idle_seconds=args.ask_idle_minutes * 60.0, via=via)
     service, notice = _ask_service_for(args, state, tools, options)
     if args.ask_trace:
         from .ask.trace import Tracer
@@ -423,35 +440,15 @@ def main(argv: list[str] | None = None) -> int:
     except CatalogAnswerError as error:
         print(error.message, file=sys.stderr)
         return error.exit_code
+    asking = args.ask or args.ask_dev_fake_model
+    refused = _check_ask_args(args, asking)
+    if refused:
+        print(refused, file=sys.stderr)
+        return 2
     if args.mode == "mcp":
-        from .mcp_server import serve_stdio
-
-        serve_stdio(state)
-        return 0
+        return _mcp(args, state, asking)
     from .http_server import make_server
 
-    asking = args.ask or args.ask_dev_fake_model
-    if args.ask_models and not asking:
-        print("--ask-models lists the models of the ask panel: add --ask to enable it",
-              file=sys.stderr)
-        return 2
-    if args.ask_trace and not asking:
-        print("--ask-trace records the ask panel's questions: add --ask to enable it",
-              file=sys.stderr)
-        return 2
-    memory_options = [name for name, value in (("--ask-store", args.ask_store),
-                                               ("--ask-card-budget", args.ask_card_budget),
-                                               ("--ask-today", args.ask_today),
-                                               ("--no-ask-store", args.no_ask_store or None),
-                                               ("--ask-allow-remote", args.ask_allow_remote or None))
-                      if value is not None]
-    if memory_options and not asking:
-        print(f"{', '.join(memory_options)} belong to the ask panel: add --ask to enable it",
-              file=sys.stderr)
-        return 2
-    if args.ask_store and args.no_ask_store:
-        print("--ask-store and --no-ask-store contradict each other: give one", file=sys.stderr)
-        return 2
     if asking and not _is_loopback(args.host):
         print(f"--ask serves this machine only: it spends money on every question and the "
               f"server has no authentication; bind a loopback address, not {args.host}",
@@ -490,3 +487,49 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         httpd.server_close()
     return 0
+
+
+def _mcp(args, state: CatalogState, asking: bool) -> int:
+    """``mcp``: the catalog tools, or (``--ask``) the ask tools over the page's service."""
+    from .mcp_server import serve_stdio
+
+    for name, value in (("--ask-mcp-wait", args.ask_mcp_wait != 45), ("--with-catalog-tools", args.with_catalog_tools)):
+        if value and not asking:
+            print(f"{name} belongs to the ask tools: add --ask to enable them", file=sys.stderr)
+            return 2
+    if not 1 <= args.ask_mcp_wait <= 60:
+        print("--ask-mcp-wait takes 1 to 60 seconds", file=sys.stderr)
+        return 2
+    if not asking:
+        serve_stdio(state)
+        return 0
+    try:
+        ask, notice = _ask_service(args, state, via="mcp")
+    except CatalogAnswerError as error:
+        print(error.message, file=sys.stderr)
+        return error.exit_code
+    print(notice, file=sys.stderr, flush=True)
+    print("ask over MCP: each ask calls the model above (on top of what the client's own model "
+          "spends); conversations appear in the 问数 page's history (marked as asked over MCP)",
+          file=sys.stderr, flush=True)
+    serve_stdio(state, ask, catalog_tools=args.with_catalog_tools, wait=args.ask_mcp_wait)
+    return 0
+
+
+def _check_ask_args(args, asking: bool) -> str | None:
+    """The ask options' contradictions, as the sentence to print (None when there is none)."""
+    if args.ask_models and not asking:
+        return "--ask-models lists the models of the ask panel: add --ask to enable it"
+    if args.ask_trace and not asking:
+        return "--ask-trace records the ask panel's questions: add --ask to enable it"
+    memory_options = [name for name, value in (("--ask-store", args.ask_store),
+                                               ("--ask-card-budget", args.ask_card_budget),
+                                               ("--ask-today", args.ask_today),
+                                               ("--no-ask-store", args.no_ask_store or None),
+                                               ("--ask-allow-remote", getattr(args, "ask_allow_remote", False) or None))
+                      if value is not None]
+    if memory_options and not asking:
+        return f"{', '.join(memory_options)} belong to the ask panel: add --ask to enable it"
+    if args.ask_store and args.no_ask_store:
+        return "--ask-store and --no-ask-store contradict each other: give one"
+    return None

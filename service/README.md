@@ -829,6 +829,57 @@ An MCP client configuration (for example a `.mcp.json`):
 }
 ```
 
+### Asking over MCP (`--ask`)
+
+```bash
+scope-lineage-service mcp ONTOLOGY --semantics DIR [--pending FILE] --ask [--ask-models FILE] \
+    [--ask-mcp-wait SECONDS] [--with-catalog-tools] [the other --ask-* options of `http`]
+```
+
+With `--ask` the MCP server offers the 问数 page's service to another agent: the same `AskService` with the
+same walk, conversation memory (state card, `recall`), service-side check-sql and reference cases, writing
+to the same store as the page (each turn records `via: "mcp"`; the page's history says "Agent 经 MCP 问的").
+Every `ask` calls the model on this machine and costs money, on top of what the client's own model spends;
+the answer comes from the model the options name, not the client's.
+
+| Tool | Arguments | What it does |
+| --- | --- | --- |
+| `ask` | `question` (the asker's own words, pasted SQL unchanged), `conversation` (a follow-up on the same topic) | starts the question and waits up to `--ask-mcp-wait` seconds (default 45, at most 60), reporting each tool call as progress; returns the answer, or `status=running` with the ids |
+| `ask_result` | `conversation`, `run`, `wait` | waits again for a running answer; an answer no longer in memory comes from the record (without the check-sql summary) |
+| `add_pending` | `conversation`, `run`, `placeholder`, `proposed` (or the form above) | records that answer's 待确认 placeholders as the page's button does, skipping a gap the pending file already holds (with `--pending`; only after the asker agrees) |
+| `list_pending` | `format` | as above (with `--pending`) |
+
+The text an `ask` returns starts with `conversation=… run=… turn=N follow_up=是/否 status=…`, then the
+answer in the walk's format, then "服务核对" (the service's check-sql counts, the placeholders, the usage),
+and ends with the line telling the client to pass the answer on unchanged and how to follow up. The
+catalog tools are left out so the client's model goes through the service; `--with-catalog-tools` adds
+them. The service's preamble tells its model that gaps are recorded by the calling assistant after the
+asker agrees (instead of the page's button).
+
+- **Waiting and cancelling.** An answer usually takes 30 to 130 seconds, longer than many clients wait for a
+  tool, so `ask` returns after `--ask-mcp-wait` and `ask_result` picks the answer up. A tool call the client
+  cancels (its own timeout, or the person pressing Esc) cancels the run, so a question is never answered
+  and paid for twice. Runs live in the MCP process: when the client's session ends they end with it, and
+  the record reads `interrupted` the next time it is opened.
+- **Sharing the store with the page.** A process answering in a conversation keeps
+  `<conversation id>.running` (its pid and run) in the store. Another process does not mark that question
+  interrupted and refuses to ask in the conversation meanwhile (409 `busy` on the page, a tool error over
+  MCP); a marker whose process is gone is removed. A conversation whose file another process changed is
+  read again before it is continued, so a mark made on the page survives the agent's follow-up; a mark or
+  title written while a question was running here is kept when its answer is saved.
+
+```json
+{
+  "mcpServers": {
+    "scope-lineage-ask": {
+      "command": "scope-lineage-service",
+      "args": ["mcp", "out/ontology.json", "--semantics", "semantics/", "--pending", "pending.jsonl",
+               "--ask", "--ask-models", "models.json"]
+    }
+  }
+}
+```
+
 ## Files that change
 
 Before each answer the ontology file and every `*.json` under the semantics directory are checked with
@@ -842,7 +893,9 @@ make it read the file again. The servers never answer from a copy they know to b
 ## Tests
 
 The tests use the repository's demo ontology and table-semantics document, need no network, and start the
-HTTP server on an ephemeral port of `127.0.0.1` and the MCP server in memory and as a stdio subprocess:
+HTTP server on an ephemeral port of `127.0.0.1` and the MCP server in memory and as a stdio subprocess (the stdio
+subprocess gets the MCP client's cleaned environment, without `PYTHONPATH`: the package must be installed,
+for example `uv run --with-editable ./service pytest service/tests`, or those tests fail with "Connection closed").
 
 The browse page's pure JavaScript functions (the graph layout and its labels, the column filter, the table
 sorts offered, the document title, the answer cards' state, `seen` and request bodies, and the ask panel's
@@ -855,6 +908,10 @@ structured answers theirs (`test_service_structured_answers.py`); pasted platfor
 observations, evidence and the `--probes` guards theirs (`test_service_probe_results.py`). The run
 records (`test_ask_trace.py`, including that every response is byte for byte the same without them) and the
 scenario driver against the fake model (`test_ask_driver.py`) have theirs.
+The `ask` and `ask_result` tools (waiting, progress, cancel, `busy`, the hidden catalog tools, `via`, and
+`add_pending(conversation, run)`) are tested in memory and once over stdio (`test_mcp_ask.py`), and two
+services sharing one store -- the running marker, reading a changed file again, keeping a mark set elsewhere
+-- in `test_ask_processes.py`.
 
 The ask panel's tests never call a model or need the SDK: the loop runs against a scripted model behind
 its one seam (`test_ask_loop.py`), the endpoints against the development fake (`test_ask_http.py`), and the

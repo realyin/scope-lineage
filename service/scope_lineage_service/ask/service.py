@@ -87,6 +87,9 @@ class Conversation:
     read_only: bool = False
     title: str | None = None
     owner: str | None = None
+    # the record file's size and mtime after this process last read or wrote it: another
+    # process (the page's server, an MCP server) that changed it since is read back first
+    disk_key: tuple | None = None
 
     @property
     def running(self) -> Run | None:
@@ -113,6 +116,7 @@ class AskService:
         now: Callable[[], datetime] | None = None,
         card_budget: int = memory.DEFAULT_CARD_BUDGET,
         store: Store | None = None,
+        via: str = "page",
     ) -> None:
         self.tools = tools
         self.models = models if models is not None else ModelSet.single(model, reason)
@@ -124,7 +128,8 @@ class AskService:
         self.now = now or (lambda: datetime.now().astimezone())
         self.card_budget = card_budget
         self.store = store
-        self.system = system_blocks(tools.pending)
+        self.via = via
+        self.system = system_blocks(tools.pending, via)
         self._lock = threading.Lock()
         self._conversations: dict[str, Conversation] = {}
 
@@ -194,6 +199,9 @@ class AskService:
             if conversation.running is not None:
                 raise AskError(409, "busy", "a question is still running in this conversation; "
                                             "wait for it or cancel it")
+            if self.store is not None and self.store.running_elsewhere(conversation.id):
+                raise AskError(409, "busy", "another process (the page's server or an MCP server) is "
+                                            "answering in this conversation; wait for it there")
             if len(conversation.turns) >= MAX_TURNS:
                 raise AskError(409, "conversation_full", f"this conversation has {MAX_TURNS} questions, "
                                                          "the most one keeps; start a new one")
@@ -208,7 +216,7 @@ class AskService:
                 run.observer = self.trace.observer(conversation.id, run)
             record = {"turn": number, "run": run.id, "status": "running", "question": question,
                       "model": entry.id, "today": now.date().isoformat(), "started": now.isoformat(),
-                      "card_chars": len(card), "catalog": catalog}
+                      "card_chars": len(card), "catalog": catalog, "via": self.via}
             run.on_answer = self._memory_hook(conversation, run, record, catalog, len(card))
             run.on_finish = self._commit_hook(conversation, run, record)
             conversation.turns.append(record)
@@ -216,6 +224,8 @@ class AskService:
             del conversation.runs[:-MAX_RUNS_KEPT]
             conversation.used = self.clock()
             self._save(conversation)
+            if self.store is not None:
+                self.store.mark_running(conversation.id, run.id)
         tools = ConversationTools(self.tools, self._recall_for(conversation), self.cases_for(conversation.id))
         thread = threading.Thread(target=self._answer, args=(conversation, run, entry, tools, record),
                                   daemon=True, name=f"ask-{run.id}")
@@ -246,6 +256,8 @@ class AskService:
                 if run.answer is not None:
                     conversation.brief = run.answer["brief"]
                 self._finish_record(conversation, run, record, status)
+                if self.store is not None:
+                    self.store.clear_running(conversation.id, run.id)
 
         return hook
 
@@ -294,6 +306,8 @@ class AskService:
                                for c in self._conversations.values()),
                               key=lambda row: str(row["updated"] or ""), reverse=True)
             running = {c.id for c in self._conversations.values() if c.running is not None}
+            if self.store is not None:
+                running |= self.store.running_ids()
             return {"conversations": [{**row, "running": row["conversation"] in running} for row in rows],
                     "stored": self.store is not None}
 
@@ -318,6 +332,9 @@ class AskService:
             if conversation is not None and conversation.running is not None:
                 raise AskError(409, "busy", "a question is still running in this conversation; "
                                             "wait for it or cancel it")
+            if self.store is not None and self.store.running_elsewhere(conversation_id or ""):
+                raise AskError(409, "busy", "another process is answering in this conversation; "
+                                            "wait for it")
             moved = self.store.delete(conversation_id or "") if self.store is not None else False
             if conversation is None and not moved:
                 raise AskError(404, "conversation_gone", "no such conversation")
@@ -519,8 +536,29 @@ class AskService:
         return document
 
     def _save(self, conversation: Conversation) -> None:
-        if self.store is not None and not conversation.read_only:
-            self.store.save(self._document(conversation))
+        if self.store is None or conversation.read_only:
+            return
+        now = self.store.stat_key(conversation.id)
+        if conversation.disk_key is not None and now is not None and now != conversation.disk_key:
+            self._merge_from_disk(conversation)
+        self.store.save(self._document(conversation))
+        conversation.disk_key = self.store.stat_key(conversation.id)
+
+    def _merge_from_disk(self, conversation: Conversation) -> None:
+        """Another process changed the record while this one held it (only while a question
+        ran here): keep what only the page writes -- marks and the title -- before writing."""
+        document = self.store.peek(conversation.id) if self.store is not None else None
+        if not document:
+            return
+        marks = {item.get("run"): item.get("mark") for item in document.get("turns") or []
+                 if isinstance(item, dict) and item.get("run")}
+        for item in conversation.turns:
+            theirs, ours = marks.get(item.get("run")), item.get("mark")
+            if isinstance(theirs, dict) and (not isinstance(ours, dict)
+                                             or str(theirs.get("at") or "") > str(ours.get("at") or "")):
+                item["mark"] = theirs
+        if isinstance(document.get("title"), str) and document["title"]:
+            conversation.title = document["title"]
 
     # ------------------------------------------------------------------ the conversations
 
@@ -544,6 +582,12 @@ class AskService:
     def _get(self, conversation_id: str) -> Conversation:
         self._expire()
         conversation = self._conversations.get(conversation_id or "")
+        if (conversation is not None and self.store is not None and conversation.running is None
+                and not conversation.read_only
+                and self.store.stat_key(conversation.id) != conversation.disk_key):
+            # another process wrote the record since: read it back
+            del self._conversations[conversation.id]
+            conversation = None
         if conversation is None and self.store is not None:
             conversation = self._load(conversation_id or "")
         if conversation is None:
@@ -575,6 +619,7 @@ class AskService:
                                     started_at=document.get("created"), read_only=read_only,
                                     title=_text_or_none(document.get("title")),
                                     owner=_text_or_none(document.get("owner")))
+        conversation.disk_key = self.store.stat_key(conversation_id)
         self._conversations[conversation.id] = conversation
         return conversation
 

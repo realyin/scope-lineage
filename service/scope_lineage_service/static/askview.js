@@ -294,6 +294,7 @@ export function historyMeta(row, now, offset) {
   }
   if (row.confirmed) parts.push(`已确认 ${row.confirmed}`);
   if (row.helpful) parts.push(`有用 ${row.helpful}`);
+  if (row.via === "mcp") parts.push("Agent 经 MCP 问的");
   if (row.running) parts.push("回答中");
   if (row.read_only) parts.push("旧格式，只读");
   return parts.join(" · ");

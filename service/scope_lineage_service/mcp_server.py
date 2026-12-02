@@ -62,11 +62,31 @@ def _answer(produce, fmt: str) -> str:
     return answer.json_text() if fmt == "json" else answer.text()
 
 
-def build_server(state: CatalogState) -> MCPServer:
-    """An MCP server answering from ``state``; ``run()`` serves it over stdio."""
+def build_server(state: CatalogState, ask=None, *, catalog_tools: bool = True,
+                 wait: int | None = None) -> MCPServer:
+    """An MCP server answering from ``state``; ``run()`` serves it over stdio. With ``ask`` (an
+    ``AskService``) it offers ``ask`` and ``ask_result`` (``mcp_ask.py``), and the catalog tools
+    only when ``catalog_tools``."""
+    if ask is not None:
+        from . import mcp_ask
+
+        server = MCPServer("scope-lineage-catalog", instructions=mcp_ask.INSTRUCTIONS, version=__version__)
+        mcp_ask.add_ask_tools(server, ask, wait or mcp_ask.DEFAULT_WAIT)
+        if catalog_tools:
+            _add_catalog_tools(server, state)
+        if state.pending_path is not None:
+            _add_pending_tools(server, state, mcp_ask.run_pending(ask))
+        return server
     server = MCPServer(
         "scope-lineage-catalog", instructions=INSTRUCTIONS, version=__version__,
     )
+    _add_catalog_tools(server, state)
+    if state.pending_path is not None:
+        _add_pending_tools(server, state)
+    return server
+
+
+def _add_catalog_tools(server: MCPServer, state: CatalogState) -> None:
 
     @server.tool(annotations=READ_ONLY, structured_output=False)
     def search_catalog(
@@ -156,12 +176,8 @@ def build_server(state: CatalogState) -> MCPServer:
         `scope-lineage catalog check-sql`."""
         return _answer(lambda: state.check_sql(sql), format)
 
-    if state.pending_path is not None:
-        _add_pending_tools(server, state)
-    return server
 
-
-def _add_pending_tools(server: MCPServer, state: CatalogState) -> None:
+def _add_pending_tools(server: MCPServer, state: CatalogState, run_record=None) -> None:
     @server.tool(annotations=READ_ONLY, structured_output=False)
     def list_pending(format: Format = "text") -> str:
         """The definitions recorded as missing in this server's pending file, grouped by
@@ -177,7 +193,14 @@ def _add_pending_tools(server: MCPServer, state: CatalogState) -> None:
         structured_output=False,
     )
     def add_pending(
-        question: Annotated[str, Field(description="The question as the asker put it")],
+        question: Annotated[str | None, Field(description="The question as the asker put it (not needed with conversation and run)")] = None,
+        conversation: Annotated[
+            str | None, Field(description="With run: the conversation of an ask answer whose 待确认 placeholders to record")
+        ] = None,
+        run: Annotated[str | None, Field(description="With conversation: the run id of that ask answer")] = None,
+        placeholder: Annotated[
+            int | None, Field(description="With conversation and run: only the Nth placeholder (1-based; default all)")
+        ] = None,
         missing: Annotated[
             str | None,
             Field(description="What definition is missing, in the asker's words (or give sql)"),
@@ -207,9 +230,19 @@ def _add_pending_tools(server: MCPServer, state: CatalogState) -> None:
         format: Format = "text",
     ) -> str:
         """Record a definition the catalog lacks in this server's pending file for the
-        catalog's owner: give missing (one line) or sql (one line a 待确认 placeholder). Call
-        it only after the asker agrees to record the gap: list the gaps first and ask. Lines
-        are only ever appended. Same as `scope-lineage catalog pending add`."""
+        catalog's owner: give missing (one line) or sql (one line a 待确认 placeholder) -- or,
+        on a server with ask, conversation and run of an answer (its placeholders, as the 问数
+        page's button records them; one already in the file is skipped). Call it only after
+        the asker agrees to record the gap: list the gaps first and ask. Lines are only ever
+        appended. Same as `scope-lineage catalog pending add`."""
+        if conversation is not None or run is not None:
+            if run_record is None:
+                raise ToolError("conversation and run name an ask answer: this server was started without --ask")
+            if not conversation or not run:
+                raise ToolError("give both conversation and run")
+            return run_record(conversation, run, placeholder, proposed)
+        if not question:
+            raise ToolError("question is required (or conversation and run of an ask answer)")
         request = dict(
             question=question, missing=missing, sql=sql, sql_name=sql_name, term=term,
             tables=tables, columns=columns, proposed=proposed, date=date,
@@ -223,5 +256,5 @@ def _add_pending_tools(server: MCPServer, state: CatalogState) -> None:
         return f"Appended {len(lines)} missing definition(s) -> {state.pending_path}\n"
 
 
-def serve_stdio(state: CatalogState) -> None:
-    build_server(state).run(transport="stdio")
+def serve_stdio(state: CatalogState, ask=None, *, catalog_tools: bool = True, wait: int | None = None) -> None:
+    build_server(state, ask, catalog_tools=catalog_tools, wait=wait).run(transport="stdio")

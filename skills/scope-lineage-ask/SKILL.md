@@ -37,10 +37,19 @@ description: >-
 - `<S>`：表语义 JSON 所在目录；没有就去掉命令里的 `--semantics <S>`。
 - `<P>`：待确认记录文件；用户没指定就用 `ontology.json` 旁边的 `pending.jsonl`。
 
-## 两种用法：CLI 或 MCP
+## 三种用法：先看有没有 `ask` 工具
 
+- **`ask` 工具（首选）**：MCP 里有 `ask` 时（`scope-lineage-service mcp <O> ... --ask`），问数交给它，由问数页面同一个服务来答：
+  走法、对话记忆、服务重跑的 check-sql 和参考案例都在服务里。这时：
+  - **不要**自己走 1–7 步，也不用读 `references/`；
+  - `question` 传提问者的**原话**，一字不改，贴的 SQL 原样带上；不改写、不补上下文（对话记忆在服务那边，检查建在这段文字上）；
+  - 提问者看不到工具输出：把答案**原样**照抄进回复，每段 SQL 连同注释逐字照抄，不删段、不改写，不写「见上面」；「待确认」不删；
+  - 你有不同看法，照抄之后另起一段说，不替服务改 SQL（提问者的说法和答案不一致时也一样）；
+  - 同一话题追问带上次返回的 `conversation`，新问题不带；
+  - 返回 `status=running` 时用 `ask_result(conversation, run)` 接着等，不要重问；
+  - 提问者同意后才 `add_pending(conversation, run)` 记待确认。
 - **CLI**：照 `references/catalog-answers.md` 里的 `scope-lineage catalog search / context / query / check-sql / pending` 命令跑。
-- **MCP**：装了服务时，`scope-lineage-service mcp <O> --semantics <S> --pending <P>` 提供同名工具
+- **MCP 目录工具**：装了服务、没开 `--ask` 时，`scope-lineage-service mcp <O> --semantics <S> --pending <P>` 提供同名工具
   （`search_catalog`、`catalog_context`、`query_catalog`、`check_sql`、`list_pending`、`add_pending`），
   和页面问数用的是同一组；走法里的命令换成同名工具，参数一样。配置写法见 `service/README.md` 的 MCP 一节。
 
