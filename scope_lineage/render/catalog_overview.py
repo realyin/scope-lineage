@@ -20,7 +20,10 @@ from .markdown_text import normalize_inline
 # The representation kinds that say where a concept's own data lives, by concept kind.
 MAIN_KINDS = {"entity": ("core", "extension"), "event": ("event_detail",), "role": ("role_view",)}
 # An entity with no core or extension table lists these instead, each marked as what it is.
-ENTITY_FALLBACK = {"summary": "汇总表", "identifier_map": "标识映射表"}
+# An entity with no core or extension table lists these instead, tier by tier, each marked
+# as what it is: summary and identifier-map tables, else (last) its state-history tables.
+ENTITY_FALLBACK = {"summary": "汇总表", "identifier_map": "标识映射表", "state_history": "状态历史表"}
+ENTITY_FALLBACK_TIERS = (("summary", "identifier_map"), ("state_history",))
 WATCH_LIMIT = 5
 ABOUT_CHARS, CONDITION_CHARS, WATCH_CHARS = 30, 30, 60
 CONFIRMED = " ✓"
@@ -144,8 +147,9 @@ def _listed_reps(view: CatalogView, concept: dict) -> list[dict]:
 
     An event with no event-detail table lists its core and extension tables instead:
     drafting sometimes types an event's own table ``core``, and the line would be empty.
-    An entity with no core or extension table lists its summary and identifier-map tables
-    (``ENTITY_FALLBACK``), so an entity seen only through those does not show an empty line."""
+    An entity with no core or extension table lists its summary and identifier-map tables,
+    else its state-history tables (``ENTITY_FALLBACK_TIERS``), so an entity seen only through
+    those does not show an empty line."""
     reps = view.representations_of(concept["id"])
 
     def main(kinds) -> list[dict]:
@@ -159,8 +163,11 @@ def _listed_reps(view: CatalogView, concept: dict) -> list[dict]:
     listed = main(MAIN_KINDS[concept["kind"]])
     if not listed and concept["kind"] == "event":
         listed = main(MAIN_KINDS["entity"])
-    if not listed and concept["kind"] == "entity":
-        listed = main(tuple(ENTITY_FALLBACK))
+    if concept["kind"] == "entity":
+        for tier in ENTITY_FALLBACK_TIERS:
+            if listed:
+                break
+            listed = main(tier)
     return listed + [r for r in reps if r["table_status"] == "deprecated"]
 
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+- **Changed (catalog): an entity whose only own tables are state-history tables lists them.** After 0.24.0's
+  fallback (summary and identifier-map tables), an entity the catalog sees only through state-history tables still
+  showed an empty 「数据在哪」. As a last resort those tables are now listed, each marked 「状态历史表」, and they
+  drop out of the 「另有 N 张表」 count. An entity with a core, extension, summary or identifier-map table is
+  unchanged (its state-history tables are not added beside them); intermediate and dependent tables are never
+  listed there.
+
 ## 0.24.0
 - **Changed (catalog): an entity with no core or extension table lists its summary and identifier-map tables.**
   On a concept page and in `catalog query concept`, an entity's 「数据在哪」 listed only core and extension tables,

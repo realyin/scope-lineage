@@ -273,9 +273,28 @@ def test_the_entity_fallback_marks_its_tables_on_the_page_line() -> None:
     assert line.startswith("`demo_dwd.account_summary0`（汇总表")
 
 
-def test_an_entity_with_only_a_state_history_table_still_lists_none() -> None:
-    """Not part of the fallback: summary and identifier-map tables only."""
-    assert concept_overview(_account_tables("state_history"), "concept:app_account")["data"] == []
+def test_an_entity_with_only_state_history_tables_lists_them() -> None:
+    """The last resort: with no summary or identifier-map table either, the entity's
+    state-history tables fill the line, marked as such (intermediate tables never do)."""
+    overview = concept_overview(
+        _account_tables("intermediate", "state_history", "state_history"), "concept:app_account"
+    )
+    assert [(d["table"], d["note"]) for d in overview["data"]] == [
+        ("demo_dwd.account_state_history1", "状态历史表"),
+        ("demo_dwd.account_state_history2", "状态历史表"),
+    ]
+    line = data_items(overview, lambda t: f"`{t}`")[0]
+    assert line.startswith("`demo_dwd.account_state_history1`（状态历史表")
+
+
+def test_a_state_history_table_is_not_listed_beside_a_summary_or_identifier_map_table() -> None:
+    for other in ("summary", "identifier_map"):
+        overview = concept_overview(_account_tables("state_history", other), "concept:app_account")
+        assert [d["table"] for d in overview["data"]] == [f"demo_dwd.account_{other}1"]
+
+
+def test_an_entity_with_only_intermediate_or_dependent_tables_still_lists_none() -> None:
+    assert concept_overview(_account_tables("intermediate", "dependent"), "concept:app_account")["data"] == []
 
 
 def test_a_listed_summary_table_leaves_the_carrier_count() -> None:
