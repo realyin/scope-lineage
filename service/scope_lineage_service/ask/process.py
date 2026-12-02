@@ -26,7 +26,7 @@ from __future__ import annotations
 import re
 from typing import Iterable
 
-__all__ = ["build_process"]
+__all__ = ["build_process", "describe_call"]
 
 PHASES = {"search_catalog": "找候选", "query_catalog": "找候选", "catalog_context": "读表",
           "check_sql": "写 SQL 并检查", "recall": "回看", "search_cases": "参考案例"}
@@ -118,6 +118,11 @@ def _purpose(name: str, args: dict, note: str) -> str:
     if note:
         return f"{base}。模型的说法：{_short(note, 160)}"
     return base
+
+
+def describe_call(name: str, args: dict | None) -> str:
+    """One line for a tool call as it happens: its phase and what it does."""
+    return f"{PHASES.get(name, name)}：{_did(name, args or {})}"
 
 
 def _did(name: str, args: dict) -> str:

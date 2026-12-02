@@ -26,6 +26,13 @@ removes it: emptying the trash is the person's.
 A file of another schema version is read but never written: the conversation can be shown
 and recalled, not continued. A question still ``running`` when the file is read (the server
 stopped mid-answer) is marked ``interrupted``; it never updated the card.
+
+Two processes may share a store (the page's server and an MCP server over the same catalog).
+While a question runs, its process keeps ``DIR/<conversation id>.running`` (its pid and the
+run id). A running question whose marker names a live process is not marked interrupted,
+and another process refuses to ask in that conversation meanwhile; a marker whose process is
+gone is removed when next read. Each turn records where it was asked (``via``: ``page`` or
+``mcp``); the list shows the first turn's.
 """
 
 from __future__ import annotations
@@ -47,6 +54,21 @@ _SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 TITLE_CHARS = 40
 LAST_QUESTION_CHARS = 60
 TRASH = "trash"
+RUNNING = ".running"
+
+
+def _alive(pid: int) -> bool:
+    if pid == os.getpid():
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:   # alive, someone else's
+        return True
+    except OSError:
+        return False
+    return True
 
 
 def default_directory(ontology_path: str | os.PathLike) -> Path:
@@ -78,6 +100,7 @@ def summary(document: dict) -> dict:
         "read_only": document.get("schema") != SCHEMA,
         "confirmed": levels.count("confirmed"),
         "helpful": levels.count("helpful"),
+        "via": next((item.get("via") for item in turns if isinstance(item.get("via"), str)), None),
     }
 
 
@@ -125,10 +148,99 @@ class Store:
         except OSError as error:
             LOG.warning("ask store: could not write %s: %s", path.name, error)
 
+    def stat_key(self, conversation_id: str) -> tuple[int, int] | None:
+        """The record file's size and modification time, or None when there is none."""
+        path = self.path(conversation_id)
+        if path is None:
+            return None
+        try:
+            stat = path.stat()
+        except OSError:
+            return None
+        return (stat.st_size, stat.st_mtime_ns)
+
+    # ------------------------------------------------------------------ running markers
+
+    def _marker(self, conversation_id: str) -> Path | None:
+        path = self.path(conversation_id)
+        return path.with_suffix(RUNNING) if path is not None else None
+
+    def mark_running(self, conversation_id: str, run_id: str) -> None:
+        """Say this process is answering in the conversation (a failure is logged)."""
+        marker = self._marker(conversation_id)
+        if marker is None:
+            return
+        try:
+            fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump({"pid": os.getpid(), "run": run_id, "started": time.time()}, handle)
+        except OSError as error:
+            LOG.warning("ask store: could not write %s: %s", marker.name, error)
+
+    def clear_running(self, conversation_id: str, run_id: str) -> None:
+        """Remove this process's marker for that run (another's is left alone)."""
+        marker = self._marker(conversation_id)
+        held = self._read_marker(marker)
+        if held is not None and held.get("pid") == os.getpid() and held.get("run") == run_id:
+            try:
+                marker.unlink()
+            except OSError:
+                pass
+
+    def running_elsewhere(self, conversation_id: str) -> dict | None:
+        """The marker of another live process answering in the conversation, or None. A
+        marker whose process is gone is removed."""
+        marker = self._marker(conversation_id)
+        held = self._read_marker(marker)
+        if held is None or held.get("pid") == os.getpid():
+            return None
+        if _alive(held["pid"]):
+            return held
+        try:
+            marker.unlink()
+        except OSError:
+            pass
+        return None
+
+    def running_ids(self) -> set[str]:
+        """The conversations some live process (this one included) is answering in."""
+        found = set()
+        for marker in self.directory.glob(f"*{RUNNING}"):
+            held = self._read_marker(marker)
+            if held is not None and _alive(held["pid"]):
+                found.add(marker.name[: -len(RUNNING)])
+        return found
+
+    @staticmethod
+    def _read_marker(marker: Path | None) -> dict | None:
+        if marker is None:
+            return None
+        try:
+            held = json.loads(marker.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(held, dict) or not isinstance(held.get("pid"), int):
+            return None
+        return held
+
+    # ------------------------------------------------------------------ records
+
+    def peek(self, conversation_id: str) -> dict | None:
+        """The record as it is on disk, changing nothing (None when absent or unreadable)."""
+        path = self.path(conversation_id)
+        if path is None or not path.is_file():
+            return None
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return document if isinstance(document, dict) and document.get("conversation") == conversation_id else None
+
     def load(self, conversation_id: str) -> dict | None:
         """The conversation's document, or None when there is no such file (or it is
         unreadable, which is logged). ``read_only`` is true for another schema version;
-        a ``running`` question is marked ``interrupted`` (and written back when writable)."""
+        a ``running`` question is marked ``interrupted`` (and written back when writable),
+        unless another live process is answering it (its running marker)."""
         path = self.path(conversation_id)
         if path is None or not path.is_file():
             return None
@@ -142,7 +254,8 @@ class Store:
             return None
         read_only = document.get("schema") != SCHEMA
         changed = False
-        for turn in document.get("turns") or []:
+        elsewhere = self.running_elsewhere(conversation_id)
+        for turn in [] if elsewhere else document.get("turns") or []:
             if isinstance(turn, dict) and turn.get("status") == "running":
                 turn["status"] = "interrupted"
                 changed = True
