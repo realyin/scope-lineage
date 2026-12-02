@@ -19,6 +19,8 @@ from .markdown_text import normalize_inline
 
 # The representation kinds that say where a concept's own data lives, by concept kind.
 MAIN_KINDS = {"entity": ("core", "extension"), "event": ("event_detail",), "role": ("role_view",)}
+# An entity with no core or extension table lists these instead, each marked as what it is.
+ENTITY_FALLBACK = {"summary": "汇总表", "identifier_map": "标识映射表"}
 WATCH_LIMIT = 5
 ABOUT_CHARS, CONDITION_CHARS, WATCH_CHARS = 30, 30, 60
 CONFIRMED = " ✓"
@@ -141,7 +143,9 @@ def _listed_reps(view: CatalogView, concept: dict) -> list[dict]:
     """The concept's own tables by its kind, then any deprecated one (to say what replaced it).
 
     An event with no event-detail table lists its core and extension tables instead:
-    drafting sometimes types an event's own table ``core``, and the line would be empty."""
+    drafting sometimes types an event's own table ``core``, and the line would be empty.
+    An entity with no core or extension table lists its summary and identifier-map tables
+    (``ENTITY_FALLBACK``), so an entity seen only through those does not show an empty line."""
     reps = view.representations_of(concept["id"])
 
     def main(kinds) -> list[dict]:
@@ -155,6 +159,8 @@ def _listed_reps(view: CatalogView, concept: dict) -> list[dict]:
     listed = main(MAIN_KINDS[concept["kind"]])
     if not listed and concept["kind"] == "event":
         listed = main(MAIN_KINDS["entity"])
+    if not listed and concept["kind"] == "entity":
+        listed = main(tuple(ENTITY_FALLBACK))
     return listed + [r for r in reps if r["table_status"] == "deprecated"]
 
 
@@ -165,6 +171,7 @@ def _data(view: CatalogView, concept: dict) -> list[dict]:
             "about": table_about(view, rep),
             "replaced_by": rep.get("replaced_by"),
             "confirmed": _confirmed(rep),
+            "note": ENTITY_FALLBACK.get(rep["kind"]) if rep["table_status"] != "deprecated" else None,
         }
         for rep in _listed_reps(view, concept)
     ]
@@ -269,7 +276,8 @@ def data_items(overview: Mapping, code: Callable[[str], str], pointer: str = "")
         if item["replaced_by"]:
             items.append(f"{code(item['table'])} 已废弃，改用 {code(item['replaced_by'])}")
             continue
-        about = f"（{item['about']}）" if item["about"] else ""
+        words = [word for word in (item.get("note"), item["about"]) if word]
+        about = f"（{'；'.join(words)}）" if words else ""
         items.append(code(item["table"]) + about + _mark(item))
     carriers = overview["carriers"]
     if carriers["tables"]:

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+- **Changed (catalog): an entity with no core or extension table lists its summary and identifier-map tables.**
+  On a concept page and in `catalog query concept`, an entity's 「数据在哪」 listed only core and extension tables,
+  so an entity the catalog sees only through summary or identifier-map tables showed an empty line. Those tables
+  are now listed instead, each marked 「汇总表」 or 「标识映射表」 (the overview's `data` items carry a `note`), and
+  they drop out of the 「另有 N 张表带本概念的标识」 count. Entities with a core or extension table, events and roles
+  are unchanged, and the catalog is not rewritten.
+
 ## 0.23.0
 **Upgrade note:** the ask panel (`scope-lineage-service http --ask`, and now `mcp --ask`) writes every
 conversation to disk by default, under `$SCOPE_LINEAGE_HOME/ask/` (`~/.scope-lineage` when unset): the asker's
