@@ -99,6 +99,7 @@ fallback covers 0.2.0):
 | `catalog query readers`, `context`'s 上游 / 同源 sections and `--focus` keeping how a table is read, `check-sql --semantics` (`partition_value_format`, `placeholder_value_compared`), the pack's drafted-additivity mark, partition value format and shared-attribute notes | 0.19.0 (0.18.0 has none of these and refuses `check-sql --semantics`: drop the flag there) |
 | `catalog query` answering ids without their prefix or a column name (`resolved`, `nearest`), `context` taking bare and `column x` spellings and showing a column's same-source usage (`same_source`), code sets' stored values in `catalog search` | 0.20.0 (0.19.0 answers 无匹配 to those spellings and shows no same-source usage) |
 | an event with no event-detail table listing its core and extension tables under 「记录在」 (concept page, `catalog query concept`), prompt `table-semantics-prompt@17` | 0.21.0 (0.20.0 lists nothing there; the prompt itself needs no newer core) |
+| an entity with no core or extension table listing its summary and identifier-map tables under 「数据在哪」, each marked (`note` on the overview's `data` items) | 0.24.0 (0.23.0 lists nothing there) |
 
 When unsure which workflows the session will need, require >= 0.11.2 (the runbook's S0, in
 `scope-lineage-ontology`). A table-semantics run directory made with an older release: rebuild its packets; every document whose packet changed
