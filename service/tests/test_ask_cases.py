@@ -240,3 +240,11 @@ def test_a_server_others_reach_refuses_marks_and_search_unless_allowed(state, tm
     finally:
         refusing.shutdown()
         refusing.server_close()
+
+
+def test_the_preamble_says_when_not_to_cite_a_case_and_that_differences_need_a_source(state) -> None:
+    from scope_lineage_service.ask.walk import preamble
+
+    text = preamble(True)
+    assert "也不写「参考了案例：无」" in text
+    assert "每一处不同都写出本轮材料里的出处" in text
