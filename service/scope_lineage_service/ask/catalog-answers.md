@@ -11,7 +11,7 @@
 | 问题 | 做法 |
 | --- | --- |
 | X 取哪些值、是什么意思 | `context --table <表> --columns <列> --brief --focus`，读每列全文的「码值」「含义」「注意」；属性另跑 `catalog query <O> attribute <id>`。只问"是什么"的照 `references/catalog-questions.md` |
-| X 改了会影响什么 | `catalog query <O> identifier <id>`（落在哪些列）和 `carriers <概念>`（带它的表）；X 是一张表（不在目录里的源表也算）时跑 `catalog query <O> readers <库.表>`，列出直接读它的表、再往下的表和各自的指标（写明个数）；对每张表跑 `context --table <表> --brief`，列出「下游」的每一项（写明个数），读由 X 加工出的列的全文「加工」。有语料产物时再照 `workflows/impact.md` 查到列级的下游（概念级见 `workflows/concept-impact.md` 末段） |
+| X 改了会影响什么 | `catalog query <O> identifier <id>`（落在哪些列）和 `carriers <概念>`（带它的表）；X 是一张表（不在目录里的源表也算）时跑 `catalog query <O> readers <库.表>`，列出直接读它的表、再往下的表和各自的指标（写明个数）；对每张表跑 `context --table <表> --brief`，列出「下游」的每一项（写明个数），读由 X 加工出的列的全文「加工」。有语料产物时再按 scope-lineage skill 的影响分析流程查到列级的下游（概念级用它的概念级影响流程） |
 | 行会不会重复、要不要去重 | `context --table <表> --columns <键列> --brief --focus`：读「粒度」「证据与目录矛盾」「一行是」（唯一：…）和点名键列的「注意」「待确认问题」；要给去重写法时接着做第 3–7 步 |
 | 统计、取数、某个数怎么算 | 下面 1–7 步，不跳步 |
 

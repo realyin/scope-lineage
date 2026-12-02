@@ -1,7 +1,7 @@
 """The system prompt: a short service preamble, then the skill's walk, word for word.
 
-The walk is ``skills/scope-lineage/workflows/catalog-answers.md`` and the reference it
-cites, ``skills/scope-lineage/references/catalog-questions.md``. ``skills/`` is in neither
+The walk is ``skills/scope-lineage-ask/references/catalog-answers.md`` and the reference it
+cites, ``skills/scope-lineage-ask/references/catalog-questions.md``. ``skills/`` is in neither
 distribution, so this package carries exact copies (``catalog-answers.md``,
 ``catalog-questions.md`` beside this module) and ``service/tests/test_ask_walk.py`` fails
 whenever a copy differs from its source: edit the skill file, then copy it here.

@@ -5,7 +5,7 @@
 不要从 SQL 重新推一遍。格式说明见 `docs/zh-CN/ontology-catalog.md`。
 
 本文件管"是什么"类的查找。要写 SQL 回答一个数据问题（统计、取数、某个数怎么算）时，照
-`workflows/catalog-answers.md` 的 1–7 步做（`search` → `context` → 写 SQL → `check-sql` → 问提问者记不记 `pending`），下面的七条照样带上。
+`references/catalog-answers.md` 的 1–7 步做（`search` → `context` → 写 SQL → `check-sql` → 问提问者记不记 `pending`），下面的七条照样带上。
 
 ## 准备：build 一次
 
@@ -72,7 +72,7 @@ scope-lineage catalog render <dir>/ontology.json --out <pages-dir>
    回答"这是<概念>的<属性>，经 `via` 列关联到那个<概念>"，不要说成本表概念的属性；
    `self_reference` 的列指向同一概念的另一个实例，带上 `self_relations` 里的关系名。
 6. **取数口径先问表**：说一张表怎么取数时先 `table`（或按类别问 `scope`）；写 SQL 时改用
-   `workflows/catalog-answers.md` 第 2 步的 `context` 包，它带着同样的目录事实和表语义的读法。`usage` 是
+   `references/catalog-answers.md` 第 2 步的 `context` 包，它带着同样的目录事实和表语义的读法。`usage` 是
    「按单个 dt 分区取数」的快照表，不要跨分区求和；增量表的分区是写入批次，不是事件日期，时段按事件时间列过滤；拉链表按有效期窗口取；`scope` 与
    `constraints` 里的过滤（有效记录、删除注销、去重）要写进条件，或明说没有写进去。
 7. **含义待确认的码值照实说**：页面与查询里写成「值（含义待确认：猜测）」的码值，说"目录里这个

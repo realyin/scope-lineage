@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+- **Changed (skills): 问数 is its own skill, `skills/scope-lineage-ask/`.** Its `SKILL.md` triggers on data questions
+  against an ontology catalog and holds the walk (`references/catalog-answers.md`, moved from
+  `skills/scope-lineage/workflows/`) and the "what is X" reference (`references/catalog-questions.md`, moved from
+  `skills/scope-lineage/references/`). It reaches into neither other skill, so it can be installed alone; a test keeps
+  it that way and keeps the other two from reaching into it. The `scope-lineage` entry still routes 问数, now to this
+  skill, and its description no longer claims 问数 / 取数 SQL. The walk's text is unchanged except two paths and the
+  hand-off to lineage impact analysis, which now names the `scope-lineage` skill instead of a file; the service's
+  packaged copies follow. Codex: link `skills/scope-lineage-ask` beside the other two (see `docs/en/agent-skill.md`).
+
 ## 0.22.2
 - **Fixed (service): the ask panel no longer fails as 服务内部错误 on replies, inputs and records of a shape it did not
   expect.**

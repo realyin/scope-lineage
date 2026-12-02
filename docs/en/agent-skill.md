@@ -63,13 +63,16 @@ instead of open questions, so the list gets shorter every round.
 
 For "what is this batch of tasks about, and how do those things relate" — the business ontology — the route is table semantics then the catalog: write each table's `table-semantics/1` document (`scope-lineage semantic packet` / `validate` / `render`), draft the catalog from them (`scope-lineage catalog digest` → draft → fragments → `catalog merge` / `build` / `render`), and answer with `scope-lineage catalog query`; see [Table semantics](table-semantics.md) and [Ontology catalog](ontology-catalog.md). `scope-lineage ontology` is **key-fold candidates**, not that ontology: it folds tables by shared key-column stems, which makes it a quick structural scan and cross-evidence while drafting, never the answer to a business question. When the user wants that key-level structure: run `scope-lineage ontology --lineage <corpus> --out <dir>`, read 「本体总览」 in `<dir>/ontology.md`, follow the concept table's link to `<dir>/concepts/<file>.md` to find which tables represent it, then read the five ontology sections of `<dir>/tables/<table>.md` (the table-level ER and tables are in `<dir>/appendix.md`, where they are evidence rather than the model); a `hypothesis` or a `conflict` must be presented verbatim and marked `[待确认]`, and answered items are written back into `ontology.overrides.json` per `references/ontology-review-prompt.md` so the next run publishes them as `confirmed`.
 
-The repository holds two skills: `skills/scope-lineage/` answers lineage questions;
+The repository holds three skills: `skills/scope-lineage/` answers lineage questions;
 `skills/scope-lineage-ontology/` does one thing only -- take a batch of task JSON and table schema
 and produce table semantics and a business ontology catalog by the runbook. The second holds that
 whole procedure -- the runbook, the step files, the templates, their prompts and scripts -- and
 drives it as a loop with the progress script `next_step.py`, plus the rules that cannot be skipped
 and the division of roles; see [where to start](task-to-ontology.md). It uses the first one in a
-few places (S1 runs its `scripts/query.py`), never the other way round.
+few places (S1 runs its `scripts/query.py`), never the other way round. `skills/scope-lineage-ask/` answers
+data questions from a built catalog (问数: the SQL for a number, what a table / column / concept means, a SQL
+checked against the catalog) by one fixed walk; the service's ask page follows the same walk. It reaches into
+neither of the other two, so it can be installed on its own.
 
 For documenting a batch of tables, drafting the ontology catalog and running an acceptance round, `skills/scope-lineage-ontology/` carries a step-by-step runbook meant to be followed literally: `references/runbook.md` is its index (the overview of the whole procedure and which file holds which step), and each step is one file under `references/steps/` (S0–S13, with its preconditions, copy-ready commands, self-checks, done criterion and the known errors). The fill-in sub-agent prompts are one file each under `references/templates/` (draft, review, re-review, fix, catalog drafting, fragment, answer, grade and second review, plus the checklist, the run ledger and the delivery report); `references/runbook-templates.md` is their index and says how to fill them. The run's `env.sh` is written by `scripts/init_run.py`, not by hand. The orchestrating agent reads the file of the step it is on; each sub-agent gets exactly one filled template. All of these are written in Chinese.
 
@@ -84,7 +87,8 @@ For documenting a batch of tables, drafting the ontology catalog and running an 
 Then install the `scope-lineage` plugin. From then on, conversations mentioning lineage, field
 provenance, transformation steps, impact analysis, or mapping documents trigger the skill
 automatically. The plugin also brings `scope-lineage-ontology`, which triggers when you ask for
-table semantics or a business ontology from task JSON and table schema.
+table semantics or a business ontology from task JSON and table schema, and `scope-lineage-ask`, which
+triggers on data questions against a catalog.
 
 **Codex (native skill installation, recommended)**: Codex has its own Agent Skills mechanism, and
 its skill directory format is identical to this repository's — it works as-is. Git is the
@@ -95,11 +99,13 @@ excluded from the PyPI distribution):
 git clone https://github.com/realyin/scope-lineage ~/tools/scope-lineage
 ln -s ~/tools/scope-lineage/skills/scope-lineage ~/.codex/skills/scope-lineage
 ln -s ~/tools/scope-lineage/skills/scope-lineage-ontology ~/.codex/skills/scope-lineage-ontology
+ln -s ~/tools/scope-lineage/skills/scope-lineage-ask ~/.codex/skills/scope-lineage-ask
 ```
 
 - **Link both skills**: `scope-lineage` works on its own; `scope-lineage-ontology` carries its
   own runbook and scripts but runs `scope-lineage`'s `scripts/query.py` in S1, and `init_run.py`
   looks for it beside itself (or takes `--lineage-skill <dir>`). Keep both from the same clone.
+  `scope-lineage-ask` needs neither: link it alone when the agent only answers data questions.
 - **User level** `~/.codex/skills/`: shared by all projects, recommended; **project level**
   `.codex/skills/`: effective only in the current project. Once it is in the skills directory,
   Codex triggers it automatically from the SKILL.md description, the same experience as Claude
@@ -116,6 +122,8 @@ file (project-level `AGENTS.md` or the global equivalent):
 > first read `~/tools/scope-lineage/skills/scope-lineage/SKILL.md` and follow it.
 > To produce table semantics or a business ontology from task JSON and table schema, first read
 > `~/tools/scope-lineage/skills/scope-lineage-ontology/SKILL.md` and follow it.
+> To answer a data question from an ontology catalog, first read
+> `~/tools/scope-lineage/skills/scope-lineage-ask/SKILL.md` and follow it.
 
 Relative paths inside the skill (`scripts/query.py`, `references/...`) resolve against SKILL.md's
 own directory, so **the project being analyzed does not need to contain these files** — you can ask
