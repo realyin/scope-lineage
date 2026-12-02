@@ -12,10 +12,10 @@
 // opening one goes to #/ask/<id>, and each can be renamed or deleted (its record moves to the
 // server's trash folder).
 
-import { api, badge, code, fold, grid, h, joined, text } from "./dom.js";
+import { api, append, badge, code, fold, grid, h, joined, text } from "./dom.js";
 import {
   REASON_TEXT, SEVERITY_TEXT, STATUS_TEXT, TOOL_TEXT, modelOptionText, pendingPayload, pendingResult,
-  historyMeta, pickModel, questionLength, usageText, viewModel,
+  historyMeta, markText, pickModel, questionLength, usageText, viewModel,
 } from "./askview.js";
 
 const MODEL_KEY = "scope-lineage-service.ask.model";
@@ -149,14 +149,31 @@ class Panel {
     this.historyList = h("ul", { class: "ask-history-list" });
     this.historyNote = h("p", { class: "muted ask-history-note" });
     const wide = typeof window.matchMedia === "function" && window.matchMedia("(min-width: 60rem)").matches;
+    this.marks = new Map();     // run id -> its mark, as the conversation's record has it
+    this.markBars = new Map();  // run id -> the mark bar drawn under its answer
+    this.searchQuery = "";
+    this.searchInput = h("input", { type: "search", maxlength: "200", placeholder: "搜历史：问题、SQL、答案",
+      "aria-label": "搜历史对话" });
+    this.searchInput.addEventListener("search", () => { if (!this.searchInput.value.trim()) this.runSearch(); });
+    this.searchCases = h("input", { type: "checkbox" });
+    const searchForm = h("form", { class: "ask-history-search", role: "search",
+      onsubmit: (event) => { event.preventDefault(); this.runSearch(); } },
+    this.searchInput, h("button", { type: "submit" }, "搜"),
+    h("label", { class: "muted" }, this.searchCases, " 只看已标记的回答"));
     this.history = h("details", { class: "ask-history", open: wide },
-      h("summary", {}, "历史对话"), this.historyNote, this.historyList);
+      h("summary", {}, "历史对话"), searchForm, this.historyNote, this.historyList);
     this.layout = h("div", { class: "ask-layout" }, this.history, this.root);
   }
 
   // ------------------------------------------------------------------ the history
 
+  runSearch() {
+    this.searchQuery = this.searchInput.value.trim();
+    this.loadHistory();
+  }
+
   async loadHistory() {
+    if (this.searchQuery) return this.loadSearch();
     const { status, body } = await api("/api/ask/conversations", { limit: 100 });
     if (status !== 200) {
       this.historyList.replaceChildren();
@@ -174,6 +191,78 @@ class Panel {
     this.historyNote.textContent = rows.length ? (body.stored ? "" : "只存在服务内存里：重启就没了。")
       : "还没有对话。";
     this.historyList.replaceChildren(...rows.map((row) => this.historyRow(row)));
+  }
+
+  async loadSearch() {
+    const query = this.searchQuery;
+    const { status, body } = await api("/api/ask/search",
+      { q: query, cases: this.searchCases.checked ? "1" : null, limit: 30 });
+    if (query !== this.searchQuery) return; // a newer search went out meanwhile
+    this.history.querySelector("summary").textContent = "历史对话：搜索结果";
+    if (status !== 200) {
+      this.historyList.replaceChildren();
+      this.historyNote.textContent = status === 403
+        ? "这个服务能被别的机器访问，历史搜索默认不开放（启动时加 --ask-allow-remote 才能用）。"
+        : message(body, status);
+      return;
+    }
+    const back = h("button", { type: "button", class: "link-button",
+      onclick: () => { this.searchInput.value = ""; this.runSearch(); } }, "回到对话列表");
+    this.historyNote.replaceChildren(
+      body.hits.length ? `「${query}」：${body.total} 处` + (body.total > body.hits.length ? `，显示前 ${body.hits.length} 处` : "")
+        : `「${query}」：没有找到。`, " ", back);
+    this.historyList.replaceChildren(...body.hits.map((hit) => {
+      const current = hit.conversation === this.conversation;
+      return h("li", { class: current ? "ask-history-item current" : "ask-history-item" },
+        h("a", { href: `#/ask/${encodeURIComponent(hit.conversation)}`, class: "ask-history-title" },
+          text(hit.question)),
+        h("div", { class: "muted ask-history-meta" }, `${text(hit.title)} · 第 ${hit.turn} 轮`,
+          hit.mark ? [" ", badge(hit.mark.level === "confirmed" ? "已确认" : "有用", hit.mark.level === "confirmed" ? "ok" : null)] : null),
+        hit.snippet ? h("div", { class: "ask-history-snippet" }, text(hit.snippet)) : null);
+    }));
+  }
+
+  // The bar under a finished answer: mark it 有用 (one click) or 确认为标准答案 (an optional
+  // note), or clear the mark. Marked answers are what the model's search_cases tool finds,
+  // in other conversations, as leads. Kept per run, so redrawing the run keeps its state.
+  markBar(runId, readOnly) {
+    if (this.markBars.has(runId)) return this.markBars.get(runId);
+    const conversation = this.conversation;
+    const bar = h("div", { class: "ask-mark" });
+    const draw = (mark, problem) => {
+      const state = h("span", { class: "muted" }, markText(mark)
+        || "标了的回答，之后别的对话问到相近的问题时，模型会拿它当参考线索（仍要重新核对）。");
+      if (readOnly) { bar.replaceChildren(state); return; }
+      const post = async (level, extra) => {
+        const { status, body } = await postJson("/api/ask/mark", { conversation, run: runId, level, ...extra });
+        if (status !== 200) { draw(mark, message(body, status)); return; }
+        this.marks.set(runId, body.mark);
+        draw(body.mark);
+        this.loadHistory();
+      };
+      const confirmForm = () => {
+        const input = h("input", { type: "text", maxlength: "200", value: (mark && mark.note) || "",
+          placeholder: "（可不填）依据，比如：和月报核对过", "aria-label": "确认的依据（可不填）" });
+        bar.replaceChildren(h("form", { class: "ask-mark-confirm", onsubmit: (event) => {
+          event.preventDefault();
+          const note = input.value.trim();
+          post("confirmed", note ? { note } : {});
+        } }, h("strong", {}, "确认为标准答案"), " ", input, h("button", { type: "submit" }, "确认"),
+        h("button", { type: "button", onclick: () => draw(mark) }, "取消")));
+        input.focus();
+      };
+      bar.replaceChildren(); // append, not replaceChildren: it skips the nulls
+      append(bar, [h("strong", {}, "标记："), " ",
+        h("button", { type: "button", disabled: Boolean(mark && mark.level === "helpful"),
+          onclick: () => post("helpful") }, "有用"), " ",
+        h("button", { type: "button", onclick: confirmForm },
+          mark && mark.level === "confirmed" ? "改依据" : "确认为标准答案"), " ",
+        mark ? h("button", { type: "button", class: "link-button", onclick: () => post(null) }, "取消标记") : null,
+        " ", state, problem ? h("span", { class: "error", role: "status" }, " ", problem) : null]);
+    };
+    draw(this.marks.get(runId) || null);
+    this.markBars.set(runId, bar);
+    return bar;
   }
 
   historyRow(row) {
@@ -239,6 +328,8 @@ class Panel {
     if (this.running) return;
     this.conversation = null;
     this.runs.replaceChildren();
+    this.marks.clear();
+    this.markBars.clear();
     setHash(null);
     this.question.focus();
     this.loadHistory();
@@ -252,10 +343,11 @@ class Panel {
       return;
     }
     this.conversation = conversation;
+    for (const turn of body.turns || []) if (turn.run && turn.mark) this.marks.set(turn.run, turn.mark);
     // A conversation read back from the store (after a restart) has turns but no runs: its
     // earlier answers are drawn from the record, as text.
     const older = (body.turns || []).slice(0, Math.max(0, (body.turns || []).length - (body.runs || []).length));
-    for (const turn of older) this.runs.prepend(drawTurn(turn));
+    for (const turn of older) this.runs.prepend(drawTurn(turn, this, body.read_only));
     if (body.read_only) {
       this.runs.prepend(h("p", { class: "error" }, "这个对话的记录是旧格式：只能看，不能接着问。可以开始新对话。"));
     }
@@ -316,7 +408,7 @@ class Panel {
       after = body.next;
       const vm = viewModel(events);
       if (!body.done) { this.running = runId; this.setBusy(true); }
-      drawRun(box, vm, this);
+      drawRun(box, vm, this, runId);
       if (body.done) break;
     }
     if (this.running === runId || this.running === null) {
@@ -340,7 +432,7 @@ function modelPicker(models) {
 
 // ------------------------------------------------------------------ one run
 
-function drawRun(box, vm, panel) {
+function drawRun(box, vm, panel, runId) {
   const head = h("h2", {}, text(vm.question),
     vm.followUp ? badge("追问") : null,
     panel.picker && vm.modelLabel ? badge(vm.modelLabel) : null,
@@ -361,6 +453,7 @@ function drawRun(box, vm, panel) {
     : [folded ? fold(`过程（${vm.steps.length} 步）`, false, steps) : steps])];
   if (vm.status === "running") parts.push(h("p", { class: "muted" }, `回答中…… 已用 ${vm.elapsed} 秒`));
   if (vm.answer) parts.push(drawAnswer(vm, panel));
+  if (vm.answer && vm.status === "done" && runId) parts.push(panel.markBar(runId, false));
   if (vm.status !== "running") parts.push(drawEnd(vm));
   box.replaceChildren(...parts);
 }
@@ -548,7 +641,7 @@ function drawEnd(vm) {
 
 // A turn read back from the server's record (a conversation reloaded after a restart): the
 // question, how it ended, its topic and SQL version, the answer text and the lines added to it.
-function drawTurn(turn) {
+function drawTurn(turn, panel, readOnly) {
   const tag = [turn.topic ? `话题 #${turn.topic}` : null, turn.version ? `SQL v${turn.version}` : null]
     .filter(Boolean).join(" · ");
   return h("section", { class: "ask-run" },
@@ -556,5 +649,6 @@ function drawTurn(turn) {
       badge(STATUS_TEXT[turn.status] || (turn.status === "interrupted" ? "中断（服务重启）" : text(turn.status)),
         turn.status === "done" ? "ok" : "warn")),
     turn.answer ? h("div", { class: "ask-note" }, turn.answer)
-      : h("p", { class: "muted" }, "这一轮没有回答。"));
+      : h("p", { class: "muted" }, "这一轮没有回答。"),
+    turn.answer && turn.status === "done" && turn.run ? panel.markBar(turn.run, Boolean(readOnly)) : null);
 }

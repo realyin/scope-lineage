@@ -42,7 +42,7 @@ from typing import Callable
 
 from scope_lineage.cli_catalog_answers import CatalogAnswerError
 
-from . import memory
+from . import history_search, memory
 from .loop import Limits, Model, Run, run_question
 from .models import ModelEntry, ModelSet
 from .store import MAX_TURNS, Store, summary
@@ -58,6 +58,11 @@ MAX_QUESTION_CHARS = 20_000
 MAX_RUNS_KEPT = 20
 MAX_WAIT = 25.0
 MAX_TITLE_CHARS = 80
+MAX_NOTE_CHARS = 200
+MARK_LEVELS = ("helpful", "confirmed")
+LEVEL_TEXT = {"confirmed": "已确认", "helpful": "提问者认可，未确认"}
+MAX_CASES = 3
+MAX_SEARCH_HITS = 50
 
 
 class AskError(Exception):
@@ -203,7 +208,7 @@ class AskService:
                 run.observer = self.trace.observer(conversation.id, run)
             record = {"turn": number, "run": run.id, "status": "running", "question": question,
                       "model": entry.id, "today": now.date().isoformat(), "started": now.isoformat(),
-                      "card_chars": len(card)}
+                      "card_chars": len(card), "catalog": catalog}
             run.on_answer = self._memory_hook(conversation, run, record, catalog, len(card))
             run.on_finish = self._commit_hook(conversation, run, record)
             conversation.turns.append(record)
@@ -211,7 +216,7 @@ class AskService:
             del conversation.runs[:-MAX_RUNS_KEPT]
             conversation.used = self.clock()
             self._save(conversation)
-        tools = ConversationTools(self.tools, self._recall_for(conversation))
+        tools = ConversationTools(self.tools, self._recall_for(conversation), self.cases_for(conversation.id))
         thread = threading.Thread(target=self._answer, args=(conversation, run, entry, tools, record),
                                   daemon=True, name=f"ask-{run.id}")
         thread.start()
@@ -319,6 +324,95 @@ class AskService:
             self._conversations.pop(conversation_id, None)
             return {"conversation": conversation_id, "deleted": True,
                     "trash": moved}
+
+    # ------------------------------------------------------------------ marks and search
+
+    def mark(self, conversation_id: str, run_id: str, level: str | None, note: str | None = None) -> dict:
+        """Mark one answer 有用 (``helpful``) or 已确认 (``confirmed``, with an optional note),
+        or clear its mark (``None``). Only a finished answer is marked."""
+        if level is not None and level not in MARK_LEVELS:
+            raise AskError(400, "bad_input", "level takes helpful, confirmed or null")
+        note = (note or "").strip()
+        if len(note) > MAX_NOTE_CHARS:
+            raise AskError(400, "bad_input", f"a note takes at most {MAX_NOTE_CHARS} characters")
+        with self._lock:
+            conversation = self._get(conversation_id)
+            if conversation.read_only:
+                raise AskError(409, "read_only", "this conversation's record has an older format: "
+                                                 "it can be read, not marked")
+            record = next((item for item in conversation.turns if item.get("run") == run_id), None)
+            if record is None:
+                raise AskError(404, "run_gone", "no such answer in this conversation")
+            if record.get("status") != "done" or not record.get("answer"):
+                raise AskError(409, "not_answered", "only a finished answer can be marked")
+            if level is None:
+                record.pop("mark", None)
+            else:
+                record["mark"] = {"level": level, "at": self.now().isoformat(), "by": _local_user(),
+                                  **({"note": note} if note else {})}
+            self._save(conversation)
+            return {"conversation": conversation.id, "run": run_id, "turn": record.get("turn"),
+                    "mark": record.get("mark")}
+
+    def _documents(self) -> list[dict]:
+        """Every conversation's record: the store's, or (without a store) the ones in memory."""
+        if self.store is not None:
+            return self.store.records()
+        return [self._document(c) for c in self._conversations.values()]
+
+    def search(self, text: str, *, cases_only: bool = False, limit: int = 20) -> dict:
+        """Turns of every conversation that share words with ``text``, best first."""
+        text = (text or "").strip()
+        if not text:
+            raise AskError(400, "bad_input", "q is empty")
+        with self._lock:
+            found = history_search.entries(self._documents(), lambda d: summary({**d, "schema": STORE_SCHEMA})["title"])
+        if cases_only:
+            found = [entry for entry in found if isinstance(entry.record.get("mark"), dict)]
+        ranked = history_search.rank(found, text)
+        hits = [{
+            "conversation": entry.conversation, "title": entry.title, "turn": entry.record.get("turn"),
+            "run": entry.record.get("run"), "question": entry.record.get("question"),
+            "snippet": history_search.snippet(entry.record, text), "mark": entry.record.get("mark"),
+            "updated": entry.record.get("finished") or entry.updated, "score": round(score, 3),
+        } for score, entry in ranked[:max(1, min(limit, MAX_SEARCH_HITS))]]
+        return {"hits": hits, "total": len(ranked), "stored": self.store is not None}
+
+    def cases_for(self, conversation_id: str):
+        """``search_cases`` bound to a conversation: marked answers of the other ones."""
+        def cases(text: str) -> tuple[bool, str, dict]:
+            with self._lock:
+                found = history_search.entries(self._documents(), lambda d: "")
+            found = [entry for entry in found if entry.conversation != conversation_id
+                     and isinstance(entry.record.get("mark"), dict)
+                     and entry.record["mark"].get("level") in MARK_LEVELS and history_search.turn_sql(entry.record)]
+            ranked = history_search.rank(found, text)[:MAX_CASES]
+            if not ranked:
+                return True, "没有相近的参考案例（只查被标为「已确认」或「有用」的回答）。", {"cases": []}
+            now = memory.catalog_version(self.tools.state.ontology_path)
+            lines = ["参考案例（只是线索：表、列、条件都要在本轮材料里重新核对、找到依据，SQL 照样过 check_sql；"
+                     "和本轮材料不符就按本轮写，并在答案里说明和案例哪里不同）："]
+            data = []
+            for number, (_, entry) in enumerate(ranked, 1):
+                record, mark = entry.record, entry.record["mark"]
+                level = mark.get("level")
+                when = str(mark.get("at") or record.get("finished") or "")[:10]
+                lines.append(f"{number}. [{LEVEL_TEXT[level]}] 问题：{record.get('question')}（{when}"
+                             + (f"；依据：{mark['note']}" if mark.get("note") else "") + "）")
+                if level == "helpful":
+                    lines.append("   未经确认：不能单独作为某个口径的依据。")
+                then = record.get("catalog")
+                if not then:
+                    lines.append(f"   目录版本：当时没有记录，现在 {now}——按目录已变对待，逐项重新核对。")
+                elif then != now:
+                    lines.append(f"   目录版本：当时 {then}，现在 {now}——目录已变，表、列、口径要逐项重新核对。")
+                else:
+                    lines.append(f"   目录版本：{now}（和现在相同）。")
+                lines.append("   当时的 SQL：\n```sql\n" + history_search.turn_sql(record).strip() + "\n```")
+                data.append({"conversation": entry.conversation, "turn": record.get("turn"), "level": level,
+                             "question": record.get("question"), "catalog": then, "same_catalog": then == now})
+            return True, "\n".join(lines), {"cases": data}
+        return cases
 
     # ------------------------------------------------------------------ memory
 
@@ -502,7 +596,7 @@ def _turn_summary(record: dict) -> dict:
     """A turn as the page lists it (a conversation read back from the store has no runs)."""
     return {"turn": record.get("turn"), "question": record.get("question"), "status": record.get("status"),
             "topic": record.get("topic"), "version": record.get("version"), "answer": record.get("answer"),
-            "notices": record.get("notices") or []}
+            "notices": record.get("notices") or [], "run": record.get("run"), "mark": record.get("mark")}
 
 
 def _local_user() -> str | None:

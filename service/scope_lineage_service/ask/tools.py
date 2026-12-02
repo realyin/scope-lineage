@@ -133,6 +133,22 @@ RECALL = {
     }),
 }
 
+# Panel only (not an MCP tool): answers the asker marked 有用 or 已确认 in other conversations,
+# found by the words of the question. Bound by the service; the model passes the text only.
+SEARCH_CASES = {
+    "name": "search_cases",
+    "description": (
+        "Find reference cases: earlier answers in other conversations that the asker marked "
+        "已确认 (confirmed) or 有用 (helpful, not confirmed), ranked by the words of the text. "
+        "At most three, each with its question, level, date, the catalog version it was answered "
+        "against and its final SQL -- never its answer text. A case is a lead, not a fact: every "
+        "table, column and condition must be found again in this question's material. Read-only."
+    ),
+    "input_schema": _schema({
+        "text": {"type": "string", "description": "The question, or its key words"},
+    }, ("text",)),
+}
+
 
 @dataclass
 class ToolOutcome:
@@ -365,24 +381,36 @@ def placeholders_of(check_result: dict) -> list[dict]:
 
 
 class ConversationTools:
-    """The catalog tools plus ``recall`` bound to one conversation: what the panel offers.
+    """The catalog tools plus ``recall`` (and ``search_cases``) bound to one conversation: what
+    the panel offers. ``cases`` is a function of ``text`` returning ``(ok, text, data)``, bound
+    by the service to leave this conversation out.
 
     ``recall`` is a function of ``turn``, ``topic`` and ``version`` returning ``(ok, text,
     data)``; the service binds it to the conversation, so the model cannot name another one.
     The tool list is the catalog tools in their fixed order, then ``recall``: the same on every
     request, so it stays in the cached prefix."""
 
-    def __init__(self, toolbox: ToolBox, recall) -> None:
+    def __init__(self, toolbox: ToolBox, recall, cases=None) -> None:
         self.toolbox = toolbox
         self.recall = recall
+        self.cases = cases
         self.state = toolbox.state
         self.pending = toolbox.pending
         self.max_sql = toolbox.max_sql
 
     def definitions(self) -> list[dict]:
-        return self.toolbox.definitions() + [dict(RECALL)]
+        return self.toolbox.definitions() + [dict(RECALL)] + ([dict(SEARCH_CASES)] if self.cases else [])
 
     def call(self, name: str, args) -> ToolOutcome:
+        if name == "search_cases" and self.cases is not None:
+            args = without_nulls(SEARCH_CASES["input_schema"], args)
+            problem = check_input(SEARCH_CASES["input_schema"], args)
+            if problem is None and not str(args.get("text") or "").strip():
+                problem = "text is empty"
+            if problem:
+                return ToolOutcome(False, f"search_cases: {problem}")
+            ok, text, data = self.cases(args["text"])
+            return ToolOutcome(ok, text, data, 0 if data.get("cases") else 1)
         if name != "recall":
             return self.toolbox.call(name, args)
         args = without_nulls(RECALL["input_schema"], args)

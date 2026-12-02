@@ -320,6 +320,26 @@ ENDPOINTS = [
         "params": {"body": "application/json: conversation (required)"},
     },
     {
+        "method": "GET", "path": "/api/ask/search", "ask": True,
+        "description": ("Turns of every conversation sharing words with q (question first, then SQL, "
+                        "then answer), best first: conversation, title, turn, run, question, snippet, "
+                        "mark, updated. Deleted conversations are left out. 403 on a server other "
+                        "machines reach, unless started with --ask-allow-remote. JSON only."),
+        "params": {"q": "required: the words to look for",
+                   "cases": "1: only answers marked 有用 or 已确认",
+                   "limit": "how many to return (default 20, at most 50)"},
+    },
+    {
+        "method": "POST", "path": "/api/ask/mark", "ask": True,
+        "description": ("Mark a finished answer 有用 (helpful) or 已确认 (confirmed, with an optional note "
+                        "of up to 200 characters), or clear its mark (level null). Marked answers are "
+                        "what the model's search_cases tool returns, as leads. 409 for an answer not "
+                        "finished or an older record format. 403 on a server other machines reach, "
+                        "unless started with --ask-allow-remote."),
+        "params": {"body": "application/json: conversation, run (required), level "
+                           "(helpful | confirmed | null), note"},
+    },
+    {
         "method": "POST", "path": "/api/answers", "answers": True,
         "description": (
             "Answer one table-semantics question, or leave a note on it, in the answers file "
@@ -628,6 +648,8 @@ class CatalogHandler(BaseHTTPRequestHandler):
             "/api/ask/conversations": {"GET": self._ask_conversations},
             "/api/ask/conversation/title": {"POST": self._ask_title},
             "/api/ask/conversation/delete": {"POST": self._ask_delete},
+            "/api/ask/search": {"GET": self._ask_search},
+            "/api/ask/mark": {"POST": self._ask_mark},
         }
         return routes
 
@@ -1048,6 +1070,25 @@ class CatalogHandler(BaseHTTPRequestHandler):
         if not isinstance(payload.get("conversation"), str):
             raise _bad("conversation is required")
         self._send_json(200, service.delete(payload["conversation"]))
+
+    def _ask_search(self, query: str) -> None:
+        params = _Params(query, {"q", "cases", "limit"})
+        params.json_only()
+        service = self._ask_history()
+        limit = params.integer("limit", 20)
+        if limit < 1:
+            raise _bad("limit takes an integer >= 1")
+        self._send_json(200, service.search(params.one("q", required=True) or "",
+                                            cases_only=params.flag("cases"), limit=limit))
+
+    def _ask_mark(self, query: str) -> None:
+        _Params(query, set())
+        service = self._ask_history()
+        payload = self._json_request({"conversation": str, "run": str, "level": str, "note": str})
+        if not isinstance(payload.get("conversation"), str) or not isinstance(payload.get("run"), str):
+            raise _bad("conversation and run are required")
+        self._send_json(200, service.mark(payload["conversation"], payload["run"], payload.get("level"),
+                                          note=payload.get("note")))
 
     def _json_request(self, fields: dict) -> dict:
         """A JSON object body holding only ``fields`` (name -> type; null means absent)."""

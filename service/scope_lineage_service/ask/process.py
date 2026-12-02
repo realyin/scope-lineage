@@ -29,7 +29,7 @@ from typing import Iterable
 __all__ = ["build_process"]
 
 PHASES = {"search_catalog": "找候选", "query_catalog": "找候选", "catalog_context": "读表",
-          "check_sql": "写 SQL 并检查", "recall": "回看"}
+          "check_sql": "写 SQL 并检查", "recall": "回看", "search_cases": "参考案例"}
 KIND_TEXT = {"concept": "概念", "metric": "指标", "attribute": "属性", "identifier": "标识",
              "code_set": "码值集", "table": "表", "column": "列", "related": "相邻概念",
              "carriers": "带这个标识的表", "scope": "范围", "readers": "读这张表的表"}
@@ -47,6 +47,7 @@ PURPOSE = {
     "catalog_context": "读这些表的粒度、分区、规则和待确认问题，决定 SQL 怎么写条件",
     "check_sql": "对照目录检查写好的 SQL",
     "recall": "取回这个对话里之前某一轮的回答",
+    "search_cases": "找别的对话里被标为「已确认」或「有用」的相近问题，当线索",
 }
 MAX_LISTED = 5
 _ID_PATTERN = r"(?<![\w:.]){}(?![\w])"
@@ -141,6 +142,8 @@ def _did(name: str, args: dict) -> str:
         if args.get("turn"):
             return f"取回第 {args['turn']} 轮的回答"
         return f"取回话题 #{args.get('topic')} 的第 {args.get('version') or '最新'} 版 SQL"
+    if name == "search_cases":
+        return f"找相近的参考案例：{_short(args.get('text'), 60)}"
     return name or "调用工具"
 
 
@@ -187,6 +190,13 @@ def _got(name: str, args: dict, data: dict) -> list[str]:
         return lines
     if name == "recall":
         return lines + ["取回了那一轮的问题、答案和 SQL"]
+    if name == "search_cases":
+        cases = data.get("cases") or []
+        if not cases:
+            return lines + ["没有相近的参考案例"]
+        return lines + [f"找到 {len(cases)} 个：" + "；".join(
+            f"「{_short(c.get('question'), 40)}」（{'已确认' if c.get('level') == 'confirmed' else '有用，未确认'}"
+            + ("" if c.get("same_catalog") else "，目录已变") + "）" for c in cases)]
     return lines
 
 
