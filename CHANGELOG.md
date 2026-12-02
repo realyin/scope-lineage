@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.23.0
+**Upgrade note:** the ask panel (`scope-lineage-service http --ask`, and now `mcp --ask`) writes every
+conversation to disk by default, under `$SCOPE_LINEAGE_HOME/ask/` (`~/.scope-lineage` when unset): the asker's
+words, pasted SQL and the answers. Pass `--no-ask-store` to keep them in memory only, as before.
+
 - **Added (service): ask over MCP.** `scope-lineage-service mcp ... --ask` (with the `http` server's `--ask-*`
   options) offers the 问数 page's service to another agent as `ask` and `ask_result`: the same walk, conversation
   memory, service-side check-sql and reference cases, writing to the same store (turns record `via: "mcp"`, and
