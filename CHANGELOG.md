@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.24.0
 - **Changed (catalog): an entity with no core or extension table lists its summary and identifier-map tables.**
   On a concept page and in `catalog query concept`, an entity's 「数据在哪」 listed only core and extension tables,
   so an entity the catalog sees only through summary or identifier-map tables showed an empty line. Those tables
