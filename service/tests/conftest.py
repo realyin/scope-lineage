@@ -10,6 +10,12 @@ import pytest
 from service_paths import ONTOLOGY, SEMANTICS
 
 
+@pytest.fixture(autouse=True)
+def _private_home(tmp_path_factory, monkeypatch):
+    """The ask store's default place is under SCOPE_LINEAGE_HOME: never the real home in tests."""
+    monkeypatch.setenv("SCOPE_LINEAGE_HOME", str(tmp_path_factory.mktemp("home")))
+
+
 @pytest.fixture
 def inputs(tmp_path: Path) -> dict[str, Path]:
     """Copies the server may watch change: an ontology, a semantics directory, a pending path."""

@@ -1,6 +1,18 @@
 # Changelog
 
 ## Unreleased
+- **Changed (service): the ask panel keeps its conversations on disk by default.** Without options the record goes
+  to `$SCOPE_LINEAGE_HOME/ask/<folder>-<hash>/` (`~/.scope-lineage` when the variable is unset), one folder per
+  catalog keyed by the absolute path of its `ontology.json`; before, nothing was written unless `--ask-store DIR`
+  was given. The record holds the asker's words, pasted SQL and the answers (directory 0700, files 0600). New
+  `--no-ask-store` keeps conversations in memory only; `--ask-store DIR` still puts them elsewhere; the start
+  message prints the place.
+- **Added (service): conversation history on the ask panel.** A list beside the panel shows every conversation
+  (title, number of questions, last update) and opens one to continue it; each can be renamed or deleted, and a
+  deleted record moves to the store's `trash/` folder. New endpoints `GET /api/ask/conversations`,
+  `POST /api/ask/conversation/title` and `POST /api/ask/conversation/delete`; on a server others reach
+  (`--allow-host`) they answer 403 unless started with `--ask-allow-remote`. Records gain two optional fields,
+  `title` and `owner` (the local user, recorded only); older records are read and continued as they are.
 - **Changed (skills): 问数 is its own skill, `skills/scope-lineage-ask/`.** Its `SKILL.md` triggers on data questions
   against an ontology catalog and holds the walk (`references/catalog-answers.md`, moved from
   `skills/scope-lineage/workflows/`) and the "what is X" reference (`references/catalog-questions.md`, moved from

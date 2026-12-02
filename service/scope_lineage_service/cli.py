@@ -212,8 +212,17 @@ def _ask_options(mode: argparse.ArgumentParser) -> None:
              "created mode 0700, files 0600, written atomically), so a conversation survives a "
              "restart and its earlier turns can be recalled: per question the asker's text "
              "(pasted SQL and results included), the answer, every SQL with its version, the "
-             "state card and the tool calls' names and arguments (never their results). Off "
-             "unless given (conversations then live in memory only); no default place")
+             "state card and the tool calls' names and arguments (never their results). Without "
+             "it the record goes to $SCOPE_LINEAGE_HOME/ask/<folder>-<hash>/ (~/.scope-lineage "
+             "when the variable is unset), one folder per catalog")
+    ask.add_argument(
+        "--no-ask-store", action="store_true",
+        help="Keep conversations in server memory only: nothing written to disk, and a restart "
+             "or an hour idle loses them")
+    ask.add_argument(
+        "--ask-allow-remote", action="store_true",
+        help="Answer the conversation list, rename and delete on a server other machines reach "
+             "(--allow-host): the list shows every conversation to whoever reaches the port")
     ask.add_argument("--ask-card-budget", type=int, default=None, metavar="N",
                      help="Characters the conversation state card may take in each question's "
                           "message before older topics are archived (default 6000)")
@@ -269,15 +278,22 @@ def _ask_memory(args, service) -> str:
         if args.ask_card_budget < 500:
             raise CatalogAnswerError(2, "--ask-card-budget takes an integer >= 500")
         service.card_budget = args.ask_card_budget
-    if args.ask_store:
-        from .ask.store import Store
+    if getattr(args, "no_ask_store", False):
+        notice += ("\nask store: off (--no-ask-store): conversations live in server memory only; a "
+                   "restart or an hour idle loses them")
+    else:
+        from .ask.store import Store, default_directory
 
+        where = args.ask_store or str(default_directory(service.tools.state.ontology_path))
+        option = "--ask-store " + where if args.ask_store else "the ask store"
         try:
-            service.store = Store(args.ask_store)
+            service.store = Store(where)
         except OSError as error:
-            raise CatalogAnswerError(2, f"--ask-store {args.ask_store}: {error.strerror or error}") from None
-        notice += (f"\nask store: every conversation's full record is kept in {args.ask_store}/<conversation "
-                   "id>.json, with the question text, pasted SQL and the answers")
+            raise CatalogAnswerError(2, f"{option}: {error.strerror or error}") from None
+        notice += (f"\nask store: every conversation's full record is kept in {where}/<conversation "
+                   "id>.json, with the question text, pasted SQL and the answers"
+                   + ("" if args.ask_store else "; --ask-store DIR puts it elsewhere, --no-ask-store "
+                      "keeps it in memory only"))
     return notice
 
 
@@ -425,10 +441,16 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     memory_options = [name for name, value in (("--ask-store", args.ask_store),
                                                ("--ask-card-budget", args.ask_card_budget),
-                                               ("--ask-today", args.ask_today)) if value is not None]
+                                               ("--ask-today", args.ask_today),
+                                               ("--no-ask-store", args.no_ask_store or None),
+                                               ("--ask-allow-remote", args.ask_allow_remote or None))
+                      if value is not None]
     if memory_options and not asking:
         print(f"{', '.join(memory_options)} belong to the ask panel: add --ask to enable it",
               file=sys.stderr)
+        return 2
+    if args.ask_store and args.no_ask_store:
+        print("--ask-store and --no-ask-store contradict each other: give one", file=sys.stderr)
         return 2
     if asking and not _is_loopback(args.host):
         print(f"--ask serves this machine only: it spends money on every question and the "
@@ -454,6 +476,7 @@ def main(argv: list[str] | None = None) -> int:
     httpd = make_server(
         state, args.host, args.port, max_body=args.max_body, allow_hosts=args.allow_host,
         quiet=args.quiet, ask=ask, answers_allow_remote=args.answers_allow_remote,
+        ask_allow_remote=args.ask_allow_remote,
     )
     host, port = httpd.server_address[:2]
     print(f"Serving catalog answers on http://{host}:{port}/ (open it in a browser to browse "

@@ -173,6 +173,29 @@ ul.plain li { padding: 0.15rem 0; }
 .ask-steps > li { margin: 0.45rem 0; }
 .ask-step-title { overflow-wrap: break-word; }
 .ask-note { white-space: pre-wrap; color: var(--muted); }
+
+/* The ask history: beside the panel on a wide screen, folded above it on a narrow one. */
+.ask-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+.ask-layout > .ask { min-width: 0; }
+@media (min-width: 60rem) {
+  .ask-layout { grid-template-columns: 15rem minmax(0, 1fr); align-items: start; }
+  .ask-history { position: sticky; top: 0.5rem; max-height: calc(100vh - 1rem); overflow-y: auto; }
+}
+.ask-history { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 0.4rem 0.6rem; }
+.ask-history > summary { cursor: pointer; font-weight: 600; padding: 0.2rem 0; }
+.ask-history-note { margin: 0.3rem 0; font-size: 0.9em; }
+.ask-history-list { list-style: none; margin: 0.3rem 0 0; padding: 0; }
+.ask-history-item { border-top: 1px solid var(--line); padding: 0.4rem 0.2rem; }
+.ask-history-item.current { background: var(--accent-soft); border-radius: 4px; }
+.ask-history-title { display: block; overflow-wrap: anywhere; }
+.ask-history-title[aria-current="true"] { font-weight: 600; }
+.ask-history-meta { font-size: 0.85em; }
+.ask-history-actions { display: flex; gap: 0.6rem; font-size: 0.85em; }
+.ask-history-rename { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
+.ask-history-rename input { flex: 1 1 8rem; min-width: 0; font: inherit; color: var(--text); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 4px; padding: 0.2rem 0.4rem; }
+.link-button { background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
+.link-button:disabled { color: var(--muted); cursor: default; }
 .ask-answer { border-top: 1px solid var(--line); margin-top: 0.6rem; }
 .ask-answer .ask-note { color: var(--text); }
 pre.sql { white-space: pre-wrap; overflow-wrap: break-word; }

@@ -31,6 +31,7 @@ a conversation.
 
 from __future__ import annotations
 
+import getpass
 import logging
 import secrets
 import threading
@@ -44,7 +45,8 @@ from scope_lineage.cli_catalog_answers import CatalogAnswerError
 from . import memory
 from .loop import Limits, Model, Run, run_question
 from .models import ModelEntry, ModelSet
-from .store import MAX_TURNS, Store
+from .store import MAX_TURNS, Store, summary
+from .store import SCHEMA as STORE_SCHEMA
 from .tools import ConversationTools, ToolBox
 from .walk import system_blocks
 
@@ -55,6 +57,7 @@ LOG = logging.getLogger(__name__)
 MAX_QUESTION_CHARS = 20_000
 MAX_RUNS_KEPT = 20
 MAX_WAIT = 25.0
+MAX_TITLE_CHARS = 80
 
 
 class AskError(Exception):
@@ -77,6 +80,8 @@ class Conversation:
     state: dict = field(default_factory=memory.new_state)
     started_at: str | None = None
     read_only: bool = False
+    title: str | None = None
+    owner: str | None = None
 
     @property
     def running(self) -> Run | None:
@@ -268,7 +273,52 @@ class AskService:
                 "memory": memory.view(conversation.state),
                 "read_only": conversation.read_only,
                 "stored": self.store is not None,
+                "title": summary(self._document(conversation))["title"],
             }
+
+    # ------------------------------------------------------------------ the history
+
+    def conversations(self) -> dict:
+        """Every conversation, newest first: the store's records, or (without a store) the
+        ones in memory. A conversation answering now says so (``running``)."""
+        with self._lock:
+            if self.store is not None:
+                rows = self.store.list()
+            else:
+                rows = sorted((summary({**self._document(c), "schema": STORE_SCHEMA})
+                               for c in self._conversations.values()),
+                              key=lambda row: str(row["updated"] or ""), reverse=True)
+            running = {c.id for c in self._conversations.values() if c.running is not None}
+            return {"conversations": [{**row, "running": row["conversation"] in running} for row in rows],
+                    "stored": self.store is not None}
+
+    def rename(self, conversation_id: str, title: str) -> dict:
+        title = (title or "").strip()
+        if not 1 <= len(title) <= MAX_TITLE_CHARS:
+            raise AskError(400, "bad_input", f"a title takes 1 to {MAX_TITLE_CHARS} characters")
+        with self._lock:
+            conversation = self._get(conversation_id)
+            if conversation.read_only:
+                raise AskError(409, "read_only", "this conversation's record has an older format: "
+                                                 "it can be read, not renamed")
+            conversation.title = title
+            self._save(conversation)
+            return {**summary({**self._document(conversation), "schema": STORE_SCHEMA}),
+                    "running": conversation.running is not None}
+
+    def delete(self, conversation_id: str) -> dict:
+        """Forget a conversation: its record goes to the store's trash (never removed)."""
+        with self._lock:
+            conversation = self._conversations.get(conversation_id or "")
+            if conversation is not None and conversation.running is not None:
+                raise AskError(409, "busy", "a question is still running in this conversation; "
+                                            "wait for it or cancel it")
+            moved = self.store.delete(conversation_id or "") if self.store is not None else False
+            if conversation is None and not moved:
+                raise AskError(404, "conversation_gone", "no such conversation")
+            self._conversations.pop(conversation_id, None)
+            return {"conversation": conversation_id, "deleted": True,
+                    "trash": moved}
 
     # ------------------------------------------------------------------ memory
 
@@ -365,9 +415,14 @@ class AskService:
         self._save(conversation)
 
     def _document(self, conversation: Conversation) -> dict:
-        return {"conversation": conversation.id, "created": conversation.started_at,
-                "updated": self.now().isoformat(), "state": conversation.state,
-                "turns": conversation.turns}
+        document = {"conversation": conversation.id, "created": conversation.started_at,
+                    "updated": self.now().isoformat(), "state": conversation.state,
+                    "turns": conversation.turns}
+        if conversation.title:
+            document["title"] = conversation.title
+        if conversation.owner:
+            document["owner"] = conversation.owner
+        return document
 
     def _save(self, conversation: Conversation) -> None:
         if self.store is not None and not conversation.read_only:
@@ -379,7 +434,7 @@ class AskService:
         self._make_room()
         now = self.clock()
         conversation = Conversation(secrets.token_urlsafe(24), now, now,
-                                    started_at=self.now().isoformat())
+                                    started_at=self.now().isoformat(), owner=_local_user())
         self._conversations[conversation.id] = conversation
         return conversation
 
@@ -423,7 +478,9 @@ class AskService:
                         conversation_id, type(error).__name__, error)
             state, read_only = memory.new_state(), True
         conversation = Conversation(conversation_id, now, now, turns=turns[-MAX_TURNS:], state=state,
-                                    started_at=document.get("created"), read_only=read_only)
+                                    started_at=document.get("created"), read_only=read_only,
+                                    title=_text_or_none(document.get("title")),
+                                    owner=_text_or_none(document.get("owner")))
         self._conversations[conversation.id] = conversation
         return conversation
 
@@ -446,3 +503,14 @@ def _turn_summary(record: dict) -> dict:
     return {"turn": record.get("turn"), "question": record.get("question"), "status": record.get("status"),
             "topic": record.get("topic"), "version": record.get("version"), "answer": record.get("answer"),
             "notices": record.get("notices") or []}
+
+
+def _local_user() -> str | None:
+    try:
+        return getpass.getuser() or None
+    except Exception:  # noqa: BLE001 -- no user name (no LOGNAME, no pwd entry) is not an error
+        return None
+
+
+def _text_or_none(value) -> str | None:
+    return value if isinstance(value, str) and value else None

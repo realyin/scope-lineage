@@ -7,12 +7,15 @@
 // a gap someone already recorded is reported, not appended again). Model text and catalog text are untrusted:
 // they only ever become text nodes. When the server lists several models, a picker lets
 // the reader choose the one that answers each question; the last choice is remembered in
-// this browser (localStorage, when the browser allows it).
+// this browser (localStorage, when the browser allows it). Beside the panel, the history
+// lists every conversation the server keeps (GET /api/ask/conversations), newest first:
+// opening one goes to #/ask/<id>, and each can be renamed or deleted (its record moves to the
+// server's trash folder).
 
 import { api, badge, code, fold, grid, h, joined, text } from "./dom.js";
 import {
   REASON_TEXT, SEVERITY_TEXT, STATUS_TEXT, TOOL_TEXT, modelOptionText, pendingPayload, pendingResult,
-  pickModel, questionLength, usageText, viewModel,
+  historyMeta, pickModel, questionLength, usageText, viewModel,
 } from "./askview.js";
 
 const MODEL_KEY = "scope-lineage-service.ask.model";
@@ -69,7 +72,8 @@ export async function ask(id) {
   if (!body.available) return unavailable(body);
   const panel = new Panel(body);
   if (id) await panel.resume(id);
-  return [panel.root];
+  panel.loadHistory();
+  return [panel.layout];
 }
 
 function notConfigured(body) {
@@ -142,6 +146,80 @@ class Panel {
         `每题上限：${info.limits.max_turns} 轮、${info.limits.max_tool_calls} 次工具调用、`,
         `${info.limits.max_output_tokens} 个输出 token、${info.limits.max_seconds} 秒。`),
       form, this.runs);
+    this.historyList = h("ul", { class: "ask-history-list" });
+    this.historyNote = h("p", { class: "muted ask-history-note" });
+    const wide = typeof window.matchMedia === "function" && window.matchMedia("(min-width: 60rem)").matches;
+    this.history = h("details", { class: "ask-history", open: wide },
+      h("summary", {}, "历史对话"), this.historyNote, this.historyList);
+    this.layout = h("div", { class: "ask-layout" }, this.history, this.root);
+  }
+
+  // ------------------------------------------------------------------ the history
+
+  async loadHistory() {
+    const { status, body } = await api("/api/ask/conversations", { limit: 100 });
+    if (status !== 200) {
+      this.historyList.replaceChildren();
+      this.historyNote.textContent = status === 403
+        ? "这个服务能被别的机器访问，对话列表默认不开放（启动时加 --ask-allow-remote 才显示）。"
+        : message(body, status);
+      return;
+    }
+    this.drawHistory(body);
+  }
+
+  drawHistory(body) {
+    const rows = body.conversations || [];
+    this.history.querySelector("summary").textContent = `历史对话（${body.total ?? rows.length}）`;
+    this.historyNote.textContent = rows.length ? (body.stored ? "" : "只存在服务内存里：重启就没了。")
+      : "还没有对话。";
+    this.historyList.replaceChildren(...rows.map((row) => this.historyRow(row)));
+  }
+
+  historyRow(row) {
+    const current = row.conversation === this.conversation;
+    const open = h("a", { href: `#/ask/${encodeURIComponent(row.conversation)}`, class: "ask-history-title",
+      "aria-current": current ? "true" : null, title: row.last_question ? `最后一问：${row.last_question}` : null },
+    text(row.title));
+    const rename = h("button", { type: "button", class: "link-button", disabled: row.read_only,
+      onclick: () => this.renameRow(item, row) }, "改名");
+    const remove = h("button", { type: "button", class: "link-button", disabled: row.running,
+      onclick: () => this.deleteRow(row) }, "删除");
+    const item = h("li", { class: current ? "ask-history-item current" : "ask-history-item" },
+      open, h("div", { class: "muted ask-history-meta" }, historyMeta(row)),
+      h("div", { class: "ask-history-actions" }, rename, remove));
+    return item;
+  }
+
+  renameRow(item, row) {
+    const input = h("input", { type: "text", value: row.title, maxlength: "80", "aria-label": "新的对话名" });
+    const status = h("span", { class: "error", role: "status" });
+    const save = async () => {
+      const title = input.value.trim();
+      if (!title) { status.textContent = "名字不能为空"; return; }
+      const { status: code, body } = await postJson("/api/ask/conversation/title",
+        { conversation: row.conversation, title });
+      if (code !== 200) { status.textContent = message(body, code); return; }
+      this.loadHistory();
+    };
+    const form = h("form", { class: "ask-history-rename",
+      onsubmit: (event) => { event.preventDefault(); save(); } },
+    input, h("button", { type: "submit" }, "保存"),
+    h("button", { type: "button", onclick: () => this.loadHistory() }, "取消"), status);
+    item.replaceChildren(form);
+    input.focus();
+    input.select();
+  }
+
+  async deleteRow(row) {
+    if (!window.confirm(`删除对话「${row.title}」？\n记录会移到服务器存储目录下的 trash 文件夹，不会直接删掉。`)) return;
+    const { status, body } = await postJson("/api/ask/conversation/delete", { conversation: row.conversation });
+    if (status !== 200) {
+      this.historyNote.textContent = message(body, status);
+      return;
+    }
+    if (row.conversation === this.conversation) this.restart();
+    this.loadHistory();
   }
 
   showLength() {
@@ -163,6 +241,7 @@ class Panel {
     this.runs.replaceChildren();
     setHash(null);
     this.question.focus();
+    this.loadHistory();
   }
 
   async resume(conversation) {
@@ -209,6 +288,7 @@ class Panel {
     setHash(body.conversation);
     this.question.value = "";
     this.showLength();
+    this.loadHistory();
     this.follow(body.run, question);
   }
 
@@ -243,6 +323,7 @@ class Panel {
       this.running = null;
       this.setBusy(false);
     }
+    if (this.root.isConnected) this.loadHistory();
   }
 }
 
