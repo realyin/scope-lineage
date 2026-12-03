@@ -195,7 +195,7 @@ export function usageText(usage) {
 export function viewModel(events) {
   const vm = {
     question: null, followUp: false, model: null, modelId: null, modelLabel: null, status: "running", reason: null,
-    detail: null, usage: null, elapsed: 0, steps: [], answer: null,
+    detail: null, usage: null, storeProblem: null, elapsed: 0, steps: [], answer: null,
     candidates: [], taken: { tables: [], columns: [] }, checks: [],
   };
   const calls = new Map();
@@ -247,6 +247,7 @@ export function viewModel(events) {
       vm.reason = event.reason || null;
       vm.detail = event.detail === undefined ? null : event.detail;
       vm.usage = event.usage || null;
+      vm.storeProblem = event.store_problem || null;
     }
   }
   return vm;

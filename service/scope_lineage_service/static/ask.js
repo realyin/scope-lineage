@@ -636,7 +636,8 @@ function drawEnd(vm) {
   return h("div", { class: vm.status === "done" ? "ask-end" : "ask-end error" },
     h("p", {}, parts, detail ? ["（", detail, "）"] : null,
       vm.status === "max_tokens" && vm.detail ? h("span", { class: "ask-note" }, vm.detail) : null),
-    vm.usage ? h("p", { class: "muted" }, usageText(vm.usage), ` · ${vm.elapsed} 秒`) : null);
+    vm.usage ? h("p", { class: "muted" }, usageText(vm.usage), ` · ${vm.elapsed} 秒`) : null,
+    vm.storeProblem ? h("p", {}, badge("没存上", "warn"), " ", text(vm.storeProblem)) : null);
 }
 
 // A turn read back from the server's record (a conversation reloaded after a restart): the

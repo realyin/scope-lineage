@@ -112,6 +112,15 @@ def test_without_the_server_list_placeholders_come_from_the_sql() -> None:
     assert vm["elapsed"] == 1.5
 
 
+def test_a_finished_event_that_was_not_stored_reaches_the_view() -> None:
+    base = [{"seq": 1, "type": "started", "question": "q", "follow_up": False, "t": 0}]
+    stored = _call("viewModel", base + [{"seq": 2, "type": "finished", "status": "done", "t": 1}])
+    held = _call("viewModel", base + [{"seq": 2, "type": "finished", "status": "done", "t": 1,
+                                       "store_problem": "这次的改动没有存进历史：记录文件正被别的程序打开。"}])
+    assert stored["storeProblem"] is None
+    assert held["storeProblem"].startswith("这次的改动没有存进历史")
+
+
 def test_the_question_length_shows_the_limit_and_asks_for_parts_when_over() -> None:
     empty = _call("questionLength", "", 20000)
     assert empty == {"chars": 0, "limit": 20000, "over": False, "text": "最多 20000 字。"}
