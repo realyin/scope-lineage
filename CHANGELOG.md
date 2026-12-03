@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.25.0
 - **Fixed (service): the ask store works on Windows.** Since 0.23.0 every saved conversation called `os.fchmod`,
   which Windows does not have, so every question on the ask panel failed with `internal` (`AttributeError`) and
   left an empty `.tmp-*.json` in the store. The call is gone (the temporary file is already created readable by
