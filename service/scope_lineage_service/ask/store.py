@@ -62,6 +62,8 @@ _ERROR_ACCESS_DENIED = 5
 _STILL_ACTIVE = 259
 # Windows refuses to replace a file another process holds open (a page or an MCP server reading
 # the same record): wait and try again, about two seconds in all, before giving up.
+# Read once; tests patch this rather than the process-wide ``os.name``.
+_WINDOWS = os.name == "nt"
 _REPLACE_TRIES = 8
 _REPLACE_WAIT = 0.05
 
@@ -73,7 +75,7 @@ def _replace(source: Path | str, target: Path) -> None:
             os.replace(source, target)
             return
         except PermissionError:
-            if os.name != "nt" or attempt == _REPLACE_TRIES - 1:
+            if not _WINDOWS or attempt == _REPLACE_TRIES - 1:
                 raise
             time.sleep(_REPLACE_WAIT * 2 ** attempt)
 
@@ -107,7 +109,7 @@ def _alive(pid: int) -> bool:
     terminates the process -- so the process is looked up instead."""
     if pid == os.getpid():
         return True
-    if os.name == "nt":
+    if _WINDOWS:
         return _windows_process_alive(pid)
     try:
         os.kill(pid, 0)

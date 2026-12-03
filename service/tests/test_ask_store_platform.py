@@ -59,7 +59,7 @@ def test_on_windows_liveness_never_sends_a_signal(monkeypatch):
         raise AssertionError("os.kill must not be used on Windows")
 
     asked = []
-    monkeypatch.setattr(store_module.os, "name", "nt")
+    monkeypatch.setattr(store_module, "_WINDOWS", True)
     monkeypatch.setattr(store_module.os, "kill", no_kill)
     monkeypatch.setattr(store_module, "_windows_process_alive", lambda pid: asked.append(pid) or pid == 41)
     assert store_module._alive(41) is True
@@ -69,7 +69,7 @@ def test_on_windows_liveness_never_sends_a_signal(monkeypatch):
 
 def test_on_posix_liveness_still_probes_with_signal_zero(monkeypatch):
     sent = []
-    monkeypatch.setattr(store_module.os, "name", "posix")
+    monkeypatch.setattr(store_module, "_WINDOWS", False)
     monkeypatch.setattr(store_module.os, "kill", lambda pid, sig: sent.append((pid, sig)))
     assert store_module._alive(424242) is True
     assert sent == [(424242, 0)]
@@ -144,7 +144,7 @@ def _flaky_replace(monkeypatch, failures: int) -> list:
 
 def test_on_windows_a_held_record_is_replaced_once_it_is_let_go(tmp_path, monkeypatch):
     store = Store(tmp_path / "ask")
-    monkeypatch.setattr(store_module.os, "name", "nt")
+    monkeypatch.setattr(store_module, "_WINDOWS", True)
     calls = _flaky_replace(monkeypatch, failures=3)
     assert store.save(_document()) is None
     assert len(calls) == 4 and store.load("c1")["conversation"] == "c1"
@@ -152,7 +152,7 @@ def test_on_windows_a_held_record_is_replaced_once_it_is_let_go(tmp_path, monkey
 
 def test_on_posix_a_refused_replace_is_not_tried_again(tmp_path, monkeypatch):
     store = Store(tmp_path / "ask")
-    monkeypatch.setattr(store_module.os, "name", "posix")
+    monkeypatch.setattr(store_module, "_WINDOWS", False)
     calls = _flaky_replace(monkeypatch, failures=1)
     assert "没有存进历史" in (store.save(_document()) or "")
     assert len(calls) == 1
@@ -161,7 +161,7 @@ def test_on_posix_a_refused_replace_is_not_tried_again(tmp_path, monkeypatch):
 
 def test_a_record_held_too_long_is_reported_not_raised(tmp_path, monkeypatch):
     store = Store(tmp_path / "ask")
-    monkeypatch.setattr(store_module.os, "name", "nt")
+    monkeypatch.setattr(store_module, "_WINDOWS", True)
     calls = _flaky_replace(monkeypatch, failures=99)
     problem = store.save(_document())
     assert problem and "正被别的程序打开" in problem
@@ -194,7 +194,7 @@ def _ask(service, question):
 def _hold_every_record(monkeypatch):
     def refuse(source, target):
         raise PermissionError(13, "being used by another process")
-    monkeypatch.setattr(store_module.os, "name", "nt")
+    monkeypatch.setattr(store_module, "_WINDOWS", True)
     monkeypatch.setattr(store_module.os, "replace", refuse)
 
 
