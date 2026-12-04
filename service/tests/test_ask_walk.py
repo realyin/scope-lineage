@@ -175,3 +175,14 @@ def test_a_reference_to_the_last_result_keeps_its_rows() -> None:
     assert "`LIMIT` / `TOP` / `HAVING` 一起沿用" in rule
     assert "不是只沿用筛选条件后的全部行" in rule
     assert "「同样的表」「再出一份」说的是同一种写法换条件" in rule
+
+
+def test_comparing_two_points_in_time_leads_with_two_snapshots_even_when_good_for_uses_a_column() -> None:
+    text = walk.walk_text("catalog-answers.md")
+    rule = text.split("- 比较两个时点", 1)[1].split("\n   - ", 1)[0]
+
+    assert "每个时点各取一个分区，各自汇总后按键对齐再相减" in rule
+    assert "上期值 / 差额 / 环比列而目录没定它的口径时，主写法仍用两份快照相减" in rule
+    assert "现成列只放进\n     一段核对用的写法，写明口径未定义（引问题编号）" in rule
+    assert "表语义的「适用」把这些列写成用法时也一样" in rule
+    assert "两种写法都给" not in rule

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+- **Changed (ask walk): comparing two points in time leads with two snapshots even when the table offers a
+  previous-period column.** When a table also has a ready-made previous-period, difference or period-over-period
+  column whose definition the catalog leaves open, the answer's main SQL now still subtracts two separately
+  aggregated snapshots, and the ready-made column goes only into a cross-check with its open question cited -- also
+  when the table semantics' 「适用」 line names that column as the way to do it. Before, the walk asked for both
+  writings without saying which leads, and an answer often led with the undefined column. Table semantics written
+  with `table-semantics-prompt@17` already avoid such a 「适用」 line; this covers catalogs written before it.
+
 ## 0.25.0
 - **Fixed (service): the ask store works on Windows.** Since 0.23.0 every saved conversation called `os.fchmod`,
   which Windows does not have, so every question on the ask panel failed with `internal` (`AttributeError`) and
