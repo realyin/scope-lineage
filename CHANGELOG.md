@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- **Changed (ontology skill, S12): an answer backed by a platform query stays within the partitions it read.**
+  The confirmation write-back step already said an observation entry describes only the partitions and the day the
+  query read. The same now holds for a free-text `question:` answer written from a query result: it names the
+  partitions, the day and the counts, does not turn one observation into a general rule or a general reading
+  instruction, and a pattern is only stated after a second, non-adjacent partition was checked.
 - **Changed (ask walk): comparing two points in time leads with two snapshots even when the table offers a
   previous-period column.** When a table also has a ready-made previous-period, difference or period-over-period
   column whose definition the catalog leaves open, the answer's main SQL now still subtracts two separately
