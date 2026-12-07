@@ -55,7 +55,33 @@ these kinds of omission:
                                      it; an empty grain is not compared. Cleared when the
                                      attribute is no longer ``additive``, when its ``notes`` name
                                      every listed table (by ``db.table`` or the table name), or
-                                     by ``<attribute id> repeats skip: <reason>``.
+                                     by ``<attribute id> repeats skip: <reason>``;
+  binding_kind_mismatch              (cleared by ``<db.table.column> kind skip: …``) a code
+                                     column bound to a name attribute, a name column bound to a
+                                     code attribute, or a name column bound as an identifier or
+                                     a foreign identifier. A column's kind comes from its name
+                                     (``*_code``, ``*_no``, ``*_id``, ``*_cd``: a code; ``*_name``,
+                                     ``*_nm``, ``*_desc``: a name; ``ontology.json`` carries no
+                                     column comment); an attribute's from the last part of its id
+                                     (the same suffixes or the bare word) and from how its name
+                                     ends (编码 / 编号 / 代码 / 工号 / ID; 名称 / 姓名 / 描述). A side
+                                     of unknown kind, or an attribute whose two clues disagree, is
+                                     not reported, nor a column already reported as
+                                     ``code_attribute_without_relation`` or
+                                     ``attribute_beside_foreign_identifier``;
+  columns_share_attribute            (cleared by ``<db.table.column> shared skip: …`` on any of
+                                     its columns) two or more columns of one table bound to one
+                                     attribute the same way: the same ``via``, or none (the
+                                     table's own concept's attribute) and the same ``holds``.
+                                     One finding per group, listing its columns; columns bound
+                                     through different ``via`` columns (by role), and a code
+                                     column beside the column holding its meaning, are not
+                                     reported; a column one of the findings above already names
+                                     is left out of the groups;
+  column_spells_other_identifier     (cleared by ``<db.table.column> spelling skip: …``) a column
+                                     bound as an identifier or a foreign identifier Y whose name
+                                     is in the ``spellings`` of another identifier X (a spelling
+                                     with a ``table`` counts only on that table) and not in Y's.
 
 Each finding is something to look at, not proof of an error: fix it (back to S10c / S10d)
 or write in ``catalog_changes.md`` why it stays.
@@ -113,14 +139,21 @@ def check(
     concepts = {c["id"]: c for c in ontology.get("concepts") or []}
     look = look if look is not None else []
     units = units if units is not None else {}
+    reported: set[str] = set()  # db.table.column already named by a finding about its binding
     findings = _empty_concept_findings(ontology, concepts, changes)
     for representation in ontology.get("representations") or []:
-        findings += _representation_findings(ontology, concepts, representation)
+        findings += _representation_findings(ontology, concepts, representation, reported)
     findings += _state_and_measure_findings(ontology, concepts, changes)
     findings += _unit_findings(
         ontology, digest, units.setdefault("left", []), units.setdefault("unsupported", [])
     )
-    findings += _code_column_findings(ontology, concepts, changes, look)
+    code_look: list[tuple[str, str]] = []
+    findings += _code_column_findings(ontology, concepts, changes, code_look, reported)
+    kind_findings = _kind_findings(ontology, concepts, changes, reported)
+    findings += kind_findings
+    look += [item for at, item in code_look if at not in reported]
+    findings += _shared_attribute_findings(ontology, changes, reported)
+    findings += _spelling_findings(ontology, changes)
     findings += _metric_findings(ontology)
     if digest is not None:
         findings += _rule_findings(ontology, digest, changes)
@@ -174,8 +207,11 @@ def _metric_findings(ontology: dict) -> list[str]:
     return findings
 
 
-def _representation_findings(ontology: dict, concepts: dict, representation: dict) -> list[str]:
-    """``missing_participant`` and ``attribute_beside_foreign_identifier`` of one table."""
+def _representation_findings(
+    ontology: dict, concepts: dict, representation: dict, reported: set[str]
+) -> list[str]:
+    """``missing_participant`` and ``attribute_beside_foreign_identifier`` of one table; the
+    columns of the latter go into ``reported``."""
     identifies = {i["id"]: i.get("identifies") for i in ontology.get("identifiers") or []}
     table, own = representation["table"], representation.get("concept")
     bindings = representation.get("bindings") or []
@@ -207,6 +243,7 @@ def _representation_findings(ontology: dict, concepts: dict, representation: dic
         stem = _stem(binding["column"], TEXT_SUFFIXES)
         if stem in code_stems:
             code_column, target = code_stems[stem]
+            reported.add(f"{table}.{binding['column']}".lower())
             findings.append(
                 f"attribute_beside_foreign_identifier  {table}.{binding['column']} 绑成 {binding.get('ref')}，"
                 f"但同表 {code_column} 指向 {target}：可能是 {target} 的属性"
@@ -322,8 +359,11 @@ def _unit_findings(ontology: dict, digest: dict | None, left: list[str], unsuppo
     return findings
 
 
-def _code_column_findings(ontology: dict, concepts: dict, changes: str, look: list[str]) -> list[str]:
-    """``code_attribute_without_relation``; the code columns naming no concept go to ``look``.
+def _code_column_findings(
+    ontology: dict, concepts: dict, changes: str, look: list[tuple[str, str]], reported: set[str]
+) -> list[str]:
+    """``code_attribute_without_relation``; the code columns naming no concept go to ``look``
+    (``(db.table.column, line)``), the reported ones into ``reported``.
     A column may be cleared by ``<db.table.column> code skip: <reason>``. What the finding asks
     for depends on the table's own concept: an event lists the other concept as a participant
     (participation relations are derived, never handwritten); anything else gets a relation."""
@@ -344,6 +384,7 @@ def _code_column_findings(ontology: dict, concepts: dict, changes: str, look: li
             if target and target != own:
                 if at.lower() in skipped:
                     continue
+                reported.add(at.lower())
                 if (concepts.get(own) or {}).get("kind") == "event":
                     action = (f"{own} 是事件：目录起草者把 {target} 列进它的 participants（没有标识符就先建），"
                               f"片段作者把这一列改绑 foreign_identifier（参与关系自动派生，不手写）")
@@ -356,7 +397,134 @@ def _code_column_findings(ontology: dict, concepts: dict, changes: str, look: li
                     f"就在 catalog_changes.md 写一行 `{at} code skip: <理由>`"
                 )
             else:
-                look.append(f"{at}（{binding.get('ref')}）")
+                look.append((at.lower(), f"{at}（{binding.get('ref')}）"))
+    return findings
+
+
+KIND_SUFFIXES = {"code": ("_code", "_no", "_id", "_cd"), "name": ("_name", "_nm", "_desc")}
+KIND_ENDINGS = {"code": ("编码", "编号", "代码", "工号", "id"), "name": ("名称", "姓名", "描述")}
+KIND_TEXT = {"code": "编码", "name": "名称"}
+
+
+def _word_kind(word: str) -> str | None:
+    """``code`` / ``name`` for a column name or an attribute id's last part, by its suffix or
+    when it is the bare word (``name``, ``id``); ``None`` when neither."""
+    word = word.lower()
+    for kind, suffixes in KIND_SUFFIXES.items():
+        if word in {s[1:] for s in suffixes} or _stem(word, suffixes):
+            return kind
+    return None
+
+
+def _attribute_kind(attribute_id: str, name: str) -> str | None:
+    """An attribute's kind from its id's last part and its name's ending; ``None`` when
+    neither tells or the two disagree."""
+    last = attribute_id.split(":", 1)[-1].rsplit(".", 1)[-1]
+    text = name.strip().lower()
+    clues = {_word_kind(last)} | {
+        kind for kind, endings in KIND_ENDINGS.items() if text.endswith(endings)
+    }
+    clues.discard(None)
+    return clues.pop() if len(clues) == 1 else None
+
+
+def _kind_findings(ontology: dict, concepts: dict, changes: str, reported: set[str]) -> list[str]:
+    """``binding_kind_mismatch`` (module docstring); a column in ``reported`` is skipped, the
+    reported ones are added to it."""
+    skipped = {m.lower() for m in re.findall(r"([\w.]+)`?\s+kind\s+skip", changes)}
+    attributes = {a["id"]: a for c in concepts.values() for a in c.get("attributes") or []}
+    findings = []
+    for representation in ontology.get("representations") or []:
+        for binding in representation.get("bindings") or []:
+            column, ref, to = binding.get("column", ""), binding.get("ref") or "", binding.get("to")
+            at = f"{representation['table']}.{column}"
+            if at.lower() in reported or at.lower() in skipped:
+                continue
+            column_kind = _word_kind(column)
+            if column_kind is None:
+                continue
+            if to in ("identifier", "foreign_identifier") and column_kind == "name":
+                what = f"绑成了标识符 {ref}（{'标识符' if to == 'identifier' else '外键标识符'}）"
+                fix = "名称列不当标识符：改绑成那个概念的名称属性（本表概念的用 attribute，别的概念的用 foreign_attribute）"
+            elif to in ("attribute", "foreign_attribute") and ref in attributes:
+                attribute = attributes[ref]
+                attribute_kind = _attribute_kind(ref, str(attribute.get("name") or ""))
+                if attribute_kind is None or attribute_kind == column_kind:
+                    continue
+                what = f"绑到了{KIND_TEXT[attribute_kind]}属性 {ref}（{attribute.get('name')}）"
+                fix = (f"改绑到同一概念的{KIND_TEXT[column_kind]}属性（没有就先建），"
+                       f"编码列是外键的，按 code_attribute_without_relation 的做法改绑 foreign_identifier")
+            else:
+                continue
+            reported.add(at.lower())
+            findings.append(
+                f"binding_kind_mismatch  {at} 是{KIND_TEXT[column_kind]}列，{what}。{fix}；"
+                f"列里存的确实就是属性说的那种值（列名起错了），在 catalog_changes.md 写一行 `{at} kind skip: <理由>`"
+            )
+    return findings
+
+
+def _shared_attribute_findings(ontology: dict, changes: str, reported: set[str]) -> list[str]:
+    """``columns_share_attribute`` (module docstring): one finding per group; a column in
+    ``reported`` (its binding already has a finding) is left out of the groups."""
+    skipped = {m.lower() for m in re.findall(r"([\w.]+)`?\s+shared\s+skip", changes)}
+    findings = []
+    for representation in ontology.get("representations") or []:
+        table = representation["table"]
+        groups: dict = {}
+        for binding in representation.get("bindings") or []:
+            if binding.get("to") not in ("attribute", "foreign_attribute") or not binding.get("ref"):
+                continue
+            if f"{table}.{binding.get('column')}".lower() in reported:
+                continue
+            # a column holding the code's meaning (``holds``) spells out the coded column beside
+            # it: the same attribute in another form, not a second column for it
+            holds = tuple(sorted(binding.get("holds") or ["code"]))
+            columns = groups.setdefault((binding["ref"], binding.get("via") or "", holds), [])
+            if binding.get("column") and binding["column"] not in columns:
+                columns.append(binding["column"])
+        for (ref, via, _holds), columns in groups.items():
+            if len(columns) < 2 or any(f"{table}.{c}".lower() in skipped for c in columns):
+                continue
+            path = f"都经 {via}" if via else "都是本表概念自己的属性"
+            findings.append(
+                f"columns_share_attribute  {table}：{'、'.join(columns)} 都绑到 {ref}（{path}）——同一张表里一个属性只该有一列。"
+                f"含义不同的（不同的时点、口径或角色），给各自建属性或改绑到对应的概念；只是同一个值的副本，保留一列，"
+                f"其余改绑或写进属性的 notes；确实都该绑它，在 catalog_changes.md 为其中一列写一行 "
+                f"`{table}.{columns[0]} shared skip: <理由>`"
+            )
+    return findings
+
+
+def _spelling_findings(ontology: dict, changes: str) -> list[str]:
+    """``column_spells_other_identifier`` (module docstring)."""
+    skipped = {m.lower() for m in re.findall(r"([\w.]+)`?\s+spelling\s+skip", changes)}
+    spellings = []  # (column, table or "", identifier id), lower case
+    for identifier in ontology.get("identifiers") or []:
+        for spelling in identifier.get("spellings") or []:
+            if spelling.get("column"):
+                spellings.append((str(spelling["column"]).lower(), str(spelling.get("table") or "").lower(),
+                                  identifier.get("id")))
+    findings = []
+    for representation in ontology.get("representations") or []:
+        table = representation["table"]
+        for binding in representation.get("bindings") or []:
+            ref, column = binding.get("ref"), binding.get("column", "")
+            if binding.get("to") not in ("identifier", "foreign_identifier") or not ref:
+                continue
+            spelled = sorted({
+                identifier for name, on, identifier in spellings
+                if name == column.lower() and on in ("", table.lower())
+            })
+            at = f"{table}.{column}"
+            if not spelled or ref in spelled or at.lower() in skipped:
+                continue
+            others = "、".join(spelled)
+            findings.append(
+                f"column_spells_other_identifier  {at} 绑到标识符 {ref}，列名却是 {others} 的拼法（spellings）。"
+                f"绑错了，片段作者改绑到 {others}；这一列确实是 {ref} 的一种拼法，目录起草者把它写进 {ref} 的 spellings"
+                f"（不是 {others} 的拼法就从那里去掉）；都不改时，在 catalog_changes.md 写一行 `{at} spelling skip: <理由>`"
+            )
     return findings
 
 

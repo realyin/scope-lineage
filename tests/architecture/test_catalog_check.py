@@ -146,7 +146,8 @@ def test_a_description_column_bound_to_the_wrong_concept_is_reported(tmp_path):
 def test_an_attribute_that_only_shares_a_word_is_not_reported(tmp_path):
     # task_amount and queue_cd share no stem once the suffix is removed.
     ontology = _complete()
-    _bindings(ontology, "demo_dwd.task_det").append({"column": "task_amount", "to": "attribute", "ref": "attr:task.amount"})
+    # (its own attribute: two columns of one table bound to one attribute are columns_share_attribute)
+    _bindings(ontology, "demo_dwd.task_det").append({"column": "task_amount", "to": "attribute", "ref": "attr:task.task_amount"})
     result = _check(_save(tmp_path, ontology))
     assert result.returncode == 0, result.stdout
 
@@ -787,3 +788,221 @@ def test_a_suggest_line_clears_no_finding(tmp_path):
     with_suggest = _check_with(path, "--digest", str(digest_path), "--changes", str(changes))
     assert with_suggest.returncode == bare.returncode == 1
     assert with_suggest.stdout == bare.stdout
+
+
+# ---- binding_kind_mismatch: a code column bound to a name attribute, and the reverse ----
+#
+# A column's kind comes from its name (``*_code``, ``*_no``, ``*_id``, ``*_cd``: a code;
+# ``*_name``, ``*_nm``, ``*_desc``: a name; ontology.json carries no column comment); an
+# attribute's from the last part of its id (the same suffixes, or the bare word) and from
+# how its name ends (编码 / 编号 / 代码 / 工号 / ID; 名称 / 姓名 / 描述). Either side of
+# unknown kind, or an attribute whose two clues disagree, is not reported.
+
+KIND = "binding_kind_mismatch"
+
+
+def _kind_catalog() -> dict:
+    ontology = _complete()
+    _concept(ontology, "concept:customer")["attributes"] += [
+        {"id": "attr:customer.cust_level_cd", "name": "客户等级编码", "code_set": "code:level"},
+        {"id": "attr:customer.region", "name": "所在区域名称"},
+        {"id": "attr:customer.manager", "name": "客户经理工号"},
+    ]
+    return ontology
+
+
+def test_a_code_column_bound_to_a_name_attribute_and_the_reverse_are_reported(tmp_path):
+    ontology = _kind_catalog()
+    bindings = _bindings(ontology, "demo_dwd.record_det")
+    bindings += [
+        {"column": "cust_name", "to": "foreign_attribute", "ref": "attr:customer.cust_level_cd", "via": "cust_id"},
+        {"column": "region_code", "to": "foreign_attribute", "ref": "attr:customer.region", "via": "cust_id"},
+        {"column": "manager_nm", "to": "foreign_attribute", "ref": "attr:customer.manager", "via": "cust_id"},
+    ]
+    result = _check(_save(tmp_path, ontology))
+    lines = _lines(result, KIND)
+    assert len(lines) == 3, result.stdout
+    assert "demo_dwd.record_det.cust_name" in lines[0] and "attr:customer.cust_level_cd" in lines[0]
+    assert "demo_dwd.record_det.region_code" in lines[1] and "attr:customer.region" in lines[1]
+    assert "demo_dwd.record_det.manager_nm" in lines[2]
+    for line in lines:
+        assert "kind skip: <理由>" in line
+    assert result.stdout.splitlines()[-1] == "3 finding(s)"
+
+
+def test_a_name_column_bound_as_an_identifier_is_reported(tmp_path):
+    ontology = _complete()
+    _bindings(ontology, "demo_dwd.record_det").append({"column": "cust_name", "to": "foreign_identifier", "ref": "id:cust_id"})
+    (line,) = _lines(_check(_save(tmp_path, ontology)), KIND)
+    assert "demo_dwd.record_det.cust_name" in line and "id:cust_id" in line
+
+
+def test_a_side_of_unknown_or_conflicting_kind_is_not_reported(tmp_path):
+    ontology = _kind_catalog()
+    _concept(ontology, "concept:customer")["attributes"] += [
+        {"id": "attr:customer.grade", "name": "等级"},                  # unknown
+        {"id": "attr:customer.org_name", "name": "机构编码"},           # id says name, name says code
+    ]
+    _bindings(ontology, "demo_dwd.record_det").extend([
+        {"column": "grade_cd", "to": "foreign_attribute", "ref": "attr:customer.grade", "via": "cust_id"},
+        {"column": "org_cd", "to": "foreign_attribute", "ref": "attr:customer.org_name", "via": "cust_id"},
+        {"column": "region_text", "to": "foreign_attribute", "ref": "attr:customer.manager", "via": "cust_id"},
+        {"column": "cust_level_cd", "to": "foreign_attribute", "ref": "attr:customer.cust_level_cd", "via": "cust_id"},
+        {"column": "region_name", "to": "foreign_attribute", "ref": "attr:customer.region", "via": "cust_id"},
+    ])
+    result = _check(_save(tmp_path, ontology))
+    assert _lines(result, KIND) == [] and result.returncode == 0, result.stdout
+
+
+def test_a_kind_skip_line_clears_that_column_only(tmp_path):
+    ontology = _kind_catalog()
+    _bindings(ontology, "demo_dwd.record_det").extend([
+        {"column": "region_code", "to": "foreign_attribute", "ref": "attr:customer.region", "via": "cust_id"},
+        {"column": "cust_name", "to": "foreign_identifier", "ref": "id:cust_id"},
+    ])
+    changes = tmp_path / "catalog_changes.md"
+    changes.write_text("- `demo_dwd.record_det.region_code` kind skip: 列里存的就是区域名称\n"
+                       "- demo_dwd.record_det.cust_name code skip: 写错关键词\n", encoding="utf-8")
+    lines = _lines(_check_with(_save(tmp_path, ontology), "--changes", str(changes)), KIND)
+    assert len(lines) == 1 and "demo_dwd.record_det.cust_name" in lines[0]
+
+
+def test_a_column_already_reported_by_another_check_is_not_reported_again(tmp_path):
+    ontology = _complete()
+    _concept(ontology, "concept:task")["attributes"] += [
+        {"id": "attr:task.cust_name", "name": "客户名称"},
+        {"id": "attr:task.queue_cd", "name": "队列编码"},
+        {"id": "attr:task.batch_name", "name": "批次名称"},
+    ]
+    bindings = _bindings(ontology, "demo_dwd.task_det")
+    bindings.append({"column": "cust_no", "to": "attribute", "ref": "attr:task.cust_name"})     # wants a relation
+    bindings.append({"column": "queue_name", "to": "attribute", "ref": "attr:task.queue_cd"})   # beside queue_cd
+    bindings.append({"column": "batch_no", "to": "attribute", "ref": "attr:task.batch_name"})   # names no concept
+    result = _check(_save(tmp_path, ontology))
+    assert len(_lines(result, "code_attribute_without_relation")) == 1
+    assert len(_lines(result, "attribute_beside_foreign_identifier")) == 1
+    (line,) = _lines(result, KIND)
+    assert "demo_dwd.task_det.batch_no" in line
+    # counted here, it leaves the uncounted list of code columns bound as attributes
+    assert all("batch_no" not in item for item in _section(result, "供人看（不计入）"))
+
+
+# ---- columns_share_attribute: two columns of one table bound to one attribute the same way ----
+
+SHARE = "columns_share_attribute"
+
+
+def test_two_columns_of_one_table_bound_to_one_attribute_are_reported_once(tmp_path):
+    ontology = _complete()
+    bindings = _bindings(ontology, "demo_dwd.task_det")
+    bindings.append({"column": "amount_bak", "to": "attribute", "ref": "attr:task.amount"})
+    bindings.append({"column": "amount_old", "to": "attribute", "ref": "attr:task.amount"})
+    bindings.append({"column": "queue_desc2", "to": "foreign_attribute", "ref": "attr:queue.desc", "via": "queue_cd"})
+    _bindings(ontology, "demo_dwd.task_det")[2]["via"] = "queue_cd"
+    result = _check(_save(tmp_path, ontology))
+    lines = _lines(result, SHARE)
+    assert len(lines) == 2, result.stdout
+    amount = next(line for line in lines if "attr:task.amount" in line)
+    assert "demo_dwd.task_det" in amount and all(c in amount for c in ("amount、", "amount_bak", "amount_old"))
+    assert "shared skip: <理由>" in amount
+    assert any("attr:queue.desc" in line and "queue_desc2" in line for line in lines)
+
+
+def test_columns_bound_through_different_paths_are_not_reported(tmp_path):
+    ontology = _complete()
+    _bindings(ontology, "demo_dwd.record_det").extend([
+        {"column": "agent_cust_id", "to": "foreign_identifier", "ref": "id:cust_id"},
+        {"column": "cust_name", "to": "foreign_attribute", "ref": "attr:customer.name", "via": "cust_id"},
+        {"column": "agent_cust_name", "to": "foreign_attribute", "ref": "attr:customer.name", "via": "agent_cust_id"},
+    ])
+    _bindings(ontology, "demo_dwd.task_det").append({"column": "amount", "to": "attribute", "ref": "attr:task.amount"})
+    _bindings(ontology, "demo_dwd.record_det").append({"column": "amount", "to": "attribute", "ref": "attr:task.amount"})
+    result = _check(_save(tmp_path, ontology))
+    # by role, one per via; and one column per table (the same column twice is not two columns)
+    assert _lines(result, SHARE) == [], result.stdout
+
+
+def test_a_code_column_and_the_column_holding_its_meaning_are_not_reported(tmp_path):
+    """``holds: [meaning]`` is how a label column is bound to the coded attribute it spells out."""
+    ontology = _complete()
+    _concept(ontology, "concept:task")["attributes"].append(
+        {"id": "attr:task.status", "name": "状态", "category": "state", "code_set": "code:task_status"})
+    _concept(ontology, "concept:task")["states"] = {"attribute": "attr:task.status", "values": [], "transitions": []}
+    bindings = _bindings(ontology, "demo_dwd.task_det")
+    bindings.append({"column": "status", "to": "attribute", "ref": "attr:task.status"})
+    bindings.append({"column": "status_label", "to": "attribute", "ref": "attr:task.status", "holds": ["meaning"]})
+    result = _check(_save(tmp_path, ontology))
+    assert _lines(result, SHARE) == [] and result.returncode == 0, result.stdout
+    # two label columns of one code still are
+    bindings.append({"column": "status_text", "to": "attribute", "ref": "attr:task.status", "holds": ["meaning"]})
+    (line,) = _lines(_check(_save(tmp_path, ontology)), SHARE)
+    assert "status_label、status_text" in line
+
+
+def test_a_column_reported_for_its_kind_does_not_also_make_a_group(tmp_path):
+    ontology = _kind_catalog()
+    _bindings(ontology, "demo_dwd.record_det").extend([
+        {"column": "region_code", "to": "foreign_attribute", "ref": "attr:customer.region", "via": "cust_id"},
+        {"column": "region_name", "to": "foreign_attribute", "ref": "attr:customer.region", "via": "cust_id"},
+    ])
+    result = _check(_save(tmp_path, ontology))
+    assert len(_lines(result, KIND)) == 1 and _lines(result, SHARE) == [], result.stdout
+
+
+def test_a_shared_skip_line_on_any_column_of_the_group_clears_it(tmp_path):
+    ontology = _complete()
+    _bindings(ontology, "demo_dwd.task_det").append({"column": "amount_bak", "to": "attribute", "ref": "attr:task.amount"})
+    path = _save(tmp_path, ontology)
+    changes = tmp_path / "catalog_changes.md"
+    changes.write_text("- demo_dwd.task_det.amount_bak kind skip: 关键词不对\n", encoding="utf-8")
+    assert len(_lines(_check_with(path, "--changes", str(changes)), SHARE)) == 1
+    changes.write_text("- `demo_dwd.task_det.amount_bak` shared skip: 两列同值，备份列\n", encoding="utf-8")
+    assert _check_with(path, "--changes", str(changes)).returncode == 0
+
+
+# ---- column_spells_other_identifier: a column named as one identifier's spelling, bound to another ----
+
+SPELL = "column_spells_other_identifier"
+
+
+def _spelling_catalog() -> dict:
+    ontology = _complete()
+    ids = {i["id"]: i for i in ontology["identifiers"]}
+    ids["id:cust_id"]["spellings"] = [{"column": "cust_id"}, {"column": "buyer_id", "table": "demo_dwd.record_det"}]
+    ids["id:task_id"]["spellings"] = [{"column": "task_id"}]
+    return ontology
+
+
+def test_a_column_spelling_one_identifier_bound_to_another_is_reported(tmp_path):
+    ontology = _spelling_catalog()
+    _bindings(ontology, "demo_dwd.record_det").append({"column": "buyer_id", "to": "foreign_identifier", "ref": "id:task_id"})
+    result = _check(_save(tmp_path, ontology))
+    (line,) = _lines(result, SPELL)
+    assert "demo_dwd.record_det.buyer_id" in line and "id:task_id" in line and "id:cust_id" in line
+    assert "spelling skip: <理由>" in line
+
+
+def test_a_spelling_of_another_table_or_of_both_identifiers_is_not_reported(tmp_path):
+    ontology = _spelling_catalog()
+    _bindings(ontology, "demo_dwd.task_det").append({"column": "buyer_id", "to": "foreign_identifier", "ref": "id:task_id"})
+    assert _lines(_check(_save(tmp_path, ontology)), SPELL) == []
+    ontology = _spelling_catalog()
+    _bindings(ontology, "demo_dwd.record_det").append({"column": "buyer_id", "to": "foreign_identifier", "ref": "id:task_id"})
+    next(i for i in ontology["identifiers"] if i["id"] == "id:task_id")["spellings"].append({"column": "buyer_id"})
+    assert _lines(_check(_save(tmp_path, ontology)), SPELL) == []
+
+
+def test_a_spelling_skip_line_clears_it(tmp_path):
+    ontology = _spelling_catalog()
+    _bindings(ontology, "demo_dwd.record_det").append({"column": "buyer_id", "to": "foreign_identifier", "ref": "id:task_id"})
+    changes = tmp_path / "catalog_changes.md"
+    changes.write_text("- `demo_dwd.record_det.buyer_id` spelling skip: 本表里这一列存的是任务号\n", encoding="utf-8")
+    assert _check_with(_save(tmp_path, ontology), "--changes", str(changes)).returncode == 0
+
+
+def test_the_new_checks_are_listed_where_the_runbook_lists_the_findings():
+    script = SCRIPT.read_text(encoding="utf-8")
+    s10g = (REPO / "skills" / "scope-lineage-ontology" / "references" / "steps" / "S10g.md").read_text(encoding="utf-8")
+    for name, keyword in ((KIND, "kind skip"), (SHARE, "shared skip"), (SPELL, "spelling skip")):
+        assert name in script.split('"""')[1], name      # the module docstring's list
+        assert f"`{name}`" in s10g and keyword in s10g, name

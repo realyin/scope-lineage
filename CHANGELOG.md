@@ -1,6 +1,19 @@
 # Changelog
 
 ## Unreleased
+- **New: three binding checks in `catalog_check.py`.** Each is counted and has its own skip line in
+  `catalog_changes.md`. `binding_kind_mismatch`: a code column (`*_code`, `*_no`, `*_id`, `*_cd`) bound to a name
+  attribute, a name column (`*_name`, `*_nm`, `*_desc`) bound to a code attribute, or a name column bound as an
+  identifier; an attribute's kind comes from the last part of its id and the ending of its name, and nothing is
+  reported when either side's kind is unknown or the two clues disagree (`<db.table.column> kind skip: …`).
+  `columns_share_attribute`: two or more columns of one table bound to one attribute through the same `via` (or
+  none) and the same `holds`, one finding per group; columns told apart by role (different `via`) and a code column
+  beside the column holding its meaning are not reported (`<db.table.column> shared skip: …` on any column of the
+  group). `column_spells_other_identifier`: a column bound as identifier Y whose name is in another identifier's
+  `spellings` and not in Y's (`<db.table.column> spelling skip: …`). A column already reported as
+  `code_attribute_without_relation` or `attribute_beside_foreign_identifier` is not reported again, and a code
+  column counted by `binding_kind_mismatch` leaves the uncounted list. `ontology.json` carries no column comment,
+  so a column's kind comes from its name only. Runbook S10g lists the three.
 - **Changed (ontology skill, S12): an answer backed by a platform query stays within the partitions it read.**
   The confirmation write-back step already said an observation entry describes only the partitions and the day the
   query read. The same now holds for a free-text `question:` answer written from a query result: it names the
