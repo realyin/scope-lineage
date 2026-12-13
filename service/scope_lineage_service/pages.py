@@ -138,7 +138,7 @@ def turn_tables(record: Mapping, check: Callable[[str], Mapping], cache: dict) -
     if sql:
         try:
             answer = check(sql)
-        except Exception:  # a SQL the checker refuses still counts by its block
+        except Exception:  # noqa: BLE001 -- a SQL the checker refuses still counts by its block
             answer = {}
         tables = [bare_table(item["table"]).lower() for item in answer.get("tables") or []
                   if isinstance(item, dict) and item.get("in_catalog") and item.get("table")]

@@ -4,7 +4,6 @@ http server answers them at ``/api/owners`` on this machine only, and the page s
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import subprocess
 import sys

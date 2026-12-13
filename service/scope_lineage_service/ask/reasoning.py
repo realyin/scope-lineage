@@ -126,7 +126,7 @@ def _computes(sel):
     return any(not f.find_ancestor(exp.Window) and f.find_ancestor(exp.Select) is sel for f in sel.find_all(exp.AggFunc))
 
 
-def pieces_for(sql: str, block: dict, question: str | None, today: str | None) -> list[dict] | None:
+def pieces_for(sql: str, block: dict, question: str | None, today: str | None) -> list[dict] | None:  # noqa: C901 -- ported as is from the prototype; kept so the parity check holds
     """Each piece of the SQL -- SELECT items, WHERE/HAVING/JOIN ON conjuncts, GROUP BY, ORDER BY,
     LIMIT, OFFSET, DISTINCT -- with its columns resolved to base table.column, and the brief's
     rows that name the same columns (strong / weak / none). None when the SQL does not parse."""
@@ -827,7 +827,7 @@ def covered(x, p):
     return False
 
 
-def sentence13(x, ctx, today):
+def sentence13(x, ctx, today):  # noqa: C901 -- ported as is from the prototype; kept so the parity check holds
     if x["kind"] == "LIMIT":
         m = re.search(r"\d+", x["sql"])
         return "limit", f"只取前 {m[0]} 行" if m else "只取一部分行"
@@ -1299,7 +1299,7 @@ def clause_hits(kind, s, lits, cn, names, words, ty, cl):
     return bool(hit)
 
 
-def build13(turns, turn, pieces, counts):
+def build13(turns, turn, pieces, counts):  # noqa: C901 -- ported as is from the prototype; kept so the parity check holds
     for x in pieces:
         x["sql"] = normlit(x["sql"])
     T = [t for t in turns if t["turn"] <= turn]
