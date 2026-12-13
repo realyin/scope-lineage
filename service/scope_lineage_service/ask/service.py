@@ -42,6 +42,7 @@ from typing import Callable
 
 from scope_lineage.cli_catalog_answers import CatalogAnswerError
 
+from . import compare as compare_turns
 from . import history_search, memory, reasoning
 from .loop import Limits, Model, Run, final_brief, run_question
 from .models import ModelEntry, ModelSet
@@ -534,7 +535,8 @@ class AskService:
                 record.update(segments=outcome["segments"], block=outcome["block"],
                               block_status=outcome["block_status"], problems=outcome["problems"],
                               topic=outcome["topic"], version=outcome["version"],
-                              card_after=outcome["card_next"], notices=(run.memory or {}).get("notices"))
+                              card_after=outcome["card_next"], notices=(run.memory or {}).get("notices"),
+                              table_switch=outcome.get("table_switch"))
             else:
                 record.update(segments=[{"index": i, "sql": sql, "role": None, "version": None, "topic": None}
                                         for i, sql in enumerate(memory.sql_segments(run.answer["text"]), 1)],
@@ -563,9 +565,12 @@ class AskService:
             record = next((item for item in conversation.turns if item.get("run") == run_id), None)
             if record is None:
                 raise AskError(404, "run_gone", "no such answer in this conversation")
+            turns = list(conversation.turns)
             return {"conversation": conversation.id, "turn": record.get("turn"), "run": run_id,
                     "pending": record.get("status") == "running",
                     "reasoning": record.get("reasoning"), "verdicts": record.get("verdicts") or {},
+                    "compare": compare_turns.compare(turns, record),
+                    "topic_label": compare_turns.topic_label(turns, record),
                     "read_only": conversation.read_only}
 
     def verdict(self, conversation_id: str, run_id: str, ref: str, verdict: str | None,

@@ -15,7 +15,7 @@
 import { api, append, badge, code, fold, grid, h, joined, text } from "./dom.js";
 import {
   REASON_TEXT, REASONING_TEXT, SEVERITY_TEXT, STATUS_TEXT, TOOL_TEXT, groupLine, modelOptionText, pendingPayload,
-  pendingResult, reasoningModel,
+  compareModel, pendingResult, reasoningModel,
   historyMeta, markText, pickModel, questionLength, SEND_KEYS, storedViewModel, usageText, viewModel,
 } from "./askview.js";
 
@@ -260,8 +260,16 @@ class Panel {
       const { status, body } = await api("/api/ask/reasoning", { conversation, run: runId }).catch(() => ({ status: 0 }));
       if (status !== 200 || !body) return;
       if (body.pending && tries > 0) { setTimeout(() => load(tries - 1), 700); return; }
-      if (!body.reasoning) return;
+      const compare = body.compare ? drawCompare(body.compare, {
+        readOnly: readOnly || body.read_only,
+        ask: (question) => { this.question.value = question; this.showLength(); this.send(); },
+      }) : null;
+      if (!body.reasoning) {
+        if (compare) { box.replaceChildren(compare); box.hidden = false; }
+        return;
+      }
       drawReasoning(box, body.reasoning, body.verdicts || {}, {
+        compare, topicLabel: body.topic_label,
         readOnly: readOnly || body.read_only,
         save: (ref, verdict, note) => postJson("/api/ask/verdict", { conversation, run: runId, ref, verdict, note }),
         showSql: () => { const sql = box.parentNode && box.parentNode.querySelector(".ask-answer pre, .ask-answer code, pre"); if (sql) sql.scrollIntoView({ block: "center" }); },
@@ -701,7 +709,7 @@ export function drawReasoning(box, view, verdicts, options = {}) {
     return h("tr", {}, h("td", {}, body), h("td", {}, buttons, answerBox, " ", note));
   };
   box.replaceChildren(h("div", { class: "rz-body" },
-    h("h3", {}, src("固定文案", T.heading)),
+    h("h3", {}, src("固定文案", T.heading), options.topicLabel ? [" ", src("固定文案", options.topicLabel, "span", { class: "chip none" })] : null),
     src("固定文案", ["颜色：", h("span", { class: "chip you" }, T.cats.you), h("span", { class: "chip cat" }, T.cats.cat),
       h("span", { class: "chip warn" }, T.cats.tent), h("span", { class: "chip none" }, "答案没写明 / 没写依据"),
       h("span", { class: "chip warn" }, "待确认"), " · ", T.legend], "p", { class: "muted rz-legend" }),
@@ -713,6 +721,7 @@ export function drawReasoning(box, view, verdicts, options = {}) {
       h("button", { type: "button", class: "btn", "data-src": "固定文案", onclick: () => options.showSql && options.showSql() }, "查看查询")),
     h("div", { class: "rz-steps", role: "group", "aria-label": "六步" }, stepButtons),
     panel,
+    options.compare || null,
     h("h4", {}, src("固定文案", "每项做法从哪来"), " ", src("固定文案", m.summary, "span", { class: "muted" })),
     blocks,
     h("h4", {}, src("固定文案", T.unmatched)),
@@ -725,6 +734,25 @@ export function drawReasoning(box, view, verdicts, options = {}) {
   ));
   select("6");
   box.hidden = false;
+}
+
+/** W2: the strip that says how this turn's SQL differs from the turn it follows, with the
+ * earlier answer to read (from the record: no model call) and a follow-up to go back. */
+function drawCompare(cmp, options = {}) {
+  const m = compareModel(cmp);
+  const diff = h("pre", { class: "rz-diff" }, cmp.sql.lines.map(([op, line]) =>
+    h("span", { class: op === "+" ? "add" : op === "-" ? "del" : "same" }, `${op} ${line}\n`)));
+  const previous = cmp.previous || {};
+  return h("div", { class: "rz-compare", "data-src": "程序比较" },
+    h("h4", {}, m.title),
+    h("ul", {}, m.lines.map((line) => h("li", {}, text(line)))),
+    cmp.sql.changed ? fold("SQL 差异（- 上一轮，+ 这一轮）", false, diff) : null,
+    fold(`看第 ${previous.turn} 轮的回答（只读，不再问模型）`, false,
+      h("div", {}, h("p", {}, h("strong", {}, "问题："), text(previous.question || "")),
+        h("pre", { class: "rz-prev" }, text(previous.answer || "")))),
+    options.readOnly ? null : h("p", {},
+      h("button", { type: "button", class: "btn", onclick: () => options.ask && options.ask(m.back) }, m.back),
+      h("span", { class: "muted" }, " 会再问一次模型")));
 }
 
 const USE_MARK = { used: "✓", unused: "✗", info: "·" };

@@ -371,3 +371,12 @@ a.button {
 .rz-check td { vertical-align: top; padding: 6px 4px; border-top: 1px solid var(--line, #d0d7de); }
 .rz-check textarea { display: block; width: 100%; margin-top: 4px; }
 @media (max-width: 48rem) { .rz-grid { grid-template-columns: 1fr; } }
+
+/* W2: against the turn before */
+.rz-compare { border: 1px solid var(--line, #ddd); border-radius: 6px; padding: 0.4rem 0.8rem; margin: 0.6rem 0; }
+.rz-compare h4 { margin: 0.2rem 0; }
+.rz-compare ul { margin: 0.2rem 0; padding-left: 1.2rem; }
+.rz-diff { white-space: pre-wrap; font-size: 0.85em; }
+.rz-diff .add { background: #e6f4ea; }
+.rz-diff .del { background: #fdecea; text-decoration: line-through; }
+.rz-prev { white-space: pre-wrap; max-height: 24rem; overflow: auto; font-size: 0.85em; }

@@ -460,3 +460,22 @@ export function groupLine(group) {
   }
   return "：" + (group.items[0].what || "");
 }
+
+// ------------------------------------------------------------------ W2: against the turn before
+
+/** What the comparison strip says, line by line (pure: the page draws it, node tests it). */
+export function compareModel(cmp) {
+  const changed = cmp.sql.lines.filter(([op]) => op !== " ").length;
+  const sqlLine = (cmp.sql.changed ? `SQL：改了 ${changed} 行（展开看）` : "SQL：无变化")
+    + (cmp.sql.normalised ? "" : "（有一方未能规范化：按原文比较，排版不同也会显示为改动）");
+  const p = cmp.placeholders;
+  const placeLine = !p ? null
+    : !p.added.length && !p.removed.length ? (p.same.length ? `占位：不变（${p.same.length} 处）` : null)
+      : "占位：" + [p.added.length ? `新增 ${p.added.join("、")}` : null, p.removed.length ? `去掉 ${p.removed.join("、")}` : null,
+        p.same.length ? `不变 ${p.same.length} 处` : null].filter(Boolean).join(" / ");
+  return {
+    title: cmp.title + (cmp.unchanged ? "：无变化" : ""),
+    lines: [cmp.role_note ? `模型说明：${cmp.role_note}` : null, cmp.table_switch, sqlLine, placeLine].filter(Boolean),
+    back: `回到第 ${cmp.against} 轮的 SQL`,
+  };
+}
