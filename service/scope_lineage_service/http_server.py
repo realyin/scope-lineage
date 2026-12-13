@@ -76,14 +76,18 @@ from scope_lineage.render.catalog_browse import (
     BOARD_SOURCES,
     BOARD_STATUSES,
     DEFAULT_LIMIT,
+    LIST_FILTERS,
     LIST_KINDS,
     MAX_LIMIT,
+    METRIC_SORTS,
     NEIGHBOURHOOD_LIMIT,
     NEIGHBOURHOOD_MAX,
     TABLE_SORTS,
+    TABLE_SORTS_UNDOCUMENTED,
 )
-from scope_lineage.render.catalog_query import QUERY_KINDS
+from scope_lineage.render.catalog_query import QUERY_KINDS, find_concepts
 from scope_lineage.render.catalog_search import SEARCH_KINDS
+from scope_lineage.render.catalog_view import CatalogView
 from scope_lineage.semantics.names import bare_table
 
 from . import __version__
@@ -159,6 +163,17 @@ ANSWERS_REMOTE_REFUSED = (
 )
 EXPORT_NAME = "semantic-confirmations.json"
 DEFAULT_WAIT = 20
+def _list_filter_params() -> list[tuple[str, list[str], tuple]]:
+    """Each list filter's name, the kinds it applies to and the values it takes."""
+    found: dict[str, tuple[list[str], tuple]] = {}
+    for kind, filters in LIST_FILTERS.items():
+        for name, values in filters.items():
+            kinds, _ = found.setdefault(name, ([], values))
+            kinds.append(kind)
+    return [(name, kinds, values) for name, (kinds, values) in found.items()]
+
+
+STAGE_STATUS_NOTE = "; unwritten and written split answered by whether the answer is written back"
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; "
     "connect-src 'self'; font-src 'none'; object-src 'none'; base-uri 'none'; "
@@ -533,13 +548,20 @@ ENDPOINTS = [
                        "section (by_table). An empty page is 200. " + BROWSE_NOTE,
         "params": {
             "kind": f"required: {', '.join(LIST_KINDS)}",
-            "domain": "a domain id",
+            "domain": "a domain id; repeat it to keep items of any of several",
             "concept": "tables and metrics of this concept (id, name, synonym or term)",
             "text": "a piece of the id, name or synonym (of a table: its name), ignoring case",
+            **{
+                name: f"{', '.join(kinds)}: {', '.join(values)}; repeat it to keep any of several"
+                for name, kinds, values in _list_filter_params()
+            },
+            "facets": "1: add facets, {domain and each filter: {value: count}} under every other "
+                      "filter, and each table's open_questions (with --semantics)",
             "sort": (
-                f"tables only: {', '.join(TABLE_SORTS)}, with - before it for largest first "
+                f"tables: {', '.join(TABLE_SORTS)}, with - before it for largest first "
                 "(default: by name); over the whole filtered list, a table without a "
-                "document last; all but table need --semantics"
+                f"document last; all but {', '.join(TABLE_SORTS_UNDOCUMENTED)} need "
+                f"--semantics. metrics: {', '.join(METRIC_SORTS)} (- for last first)"
             ),
             **PAGE_PARAMS,
         },
@@ -591,16 +613,21 @@ ENDPOINTS = [
                        "the catalog carries it. " + BROWSE_NOTE,
         "params": {
             "table": "db.table",
-            "concept": "a concept id, name, synonym or term",
-            "status": f"{', '.join(BOARD_STATUSES)} (default open)",
+            "concept": "a concept id, name, synonym or term; repeat it to keep any of several",
+            "domain": "a domain id: questions about a concept of it; repeat it for any of several",
+            "status": f"{', '.join(BOARD_STATUSES)}, unwritten, written (default open)"
+                      + STAGE_STATUS_NOTE,
             "source": ", ".join(BOARD_SOURCES),
             "text": "a piece of the question, the missing definition or the table name",
-            "sort": "default (the board's order) or impact: (metrics using the question's "
+            "sort": "default (the board's order), impact: (metrics using the question's "
                     "columns, catalog tables downstream of its table, whether a column is a grain "
-                    "or identifier column) descending, then table and question id",
+                    "or identifier column) descending, then table and question id; or table: by "
+                    "table name, then question id",
             "about": "column, rule, summary or other: only questions about that",
             "queue": "1: add each item's about_kind, impact and related, and the queue's "
-                     "progress and about counts (implied by sort=impact or about)",
+                     "progress and about counts (implied by every parameter but the board's own)",
+            "facets": "1: add facets, {status, domain, source, about: {value: count}} under "
+                      "every other filter (status counts open, unwritten, written, set_aside)",
             **PAGE_PARAMS,
         },
     },
@@ -833,7 +860,8 @@ class CatalogHandler(BaseHTTPRequestHandler):
             for item in listing:
                 if item["path"] == "/api/questions":
                     item["params"] = {**item["params"],
-                                      "status": f"{', '.join(BOARD_PAGE_STATUSES)} (default open)"}
+                                      "status": f"{', '.join(BOARD_PAGE_STATUSES)}, unwritten, written "
+                                                f"(default open){STAGE_STATUS_NOTE}"}
         body = {
             "service": "scope-lineage-service", "version": __version__,
             "read_only": True, "executes_sql": False, "asks_a_model": asking,
@@ -974,14 +1002,24 @@ class CatalogHandler(BaseHTTPRequestHandler):
         self._answer(self.server.state.browse_index, "json", nothing_found=404)
 
     def _list(self, query: str) -> None:
-        params = _Params(query, {"kind", "domain", "concept", "text", "sort", "offset", "limit"})
+        filter_names = {name for name, _, _ in _list_filter_params()}
+        params = _Params(query, {"kind", "domain", "concept", "text", "sort", "offset", "limit",
+                                 "facets"} | filter_names)
         params.json_only()
         kind = params.one("kind", required=True)
+        domains = [value for value in params.many("domain") if value]
         request = dict(
-            domain=params.one("domain"), concept=params.one("concept"), text=params.one("text"),
+            domain=domains[0] if len(domains) == 1 else domains or None,
+            concept=params.one("concept"), text=params.one("text"),
             sort=params.one("sort"),
             offset=params.integer("offset", 0), limit=params.integer("limit", DEFAULT_LIMIT),
         )
+        filters = {name: [v for v in params.many(name) if v] for name in sorted(filter_names)}
+        filters = {name: values for name, values in filters.items() if values}
+        if filters:
+            request["filters"] = filters
+        if params.flag("facets"):
+            request["facets"] = True
         self._answer(lambda: self.server.state.browse_list(kind, **request), "json",
                      nothing_found=200)
 
@@ -1107,15 +1145,28 @@ class CatalogHandler(BaseHTTPRequestHandler):
 
     def _questions(self, query: str) -> None:
         params = _Params(
-            query, {"table", "concept", "status", "source", "text", "offset", "limit", "sort", "about", "queue"}
+            query, {"table", "concept", "status", "source", "text", "offset", "limit", "sort", "about",
+                    "queue", "domain", "facets"}
         )
         params.json_only()
+        status = params.one("status") or "open"
+        concepts = [value for value in params.many("concept") if value]
+        domains = [value for value in params.many("domain") if value]
+        split = status in ("unwritten", "written")
         request = dict(
-            table=params.one("table"), concept=params.one("concept"),
-            status=params.one("status") or "open", source=params.one("source"),
+            table=params.one("table"), concept=concepts[0] if len(concepts) == 1 else None,
+            status="answered" if split else status, source=params.one("source"),
             text=params.one("text"), offset=params.integer("offset", 0),
             limit=params.integer("limit", DEFAULT_LIMIT),
         )
+        extra = {"stage": status if split else None, "domains": domains,
+                 "concepts": concepts if len(concepts) > 1 else [], "facets": params.flag("facets")}
+        if domains:
+            known = self.server.state.inputs().document.get("domains") or []
+            ids = {d.get("id") for d in known} if isinstance(known, list) else set(known)
+            unknown = [value for value in domains if value not in ids]
+            if unknown:
+                raise _bad(f"no such domain: {', '.join(unknown)}")
         if request["offset"] < 0 or not 1 <= request["limit"] <= MAX_LIMIT:
             raise _bad(f"offset takes an integer >= 0 and limit one from 1 to {MAX_LIMIT}")
         sort = params.one("sort") or "default"
@@ -1124,11 +1175,12 @@ class CatalogHandler(BaseHTTPRequestHandler):
             raise _bad(f"sort takes {', '.join(question_queue.SORTS)}")
         if about is not None and about not in question_queue.ABOUT_KINDS:
             raise _bad(f"about takes {', '.join(question_queue.ABOUT_KINDS)}")
-        if sort == "default" and about is None and not params.flag("queue"):
+        plain = not (extra["stage"] or extra["domains"] or extra["concepts"] or extra["facets"])
+        if sort == "default" and about is None and not params.flag("queue") and plain:
             # the board as the core answers it, byte for byte
             self._answer(lambda: self._board(request), "json", nothing_found=200)
             return
-        self._answer(lambda: self._queue(request, sort, about), "json", nothing_found=200)
+        self._answer(lambda: self._queue(request, sort, about, extra), "json", nothing_found=200)
 
     def _every(self, request: dict) -> tuple:
         """Every item the board has under ``request``'s filters (paged through), and the
@@ -1142,12 +1194,39 @@ class CatalogHandler(BaseHTTPRequestHandler):
             items += more
         return first, items
 
-    def _queue(self, request: dict, sort: str, about):
+    def _queue(self, request: dict, sort: str, about, extra: dict | None = None):
         """The board with the queue's additions (W7): each item's ``about_kind`` and
-        ``impact``; ``sort=impact`` and ``about`` re-order and filter every item before the
-        page is cut; ``queue`` gives the progress counts and the count per about kind."""
-        facts = question_queue.Facts(self.server.state.inputs().document)
+        ``impact``; ``sort`` and ``about`` re-order and filter every item before the page is
+        cut; ``queue`` gives the progress counts and the count per about kind. ``extra``
+        (the redesigned page's filters): ``stage`` keeps the answered questions written back
+        or not, ``domains`` and ``concepts`` keep those about a concept of any of them, and
+        ``facets`` adds the counts under every other filter."""
+        extra = extra or {}
+        document = self.server.state.inputs().document
+        facts = question_queue.Facts(document)
+        view = CatalogView(document)
+        wanted = self._concept_ids(view, extra.get("concepts") or [])
+        domains = set(extra.get("domains") or [])
         answer, items = self._every(request)
+
+        def homes(item) -> set:
+            return {(view.concepts.get(c["id"]) or {}).get("domain") for c in item.get("concepts") or []}
+
+        def kept(item, skip=None) -> bool:
+            if skip != "status" and extra.get("stage") and question_queue.stage(item) != extra["stage"]:
+                return False
+            if skip != "domain" and domains and not homes(item) & domains:
+                return False
+            return not (skip != "concept" and wanted is not None
+                        and not wanted & {c["id"] for c in item.get("concepts") or []})
+
+        if extra.get("stage") or domains or wanted is not None:
+            items = [item for item in items if kept(item)]
+            answer.result["counts"] = {
+                "semantics": sum(1 for item in items if item["source"] == "semantics"),
+                "pending": sum(1 for item in items if item["source"] == "pending"),
+                "not_in_catalog": sum(1 for item in items if not item["in_catalog"]),
+            }
         question_queue.enrich(items, facts)
         about_counts = {kind: 0 for kind in question_queue.ABOUT_KINDS}
         for item in items:
@@ -1160,7 +1239,63 @@ class CatalogHandler(BaseHTTPRequestHandler):
         _, every = self._every({**request, "status": "all", "concept": None, "table": None, "text": None,
                                 "source": None})
         answer.result["queue"] = {"progress": question_queue.progress(None, every), "about": about_counts}
+        if extra.get("facets"):
+            answer.result["facets"] = self._question_facets(request, about, extra, view, wanted)
+        query = answer.result["query"]
+        if extra.get("stage"):
+            query["status"] = extra["stage"]
+        if domains:
+            query["domain"] = sorted(domains)
+        if extra.get("concepts"):
+            query["concept"] = list(extra["concepts"])
         return answer
+
+    def _concept_ids(self, view: CatalogView, values: list[str]):
+        """The concept ids several ``concept`` values name (None: no such filter)."""
+        if not values:
+            return None
+        return {found["id"] for value in values for found, _ in find_concepts(view, value)}
+
+    def _question_facets(self, request: dict, about, extra: dict, view: CatalogView, wanted) -> dict:
+        """``{status, domain, source, about: {value: count}}``: each counted over the
+        questions every filter but its own keeps (the table and text filters always)."""
+        single = request.get("concept")
+        if single is not None:
+            wanted = {found["id"] for found, _ in find_concepts(view, single)}
+        _, base = self._every({**request, "status": "all", "concept": None, "source": None})
+        question_queue.enrich(base, question_queue.Facts(self.server.state.inputs().document))
+        status = extra.get("stage") or request.get("status") or "open"
+        domains = set(extra.get("domains") or [])
+        source = request.get("source")
+
+        def homes(item) -> set:
+            found = {(view.concepts.get(c["id"]) or {}).get("domain") for c in item.get("concepts") or []}
+            return found - {None}
+
+        def kept(item, skip) -> bool:
+            if skip != "status" and status != "all":
+                stage = question_queue.stage(item)
+                if status in question_queue.STAGES[1:3] and stage != status:
+                    return False
+                if status == "answered" and stage not in ("unwritten", "written"):
+                    return False
+                if status in ("open", "set_aside") and stage != status:
+                    return False
+            if skip != "domain" and domains and not homes(item) & domains:
+                return False
+            if skip != "source" and source and item["source"] != source:
+                return False
+            if skip != "about" and about and item["about_kind"] != about:
+                return False
+            return wanted is None or bool(wanted & {c["id"] for c in item.get("concepts") or []})
+
+        stages = question_queue.count(question_queue.stage(i) for i in base if kept(i, "status"))
+        return {
+            "status": {key: stages.get(key, 0) for key in question_queue.STAGES},
+            "domain": question_queue.count(home for i in base if kept(i, "domain") for home in homes(i)),
+            "source": question_queue.count(i["source"] for i in base if kept(i, "source")),
+            "about": question_queue.count(i["about_kind"] for i in base if kept(i, "about")),
+        }
 
     def _board(self, request: dict):
         answer = self.server.state.questions(**request)

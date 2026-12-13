@@ -20,7 +20,11 @@ from typing import Mapping
 from scope_lineage.semantics.names import bare_table
 
 ABOUT_KINDS = ("column", "rule", "summary", "other")
-SORTS = ("default", "impact")
+SORTS = ("default", "impact", "table")
+# The four stages a question is in (``stage``), the board's statuses split by whether an
+# answer is written back to its document; ``unwritten`` and ``written`` are statuses
+# ``/api/questions`` takes besides the board's own.
+STAGES = ("open", "unwritten", "written", "set_aside")
 
 
 class Facts:
@@ -125,19 +129,34 @@ def arrange(items: list[dict], *, about: str | None, sort: str) -> list[dict]:
     kept = [item for item in items if about is None or item["about_kind"] == about]
     if sort == "impact":
         kept.sort(key=impact_key)
+    elif sort == "table":
+        kept.sort(key=lambda item: (str(item.get("table") or ""), _id_order(str(item.get("id") or ""))))
     return kept
+
+
+def stage(item: Mapping) -> str:
+    """One of ``STAGES``, by the board's own marks (``status`` and ``written``)."""
+    status = item.get("status")
+    if status == "set_aside":
+        return "set_aside"
+    if status == "answered":
+        return "unwritten" if item.get("written") is False else "written"
+    return "open"
+
+
+def count(values) -> dict:
+    """``{value: how many}``, most first, then by value."""
+    counts: dict = {}
+    for value in values:
+        if value is not None:
+            counts[value] = counts.get(value, 0) + 1
+    return dict(sorted(counts.items(), key=lambda pair: (-pair[1], str(pair[0]))))
 
 
 def progress(page_states: Mapping | None, items_all: list[dict]) -> dict:
     """Unanswered / answered not written back / written back / set aside, by the board's
     own marks (``status`` and ``written``)."""
-    counts = {"open": 0, "unwritten": 0, "written": 0, "set_aside": 0}
+    counts = {key: 0 for key in STAGES}
     for item in items_all:
-        status = item.get("status")
-        if status == "set_aside":
-            counts["set_aside"] += 1
-        elif status == "answered":
-            counts["unwritten" if item.get("written") is False else "written"] += 1
-        else:
-            counts["open"] += 1
+        counts[stage(item)] += 1
     return counts

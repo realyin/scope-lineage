@@ -341,6 +341,51 @@ def test_sorting_by_a_by_table_column_needs_semantics(bare_server) -> None:
     assert names == sorted(names, reverse=True)
 
 
+def test_a_filtered_list_with_facets_is_the_core_answer(server, inputs) -> None:
+    document = answers.load_ontology(str(inputs["ontology"]))
+    semantics = answers.load_semantics(str(inputs["semantics"]))
+    domains = [d["id"] for d in document["domains"]][:2]
+    status, _, body = _request(
+        server, "GET",
+        "/api/list?" + urlencode([("kind", "tables"), ("domain", domains[0]), ("domain", domains[1]),
+                                  ("table_kind", "core"), ("table_kind", "summary"),
+                                  ("facets", "1"), ("sort", "-open")]),
+    )
+    assert status == 200
+    expected = answers.browse_list(document, "tables", semantics, domain=domains,
+                                   filters={"table_kind": ["core", "summary"]}, facets=True,
+                                   sort="-open", offset=0, limit=50)
+    assert body == _facade_bytes(expected)
+    page = json.loads(body)
+    assert set(page["facets"]) == {"domain", "table_kind", "table_status", "status"}
+    assert all("open_questions" in item for item in page["items"])
+
+
+def test_a_single_domain_answers_as_before(server) -> None:
+    domain = _json(server, "/api/browse")[1]["domains"][0]["id"]
+    _, one = _json(server, "/api/list", kind="concepts", domain=domain)
+    assert one["query"]["domain"] == domain and "facets" not in one
+
+
+@pytest.mark.parametrize(("params", "says"), [
+    ({"kind": "tables", "aggregation": "sum"}, "tables filter by"),
+    ({"kind": "metrics", "status": "lost"}, "status takes"),
+    ({"kind": "tables", "facets": "maybe"}, "facets takes true or false"),
+    ({"kind": "metrics", "sort": "measures"}, "for metrics"),
+    ({"kind": "tables", "colour": "red"}, "unknown parameter"),
+])
+def test_a_list_filter_it_cannot_apply_is_400(server, params, says) -> None:
+    status, body = _json(server, "/api/list", **params)
+    assert status == 400 and says in body["error"]["message"], body
+
+
+def test_metrics_sort_by_name(server) -> None:
+    status, page = _json(server, "/api/list", kind="metrics", sort="name", limit=200)
+    assert status == 200
+    names = [(item["name"], item["id"]) for item in page["items"]]
+    assert names == sorted(names)
+
+
 def test_the_units_of_a_table(server, bare_server, inputs) -> None:
     document = answers.load_ontology(str(inputs["ontology"]))
     semantics = answers.load_semantics(str(inputs["semantics"]))
@@ -519,3 +564,11 @@ def test_a_large_catalog_is_answered_a_page_at_a_time(large_server) -> None:
     _, board = _json(large_server, "/api/questions")
     assert board["total"] == 1000 and len(board["items"]) == 50
     assert all(size < 64_000 for size in sizes.values()), sizes
+
+
+def test_no_list_filter_shares_a_name_with_another_list_parameter() -> None:
+    from scope_lineage_service.http_server import _list_filter_params
+
+    names = {name for name, _, _ in _list_filter_params()}
+    assert not names & {"kind", "domain", "concept", "text", "sort", "offset", "limit", "facets",
+                        "format"}

@@ -139,7 +139,9 @@ def test_without_answers_the_outputs_are_the_cores(plain, paths) -> None:
     assert "answers" not in listing
     assert not any(item["path"].startswith("/api/answers") for item in listing["endpoints"])
     questions = next(item for item in listing["endpoints"] if item["path"] == "/api/questions")
-    assert questions["params"]["status"] == "open, answered, all (default open)"
+    assert questions["params"]["status"] == (
+        "open, answered, all, unwritten, written (default open); unwritten and written split "
+        "answered by whether the answer is written back")
     for method, path in (("POST", "/api/answers"), ("POST", "/api/answers/withdraw"),
                          ("GET", "/api/answers/export")):
         status, _, body = _request(plain, method, path, b"{}" if method == "POST" else None,

@@ -1143,6 +1143,8 @@ function input(name, label, value, placeholder) {
 // Never a sum of several: there is no score.
 export const TABLE_SORT_CHOICES = [
   ["", "表名"], ["-table", "表名（倒序）"],
+  ["-columns", "列数，多的在前"], ["columns", "列数，少的在前"],
+  ["-open", "待确认问题，多的在前"], ["open", "待确认问题，少的在前"],
   ["-measures", "度量列，多的在前"], ["measures", "度量列，少的在前"],
   ["-unit_unsupported", "单位无材料依据的列，多的在前"], ["unit_unsupported", "单位无材料依据的列，少的在前"],
   ["-unmapped", "未绑定列，多的在前"], ["unmapped", "未绑定列，少的在前"],
@@ -1169,7 +1171,8 @@ export async function tables(_, params) {
     word(TIME_TEXT, rep.time), String(rep.columns), text(rep.about),
     ...columns.map((column) => rep.by_table.cells[column.key]),
   ]);
-  const sorts = byTable ? TABLE_SORT_CHOICES : TABLE_SORT_CHOICES.slice(0, 2);
+  // name and column counts need no table-semantics documents; the rest do
+  const sorts = byTable ? TABLE_SORT_CHOICES : TABLE_SORT_CHOICES.slice(0, 4);
   const fields = [input("text", "表名包含", filters.text), input("concept", "概念", filters.concept, "id 或名称"),
     input("domain", "业务域", filters.domain, "domain:…"), select("sort", "排序", sorts, filters.sort)];
   return [

@@ -48,7 +48,7 @@ None of these is a ``scope-lineage`` command: they serve a browsing page
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Optional
 
 from .catalog_context import SET_ASIDE, mark_question, page_index, unit_mark, unit_text
@@ -57,7 +57,7 @@ from .catalog_overview import table_about
 from .catalog_pages import ANSWERING_USES, STRUCTURE_ONLY, USE_FIRST_HEADING, use_first_rows
 from .catalog_query import find_concepts
 from .catalog_units import material_documents
-from .catalog_view import CatalogView, catalog_table_name, realises
+from .catalog_view import REPRESENTATION_KINDS, CatalogView, catalog_table_name, realises
 
 __all__ = [
     "BOARD_PAGE_STATUSES",
@@ -94,7 +94,31 @@ NEIGHBOURHOOD_LIMIT = 40
 NEIGHBOURHOOD_MAX = 200
 # what ``sort`` may name for tables (``-`` before it: largest first): the table's name, or
 # one by-table count (``catalog_index_tables.table_figures``)
-TABLE_SORTS = ("table", "measures", "unit_unsupported", "unmapped", "watch", "watch_conflicts")
+TABLE_SORTS = ("table", "measures", "unit_unsupported", "unmapped", "watch", "watch_conflicts",
+               "columns", "open")
+# ``columns``: how many columns the catalog binds; ``open``: the table's open questions in
+# its table-semantics document (needs the documents, as the by-table numbers do)
+TABLE_SORTS_UNDOCUMENTED = ("table", "columns")
+# what ``sort`` may name for metrics: the metric's name, or its concept's name then its own
+METRIC_SORTS = ("name", "concept")
+# The values each list filter takes (several at once match any of them); ``facets`` counts
+# each one under every other filter.
+STATUSES = ("drafted", "confirmed", "deprecated")
+LIST_FILTERS = {
+    "concepts": {"concept_kind": ("entity", "event", "role"), "status": STATUSES},
+    "tables": {
+        "table_kind": tuple(key for key, _ in REPRESENTATION_KINDS),
+        "table_status": ("active", "deprecated"),
+        "status": STATUSES,
+    },
+    "metrics": {
+        "aggregation": ("sum", "count", "count_distinct", "avg", "min", "max", "ratio", "other"),
+        "status": STATUSES,
+    },
+}
+# the row field each filter reads
+_FILTER_FIELDS = {"concept_kind": "kind", "status": "status", "table_kind": "kind",
+                  "table_status": "table_status", "aggregation": "aggregation"}
 # join conditions shown on one edge, and target columns on one key
 KEYS_SHOWN = 10
 
@@ -220,30 +244,39 @@ def browse_list(
     kind: str,
     *,
     semantics: Optional[Mapping[str, Mapping]] = None,
-    domain: Optional[str] = None,
+    domain: Optional[str | Sequence[str]] = None,
     concept: Optional[str] = None,
     text: Optional[str] = None,
     sort: Optional[str] = None,
     offset: int = 0,
     limit: int = DEFAULT_LIMIT,
+    filters: Optional[Mapping[str, Sequence[str]]] = None,
+    facets: bool = False,
 ) -> dict:
     """One page of ``kind`` (``concepts``, ``tables``, ``metrics``) and the total.
 
-    ``domain`` is a domain id; ``concept`` a concept id, name, synonym or term (as
-    ``catalog query concept`` finds it) and does not apply to ``concepts``; ``text`` is a
-    piece of the id, name or synonym (of a table: its name), ignoring case. Concepts and
-    metrics come in id order, tables in name order.
+    ``domain`` is a domain id, or several (an item in any of them is kept); ``concept`` a
+    concept id, name, synonym or term (as ``catalog query concept`` finds it) and does not
+    apply to ``concepts``; ``text`` is a piece of the id, name or synonym (of a table: its
+    name), ignoring case. ``filters`` maps a name from ``LIST_FILTERS[kind]`` to the values
+    kept (any of them). Concepts and metrics come in id order, tables in name order.
 
     Given ``semantics`` (``{db.table: table-semantics document}``), each table row carries
     ``by_table``, its row of the index's 「按表看」 (the numbers, None where the table has
     no document, and ``cells`` as the index prints them), and the answer's ``by_table``
     names the columns and says how many tables the documents cover. ``sort`` orders the
-    tables by one of ``TABLE_SORTS`` (``-`` first: largest first; a table whose value is
-    unknown last either way; equal values by name), over every table the filters keep,
-    before the page is cut."""
+    tables by one of ``TABLE_SORTS``, the metrics by one of ``METRIC_SORTS`` (``-`` first:
+    largest or last first; a table whose value is unknown last either way; equal values by
+    name), over every item the filters keep, before the page is cut.
+
+    With ``facets``, the answer adds ``facets``: for ``domain`` and each of the kind's
+    filters, ``{value: count}`` of the items every other filter keeps (so a list of choices
+    shows what picking one would give), and, given ``semantics``, each table row its
+    ``open_questions``."""
     if kind not in LIST_KINDS:
         raise ValueError(f"kind must be one of {', '.join(LIST_KINDS)}, not {kind!r}")
     _check_sort(kind, sort, semantics)
+    chosen = _check_filters(kind, filters)
     check_page(offset, limit)
     prepared = _prepared(document, semantics)
     view = prepared.view
@@ -252,13 +285,22 @@ def browse_list(
         if kind == "concepts":
             raise ValueError("concept filters tables and metrics, not concepts")
         wanted = {found["id"] for found, _ in find_concepts(view, concept)}
-    in_domain = None
-    if domain is not None:
-        in_domain = {c["id"] for c in view.concepts.values() if c["domain"] == domain}
+    domains = None if domain is None else {domain} if isinstance(domain, str) else set(domain)
     needle = _fold(text) if text else None
     builders = {"concepts": _concept_rows, "tables": _table_rows, "metrics": _metric_rows}
-    items = builders[kind](view, wanted, in_domain, needle)
+    rows = builders[kind](view, wanted, None, needle)
+    homes = [_row_domain(view, kind, row) for row in rows]
+
+    def kept(index: int, skip: Optional[str] = None) -> bool:
+        if skip != "domain" and domains is not None and homes[index] not in domains:
+            return False
+        return all(name == skip or rows[index].get(_FILTER_FIELDS[name]) in values
+                   for name, values in chosen.items())
+
+    items = [row for index, row in enumerate(rows) if kept(index)]
     query = {"kind": kind, "domain": domain, "concept": concept, "text": text, "sort": sort}
+    if chosen:
+        query["filters"] = {name: sorted(values) for name, values in chosen.items()}
     answer: dict = {"doc_format": LIST_FORMAT, "query": query}
     if kind == "tables" and prepared.docs is not None:
         figures = prepared.figures(prepared.docs)
@@ -271,38 +313,111 @@ def browse_list(
             "tables": len(figures),
             "note": coverage_note(view, prepared.docs),
         }
+    open_counts = _open_questions(prepared.docs) if kind == "tables" and prepared.docs is not None else {}
+    if facets:
+        answer["facets"] = {
+            name: _count(row.get(_FILTER_FIELDS[name]) if name != "domain" else homes[index]
+                         for index, row in enumerate(rows) if kept(index, name))
+            for name in ("domain", *LIST_FILTERS[kind])
+        }
+        if kind == "tables" and prepared.docs is not None:
+            for item in items:
+                item["open_questions"] = open_counts.get(item["table"].lower(), 0)
     if sort:
-        items = _sorted_tables(items, sort)
+        items = (_sorted_metrics(items, sort) if kind == "metrics"
+                 else _sorted_tables(items, sort, open_counts))
     return {**answer, **_page(items, offset, limit)}
+
+
+def _check_filters(kind: str, filters) -> dict[str, set[str]]:
+    chosen: dict[str, set[str]] = {}
+    allowed = LIST_FILTERS[kind]
+    for name, values in (filters or {}).items():
+        if name not in allowed:
+            raise ValueError(f"{kind} filter by {', '.join(allowed)}, not {name!r}")
+        values = {values} if isinstance(values, str) else set(values)
+        bad = sorted(values - set(allowed[name]))
+        if bad:
+            raise ValueError(f"{name} takes {', '.join(allowed[name])}, not {', '.join(map(repr, bad))}")
+        if values:
+            chosen[name] = values
+    return chosen
+
+
+def _row_domain(view: CatalogView, kind: str, row: Mapping) -> Optional[str]:
+    if kind == "concepts":
+        return (row.get("domain") or {}).get("id")
+    ref = row.get("concept") if kind == "tables" else row.get("on")
+    return (view.concepts.get((ref or {}).get("id") or "") or {}).get("domain")
+
+
+def _count(values: Iterable) -> dict:
+    counts: dict = {}
+    for value in values:
+        if value is not None:
+            counts[value] = counts.get(value, 0) + 1
+    return dict(sorted(counts.items(), key=lambda pair: (-pair[1], str(pair[0]))))
+
+
+def _open_questions(docs: Mapping[str, Mapping]) -> dict[str, int]:
+    """``{db.table (lower case): open questions in its document}``."""
+    return {
+        key: sum(1 for question in ((doc or {}).get("summary") or {}).get("questions") or []
+                 if question.get("status") == "open")
+        for key, doc in docs.items()
+    }
 
 
 def _check_sort(kind: str, sort: Optional[str], semantics) -> None:
     if sort is None:
         return
     key = sort[1:] if sort.startswith("-") else sort
+    if kind == "metrics":
+        if key not in METRIC_SORTS:
+            raise ValueError(
+                f"sort must be one of {', '.join(METRIC_SORTS)} for metrics (with - before it: "
+                f"last first), not {sort!r}"
+            )
+        return
     if key not in TABLE_SORTS:
         raise ValueError(
             f"sort must be one of {', '.join(TABLE_SORTS)} (with - before it: largest "
             f"first), not {sort!r}"
         )
     if kind != "tables":
-        raise ValueError("sort orders tables only")
-    if key != "table" and semantics is None:
+        raise ValueError("sort orders tables and metrics only")
+    if key not in TABLE_SORTS_UNDOCUMENTED and semantics is None:
         raise ValueError(
             f"sort by {key} needs the table-semantics documents (the server's --semantics)"
         )
 
 
-def _sorted_tables(items: list[dict], sort: str) -> list[dict]:
-    """Table rows (in name order) by their name or one by-table number; unknown values
-    last whichever way, equal values in name order (the sort is stable)."""
+def _sorted_tables(items: list[dict], sort: str, open_counts: Optional[Mapping] = None) -> list[dict]:
+    """Table rows (in name order) by their name, their bound columns, their open questions
+    or one by-table number; unknown values last whichever way, equal values in name order
+    (the sort is stable)."""
     descending = sort.startswith("-")
     key = sort[1:] if descending else sort
     if key == "table":
         return items[::-1] if descending else items
+    if key == "columns":
+        return sorted(items, key=lambda item: item["columns"], reverse=descending)
+    if key == "open":
+        counts = open_counts or {}
+        return sorted(items, key=lambda item: counts.get(item["table"].lower(), 0), reverse=descending)
     known = [item for item in items if item["by_table"][key] is not None]
     known.sort(key=lambda item: item["by_table"][key], reverse=descending)
     return known + [item for item in items if item["by_table"][key] is None]
+
+
+def _sorted_metrics(items: list[dict], sort: str) -> list[dict]:
+    descending = sort.startswith("-")
+    key = sort[1:] if descending else sort
+    if key == "name":
+        order = lambda item: (item["name"], item["id"])  # noqa: E731
+    else:
+        order = lambda item: ((item["on"] or {}).get("name") or "", item["name"], item["id"])  # noqa: E731
+    return sorted(items, key=order, reverse=descending)
 
 
 def _contains(needle: Optional[str], values: Iterable) -> bool:
