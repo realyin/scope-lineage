@@ -29,7 +29,7 @@ joined to a directory. Every response carries a ``Content-Security-Policy`` that
 page run only this server's own scripts and styles and connect only back to it, so
 catalog text placed in the page cannot load or run anything. The page calls the browse
 endpoints (``/api/browse``, ``/api/list``, ``/api/neighbourhood``, ``/api/semantics``,
-``/api/units``, ``/api/questions``), which answer what ``cli_catalog_answers`` answers a view at a time;
+``/api/units``, ``/api/questions``, ``/api/graph``), which answer what ``cli_catalog_answers`` answers a view at a time;
 they have no command of their own and answer JSON only.
 
 The ask endpoints (``/api/ask...``) exist only when the server was started with ``--ask``
@@ -76,17 +76,23 @@ from scope_lineage.render.catalog_browse import (
     BOARD_SOURCES,
     BOARD_STATUSES,
     DEFAULT_LIMIT,
+    LIST_FILTERS,
     LIST_KINDS,
     MAX_LIMIT,
+    METRIC_SORTS,
     NEIGHBOURHOOD_LIMIT,
     NEIGHBOURHOOD_MAX,
     TABLE_SORTS,
+    TABLE_SORTS_UNDOCUMENTED,
 )
-from scope_lineage.render.catalog_query import QUERY_KINDS
+from scope_lineage.render.catalog_query import QUERY_KINDS, find_concepts
 from scope_lineage.render.catalog_search import SEARCH_KINDS
+from scope_lineage.render.catalog_view import CatalogView
+from scope_lineage.semantics.names import bare_table
 
 from . import __version__
 from . import answers as records_file
+from . import pages, question_queue
 from .ask.service import AskError
 from .probes import MAX_PASTE
 from .state import (
@@ -116,10 +122,23 @@ STATIC_FILES = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/dom.js": ("dom.js", "text/javascript; charset=utf-8"),
     "/views.js": ("views.js", "text/javascript; charset=utf-8"),
-    "/graph.js": ("graph.js", "text/javascript; charset=utf-8"),
+    "/map.js": ("map.js", "text/javascript; charset=utf-8"),
     "/ask.js": ("ask.js", "text/javascript; charset=utf-8"),
     "/askview.js": ("askview.js", "text/javascript; charset=utf-8"),
+    # the pages rebuilt in the redesign, one module each (views.js re-exports them)
+    **{f"/views/{name}.js": (f"views/{name}.js", "text/javascript; charset=utf-8")
+       for name in ("shared", "home", "domain", "concept", "table", "metric", "map", "lists",
+                    "search", "questions")},
+    # third-party code, vendored unchanged (name carries the version; see VENDOR_CACHE)
+    "/vendor/cytoscape-3.35.1.min.js": ("vendor/cytoscape-3.35.1.min.js",
+                                        "text/javascript; charset=utf-8"),
+    "/vendor/cytoscape-3.35.1.LICENSE.txt": ("vendor/cytoscape-3.35.1.LICENSE.txt",
+                                             "text/plain; charset=utf-8"),
 }
+# A vendored file never changes under its versioned name, so the browser may keep it; every
+# other response stays ``no-store``.
+VENDOR_PREFIX = "/vendor/"
+VENDOR_CACHE = "public, max-age=31536000, immutable"
 ASK_NOT_CONFIGURED = (
     "this server was started without --ask: asking calls a model through the Anthropic API, "
     "costs money and sends catalog text to the model provider; start the server with --ask "
@@ -133,6 +152,13 @@ ASK_HISTORY_REMOTE_REFUSED = (
     "and delete would show and change every conversation for whoever reaches it; start it with "
     "--ask-allow-remote to answer them anyway"
 )
+OWNERS_NOT_CONFIGURED = (
+    "this server was started without --owners: the page shows no task owners"
+)
+OWNERS_REMOTE_REFUSED = (
+    "--owners shows the people who own each table's task: it serves this machine only, and "
+    "other machines can reach this server (a non-loopback --host, or --allow-host)"
+)
 DEFAULT_LIST_LIMIT = 50
 ANSWERS_REMOTE_REFUSED = (
     "this server can be reached from other machines (a non-loopback --host, or --allow-host): "
@@ -141,6 +167,17 @@ ANSWERS_REMOTE_REFUSED = (
 )
 EXPORT_NAME = "semantic-confirmations.json"
 DEFAULT_WAIT = 20
+def _list_filter_params() -> list[tuple[str, list[str], tuple]]:
+    """Each list filter's name, the kinds it applies to and the values it takes."""
+    found: dict[str, tuple[list[str], tuple]] = {}
+    for kind, filters in LIST_FILTERS.items():
+        for name, values in filters.items():
+            kinds, _ = found.setdefault(name, ([], values))
+            kinds.append(kind)
+    return [(name, kinds, values) for name, (kinds, values) in found.items()]
+
+
+STAGE_STATUS_NOTE = "; unwritten and written split answered by whether the answer is written back"
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; "
     "connect-src 'self'; font-src 'none'; object-src 'none'; base-uri 'none'; "
@@ -330,6 +367,79 @@ ENDPOINTS = [
                    "limit": "how many to return (default 20, at most 50)"},
     },
     {
+        "method": "GET", "path": "/api/ask/usage", "ask": True,
+        "description": ("From the finished answers: answered (how many), tables ({table, count}: the "
+                        "five tables their SQL read most, by check-sql; a turn without SQL by its 表 "
+                        "lines) and metrics ({id, name, count}: the five metric ids answers named "
+                        "most). 403 on a server other machines reach, unless started with "
+                        "--ask-allow-remote. JSON only."),
+        "params": {},
+    },
+    {
+        "method": "GET", "path": "/api/ask/common", "ask": True,
+        "description": ("Answers marked 有用 or 已确认 that used the concept's tables, the table, or "
+                        "named the metric (at most five, confirmed first): conversation, title, run, "
+                        "turn, question, level. 403 on a server other machines reach, unless started "
+                        "with --ask-allow-remote. JSON only."),
+        "params": {"concept": "a concept id", "table": "a db.table", "metric": "a metric id"},
+    },
+    {
+        "method": "GET", "path": "/api/ask/reasoning", "ask": True,
+        "description": ("A turn's reasoning view (how its SQL reads part by part, where each step came "
+                        "from, what is still unconfirmed, whether the number can be used yet), computed "
+                        "when the answer finished; null for a turn answered before it was kept. With the "
+                        "checklist verdicts given on it. Refused remotely like the conversation list."),
+        "params": {"conversation": "the conversation id", "run": "the answer's run id"},
+    },
+    {
+        "method": "POST", "path": "/api/ask/verdict", "ask": True,
+        "description": ("Answer one checklist item of a turn: conversation, run, ref (from the view's "
+                        "unconfirmed list), verdict (grain: ok, doubt, unsure; question: answer, unsure; "
+                        "tentative: keep, change, unsure; null clears) and an optional note. Kept with the "
+                        "conversation, the newest per item wins; the catalog is not changed."),
+        "params": {"body": "application/json"},
+    },
+    {
+        "method": "GET", "path": "/api/ask/challenged", "ask": True,
+        "description": ("The checklist answers other than ok/keep across every conversation, grouped "
+                        "by catalog item, each entry marked same / changed (the catalog text now differs) "
+                        "/ gone / not_loaded."),
+        "params": {},
+    },
+    {
+        "method": "GET", "path": "/api/ask/models", "ask": True,
+        "description": ("The models of --ask-models with those added on the page: connections ({id, "
+                        "name, provider}: never a URL or a variable name), models ({id, label, model, "
+                        "effort, max_tokens, connection, page, stale, available, reason, default}), "
+                        "writable and reason. 404 without --ask-models; 403 on a server other "
+                        "machines reach (--ask-allow-remote does not open it)."),
+        "params": {},
+    },
+    {
+        "method": "POST", "path": "/api/ask/models/add", "ask": True,
+        "description": ("Add a model on a connection of the --ask-models file: connection, id, model, "
+                        "and optionally label, effort, max_tokens, default. Written to <FILE>.page.json "
+                        "(the main file is never written); in use at once. 400 for any other field "
+                        "(base_url, api_key_env, a switch) or an unknown connection; 409 when the "
+                        "folder cannot be written."),
+        "params": {"body": "application/json"},
+    },
+    {
+        "method": "POST", "path": "/api/ask/models/update", "ask": True,
+        "description": "Change a page model's label, model, effort, max_tokens or default (id names it).",
+        "params": {"body": "application/json"},
+    },
+    {
+        "method": "POST", "path": "/api/ask/models/delete", "ask": True,
+        "description": "Delete a page model (id).",
+        "params": {"body": "application/json"},
+    },
+    {
+        "method": "POST", "path": "/api/ask/models/default", "ask": True,
+        "description": "Make any model the default (id), or null: back to the --ask-models file's.",
+        "params": {"body": "application/json"},
+    },
+    {
         "method": "POST", "path": "/api/ask/mark", "ask": True,
         "description": ("Mark a finished answer 有用 (helpful) or 已确认 (confirmed, with an optional note "
                         "of up to 200 characters), or clear its mark (level null). Marked answers are "
@@ -414,6 +524,15 @@ ENDPOINTS = [
         "params": {"body": "application/json: seen (the record as shown)"},
     },
     {
+        "method": "GET", "path": "/api/owners", "owners": True,
+        "description": (
+            "The --owners file: each table's task owners ({tables: {db.table: [name, ...]}}), "
+            "shown on the page as 「任务负责人」. Only on a server other machines cannot reach; "
+            "never in the context pack, the ask panel or MCP. JSON only."
+        ),
+        "params": {},
+    },
+    {
         "method": "GET", "path": "/",
         "description": "The browse page (HTML); its scripts and styles are served beside it.",
         "params": {},
@@ -433,13 +552,20 @@ ENDPOINTS = [
                        "section (by_table). An empty page is 200. " + BROWSE_NOTE,
         "params": {
             "kind": f"required: {', '.join(LIST_KINDS)}",
-            "domain": "a domain id",
+            "domain": "a domain id; repeat it to keep items of any of several",
             "concept": "tables and metrics of this concept (id, name, synonym or term)",
             "text": "a piece of the id, name or synonym (of a table: its name), ignoring case",
+            **{
+                name: f"{', '.join(kinds)}: {', '.join(values)}; repeat it to keep any of several"
+                for name, kinds, values in _list_filter_params()
+            },
+            "facets": "1: add facets, {domain and each filter: {value: count}} under every other "
+                      "filter, and each table's open_questions (with --semantics)",
             "sort": (
-                f"tables only: {', '.join(TABLE_SORTS)}, with - before it for largest first "
+                f"tables: {', '.join(TABLE_SORTS)}, with - before it for largest first "
                 "(default: by name); over the whole filtered list, a table without a "
-                "document last; all but table need --semantics"
+                f"document last; all but {', '.join(TABLE_SORTS_UNDOCUMENTED)} need "
+                f"--semantics. metrics: {', '.join(METRIC_SORTS)} (- for last first)"
             ),
             **PAGE_PARAMS,
         },
@@ -456,10 +582,33 @@ ENDPOINTS = [
         },
     },
     {
+        "method": "GET", "path": "/api/page-facts",
+        "description": "What the browsing pages add to the catalog answers: metric_attributes "
+                       "(the attribute ids a metric measures or groups by), state_attributes (the "
+                       "attribute each concept's 状态 is kept in) and featured "
+                       "({concepts, auto, unknown}: the --featured concepts, or the six with the "
+                       "most relations, auto true). " + BROWSE_NOTE,
+        "params": {},
+    },
+    {
+        "method": "GET", "path": "/api/graph",
+        "description": "Every concept (with its domain, tables, metrics and open questions) and "
+                       "every relation, for the whole-catalog map. " + BROWSE_NOTE,
+        "params": {},
+    },
+    {
         "method": "GET", "path": "/api/semantics",
         "description": "One table's table-semantics document, whole. 404 when it has none. "
                        + BROWSE_NOTE,
         "params": {"table": "required: db.table"},
+    },
+    {
+        "method": "GET", "path": "/api/code-sets",
+        "description": "The code sets whose values a dictionary table holds, each with its "
+                       "values and how they are looked up (code_column, meaning_columns, "
+                       "key_column, filter, valid_from, valid_to as the catalog gives them). "
+                       "404 when the table holds none. " + BROWSE_NOTE,
+        "params": {"table": "required: db.table (any spelling the catalog knows)"},
     },
     {
         "method": "GET", "path": "/api/units",
@@ -476,10 +625,22 @@ ENDPOINTS = [
                        "the catalog carries it. " + BROWSE_NOTE,
         "params": {
             "table": "db.table",
-            "concept": "a concept id, name, synonym or term",
-            "status": f"{', '.join(BOARD_STATUSES)} (default open)",
+            "concept": "a concept id, name, synonym or term; repeat it to keep any of several",
+            "domain": "a domain id: questions about a concept of it; repeat it for any of several",
+            "status": f"{', '.join(BOARD_STATUSES)}, unwritten, written (default open)"
+                      + STAGE_STATUS_NOTE,
             "source": ", ".join(BOARD_SOURCES),
             "text": "a piece of the question, the missing definition or the table name",
+            "sort": "default (the board's order), impact: (metrics using the question's "
+                    "columns, catalog tables downstream of its table, whether a column is a grain "
+                    "or identifier column) descending, then table and question id; or table: by "
+                    "table name, then question id",
+            "about": "column, rule, summary or other: only questions about that",
+            "queue": "1: add each item's about_kind, impact and related, and the queue's "
+                     "progress and about counts (implied by every parameter but the board's own; "
+                     "with domain, the progress and the concept list cover those domains only)",
+            "facets": "1: add facets, {status, domain, source, about: {value: count}} under "
+                      "every other filter (status counts open, unwritten, written, set_aside)",
             **PAGE_PARAMS,
         },
     },
@@ -627,9 +788,24 @@ class CatalogHandler(BaseHTTPRequestHandler):
             "/api/browse": {"GET": self._browse},
             "/api/list": {"GET": self._list},
             "/api/neighbourhood": {"GET": self._neighbourhood},
+            "/api/graph": {"GET": self._graph},
+            "/api/page-facts": {"GET": self._page_facts},
+            "/api/ask/usage": {"GET": self._ask_usage},
+            "/api/ask/models": {"GET": self._models_view},
+            "/api/ask/reasoning": {"GET": self._ask_reasoning},
+            "/api/ask/verdict": {"POST": self._ask_verdict},
+            "/api/ask/challenged": {"GET": self._ask_challenged},
+            "/api/ask/models/add": {"POST": self._models_add},
+            "/api/ask/models/update": {"POST": self._models_update},
+            "/api/ask/models/delete": {"POST": self._models_delete},
+            "/api/ask/models/default": {"POST": self._models_default},
+            "/api/ask/common": {"GET": self._ask_common},
             "/api/semantics": {"GET": self._semantics},
+            "/api/code-sets": {"GET": self._code_sets},
             "/api/units": {"GET": self._units},
             "/api/questions": {"GET": self._questions},
+            # Answered 404 not_configured when the server was started without --owners.
+            "/api/owners": {"GET": self._owners},
             # Answered 404 not_configured when the server was started without --answers.
             "/api/answers": {"POST": self._answer_post},
             "/api/answers/withdraw": {"POST": self._answer_withdraw},
@@ -685,18 +861,21 @@ class CatalogHandler(BaseHTTPRequestHandler):
         asking = self.server.ask is not None
         answering = self.server.state.answers_path is not None
         probing = self.server.state.probes is not None
+        owning = self.server.owners is not None
         listing = [
             {key: value for key, value in item.items()
-             if key not in ("pending", "ask", "answers", "probes")}
+             if key not in ("pending", "ask", "answers", "probes", "owners")}
             for item in ENDPOINTS
             if (configured or not item.get("pending")) and (asking or not item.get("ask"))
             and (answering or not item.get("answers")) and (probing or not item.get("probes"))
+            and (owning or not item.get("owners"))
         ]
         if answering:
             for item in listing:
                 if item["path"] == "/api/questions":
                     item["params"] = {**item["params"],
-                                      "status": f"{', '.join(BOARD_PAGE_STATUSES)} (default open)"}
+                                      "status": f"{', '.join(BOARD_PAGE_STATUSES)}, unwritten, written "
+                                                f"(default open){STAGE_STATUS_NOTE}"}
         body = {
             "service": "scope-lineage-service", "version": __version__,
             "read_only": True, "executes_sql": False, "asks_a_model": asking,
@@ -827,22 +1006,34 @@ class CatalogHandler(BaseHTTPRequestHandler):
     def _static(self, query: str) -> None:
         if query:
             raise _bad("the page's files take no parameters")
-        name, content_type = STATIC_FILES[self.path.partition("?")[0]]
-        self._send(200, _static_bytes(name), content_type, {})
+        path = self.path.partition("?")[0]
+        name, content_type = STATIC_FILES[path]
+        headers = {"Cache-Control": VENDOR_CACHE} if path.startswith(VENDOR_PREFIX) else {}
+        self._send(200, _static_bytes(name), content_type, headers)
 
     def _browse(self, query: str) -> None:
         _Params(query, set()).json_only()
         self._answer(self.server.state.browse_index, "json", nothing_found=404)
 
     def _list(self, query: str) -> None:
-        params = _Params(query, {"kind", "domain", "concept", "text", "sort", "offset", "limit"})
+        filter_names = {name for name, _, _ in _list_filter_params()}
+        params = _Params(query, {"kind", "domain", "concept", "text", "sort", "offset", "limit",
+                                 "facets"} | filter_names)
         params.json_only()
         kind = params.one("kind", required=True)
+        domains = [value for value in params.many("domain") if value]
         request = dict(
-            domain=params.one("domain"), concept=params.one("concept"), text=params.one("text"),
+            domain=domains[0] if len(domains) == 1 else domains or None,
+            concept=params.one("concept"), text=params.one("text"),
             sort=params.one("sort"),
             offset=params.integer("offset", 0), limit=params.integer("limit", DEFAULT_LIMIT),
         )
+        filters = {name: [v for v in params.many(name) if v] for name in sorted(filter_names)}
+        filters = {name: values for name, values in filters.items() if values}
+        if filters:
+            request["filters"] = filters
+        if params.flag("facets"):
+            request["facets"] = True
         self._answer(lambda: self.server.state.browse_list(kind, **request), "json",
                      nothing_found=200)
 
@@ -854,11 +1045,118 @@ class CatalogHandler(BaseHTTPRequestHandler):
         self._answer(lambda: self.server.state.neighbourhood(concept, limit=limit), "json",
                      nothing_found=404)
 
+    # ------------------------------------------------------------------ page models (W4)
+
+    def _page_models(self):
+        service = self._asking()
+        manager = getattr(service, "page_models", None)
+        if manager is None:
+            raise RequestError(404, "not_configured", "models are added on the page only when the "
+                                                      "server is started with --ask-models FILE")
+        if self.server.models_refused:
+            raise RequestError(403, "forbidden_remote", "models are changed on the page only on a "
+                                                        "server no other machine can reach")
+        return manager
+
+    def _models_view(self, query: str) -> None:
+        _Params(query, set()).json_only()
+        self._send_json(200, self._page_models().view())
+
+    def _models_payload(self) -> dict:
+        body, content_type = self._read_body()
+        if content_type != "application/json":
+            raise RequestError(415, "unsupported_media_type", f"POST {self.path.partition('?')[0]} takes application/json")
+        return self._json_object(body)
+
+    def _models_change(self, call) -> None:
+        from .ask.page_models import PageModelsError
+
+        manager = self._page_models()
+        payload = self._models_payload()
+        try:
+            self._send_json(200, call(manager, payload))
+        except PageModelsError as error:
+            kinds = {400: "bad_request", 404: "not_found", 409: "conflict"}
+            raise RequestError(error.status, kinds.get(error.status, "bad_request"), error.message) from None
+
+    def _models_add(self, query: str) -> None:
+        _Params(query, set())
+        self._models_change(lambda manager, payload: manager.add(payload))
+
+    def _models_update(self, query: str) -> None:
+        _Params(query, set())
+        self._models_change(lambda manager, payload: manager.update(payload))
+
+    def _models_delete(self, query: str) -> None:
+        _Params(query, set())
+        self._models_change(lambda manager, payload: manager.delete(str(payload.get("id") or "")))
+
+    def _models_default(self, query: str) -> None:
+        _Params(query, set())
+        self._models_change(lambda manager, payload: manager.set_default(payload.get("id")))
+
+    def _page_facts(self, query: str) -> None:
+        _Params(query, set()).json_only()
+        document = self.server.state.inputs().document
+        self._send_json(200, {"metric_attributes": pages.metric_attributes(document),
+                              "state_attributes": pages.state_attributes(document),
+                              "featured": pages.featured(document, self.server.featured)})
+
+    def _pages_documents(self):
+        service = self._ask_history()
+        return service.page_documents(), (lambda sql: self.server.state.check_sql(sql).result)
+
+    def _ask_usage(self, query: str) -> None:
+        _Params(query, set()).json_only()
+        documents, check = self._pages_documents()
+        document = self.server.state.inputs().document
+        names = {m["id"]: m.get("name") or m["id"] for m in document.get("metrics") or []}
+        self._send_json(200, pages.usage(documents, check, self.server.turn_tables, names))
+
+    def _ask_common(self, query: str) -> None:
+        params = _Params(query, {"concept", "table", "metric"})
+        params.json_only()
+        given = [name for name in ("concept", "table", "metric") if params.one(name)]
+        if len(given) != 1:
+            raise _bad("give exactly one of concept, table, metric")
+        documents, check = self._pages_documents()
+        document = self.server.state.inputs().document
+        tables: set[str] = set()
+        metric = None
+        if given[0] == "concept":
+            concept = params.one("concept")
+            tables = {bare_table(rep["table"]).lower() for rep in document.get("representations") or []
+                      if rep.get("concept") == concept}
+        elif given[0] == "table":
+            tables = {bare_table(params.one("table")).lower()}
+        else:
+            metric = params.one("metric")
+        self._send_json(200, {"items": pages.common_questions(
+            documents, check, self.server.turn_tables, tables=tables, metric=metric)})
+
+    def _graph(self, query: str) -> None:
+        _Params(query, set()).json_only()
+        self._send_json(200, self.server.state.graph())
+
     def _units(self, query: str) -> None:
         params = _Params(query, {"table"})
         params.json_only()
         table = params.one("table", required=True)
         self._answer(lambda: self.server.state.table_units(table), "json", nothing_found=404)
+
+    def _code_sets(self, query: str) -> None:
+        params = _Params(query, {"table"})
+        params.json_only()
+        table = params.one("table", required=True)
+        held = CatalogView(self.server.state.inputs().document).code_sets_in(table)
+        if not held:
+            raise RequestError(404, "not_found", f"the catalog knows no code values held in {table}")
+        sets = []
+        for code_set in held:
+            lookup = {key: value for key, value in (code_set.get("lookup") or {}).items() if key != "table"}
+            sets.append({"id": code_set["id"], "name": code_set["name"], "status": code_set.get("status"),
+                         "values": code_set.get("values") or [], **lookup})
+        self._send_json(200, {"table": held[0]["lookup"]["table"], "code_sets": sets})
 
     def _semantics(self, query: str) -> None:
         params = _Params(query, {"table"})
@@ -867,18 +1165,170 @@ class CatalogHandler(BaseHTTPRequestHandler):
         self._answer(lambda: self.server.state.table_semantics(table), "json",
                      nothing_found=404)
 
+    def _owners(self, query: str) -> None:
+        _Params(query, set()).json_only()
+        if self.server.owners is None:
+            raise RequestError(404, "not_configured", OWNERS_NOT_CONFIGURED)
+        self._send_json(200, {"tables": self.server.owners})
+
     def _questions(self, query: str) -> None:
         params = _Params(
-            query, {"table", "concept", "status", "source", "text", "offset", "limit"}
+            query, {"table", "concept", "status", "source", "text", "offset", "limit", "sort", "about",
+                    "queue", "domain", "facets"}
         )
         params.json_only()
+        status = params.one("status") or "open"
+        concepts = [value for value in params.many("concept") if value]
+        domains = [value for value in params.many("domain") if value]
+        split = status in ("unwritten", "written")
         request = dict(
-            table=params.one("table"), concept=params.one("concept"),
-            status=params.one("status") or "open", source=params.one("source"),
+            table=params.one("table"), concept=concepts[0] if len(concepts) == 1 else None,
+            status="answered" if split else status, source=params.one("source"),
             text=params.one("text"), offset=params.integer("offset", 0),
             limit=params.integer("limit", DEFAULT_LIMIT),
         )
-        self._answer(lambda: self._board(request), "json", nothing_found=200)
+        extra = {"stage": status if split else None, "domains": domains,
+                 "concepts": concepts if len(concepts) > 1 else [], "facets": params.flag("facets")}
+        if domains:
+            known = self.server.state.inputs().document.get("domains") or []
+            ids = {d.get("id") for d in known} if isinstance(known, list) else set(known)
+            unknown = [value for value in domains if value not in ids]
+            if unknown:
+                raise _bad(f"no such domain: {', '.join(unknown)}")
+        if request["offset"] < 0 or not 1 <= request["limit"] <= MAX_LIMIT:
+            raise _bad(f"offset takes an integer >= 0 and limit one from 1 to {MAX_LIMIT}")
+        sort = params.one("sort") or "default"
+        about = params.one("about")
+        if sort not in question_queue.SORTS:
+            raise _bad(f"sort takes {', '.join(question_queue.SORTS)}")
+        if about is not None and about not in question_queue.ABOUT_KINDS:
+            raise _bad(f"about takes {', '.join(question_queue.ABOUT_KINDS)}")
+        plain = not (extra["stage"] or extra["domains"] or extra["concepts"] or extra["facets"])
+        if sort == "default" and about is None and not params.flag("queue") and plain:
+            # the board as the core answers it, byte for byte
+            self._answer(lambda: self._board(request), "json", nothing_found=200)
+            return
+        self._answer(lambda: self._queue(request, sort, about, extra), "json", nothing_found=200)
+
+    def _every(self, request: dict) -> tuple:
+        """Every item the board has under ``request``'s filters (paged through), and the
+        first page's answer (its counts, facets and answers summary stand)."""
+        first = self._board({**request, "offset": 0, "limit": MAX_LIMIT})
+        items = list(first.result.get("items") or [])
+        while len(items) < (first.result.get("total") or 0):
+            more = self._board({**request, "offset": len(items), "limit": MAX_LIMIT}).result.get("items") or []
+            if not more:
+                break
+            items += more
+        return first, items
+
+    def _queue(self, request: dict, sort: str, about, extra: dict | None = None):
+        """The board with the queue's additions (W7): each item's ``about_kind`` and
+        ``impact``; ``sort`` and ``about`` re-order and filter every item before the page is
+        cut; ``queue`` gives the progress counts and the count per about kind. ``extra``
+        (the redesigned page's filters): ``stage`` keeps the answered questions written back
+        or not, ``domains`` and ``concepts`` keep those about a concept of any of them, and
+        ``facets`` adds the counts under every other filter."""
+        extra = extra or {}
+        document = self.server.state.inputs().document
+        facts = question_queue.Facts(document)
+        view = CatalogView(document)
+        wanted = self._concept_ids(view, extra.get("concepts") or [])
+        domains = set(extra.get("domains") or [])
+        answer, items = self._every(request)
+
+        def homes(item) -> set:
+            return {(view.concepts.get(c["id"]) or {}).get("domain") for c in item.get("concepts") or []}
+
+        def kept(item, skip=None) -> bool:
+            if skip != "status" and extra.get("stage") and question_queue.stage(item) != extra["stage"]:
+                return False
+            if skip != "domain" and domains and not homes(item) & domains:
+                return False
+            return not (skip != "concept" and wanted is not None
+                        and not wanted & {c["id"] for c in item.get("concepts") or []})
+
+        if extra.get("stage") or domains or wanted is not None:
+            items = [item for item in items if kept(item)]
+            answer.result["counts"] = {
+                "semantics": sum(1 for item in items if item["source"] == "semantics"),
+                "pending": sum(1 for item in items if item["source"] == "pending"),
+                "not_in_catalog": sum(1 for item in items if not item["in_catalog"]),
+            }
+        question_queue.enrich(items, facts)
+        about_counts = {kind: 0 for kind in question_queue.ABOUT_KINDS}
+        for item in items:
+            about_counts[item["about_kind"]] += 1
+        kept = question_queue.arrange(items, about=about, sort=sort)
+        offset, limit = request["offset"], request["limit"]
+        answer.result["items"] = kept[offset:offset + limit]
+        answer.result["total"], answer.result["offset"], answer.result["limit"] = len(kept), offset, limit
+        answer.result["query"] = {**(answer.result.get("query") or {}), "sort": sort, "about": about}
+        _, every = self._every({**request, "status": "all", "concept": None, "table": None, "text": None,
+                                "source": None})
+        if domains:
+            # a domain's page: its progress and its concepts, not the whole catalog's
+            every = [item for item in every if homes(item) & domains]
+            answer.result["concepts"] = [c for c in answer.result.get("concepts") or []
+                                         if (view.concepts.get(c["id"]) or {}).get("domain") in domains]
+        answer.result["queue"] = {"progress": question_queue.progress(None, every), "about": about_counts}
+        if extra.get("facets"):
+            answer.result["facets"] = self._question_facets(request, about, extra, view, wanted)
+        query = answer.result["query"]
+        if extra.get("stage"):
+            query["status"] = extra["stage"]
+        if domains:
+            query["domain"] = sorted(domains)
+        if extra.get("concepts"):
+            query["concept"] = list(extra["concepts"])
+        return answer
+
+    def _concept_ids(self, view: CatalogView, values: list[str]):
+        """The concept ids several ``concept`` values name (None: no such filter)."""
+        if not values:
+            return None
+        return {found["id"] for value in values for found, _ in find_concepts(view, value)}
+
+    def _question_facets(self, request: dict, about, extra: dict, view: CatalogView, wanted) -> dict:
+        """``{status, domain, source, about: {value: count}}``: each counted over the
+        questions every filter but its own keeps (the table and text filters always)."""
+        single = request.get("concept")
+        if single is not None:
+            wanted = {found["id"] for found, _ in find_concepts(view, single)}
+        _, base = self._every({**request, "status": "all", "concept": None, "source": None})
+        question_queue.enrich(base, question_queue.Facts(self.server.state.inputs().document))
+        status = extra.get("stage") or request.get("status") or "open"
+        domains = set(extra.get("domains") or [])
+        source = request.get("source")
+
+        def homes(item) -> set:
+            found = {(view.concepts.get(c["id"]) or {}).get("domain") for c in item.get("concepts") or []}
+            return found - {None}
+
+        def kept(item, skip) -> bool:
+            if skip != "status" and status != "all":
+                stage = question_queue.stage(item)
+                if status in question_queue.STAGES[1:3] and stage != status:
+                    return False
+                if status == "answered" and stage not in ("unwritten", "written"):
+                    return False
+                if status in ("open", "set_aside") and stage != status:
+                    return False
+            if skip != "domain" and domains and not homes(item) & domains:
+                return False
+            if skip != "source" and source and item["source"] != source:
+                return False
+            if skip != "about" and about and item["about_kind"] != about:
+                return False
+            return wanted is None or bool(wanted & {c["id"] for c in item.get("concepts") or []})
+
+        stages = question_queue.count(question_queue.stage(i) for i in base if kept(i, "status"))
+        return {
+            "status": {key: stages.get(key, 0) for key in question_queue.STAGES},
+            "domain": question_queue.count(home for i in base if kept(i, "domain") for home in homes(i)),
+            "source": question_queue.count(i["source"] for i in base if kept(i, "source")),
+            "about": question_queue.count(i["about_kind"] for i in base if kept(i, "about")),
+        }
 
     def _board(self, request: dict):
         answer = self.server.state.questions(**request)
@@ -1081,6 +1531,26 @@ class CatalogHandler(BaseHTTPRequestHandler):
         self._send_json(200, service.search(params.one("q", required=True) or "",
                                             cases_only=params.flag("cases"), limit=limit))
 
+    def _ask_reasoning(self, query: str) -> None:
+        params = _Params(query, {"conversation", "run"})
+        params.json_only()
+        service = self._ask_history()
+        self._send_json(200, service.reasoning(params.one("conversation", required=True),
+                                               params.one("run", required=True)))
+
+    def _ask_verdict(self, query: str) -> None:
+        _Params(query, set())
+        service = self._ask_history()
+        payload = self._json_request({"conversation": str, "run": str, "ref": str, "verdict": str, "note": str})
+        if not all(isinstance(payload.get(k), str) for k in ("conversation", "run", "ref")):
+            raise _bad("conversation, run and ref are required")
+        self._send_json(200, service.verdict(payload["conversation"], payload["run"], payload["ref"],
+                                             payload.get("verdict"), note=payload.get("note")))
+
+    def _ask_challenged(self, query: str) -> None:
+        _Params(query, set()).json_only()
+        self._send_json(200, self._ask_history().challenged())
+
     def _ask_mark(self, query: str) -> None:
         _Params(query, set())
         service = self._ask_history()
@@ -1182,10 +1652,14 @@ class CatalogHandler(BaseHTTPRequestHandler):
         self._send(error.status, body, "application/json; charset=utf-8", headers)
 
     def _send(self, status: int, body: bytes, content_type: str, headers: dict) -> None:
+        """Send one response; ``headers`` may replace ``Cache-Control`` (sent once either
+        way) and add others."""
+        headers = dict(headers)
+        cache = headers.pop("Cache-Control", "no-store")
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", CONTENT_SECURITY_POLICY)
         self.send_header("Referrer-Policy", "no-referrer")
@@ -1201,7 +1675,10 @@ class CatalogHandler(BaseHTTPRequestHandler):
 @lru_cache(maxsize=None)
 def _static_bytes(name: str) -> bytes:
     """A packaged page file, read once; ``name`` comes from ``STATIC_FILES`` only."""
-    return (resources.files(__package__) / "static" / name).read_bytes()
+    place = resources.files(__package__) / "static"
+    for part in name.split("/"):
+        place = place / part
+    return place.read_bytes()
 
 
 def _answer_request(payload: dict) -> dict:
@@ -1294,8 +1771,13 @@ class CatalogHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, address, state: CatalogState, *, max_body: int, allowed_hosts, quiet,
-                 ask=None, answers_remote_refused=False, ask_history_refused=False):
+                 ask=None, answers_remote_refused=False, ask_history_refused=False, owners=None,
+                 featured=None, models_refused=False):
         self.state = state
+        self.models_refused = models_refused
+        self.owners = owners
+        self.featured = featured
+        self.turn_tables: dict = {}  # run id -> the tables its SQL read (pages.turn_tables)
         self.ask = ask
         self.answers_remote_refused = answers_remote_refused
         self.ask_history_refused = ask_history_refused
@@ -1316,16 +1798,22 @@ def make_server(
     ask=None,
     answers_allow_remote: bool = False,
     ask_allow_remote: bool = False,
+    owners: dict | None = None,
+    featured: list | None = None,
 ) -> CatalogHTTPServer:
     """A server bound to ``host:port`` (port 0: any free port); call ``serve_forever``.
     ``ask`` is an ``ask.service.AskService``, or None for no ask endpoints.
     ``answers_allow_remote`` lets the answers endpoints write on a server other machines
     can reach (``_reachable_from_elsewhere``); ``ask_allow_remote`` does the same for the ask
-    panel's conversation list, rename and delete."""
+    panel's conversation list, rename and delete. ``owners`` (``owners.read_owners``) is
+    answered by ``GET /api/owners``; refused when other machines can reach the server."""
     allowed = set(LOOPBACK) | {_host_of(host)} | {_host_of(item) for item in allow_hosts}
     elsewhere = _reachable_from_elsewhere(host, allow_hosts)
+    if owners is not None and elsewhere:
+        raise ValueError(OWNERS_REMOTE_REFUSED)
     return CatalogHTTPServer(
         (host, port), state, max_body=max_body, allowed_hosts=allowed, quiet=quiet, ask=ask,
         answers_remote_refused=elsewhere and not answers_allow_remote,
-        ask_history_refused=elsewhere and not ask_allow_remote,
+        ask_history_refused=elsewhere and not ask_allow_remote, owners=owners, featured=featured,
+        models_refused=elsewhere,
     )

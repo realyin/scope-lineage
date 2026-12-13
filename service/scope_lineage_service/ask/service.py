@@ -42,7 +42,8 @@ from typing import Callable
 
 from scope_lineage.cli_catalog_answers import CatalogAnswerError
 
-from . import history_search, memory
+from . import compare as compare_turns
+from . import history_search, memory, reasoning
 from .loop import Limits, Model, Run, final_brief, run_question
 from .models import ModelEntry, ModelSet
 from .store import MAX_TURNS, Store, not_saved, summary
@@ -60,6 +61,10 @@ MAX_WAIT = 25.0
 MAX_TITLE_CHARS = 80
 MAX_NOTE_CHARS = 200
 MARK_LEVELS = ("helpful", "confirmed")
+# checklist answers on a reasoning view's unconfirmed items (W3): what each kind of item takes
+VERDICTS_FOR = {"grain": ("ok", "doubt", "unsure"), "question": ("answer", "unsure"),
+                "tentative": ("keep", "change", "unsure")}
+VERDICTS = ("ok", "doubt", "unsure", "answer", "keep", "change")
 LEVEL_TEXT = {"confirmed": "已确认", "helpful": "提问者认可，未确认"}
 MAX_CASES = 3
 MAX_SEARCH_HITS = 50
@@ -120,6 +125,8 @@ class AskService:
     ) -> None:
         self.tools = tools
         self.models = models if models is not None else ModelSet.single(model, reason)
+        self.page_models = None
+        self._reasoning_catalog: tuple | None = None  # (catalog inputs, reasoning.Catalog)  # ask.page_models.PageModels, set when started with --ask-models
         self.limits = limits
         self.max_conversations = max_conversations
         self.max_idle_seconds = max_idle_seconds
@@ -398,6 +405,12 @@ class AskService:
         } for score, entry in ranked[:max(1, min(limit, MAX_SEARCH_HITS))]]
         return {"hits": hits, "total": len(ranked), "stored": self.store is not None}
 
+    def page_documents(self) -> list[dict]:
+        """Every conversation's record with its ``title``, for the browsing pages (W6)."""
+        with self._lock:
+            documents = list(self._documents())
+        return [{**d, "title": summary({**d, "schema": STORE_SCHEMA})["title"]} for d in documents]
+
     def cases_for(self, conversation_id: str):
         """``search_cases`` bound to a conversation: marked answers of the other ones."""
         def cases(text: str) -> tuple[bool, str, dict]:
@@ -522,12 +535,126 @@ class AskService:
                 record.update(segments=outcome["segments"], block=outcome["block"],
                               block_status=outcome["block_status"], problems=outcome["problems"],
                               topic=outcome["topic"], version=outcome["version"],
-                              card_after=outcome["card_next"], notices=(run.memory or {}).get("notices"))
+                              card_after=outcome["card_next"], notices=(run.memory or {}).get("notices"),
+                              table_switch=outcome.get("table_switch"))
             else:
                 record.update(segments=[{"index": i, "sql": sql, "role": None, "version": None, "topic": None}
                                         for i, sql in enumerate(memory.sql_segments(run.answer["text"]), 1)],
                               block_status="unread")
+            record["reasoning"] = self._reasoning(conversation, record)
         return self._save(conversation)
+
+    def _reasoning(self, conversation: Conversation, record: dict) -> dict | None:
+        """The turn's reasoning view, computed once from the catalog loaded now (never
+        replayed later: the catalog may change). None when there is no SQL to read or the
+        rules fail -- the answer itself is unaffected."""
+        try:
+            inputs = self.tools.state.inputs()
+            if self._reasoning_catalog is None or self._reasoning_catalog[0] is not inputs:
+                self._reasoning_catalog = (inputs, reasoning.Catalog(inputs.document, inputs.semantics))
+            # what the model read: its catalog_context calls run again on the same catalog
+            texts = [self.tools.call("catalog_context", call.get("input") or {}).text
+                     for call in record.get("tools") or [] if call.get("name") == "catalog_context"]
+            return reasoning.build(list(conversation.turns), record["turn"], self._reasoning_catalog[1],
+                                   sources=reasoning.context_sections(texts))
+        except Exception:  # noqa: BLE001 -- a view the rules cannot draw is left out, logged
+            logging.getLogger(__name__).exception("reasoning view failed for turn %s", record.get("turn"))
+            return None
+
+    def reasoning(self, conversation_id: str, run_id: str) -> dict:
+        """A turn's stored reasoning view and the checklist verdicts given on it
+        (``pending``: the run has not been recorded as finished yet -- ask again)."""
+        with self._lock:
+            conversation = self._get(conversation_id)
+            record = next((item for item in conversation.turns if item.get("run") == run_id), None)
+            if record is None:
+                raise AskError(404, "run_gone", "no such answer in this conversation")
+            turns = list(conversation.turns)
+            return {"conversation": conversation.id, "turn": record.get("turn"), "run": run_id,
+                    "pending": record.get("status") == "running",
+                    "reasoning": record.get("reasoning"), "verdicts": record.get("verdicts") or {},
+                    "compare": compare_turns.compare(turns, record),
+                    "topic_label": compare_turns.topic_label(turns, record),
+                    "latest": record is turns[-1],
+                    "answered_by": next((t.get("question") for t in turns
+                                         if (t.get("turn") or 0) == (record.get("turn") or 0) + 1), None),
+                    "read_only": conversation.read_only}
+
+    def verdict(self, conversation_id: str, run_id: str, ref: str, verdict: str | None,
+                note: str | None = None) -> dict:
+        """One checklist answer on a turn's unconfirmed item (``ref`` from its reasoning view):
+        kept per (turn, ref), the newest wins; None clears it. The catalog text the item showed,
+        the catalog version and the table document's digest are kept with it, so a later
+        change of the catalog can be told."""
+        if verdict is not None and verdict not in VERDICTS:
+            raise AskError(400, "bad_input", "verdict takes " + ", ".join(VERDICTS) + " or null")
+        note = (note or "").strip()
+        if len(note) > MAX_NOTE_CHARS:
+            raise AskError(400, "bad_input", f"a note takes at most {MAX_NOTE_CHARS} characters")
+        with self._lock:
+            conversation = self._get(conversation_id)
+            if conversation.read_only:
+                raise AskError(409, "read_only", "this conversation's record has an older format: it can be read only")
+            record = next((item for item in conversation.turns if item.get("run") == run_id), None)
+            if record is None:
+                raise AskError(404, "run_gone", "no such answer in this conversation")
+            item = next((u for u in ((record.get("reasoning") or {}).get("unconfirmed") or []) if u.get("ref") == ref), None)
+            if item is None:
+                raise AskError(404, "ref_gone", "no such item in this answer's checklist")
+            if verdict not in (None, *VERDICTS_FOR.get(item.get("kind"), ())):
+                raise AskError(400, "bad_input", f"a {item.get('kind')} item takes "
+                                                 + ", ".join(VERDICTS_FOR.get(item.get("kind"), ())))
+            verdicts = dict(record.get("verdicts") or {})
+            if verdict is None:
+                verdicts.pop(ref, None)
+            else:
+                table = item.get("table")
+                document = ((self.tools.state.inputs().semantics or {}).get(table) if table else None)
+                verdicts[ref] = {"verdict": verdict, "at": self.now().isoformat(), "by": _local_user(),
+                                 "kind": item.get("kind"), "name": item.get("name"), "table": table,
+                                 "question": item.get("question"),
+                                 "text": item.get("source") if item.get("kind") == "grain" else item.get("text"),
+                                 "catalog_version": record.get("catalog"),
+                                 "semantics_digest": _digest(document) if document else None,
+                                 **({"note": note} if note else {})}
+            record["verdicts"] = verdicts
+            self._save_or_refuse(conversation)
+            return {"conversation": conversation.id, "run": run_id, "turn": record.get("turn"),
+                    "verdicts": verdicts}
+
+    def challenged(self) -> dict:
+        """Every checklist answer other than 「没问题 / 就这样算」, grouped by catalog item,
+        each with the turns it came from and whether the catalog has changed since."""
+        semantics = self.tools.state.inputs().semantics
+        with self._lock:
+            documents = self._documents()
+        groups: dict = {}
+        for document in documents:
+            for record in document.get("turns") or []:
+                if not isinstance(record, dict):
+                    continue
+                for ref, item in (record.get("verdicts") or {}).items():
+                    if not isinstance(item, dict) or item.get("verdict") in ("ok", "keep"):
+                        continue
+                    group = groups.setdefault(ref, {"ref": ref, "kind": item.get("kind"), "name": item.get("name"),
+                                                    "table": item.get("table"), "question": item.get("question"),
+                                                    "counts": {}, "entries": []})
+                    group["counts"][item["verdict"]] = group["counts"].get(item["verdict"], 0) + 1
+                    if item.get("kind") == "tentative":
+                        state, now = "not_catalog", None
+                    else:
+                        state, now = reasoning.catalog_text(semantics, ref)
+                    if state == "found":
+                        state = "same" if now == item.get("text") else "changed"
+                    group["entries"].append({
+                        "conversation": document.get("conversation"), "turn": record.get("turn"),
+                        "run": record.get("run"), "question_asked": record.get("question"),
+                        "verdict": item.get("verdict"), "note": item.get("note"), "at": item.get("at"),
+                        "text": item.get("text"), "catalog": state, "text_now": now if state == "changed" else None})
+        items = sorted(groups.values(), key=lambda g: (-len(g["entries"]), g["ref"]))
+        for group in items:
+            group["entries"].sort(key=lambda e: e.get("at") or "", reverse=True)
+        return {"items": items, "total": sum(len(g["entries"]) for g in items)}
 
     def _document(self, conversation: Conversation) -> dict:
         document = {"conversation": conversation.id, "created": conversation.started_at,
@@ -558,10 +685,23 @@ class AskService:
 
     def _merge_from_disk(self, conversation: Conversation) -> None:
         """Another process changed the record while this one held it (only while a question
-        ran here): keep what only the page writes -- marks and the title -- before writing."""
+        ran here): keep what only the page writes -- marks, checklist verdicts and the title --
+        before writing."""
         document = self.store.peek(conversation.id) if self.store is not None else None
         if not document:
             return
+        disk_verdicts = {item.get("run"): item.get("verdicts") for item in document.get("turns") or []
+                         if isinstance(item, dict) and item.get("run") and isinstance(item.get("verdicts"), dict)}
+        for item in conversation.turns:
+            theirs = disk_verdicts.get(item.get("run")) or {}
+            ours = dict(item.get("verdicts") or {})
+            for ref, value in theirs.items():
+                mine = ours.get(ref)
+                if isinstance(value, dict) and (not isinstance(mine, dict)
+                                                or str(value.get("at") or "") > str(mine.get("at") or "")):
+                    ours[ref] = value
+            if ours:
+                item["verdicts"] = ours
         marks = {item.get("run"): item.get("mark") for item in document.get("turns") or []
                  if isinstance(item, dict) and item.get("run")}
         for item in conversation.turns:
@@ -685,6 +825,13 @@ def _view_from_text(record: dict) -> dict | None:
     segments = [item.get("sql") for item in record.get("segments") or [] if item.get("sql")]
     return {"sql": segments[0] if segments else None, "brief": brief or "", "brief_missing": brief is None,
             "placeholders": None, "process": None, "memory": None, "usage": None}
+
+
+def _digest(document) -> str:
+    import hashlib
+    import json
+
+    return hashlib.sha256(json.dumps(document, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:12]
 
 
 def _local_user() -> str | None:

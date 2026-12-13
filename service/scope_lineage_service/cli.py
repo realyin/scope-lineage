@@ -86,6 +86,15 @@ def _parser() -> argparse.ArgumentParser:
                 help="Another Host/Origin name to accept besides this machine (repeatable)",
             )
             mode.add_argument("--quiet", action="store_true", help="Do not log each request")
+            mode.add_argument(
+                "--owners", metavar="FILE",
+                help="An owners.json (export_owners.py writes it from a run's lineage contracts): "
+                     "the page shows each table's and concept's task owners. This machine only: "
+                     "refused with a non-loopback --host or any --allow-host")
+            mode.add_argument(
+                "--featured", metavar="FILE",
+                help="Concept ids for the home page's 「了解业务」 block, one per line or a JSON "
+                     "array; without it the six concepts with the most relations, marked 自动选")
             _ask_options(mode)
         else:
             _ask_options(mode, mcp=True)
@@ -320,8 +329,15 @@ def _ask_service_for(args, state: CatalogState, tools, options: dict):
     from .ask.service import AskService
 
     if args.ask_models:
-        models, notice = _models(args, state)
-        return AskService(tools, models=models, **options), notice
+        models, notice, specs, load = _models(args, state)
+        service = AskService(tools, models=models, **options)
+        if load is not None:
+            from .ask.page_models import PageModels
+
+            service.page_models = PageModels(args.ask_models, specs, models, load)
+            if service.page_models.warnings:
+                notice = "\n".join([notice, *(f"warning: {w}" for w in service.page_models.warnings)])
+        return service, notice
     if args.ask_dev_fake_model:
         from .ask.fake_model import FakeModel
 
@@ -359,21 +375,27 @@ def _models(args, state: CatalogState):
     if args.ask_dev_fake_model:
         from .ask.fake_model import NAME, FakeModel
 
-        models = ModelSet([ModelEntry(spec.id, spec.label, spec.provider,
-                                      FakeModel(state, name=f"{NAME}:{spec.id}"), None, spec.default,
-                                      spec) for spec in specs])
+        def fake(spec):
+            return ModelEntry(spec.id, spec.label, spec.provider, FakeModel(state, name=f"{NAME}:{spec.id}"),
+                              None, spec.default, spec)
+
+        models = ModelSet([fake(spec) for spec in specs])
         return models, (f"ask panel: DEVELOPMENT FAKE MODEL -- the {len(specs)} models of "
                         f"{args.ask_models} are all played by scripted catalog tool calls; no model "
-                        "is called and nothing leaves this machine")
+                        "is called and nothing leaves this machine"), specs, fake
+
+    def load(spec):
+        return load_entries([spec]).entries[0]
+
     models = load_entries(specs)
     lines = [_model_line(entry) for entry in models.entries]
     if not models.available:
         return models, "\n".join([f"ask panel: unavailable -- no model in {args.ask_models} can "
-                                   "answer:", *lines])
+                                   "answer:", *lines]), specs, load
     head = (f"ask panel: ON -- {len(specs)} models; each question goes to the one the asker picks "
             f"(default {models.default_id}). It costs money, and the question, the catalog text "
             "the tools return and the drafted SQL are sent to that model's endpoint. No SQL is run.")
-    return models, "\n".join([head, *lines])
+    return models, "\n".join([head, *lines]), specs, load
 
 
 def _model_line(entry) -> str:
@@ -467,13 +489,28 @@ def main(argv: list[str] | None = None) -> int:
         except CatalogAnswerError as error:
             print(error.message, file=sys.stderr)
             return error.exit_code
+    try:
+        owners, warning = _owners(args)
+    except CatalogAnswerError as error:
+        print(error.message, file=sys.stderr)
+        return error.exit_code
+    if warning:
+        print(warning, file=sys.stderr)
+    featured = None
+    if getattr(args, "featured", None):
+        from .pages import FeaturedFileError, read_featured
+        try:
+            featured = read_featured(args.featured)
+        except FeaturedFileError as error:
+            print(error.message, file=sys.stderr)
+            return 2
     answers_notice = _answers_notice(args)
     if answers_notice:
         print(answers_notice, file=sys.stderr)
     httpd = make_server(
         state, args.host, args.port, max_body=args.max_body, allow_hosts=args.allow_host,
         quiet=args.quiet, ask=ask, answers_allow_remote=args.answers_allow_remote,
-        ask_allow_remote=args.ask_allow_remote,
+        ask_allow_remote=args.ask_allow_remote, owners=owners, featured=featured,
     )
     host, port = httpd.server_address[:2]
     print(f"Serving catalog answers on http://{host}:{port}/ (open it in a browser to browse "
@@ -514,6 +551,29 @@ def _mcp(args, state: CatalogState, asking: bool) -> int:
           file=sys.stderr, flush=True)
     serve_stdio(state, ask, catalog_tools=args.with_catalog_tools, wait=args.ask_mcp_wait)
     return 0
+
+
+def _owners(args):
+    """``--owners``: the file's owners and the start warning about tables the catalog does
+    not carry (None when every one is known); CatalogAnswerError when the file cannot be used
+    or other machines can reach the server (person names serve this machine only)."""
+    if not getattr(args, "owners", None):
+        return None, None
+    from .http_server import OWNERS_REMOTE_REFUSED, _reachable_from_elsewhere
+    from .owners import OwnersFileError, catalog_tables, read_owners
+
+    if _reachable_from_elsewhere(args.host, args.allow_host):
+        raise CatalogAnswerError(2, OWNERS_REMOTE_REFUSED)
+    try:
+        owners = read_owners(args.owners)
+    except OwnersFileError as error:
+        raise CatalogAnswerError(2, error.message) from None
+    unknown = sorted(set(owners) - catalog_tables(args.ontology))
+    if not unknown:
+        return owners, None
+    return owners, (f"warning: --owners names {len(unknown)} table(s) the catalog does not carry "
+                    f"(not shown on any concept): {', '.join(unknown[:10])}"
+                    + (" ..." if len(unknown) > 10 else ""))
 
 
 def _check_ask_args(args, asking: bool) -> str | None:

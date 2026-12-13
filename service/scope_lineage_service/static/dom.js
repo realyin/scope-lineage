@@ -92,7 +92,7 @@ export function code(value, expression = false) {
 export function href(view, id, params) {
   let url = "#/" + view;
   if (id !== undefined && id !== null) url += "/" + encodeURIComponent(id);
-  const query = params ? new URLSearchParams(cleanParams(params)).toString() : "";
+  const query = params ? new URLSearchParams(paramPairs(params)).toString() : "";
   return query ? url + "?" + query : url;
 }
 
@@ -100,6 +100,18 @@ export function cleanParams(params) {
   const out = {};
   for (const [key, value] of Object.entries(params)) {
     if (value !== null && value !== undefined && value !== "") out[key] = String(value);
+  }
+  return out;
+}
+
+/** ``[key, value]`` pairs of ``params``: an array repeats its key once per value (a
+ * multi-valued filter), empty values are left out. */
+export function paramPairs(params) {
+  const out = [];
+  for (const [key, value] of Object.entries(params || {})) {
+    for (const one of Array.isArray(value) ? value : [value]) {
+      if (one !== null && one !== undefined && one !== "") out.push([key, String(one)]);
+    }
   }
   return out;
 }
@@ -174,7 +186,7 @@ export function joined(items, separator = "、") {
 
 /** Fetch one endpoint; resolves to {status, body} (body parsed JSON, or null). */
 export async function api(path, params) {
-  const query = params ? new URLSearchParams(cleanParams(params)).toString() : "";
+  const query = params ? new URLSearchParams(paramPairs(params)).toString() : "";
   const response = await fetch(query ? path + "?" + query : path, {
     headers: { Accept: "application/json" },
     credentials: "same-origin",
@@ -209,4 +221,117 @@ export function pager(page, go) {
   box.prepend(prev);
   box.append(next);
   return box;
+}
+
+// ------------------------------------------------------------------ components
+// The shell and the pages build from these; a page never styles an element itself.
+
+const SVG = "http://www.w3.org/2000/svg";
+// 20×20 line icons, drawn with paths only (no markup is parsed)
+const ICONS = {
+  home: "M3 9.5 10 4l7 5.5V16a1 1 0 0 1-1 1h-3.5v-4.5h-5V17H4a1 1 0 0 1-1-1z",
+  map: "M5 5.5a2 2 0 1 0 0 .01M15 4.5a2 2 0 1 0 0 .01M10 15.5a2 2 0 1 0 0 .01M6.6 6.6 9 13.6M13.6 6.2 11 13.6M7 5.2h6",
+  table: "M3 4h14v12H3zM3 8h14M3 12h14M8 8v8",
+  metric: "M4 16V10M8 16V6M12 16v-4M16 16V4",
+  question: "M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15M7.8 7.6a2.3 2.3 0 0 1 4.4.9c0 1.6-2.2 1.9-2.2 3.3M10 14.2v.1",
+  ask: "M4 4h12v9H9l-4 3v-3H4z",
+  menu: "M3 5h14M3 10h14M3 15h14",
+  search: "M8.5 15a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13M13.2 13.2 18 18",
+  plus: "M10 4v12M4 10h12",
+  minus: "M4 10h12",
+  fit: "M3 7.5V3h4.5M17 7.5V3h-4.5M3 12.5V17h4.5M17 12.5V17h-4.5",
+  relayout: "M3.5 10a6.5 6.5 0 0 1 11.4-4.3M16.5 10a6.5 6.5 0 0 1-11.4 4.3M15 2.5V6h-3.5M5 17.5V14h3.5",
+  close: "M5 5l10 10M15 5 5 15",
+  focus: "M10 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M10 2v3M10 15v3M2 10h3M15 10h3",
+};
+
+/** An SVG element, as ``h`` builds an HTML one (attributes set through the DOM, text as
+ * text nodes). */
+export function svg(tag, attrs, ...children) {
+  const node = document.createElementNS(SVG, tag);
+  for (const [name, value] of Object.entries(attrs || {})) {
+    if (value === null || value === undefined || value === false) continue;
+    if (name.startsWith("on") && typeof value === "function") node.addEventListener(name.slice(2), value);
+    else node.setAttribute(name, String(value));
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+/** A line icon by name (``ICONS``); decorative, so hidden from screen readers. */
+export function icon(name) {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("viewBox", "0 0 20 20");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(SVG, "path");
+  path.setAttribute("d", ICONS[name] || "");
+  svg.append(path);
+  return svg;
+}
+
+// Eight colour pairs (``.d0``–``.d7`` in app.css); a catalog's ninth domain starts again.
+export const DOMAIN_COLOURS = 8;
+
+/** The colour class of the domain at ``index`` in the catalog's domain order. */
+export function domainClass(index) {
+  return Number.isInteger(index) && index >= 0 ? `d${index % DOMAIN_COLOURS}` : "dx";
+}
+
+/** Grey placeholder lines while something loads (``lines`` of them). */
+export function skeleton(lines = 3) {
+  return h("div", { class: "skeleton", "aria-hidden": "true" },
+    Array.from({ length: lines }, (_, i) => h("span", { class: i === lines - 1 ? "short" : null })));
+}
+
+/** What an empty list or tab says: what would be here and how it gets here. */
+export function emptyState(title, detail, action) {
+  return h("div", { class: "empty" }, h("p", { class: "empty-title" }, title),
+    detail ? h("p", { class: "empty-detail" }, detail) : null, action || null);
+}
+
+/** What a failed request says to the reader. fetch rejects with a TypeError ("Failed to
+ * fetch" in Chrome, "NetworkError …" in Firefox, "Load failed" in Safari) when nothing
+ * answered; that is said in the page's words, anything else as the server or page put it. */
+export function failureText(error) {
+  const raw = error && error.message ? error.message : String(error || "请求失败");
+  return error instanceof TypeError && /fetch|network|load failed/i.test(raw)
+    ? "连不上服务：它可能已经停止，或者网络断开了。" : raw;
+}
+
+/** A failed request: what happened, what to do, and a retry when one helps. */
+export function errorState(error, retry) {
+  const message = failureText(error);
+  return h("div", { class: "error-state", role: "alert" },
+    h("p", { class: "error-title" }, "没能取到这部分内容"),
+    h("p", { class: "error-detail" }, message),
+    h("p", { class: "error-detail" }, "检查服务是否还在运行，然后重试。"),
+    retry ? h("button", { class: "btn", type: "button", onclick: retry }, "重试") : null);
+}
+
+/**
+ * Fill ``box`` from ``fetcher()``: a skeleton while it runs, ``render(data)``'s nodes when
+ * it answers, ``empty`` (nodes, or a function of the data) when ``isEmpty(data)``, and an
+ * error with a retry when it fails. A later call on the same box wins over an earlier one.
+ */
+export async function loadInto(box, fetcher, render, { lines = 3, isEmpty = null, empty = null } = {}) {
+  const token = (box._loadToken || 0) + 1;
+  box._loadToken = token;
+  box.setAttribute("aria-busy", "true");
+  box.replaceChildren(skeleton(lines));
+  let nodes;
+  try {
+    const data = await fetcher();
+    if (box._loadToken !== token) return;
+    if (isEmpty && isEmpty(data)) nodes = typeof empty === "function" ? empty(data) : empty;
+    else nodes = render(data);
+  } catch (error) {
+    if (box._loadToken !== token) return;
+    nodes = errorState(error, () => loadInto(box, fetcher, render, { lines, isEmpty, empty }));
+  }
+  box.removeAttribute("aria-busy");
+  box.replaceChildren(...[nodes].flat(Infinity).filter((node) => node !== null && node !== undefined && node !== false));
 }

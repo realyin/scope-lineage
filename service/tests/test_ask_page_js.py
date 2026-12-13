@@ -336,3 +336,70 @@ def test_the_send_hint_names_both_keys() -> None:
     assert done.returncode == 0, done.stderr
     hint = json.loads(done.stdout)
     assert "Ctrl + Enter" in hint and "⌘ + Enter" in hint
+
+
+# ------------------------------------------------------------------ W3: the reasoning view
+
+
+def _reasoning_view(rows, unconfirmed=(), **extra):
+    return {"tier": "go", "tools": ["search_catalog", "query_catalog", "search_catalog"], "tables": ["客户主表"],
+            "statements": 0, "prev": None, "has_block": True, "open_question": None, "params": [],
+            "unconfirmed": list(unconfirmed),
+            "blocks": [{"title": "最后一部分（用到：客户主表）", "listed": [], "uses": [], "rows": rows}], **extra}
+
+
+def _reason_row(s, cat="none", strength="none", kind="compare"):
+    return {"s": s, "cat": cat, "strength": strength, "kind": kind, "tables": ["客户主表"], "basis": [],
+            "premises": [], "sql": ["x"], "branch_label": None, "branch_all": False, "quote": None}
+
+
+def test_the_reasoning_model_counts_one_number_and_tags_the_first_row() -> None:
+    unconfirmed = [{"kind": "question", "name": "性别", "ref": "q:t:q1"},
+                   {"kind": "question", "name": "性别", "ref": "q:t:q2"},
+                   {"kind": "grain", "name": "客户主表", "what": "一行是什么（目录是推断的，还没核实）", "ref": "grain:t"}]
+    rows = [_reason_row("只算「性别」等于「female」（F）的", "cat", "strong"), _reason_row("按「性别」分组", "you")]
+    model = _call("reasoningModel", _reasoning_view(rows, unconfirmed))
+    assert model["n"] == 2 and model["total"] == 3  # grouped by name: two items, three questions
+    assert model["use"] == "可以先用，但有 2 处待确认；确认前别直接对外报。"
+    assert [s["line"] for s in model["steps"]][-1] == "2 处待确认"
+    assert model["steps"][1]["line"] == "搜了 2 次，查了 1 张表的说明"
+    shown = model["blocks"][0]["shown"]
+    assert shown[0]["warn"] == ["性别"] and shown[1]["warn"] == []  # tagged where it first shows in a part
+    assert shown[0]["solid"] and not shown[1]["solid"]
+    assert model["summary"] == "2 项做法：你说的 1 项，答案写了同样的条件 1 项"
+    assert _call("groupLine", model["groups"][0]) == "：目录里还有 2 个没答的问题"
+
+
+def test_the_reasoning_model_without_a_brief_and_with_a_question_for_the_asker() -> None:
+    model = _call("reasoningModel", _reasoning_view([_reason_row("算「行数」", kind="calc")], has_block=False,
+                                                    open_question="按注册日还是认证日？", tier="stop"))
+    lines = {str(s["n"]): s["line"] for s in model["steps"]}
+    assert lines["1"] == lines["3"] == lines["4"] == lines["6"] == "这轮模型没交结构化说明"
+    assert lines["2"].startswith("搜了") and "1′" in lines
+    assert model["use"].startswith("先别用")
+
+
+def test_more_than_eight_rows_fold_all_but_the_ones_to_look_at() -> None:
+    rows = [_reason_row(f"只算「列{i}」等于 {i} 的") for i in range(9)]
+    rows[3]["cat"] = "you"
+    rows[5]["kind"] = "fallback"
+    model = _call("reasoningModel", _reasoning_view(rows))
+    block = model["blocks"][0]
+    assert model["fold"] and len(block["shown"]) == 2 and len(block["rest"]) == 7
+
+
+def test_the_reasoning_wording_keeps_the_rules_terms_out_and_the_cards_short() -> None:
+    texts = _run(
+        f"import {{ REASONING_TEXT as T, REASONING_FORBIDDEN as F }} from '{(resources.files('scope_lineage_service') / 'static').joinpath('askview.js').as_uri()}';\n"
+        "const all = [...Object.values(T.cats), ...Object.values(T.chips), T.use.stop, T.use.go(3), T.use.none, T.legend,"
+        " T.noBlock, T.step5, ...T.steps, T.stepAsk, T.basisStrong, T.basisWeak, T.premises, T.unmatched, T.checkHelp,"
+        " T.checkTitle(2, 3), T.fallback];\n"
+        "console.log(JSON.stringify({bad: all.filter((t) => F.some((w) => t.includes(w))),"
+        " long: [...T.steps, T.step5, T.noBlock].filter((t) => t.length > 30)}));")
+    assert texts == {"bad": [], "long": []}
+
+
+def _run(script: str):
+    done = subprocess.run([NODE, "--input-type=module", "-e", script], capture_output=True, text=True, timeout=60, check=False)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)

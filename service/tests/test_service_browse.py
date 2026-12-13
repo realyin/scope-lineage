@@ -7,6 +7,7 @@ starts the server on an ephemeral port of 127.0.0.1; nothing leaves the machine.
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import re
@@ -97,10 +98,15 @@ def test_the_page_is_served_at_the_root_with_a_strict_policy(server) -> None:
         ("/app.css", "text/css; charset=utf-8"),
         ("/app.js", "text/javascript; charset=utf-8"),
         ("/dom.js", "text/javascript; charset=utf-8"),
-        ("/graph.js", "text/javascript; charset=utf-8"),
         ("/views.js", "text/javascript; charset=utf-8"),
         ("/ask.js", "text/javascript; charset=utf-8"),
         ("/askview.js", "text/javascript; charset=utf-8"),
+        ("/map.js", "text/javascript; charset=utf-8"),
+        ("/views/lists.js", "text/javascript; charset=utf-8"),
+        ("/views/questions.js", "text/javascript; charset=utf-8"),
+        ("/views/search.js", "text/javascript; charset=utf-8"),
+        ("/vendor/cytoscape-3.35.1.min.js", "text/javascript; charset=utf-8"),
+        ("/vendor/cytoscape-3.35.1.LICENSE.txt", "text/plain; charset=utf-8"),
     ],
 )
 def test_each_static_file_has_its_content_type(server, path, content_type) -> None:
@@ -111,9 +117,67 @@ def test_each_static_file_has_its_content_type(server, path, content_type) -> No
     assert "Content-Security-Policy" in headers
 
 
+def _packaged(folder, prefix=""):
+    for item in folder.iterdir():
+        if item.is_file():
+            yield prefix + item.name
+        elif item.is_dir() and item.name != "__pycache__":
+            yield from _packaged(item, prefix + item.name + "/")
+
+
 def test_the_served_set_is_exactly_the_packaged_files() -> None:
-    packaged = {item.name for item in _static_dir().iterdir() if item.is_file()}
-    assert {name for name, _ in STATIC_FILES.values()} == packaged
+    assert {name for name, _ in STATIC_FILES.values()} == set(_packaged(_static_dir()))
+
+
+# Third-party files, copied unchanged: replacing one means changing its hash here, after
+# checking the new file against test_the_page_runs_no_inline_code_and_writes_no_markup_from_data
+# (it keeps only its licence and credit links) and the stylesheet id below.
+VENDORED = {
+    "vendor/cytoscape-3.35.1.min.js":
+        "01f8eb13651e2ab576d59b3757006707a916e460828707de37a34b40b7a0ff06",
+    "vendor/cytoscape-3.35.1.LICENSE.txt":
+        "eb319c6e6f233607f71e8e2f450391751883cfc0eeb3ca7ef574c13d1d9c2203",
+}
+# Cytoscape adds a <style> to the page (refused by the CSP) unless an element with this id
+# already exists; the page's own stylesheet link carries it.
+CYTOSCAPE_STYLE_ID = "__________cytoscape_stylesheet"
+
+
+def test_vendored_files_are_the_pinned_copies() -> None:
+    vendored = {name for name in _packaged(_static_dir()) if name.startswith("vendor/")}
+    assert vendored == set(VENDORED)
+    for name, digest in VENDORED.items():
+        assert hashlib.sha256((_static_dir() / name).read_bytes()).hexdigest() == digest, name
+
+
+def test_the_graph_library_finds_the_pages_stylesheet_and_adds_none() -> None:
+    library = (_static_dir() / "vendor/cytoscape-3.35.1.min.js").read_text(encoding="utf-8")
+    assert library.count(CYTOSCAPE_STYLE_ID) == 1
+    html = (_static_dir() / "index.html").read_text(encoding="utf-8")
+    assert re.search(rf'<link rel="stylesheet" href="app.css" id="{CYTOSCAPE_STYLE_ID}">', html)
+    # the class the library would have styled is styled by the page itself
+    css = (_static_dir() / "app.css").read_text(encoding="utf-8")
+    assert ".__________cytoscape_container { position: relative; }" in css
+
+
+def test_only_vendored_files_may_be_cached(server) -> None:
+    for path in ("/vendor/cytoscape-3.35.1.min.js", "/", "/app.js", "/api"):
+        host, port = server.server_address[:2]
+        connection = http.client.HTTPConnection(host, port, timeout=30)
+        try:
+            connection.request("GET", path)
+            response = connection.getresponse()
+            response.read()
+            status = response.status
+            values = [v for k, v in response.getheaders() if k.lower() == "cache-control"]
+        finally:
+            connection.close()
+        assert status == 200, path
+        assert len(values) == 1, (path, values)
+        if path.startswith("/vendor/"):
+            assert values[0] == "public, max-age=31536000, immutable"
+        else:
+            assert values[0] == "no-store", path
 
 
 @pytest.mark.parametrize(
@@ -148,7 +212,7 @@ def test_the_page_runs_no_inline_code_and_writes_no_markup_from_data() -> None:
     assert not re.search(r"\sstyle\s*=", html) and "<style" not in html
     assert not re.search(r"https?://", html), "the page loads nothing from elsewhere"
     for name, _ in STATIC_FILES.values():
-        if name.endswith(".js"):
+        if name.endswith(".js") and name not in VENDORED:
             code = (_static_dir() / name).read_text(encoding="utf-8")
             # the SVG namespace is a name, not a place anything is loaded from
             code = code.replace('"http://www.w3.org/2000/svg"', "SVG_NAMESPACE")
@@ -156,6 +220,16 @@ def test_the_page_runs_no_inline_code_and_writes_no_markup_from_data() -> None:
                            "eval(", "new Function", "setAttribute(\"style\"", "http://",
                            "https://"):
                 assert unsafe not in code, f"{name} uses {unsafe}"
+
+
+def test_the_shell_has_its_landmarks_and_keeps_the_read_only_note() -> None:
+    html = (_static_dir() / "index.html").read_text(encoding="utf-8")
+    for part in ('id="side"', 'id="nav"', 'id="nav-domains"', 'id="search"', 'id="search-text"',
+                 'id="main"', 'aria-controls="side"', 'aria-expanded="false"',
+                 'href="#main"', 'aria-keyshortcuts="/"'):
+        assert part in html, part
+    # the old footer's promise moved into the navigation, word for word
+    assert "不执行 SQL，也不改目录" in html and "<footer" not in html
 
 
 def test_the_width_rules_of_the_wide_lists_are_in_the_stylesheet() -> None:
@@ -171,9 +245,12 @@ def test_the_width_rules_of_the_wide_lists_are_in_the_stylesheet() -> None:
         "th.col-expr, td.col-expr { min-width: 16em; }",
     ):
         assert rule in css, rule
-    views = (_static_dir() / "views.js").read_text(encoding="utf-8")
-    assert "breakableName(rep.table)" in views
-    assert "TABLE_LIST_CLASSES.concat(columns.map(() => \"short\"))" in views
+    # the table view of the list page: the physical name is a copyable technical line,
+    # which wraps anywhere (``.v2 .mono, .v2 .copy { overflow-wrap: anywhere; }``)
+    assert ".v2 .mono, .v2 .copy { overflow-wrap: anywhere; }" in css
+    lists = (_static_dir() / "views" / "lists.js").read_text(encoding="utf-8")
+    assert "copyable(rep.table)" in lists
+    assert "TABLE_LIST_CLASSES.concat(columns.map(() => \"short\"))" in lists
 
 
 def test_a_hidden_group_of_the_answer_form_stays_hidden() -> None:
@@ -181,7 +258,7 @@ def test_a_hidden_group_of_the_answer_form_stays_hidden() -> None:
     ``.answer-actions`` flex row must not be shown by that class's ``display: flex``."""
     css = re.sub(r"\s+", " ", (_static_dir() / "app.css").read_text(encoding="utf-8"))
     assert ".answer-form [hidden] { display: none !important; }" in css
-    views = (_static_dir() / "views.js").read_text(encoding="utf-8")
+    views = (_static_dir() / "views" / "questions.js").read_text(encoding="utf-8")
     for group in ("rowPart.hidden", "columnPart.hidden", "meaning.hidden", "codesPart.hidden"):
         assert group in views
 
@@ -268,6 +345,51 @@ def test_sorting_by_a_by_table_column_needs_semantics(bare_server) -> None:
     assert status == 200
     names = [item["table"] for item in page["items"]]
     assert names == sorted(names, reverse=True)
+
+
+def test_a_filtered_list_with_facets_is_the_core_answer(server, inputs) -> None:
+    document = answers.load_ontology(str(inputs["ontology"]))
+    semantics = answers.load_semantics(str(inputs["semantics"]))
+    domains = [d["id"] for d in document["domains"]][:2]
+    status, _, body = _request(
+        server, "GET",
+        "/api/list?" + urlencode([("kind", "tables"), ("domain", domains[0]), ("domain", domains[1]),
+                                  ("table_kind", "core"), ("table_kind", "summary"),
+                                  ("facets", "1"), ("sort", "-open")]),
+    )
+    assert status == 200
+    expected = answers.browse_list(document, "tables", semantics, domain=domains,
+                                   filters={"table_kind": ["core", "summary"]}, facets=True,
+                                   sort="-open", offset=0, limit=50)
+    assert body == _facade_bytes(expected)
+    page = json.loads(body)
+    assert set(page["facets"]) == {"domain", "table_kind", "table_status", "status"}
+    assert all("open_questions" in item for item in page["items"])
+
+
+def test_a_single_domain_answers_as_before(server) -> None:
+    domain = _json(server, "/api/browse")[1]["domains"][0]["id"]
+    _, one = _json(server, "/api/list", kind="concepts", domain=domain)
+    assert one["query"]["domain"] == domain and "facets" not in one
+
+
+@pytest.mark.parametrize(("params", "says"), [
+    ({"kind": "tables", "aggregation": "sum"}, "tables filter by"),
+    ({"kind": "metrics", "status": "lost"}, "status takes"),
+    ({"kind": "tables", "facets": "maybe"}, "facets takes true or false"),
+    ({"kind": "metrics", "sort": "measures"}, "for metrics"),
+    ({"kind": "tables", "colour": "red"}, "unknown parameter"),
+])
+def test_a_list_filter_it_cannot_apply_is_400(server, params, says) -> None:
+    status, body = _json(server, "/api/list", **params)
+    assert status == 400 and says in body["error"]["message"], body
+
+
+def test_metrics_sort_by_name(server) -> None:
+    status, page = _json(server, "/api/list", kind="metrics", sort="name", limit=200)
+    assert status == 200
+    names = [(item["name"], item["id"]) for item in page["items"]]
+    assert names == sorted(names)
 
 
 def test_the_units_of_a_table(server, bare_server, inputs) -> None:
@@ -448,3 +570,11 @@ def test_a_large_catalog_is_answered_a_page_at_a_time(large_server) -> None:
     _, board = _json(large_server, "/api/questions")
     assert board["total"] == 1000 and len(board["items"]) == 50
     assert all(size < 64_000 for size in sizes.values()), sizes
+
+
+def test_no_list_filter_shares_a_name_with_another_list_parameter() -> None:
+    from scope_lineage_service.http_server import _list_filter_params
+
+    names = {name for name, _, _ in _list_filter_params()}
+    assert not names & {"kind", "domain", "concept", "text", "sort", "offset", "limit", "facets",
+                        "format"}

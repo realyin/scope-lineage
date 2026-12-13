@@ -149,7 +149,8 @@ def test_the_default_order_is_the_table_name(document: dict) -> None:
     assert [item["table"] for item in _all_tables(document, DOCS)] == sorted(ALL_TABLES)
 
 
-@pytest.mark.parametrize("key", [key for key in TABLE_SORTS if key != "table"])
+# the by-table numbers; ``columns`` and ``open`` are checked in test_catalog_browse_filters
+@pytest.mark.parametrize("key", [key for key in TABLE_SORTS if key not in ("table", "columns", "open")])
 def test_a_sort_orders_the_whole_list_unknown_last(document: dict, key: str) -> None:
     rows = {item["table"]: item["by_table"][key] for item in _all_tables(document, PARTIAL)}
     for descending in (False, True):
@@ -187,8 +188,8 @@ def test_sorting_by_name_backwards_needs_no_documents(document: dict) -> None:
         ("tables", "score", DOCS, "sort must be one of"),
         ("tables", "--measures", DOCS, "sort must be one of"),
         ("tables", "measures", None, "needs the table-semantics documents"),
-        ("concepts", "table", DOCS, "sort orders tables only"),
-        ("metrics", "-measures", DOCS, "sort orders tables only"),
+        ("concepts", "table", DOCS, "sort orders tables and metrics only"),
+        ("metrics", "-measures", DOCS, "for metrics"),
     ],
 )
 def test_a_sort_it_cannot_do_is_refused(document, kind, sort, semantics, says) -> None:

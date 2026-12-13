@@ -63,6 +63,13 @@ def test_the_status_filter_offers_set_aside_only_with_answers() -> None:
     assert ["set_aside", "已搁置"] in _call("statusChoices", True)
 
 
+def test_status_choices_offer_the_written_back_stages_and_keep_the_one_asked_for() -> None:
+    assert [value for value, _ in _call("statusChoices", True)] == [
+        "open", "answered", "unwritten", "written", "set_aside", "all"]
+    assert _call("statusChoices", False, "unwritten")[-1] == ["unwritten", "已答未写回"]
+    assert [value for value, _ in _call("statusChoices", True, "written")].count("written") == 1
+
+
 @pytest.mark.parametrize("item, mode, unmatched, can_note", [
     (OPEN, "open", False, True),
     (ANSWERED, "answered", False, False),

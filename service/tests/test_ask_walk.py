@@ -106,6 +106,8 @@ def test_the_walk_brief_is_the_increment_block_of_both_paths() -> None:
                     "提议缺口", "待确认", "check-sql"]
     for optional in ("撤销说法：", "名字映射：", "偏好：", "未决问题："):
         assert optional in answers
+    assert "`未决问题：<这轮反问的那一句>；选项：<做法一>｜<做法二>[｜<做法三>]；不答按：<默认做法>`" in answers
+    assert "选项 2–3 个，用「｜」隔开，每个是一句完整的做法" in answers
 
 
 def test_the_preamble_explains_the_card_and_recall() -> None:
@@ -130,7 +132,10 @@ def test_the_walk_defines_a_statement_narrowly_with_examples() -> None:
 def test_the_walk_asks_at_most_one_clarifying_question_and_names_its_cases() -> None:
     text = walk.walk_text("catalog-answers.md")
 
-    assert "每个都答：答案开头先说找到了几种意思并逐条列出" in text and "你要的是哪一种？" in text
+    # W1: the question is at the very start of the answer and goes into the brief's 未决问题 line
+    assert "每个都答：答案开头先问「你要的是哪一种？」，再逐条列出找到的几种意思" in text
+    assert "最后一句问" not in text
+    assert "问句放在答案开头，并写进增量块的\n`未决问题` 行" in text
     assert "反问每题最多一句" in text and "提醒、问记不记缺口、页面按钮不算" in text
     assert "用一句短问题列出候选" in text and "答案里说取的是哪一个" in text
     assert "先问期望的数是多少、在哪看到的" in text and "不改口径" in text

@@ -353,3 +353,162 @@ export function markText(mark) {
  * keyboard lacks.
  */
 export const SEND_KEYS = "Ctrl + Enter 或 ⌘ + Enter 发送";
+
+// ------------------------------------------------------------------ the reasoning view (W3)
+// The wording table: every fixed sentence the reasoning view shows. The server computes the
+// rows (templated sentences, sources, unconfirmed items); this turns them into what the page
+// says, so the words are checked in one place (lengths, the forbidden words).
+
+export const REASONING_TEXT = {
+  heading: "怎么得出这个答案的",
+  cats: {
+    you: "你说的", cat: "答案写了同样的条件", tent: "答案说这是暂定的",
+    maybe: "答案没写明", none: "答案没写依据",
+  },
+  chips: {
+    cat: "答案写了同样的条件（见详情）", tent: "答案说这是暂定的（见详情）",
+    maybe: "答案没写明（可能有关的说明见详情）", none: "答案没写依据",
+  },
+  use: {
+    stop: "先别用：查询里还有没定的取值，或还有问题等你回答。",
+    go: (n) => `可以先用，但有 ${n} 处待确认；确认前别直接对外报。`,
+    none: "没有发现待确认的地方；目录仍在草拟，结果仅供参考。",
+  },
+  legend: "左边实线 = 答案里写了同样的条件，虚线 = 答案没写同样的条件（可能写法不同，见详情） · 「目录」= 这批数据的说明书",
+  noBlock: "这轮模型没交结构化说明",
+  step5: "和目录不冲突（不代表口径一定对）",
+  steps: ["理解你的问题", "在目录里找", "选表", "定做法", "写查询并检查", "结论与待确认"],
+  stepAsk: "需要你确认",
+  basisStrong: "答案里的说明（模型写的）：",
+  basisWeak: "可能有关的说明（答案没写明是这一条，按列名对上的）：",
+  premises: "模型写下的前提：",
+  listed: "结果里列出：",
+  unmatched: "答案说了、但查询里没找到对应写法的",
+  unmatchedNone: "这一轮没有。",
+  checkTitle: (n, k) => `请帮忙核对：目录里还没写清楚的地方（上面 ${n} 处，共 ${k} 条）`,
+  checkHelp: "对「一行是什么」：没问题 = 你认为目录这样写符合业务。对目录里的问题：知道答案就点「我来回答」。拿不准都点「不清楚」。回答会记在这次问答里，待确认问题页会汇总给目录负责人。",
+  fallback: "这一步的写法还不能自动翻成中文（原文见详情）",
+  verdicts: {
+    grain: [["ok", "没问题"], ["doubt", "有疑问"], ["unsure", "不清楚"]],
+    question: [["answer", "我来回答"], ["unsure", "不清楚"]],
+    tentative: [["keep", "就这样算"], ["change", "要改"], ["unsure", "不清楚"]],
+  },
+  verdictDone: { ok: "已记：没问题", doubt: "已记：有疑问", unsure: "已记：不清楚", answer: "已记：你的回答",
+    keep: "已记：就这样算", change: "已记：要改" },
+};
+
+// Words the main layer never shows (D): the reader sees plain words, not the rules' terms.
+export const REASONING_FORBIDDEN = ["强", "弱", "片段", "绑定", "增量块", "概念", "分区"];
+
+/**
+ * The reasoning view as the page draws it: the unconfirmed items grouped by name (the one
+ * number the main layer uses), the use sentence, the six steps' one-liners, each row's
+ * source chip and its 「待确认」 tag (first occurrence in a part only), and whether rows fold.
+ */
+export function reasoningModel(view) {
+  const T = REASONING_TEXT;
+  const unconfirmed = view.unconfirmed || [];
+  const groups = [];
+  for (const u of unconfirmed) {
+    const g = groups.find((x) => x.name === u.name && x.kind === u.kind);
+    if (g) g.items.push(u); else groups.push({ name: u.name, kind: u.kind, items: [u] });
+  }
+  const n = groups.length;
+  const rows = (view.blocks || []).flatMap((b) => b.rows);
+  const cats = { you: 0, cat: 0, tent: 0, maybe: 0, none: 0 };
+  for (const r of rows) cats[r.cat] = (cats[r.cat] || 0) + 1;
+  const summary = `${rows.length} 项做法：` + Object.entries(cats).filter(([, v]) => v)
+    .map(([k, v]) => `${T.cats[k]} ${v} 项`).join("，");
+  const use = view.tier === "go" ? T.use.go(n) : T.use[view.tier] || T.use.none;
+  const tools = view.tools || [];
+  const hasBlock = view.has_block !== false;
+  const step1 = (view.prev ? "接着上一个问题；" : "")
+    + (view.statements ? `你这轮说了 ${view.statements} 句口径` : "按你的问题理解要算什么");
+  const steps = [
+    { n: 1, title: T.steps[0], line: hasBlock ? step1 : T.noBlock },
+    ...(view.open_question ? [{ n: "1′", title: T.stepAsk, line: "这轮有一个问题等你回答", ask: true }] : []),
+    { n: 2, title: T.steps[1], line: `搜了 ${tools.filter((t) => t === "search_catalog").length} 次，查了 ${tools.filter((t) => t === "query_catalog").length} 张表的说明` },
+    { n: 3, title: T.steps[2], line: hasBlock ? `用 ${(view.tables || []).length} 张表` : T.noBlock },
+    { n: 4, title: T.steps[3], line: hasBlock ? summary : T.noBlock },
+    { n: 5, title: T.steps[4], line: T.step5 },
+    { n: 6, title: T.steps[5], line: hasBlock ? `${n} 处待确认` : T.noBlock },
+  ];
+  const questionNames = new Set(unconfirmed.filter((u) => u.kind === "question").map((u) => u.name).filter(Boolean));
+  const fold = rows.length > 8;
+  const keep = (r) => ["you", "tent"].includes(r.cat) || r.kind === "fallback"
+    || [...questionNames].some((nm) => r.s.includes(`「${nm}」`));
+  const blocks = (view.blocks || []).filter((b) => b.rows.length || b.listed.length).map((b) => {
+    const seen = new Set();
+    const decorate = (r) => {
+      const hit = [...questionNames].filter((nm) => r.s.includes(`「${nm}」`) && !seen.has(nm));
+      hit.forEach((nm) => seen.add(nm));
+      return { ...r, solid: r.strength === "strong" && r.cat !== "tent", warn: hit,
+        chip: r.cat === "you" ? null : T.chips[r.cat] || T.chips.none,
+        where: r.tables && r.tables.length ? r.tables.join("、") : (b.uses || []).join("、") };
+    };
+    const shown = (fold ? b.rows.filter(keep) : b.rows).map(decorate);
+    const rest = fold ? b.rows.filter((r) => !keep(r)).map(decorate) : [];
+    return { title: b.title, listed: b.listed, shown, rest };
+  });
+  return { n, groups, cats, summary, use, steps, blocks, fold, total: unconfirmed.length };
+}
+
+/** A group's line in the step-6 panel. */
+export function groupLine(group) {
+  if (group.kind === "question") {
+    return group.items.length > 1 ? `：目录里还有 ${group.items.length} 个没答的问题` : "：目录里还有没答的问题";
+  }
+  return "：" + (group.items[0].what || "");
+}
+
+// ------------------------------------------------------------------ W2: against the turn before
+
+/** What the comparison strip says, line by line (pure: the page draws it, node tests it). */
+export function compareModel(cmp) {
+  const changed = cmp.sql.lines.filter(([op]) => op !== " ").length;
+  const sqlLine = (cmp.sql.changed ? `SQL：改了 ${changed} 行（展开看）` : "SQL：无变化")
+    + (cmp.sql.normalised ? "" : "（有一方未能规范化：按原文比较，排版不同也会显示为改动）");
+  const p = cmp.placeholders;
+  const placeLine = !p ? null
+    : !p.added.length && !p.removed.length ? (p.same.length ? `占位：不变（${p.same.length} 处）` : null)
+      : "占位：" + [p.added.length ? `新增 ${p.added.join("、")}` : null, p.removed.length ? `去掉 ${p.removed.join("、")}` : null,
+        p.same.length ? `不变 ${p.same.length} 处` : null].filter(Boolean).join(" / ");
+  return {
+    title: cmp.title + (cmp.unchanged ? "：无变化" : ""),
+    lines: [cmp.role_note ? `模型说明：${cmp.role_note}` : null, cmp.table_switch, sqlLine, placeLine].filter(Boolean),
+    back: `回到第 ${cmp.against} 轮的 SQL`,
+  };
+}
+
+// ------------------------------------------------------------------ W1: the question card, changing a step
+
+/** The question card of a turn's 未决问题 (``card`` from the reasoning view's ``open_card``).
+ * Clickable only on the latest turn; each option sends its whole text, never its number. A
+ * default that is not one of the options is its own line. */
+export function questionCard(card, turn, latest, answeredBy) {
+  if (!card) return null;
+  const prefix = `（回答第 ${turn} 轮的问题）`;
+  const marked = card.options.includes(card.default);
+  return {
+    text: card.text,
+    clickable: Boolean(latest),
+    options: card.options.map((option) => ({ label: option, send: prefix + option,
+      isDefault: marked && option === card.default })),
+    defaultLine: card.default && !marked ? `暂按此计算：${card.default}` : null,
+    other: (said) => prefix + said.trim(),
+    answered: latest ? null : (answeredBy ? `后来第 ${turn + 1} 轮问的是：「${answeredBy}」` : "后来没有再问"),
+  };
+}
+
+/** Rows a reader may change by a follow-up (W1): 暂定, 答案没写明, 答案没写依据. Each change
+ * names the text it replaces -- the answer's condition rows when there are any (the reader
+ * picks one when several), else the query fragment. */
+export function changeChoices(row) {
+  if (!["tent", "maybe", "none"].includes(row.cat) || row.kind === "fallback") return null;
+  const said = (row.basis || []).filter(Boolean);
+  return said.length ? said : (row.sql || []).slice(0, 1);
+}
+
+export function changeText(original, wanted) {
+  return `把『${original}』改为：${wanted.trim()}`;
+}
