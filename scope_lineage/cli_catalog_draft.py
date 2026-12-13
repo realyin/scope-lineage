@@ -177,11 +177,15 @@ def run_digest(args: argparse.Namespace) -> int:
     warn_unfit(documents, packets, confirmations=confirmations)
     if lookups is not None:
         written = lookups["tables"]
-        unwritten = [entry["table"] for entry in digest["tables"] if entry["table"] not in written]
+        sources = [entry["table"] for entry in digest["tables"] if entry.get("kind") == "source"]
+        unwritten = [entry["table"] for entry in digest["tables"]
+                     if entry["table"] not in written and entry["table"] not in sources]
         print(
             f"  lineage: {len(unwritten)} table(s) with no writing statement in the lineage"
             + (f" ({', '.join(unwritten)})" if unwritten else "")
         )
+        if sources:
+            print(f"  source tables: {len(sources)} (read only, expected: {', '.join(sources)})")
     if "catalog" in digest:
         gaps = digest["catalog"]
         unbound = sum(len(columns) for columns in gaps["columns_without_binding"].values())

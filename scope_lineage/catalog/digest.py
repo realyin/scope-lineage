@@ -113,6 +113,8 @@ def _table(document: dict, facts: dict, code_sets: list[dict], types: dict) -> d
     concept = document.get("concept") or {}
     entry: dict = {
         "table": bare_table(document["table"]),
+        # A table the corpus only reads (`kind: "source"`): no rules, no upstream.
+        **({"kind": "source"} if document.get("kind") == "source" else {}),
         "what": summary["what"],
         "concept": concept.get("concept"),
         "representation_kind": concept.get("representation_kind"),
@@ -401,6 +403,8 @@ def _table_section(entry: dict) -> list[str]:
     lines = [
         f"## {entry['table']}",
         "",
+        *(["- Source table: no task in this corpus was parsed writing it; no rules, no upstream"]
+          if entry.get("kind") == "source" else []),
         f"- What: {entry['what']}",
         f"- Concept: {concept}{kind}",
         f"- Row: {entry['row']}",
