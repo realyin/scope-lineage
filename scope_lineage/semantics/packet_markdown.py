@@ -39,12 +39,67 @@ def render_packet_markdown(packet: dict) -> str:
         *_marker_note(packet),
         "",
     ]
-    lines += _target(packet["target"])
-    lines += _tasks(packet["tasks"], packet["table"])
-    lines += _inputs(packet["inputs"], packet["lineage"]["rules"])
-    lines += _lineage(packet["lineage"], packet["tasks"])
-    lines += _column_order(packet["target"])
+    if packet.get("kind") == "source":
+        lines += _source_body(packet)
+    else:
+        lines += _target(packet["target"])
+        lines += _tasks(packet["tasks"], packet["table"])
+        lines += _inputs(packet["inputs"], packet["lineage"]["rules"])
+        lines += _lineage(packet["lineage"], packet["tasks"])
+        lines += _column_order(packet["target"])
     return _CONTROL.sub("", "\n".join(lines).rstrip("\n") + "\n")
+
+
+SOURCE_NOTE = "源表：这份语料里没有解析到写入它的任务"
+
+
+def _source_body(packet: dict) -> list[str]:
+    """A source table's packet: the numbered sections keep their numbers (the checks'
+    messages cite them), the producing ones say there is nothing, and 6 is its readers."""
+    none = f"{SOURCE_NOTE}，本节为空。"
+    return [
+        f"> {SOURCE_NOTE}：没有加工过程、过滤规则与上游。它的事实只有第 1 节的元数据和第 6 节"
+        "读它的任务怎么读它；读者的过滤是读者自己的口径，不是本表的范围。",
+        "",
+        *_target(packet["target"]),
+        "## 2. 生产任务", "", none, "",
+        "## 3. 输入表", "", none, "",
+        "## 4. 血缘事实", "", f"4.1–4.3：{none}", "",
+        *_neighbours(packet["lineage"]),
+        *_column_order(packet["target"]),
+        *_readers(packet.get("readers") or []),
+    ]
+
+
+def _readers(readers: list[dict]) -> list[str]:
+    lines = ["## 6. 读它的任务", ""]
+    if not readers:
+        return [*lines, "（语料里没有读它的语句）", ""]
+    for index, reader in enumerate(readers, start=1):
+        read = "；".join(
+            f"{_code(c['name'])}（{'、'.join(_READ_BY.get(u, u) for u in c['usages']) or '—'}）"
+            for c in reader["read_columns"]) or "—"
+        lines += [
+            f"### 6.{index} {_code(reader['task'])}",
+            "",
+            f"- 写入的表：{_names(reader['tables'])}；读法：{_text(reader['role_in_task'])}",
+            f"- 读到的列：{read}",
+            "",
+            "| 规则 | 表达式 | 本表的列 | 分区过滤 |",
+            "| --- | --- | --- | --- |",
+            *[f"| {_text(rule['kind'])} | {_code(rule['expression'])} | "
+              f"{_names(rule['columns'])} | {'是' if rule['partition_filter'] else '—'} |"
+              for rule in reader["rules"]],
+            *(["| — | — | — | — |"] if not reader["rules"] else []),
+            "",
+            "| 本表的列 | 读者写出的列 | 加工 | 摘要 |",
+            "| --- | --- | --- | --- |",
+            *[f"| {_code(item['source'])} | {_code(item['column'])} | {_text(item['transform'])} | "
+              f"{_text(item['summary'])} |" for item in reader["columns"]],
+            *(["| — | — | — | — |"] if not reader["columns"] else []),
+            "",
+        ]
+    return lines
 
 
 # W1: a C0 control character (a NUL in a column comment, most often) makes ``grep`` take

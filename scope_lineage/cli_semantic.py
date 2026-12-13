@@ -44,7 +44,7 @@ from .scope.sql_comments import redact_comments_in_sql
 from .semantics import (
     CONFIRMATIONS_FORMAT,
     DOC_FORMAT,
-    UnknownTables,
+    PacketRefused,
     apply_confirmations,
     build_packets,
     render_packet_markdown,
@@ -393,15 +393,19 @@ def _run_packet(args: argparse.Namespace) -> int:
             glossary=glossary, patched=_patched_comments(patch),
             name_convention=profile.name_convention,
         )
-    except UnknownTables as error:
+    except PacketRefused as error:
         print(str(error), file=sys.stderr)
         return 1
     _write_packets(Path(args.out), packets)
     missing = sum(1 for p in packets for task in p["tasks"] if task["sql"] is None)
+    sources = [p["table"] for p in packets if p.get("kind") == "source"]
     print(
         f"Packed {len(packets)} table(s) from {len(loaded.documents)} task(s) "
-        f"(tasks_without_sql={missing}, {loaded.counters()}{_patch_report(patch)})"
+        f"(tasks_without_sql={missing}, {loaded.counters()}{_patch_report(patch)}"
+        f"{f', source_tables={len(sources)}' if sources else ''})"
     )
+    for table in sources:
+        print(f"  source table: {table} (no task in this corpus was parsed writing it)")
     return 0
 
 
@@ -420,8 +424,11 @@ def _related_paths(paths: list[Path], only: list[str], *, input_producers: bool)
     wanted = {bare_table(name) for name in only}
     first = _parsed(_mentioning(paths, wanted))
     producers = {path: doc for path, doc in first.items() if document_writes(doc) & wanted}
+    # A table nothing here writes is a source table: its packet is how its readers read it.
+    sources = wanted - set().union(*(document_writes(doc) for doc in first.values()))
+    readers = {path for path, doc in first.items() if document_reads(doc) & sources}
     if not input_producers:
-        return sorted(producers)
+        return sorted({*producers, *readers})
     inputs = set().union(*(document_reads(doc) for doc in producers.values())) - wanted
     rest = [path for path in paths if path not in first]
     second = _parsed(_mentioning(rest, inputs))

@@ -13,6 +13,7 @@ Everything leaving this module passes :func:`~.names.scrub`: no owner key, no em
 
 from __future__ import annotations
 
+import re
 from typing import Callable, Iterable, Mapping, Optional
 
 from . import packet_facts as facts
@@ -34,12 +35,19 @@ PACKET_FORMAT = "table-semantics-packet/1"
 MetadataLookup = Callable[[str], Optional[dict]]
 
 
-class UnknownTables(ValueError):
-    """``--only`` named a table the corpus does not write."""
+class PacketRefused(ValueError):
+    """``--only`` named a table no packet can be built for; the message says why."""
+
+
+class UnknownTables(PacketRefused):
+    """``--only`` named a table the corpus neither writes nor reads."""
 
     def __init__(self, names: list[str]):
-        super().__init__(f"no table written by the corpus is named {', '.join(names)}")
+        super().__init__(f"the corpus neither writes nor reads a table named {', '.join(names)}")
         self.names = names
+
+
+SOURCE_KIND = "source"
 
 
 def build_packets(
@@ -76,6 +84,9 @@ def build_packets(
     producers = [
         pair for pair in documents if wanted is None or document_writes(pair[0]) & wanted
     ]
+    sources = sorted(wanted - set().union(*(document_writes(d) for d, _ in documents))) \
+        if wanted else []
+    readers = [pair for pair in documents if document_reads(pair[0]) & set(sources)]
     profiles, cards = _profiles(producers, documents, cards)
     produced = _produced_statements(profiles)
     statements = _lineage_statements(producers)
@@ -85,7 +96,63 @@ def build_packets(
     )
     corpus.script = _task_statements(profiles)
     corpus.name_convention = name_convention
-    return [_packet(table, produced[table], corpus) for table in _selected(produced, only)]
+    _check_sources(sources, corpus, tasks)
+    reading = _reading_statements(_profiles(readers, documents, cards)[0], set(sources))
+    selected = _selected({**produced, **{table: [] for table in sources}}, only)
+    return [
+        _source_packet(table, reading.get(table, []), corpus) if table in sources
+        else _packet(table, produced[table], corpus)
+        for table in selected
+    ]
+
+
+def _check_sources(sources: list[str], corpus, tasks: Iterable[dict]) -> None:
+    """A table only read gets a packet when the corpus reads it and its metadata is known.
+
+    Refused, in order: a table nothing reads (no card) and no metadata knows; a table a
+    task's SQL writes though the lineage has no such write (a task that did not parse --
+    calling it a source table would say something false); a table with no metadata,
+    whose packet would have no columns of its own.
+    """
+    unknown = [t for t in sources if not corpus.card(t) and not corpus.metadata(t)]
+    if unknown:
+        raise UnknownTables(unknown)
+    for table in sources:
+        writer = _unparsed_writer(table, tasks)
+        if writer:
+            raise PacketRefused(
+                f"{table} is written by task {writer} but its lineage has no write: re-parse it")
+    missing = [t for t in sources if not (corpus.metadata(t) or {}).get("columns")]
+    if missing:
+        raise PacketRefused(
+            f"no metadata for source table {', '.join(missing)}: "
+            "a table only read needs --schema columns")
+
+
+_WRITE = re.compile(
+    r"\b(?:INSERT\s+(?:INTO|OVERWRITE)(?:\s+TABLE)?|CREATE\s+(?:OR\s+REPLACE\s+)?TABLE"
+    r"(?:\s+IF\s+NOT\s+EXISTS)?)\s+([`\w.${}]+)", re.IGNORECASE)
+
+
+def _unparsed_writer(table: str, tasks: Iterable[dict]) -> str | None:
+    """The name of a task whose SQL text writes ``table``, read without parsing it."""
+    for record in tasks:
+        for name in _WRITE.findall(str(record.get("sql") or "")):
+            if bare_table(name.replace("`", "")) == table:
+                return str(record.get("name"))
+    return None
+
+
+def _reading_statements(profiles: list[dict], sources: set[str]) -> dict[str, list[tuple]]:
+    """``source table -> [(task, statement profile)]`` of every statement reading it."""
+    found: dict[str, list[tuple]] = {}
+    for profile in profiles:
+        task = str(profile.get("task_id") or (profile.get("task") or {}).get("task_name") or "")
+        for statement in profile.get("statements") or [profile]:
+            read = {bare_table(item.get("table")) for item in statement.get("inputs") or []}
+            for table in read & sources:
+                found.setdefault(table, []).append((task, statement))
+    return found
 
 
 def document_writes(document: dict) -> set[str]:
@@ -309,7 +376,66 @@ class _Corpus:
         return self._reads.get(task)
 
 
-def _packet(table: str, statements: list[tuple[str, dict]], corpus: _Corpus) -> dict:
+def _source_packet(table: str, reading: list[tuple[str, dict]], corpus: _Corpus) -> dict:
+    """A table the corpus only reads: a written table's packet with every producing fact
+    empty, ``kind: "source"`` and ``readers`` -- how each reading task reads it."""
+    packet = _packet(table, [], corpus, extra={
+        "kind": SOURCE_KIND, "readers": source_readers(table, reading, corpus)})
+    return packet
+
+
+def source_readers(table: str, reading: list[tuple[str, dict]], corpus: _Corpus) -> list[dict]:
+    """Per reading task: what it writes, how its table card says it reads ``table``, the
+    rules that name ``table``'s columns and the columns it writes from them.
+
+    Rules and columns are deduplicated by what they say and carry no task-local number,
+    so another reader changing a line elsewhere does not change them.
+    """
+    by_task: dict[str, list[dict]] = {}
+    for task, statement in reading:
+        by_task.setdefault(task, []).append(statement)
+    usage = {str(item.get("task")): item for item in corpus.card(table).get("consumed_by") or []}
+    readers = []
+    for task in sorted(by_task):
+        rules, columns = [], []
+        for statement in by_task[task]:
+            for rule in facts.statement_rules(task, statement):
+                if table not in {bare_table(name) for name in rule.get("tables") or []}:
+                    continue
+                entry = {
+                    "kind": rule["kind"], "expression": rule.get("expression"),
+                    "columns": sorted(c for c in rule.get("columns") or []
+                                      if bare_table(c.rsplit(".", 1)[0]) == table),
+                    "partition_filter": rule.get("partition_filter", False),
+                    **({"join_type": rule["join_type"]} if rule.get("join_type") else {}),
+                }
+                if entry not in rules:
+                    rules.append(entry)
+            target = bare_table((statement.get("task") or {}).get("target_table"))
+            for field in statement.get("fields") or []:
+                for source in field.get("sources") or []:
+                    if bare_table(source.get("table")) != table:
+                        continue
+                    entry = {"source": source.get("column"),
+                             "column": f"{target}.{field.get('column')}",
+                             "transform": field.get("transform"), "summary": field.get("summary")}
+                    if entry not in columns:
+                        columns.append(entry)
+        card = usage.get(task) or {}
+        readers.append({
+            "task": task,
+            "tables": corpus.tables_written_by(task),
+            "role_in_task": card.get("role_in_task"),
+            "read_columns": [{"name": c.get("name"), "usages": c.get("usages") or []}
+                             for c in card.get("columns") or []],
+            "rules": rules,
+            "columns": columns,
+        })
+    return readers
+
+
+def _packet(table: str, statements: list[tuple[str, dict]], corpus: _Corpus,
+            extra: Mapping | None = None) -> dict:
     # Every rule row first, numbered once, then every note that names a rule by its number;
     # a note never adds or drops a rule (README 裁决 12).
     rules = [rule for task, statement in statements for rule in facts.statement_rules(task, statement)]
@@ -336,6 +462,7 @@ def _packet(table: str, statements: list[tuple[str, dict]], corpus: _Corpus) -> 
     packet = scrub({
         "doc_format": PACKET_FORMAT,
         "table": table,
+        **({"kind": extra["kind"]} if extra else {}),
         "packet_digest": "",
         **({"comment_marker_keys": markers} if markers else {}),
         "target": target,
@@ -343,6 +470,7 @@ def _packet(table: str, statements: list[tuple[str, dict]], corpus: _Corpus) -> 
                                [column["name"] for column in target["columns"]]),
         "inputs": inputs,
         "lineage": lineage,
+        **({"readers": extra["readers"]} if extra else {}),
     })
     packet["packet_digest"] = packet_digest(packet)
     return packet

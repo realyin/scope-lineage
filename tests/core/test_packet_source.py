@@ -1,0 +1,131 @@
+"""``semantic packet --only <source table>``: a packet for a table the corpus only reads.
+
+A source table has no producing task: its packet carries its metadata and how its
+readers read it (``readers``), every other section is empty, and ``kind`` says so. A
+written table's packet is byte for byte what it was, whatever else ``--only`` names.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from .table_semantics_demo import DEMO_TABLE, copy_corpus, pack, parse_corpus, read_json
+
+SOURCE = "demo_ods.ods_core_customer_df"
+
+
+@pytest.fixture(scope="module")
+def demo(tmp_path_factory) -> tuple[Path, Path]:
+    work = tmp_path_factory.mktemp("source")
+    corpus = copy_corpus(work / "corpus")
+    return corpus, parse_corpus(corpus, work / "lineage")
+
+
+def _packed(demo, out: Path, *only: str, schema: bool = True) -> tuple[int, Path]:
+    corpus, lineage = demo
+    extra = ["--only", *only] if only else []
+    if not schema:
+        from .table_semantics_demo import run
+
+        code = run("semantic", "packet", "--lineage", lineage, "--tasks", corpus / "tasks",
+                   "--out", out, *extra)
+        return code, out
+    return pack(corpus, lineage, out, *extra), out
+
+
+def test_a_source_table_gets_a_packet_of_kind_source(demo, tmp_path) -> None:
+    code, out = _packed(demo, tmp_path / "p", SOURCE)
+    assert code == 0
+    packet = read_json(out / SOURCE / "packet.json")
+    written = read_json(_packed(demo, tmp_path / "w", DEMO_TABLE)[1] / DEMO_TABLE / "packet.json")
+    assert packet["kind"] == "source"
+    assert set(packet) == set(written) | {"kind", "readers"}
+    assert set(packet["lineage"]) >= {"columns", "rules", "keys", "upstream_tables"}
+    assert packet["tasks"] == [] and packet["inputs"] == []
+    assert packet["lineage"]["rules"] == [] and packet["lineage"]["upstream_tables"] == []
+    assert [c["name"] for c in packet["target"]["columns"]][:2] == ["cust_no", "verified_no"]
+    assert packet["target"]["metadata_source"] == "schema"
+
+
+def test_the_readers_say_how_each_reading_task_reads_it(demo, tmp_path) -> None:
+    packet = read_json(_packed(demo, tmp_path / "p", SOURCE)[1] / SOURCE / "packet.json")
+    (reader,) = packet["readers"]
+    assert reader["task"] == "dwd_party_customer_info_daily"
+    assert reader["tables"] == [DEMO_TABLE]
+    # The filter on the table itself is kept; `rn = 1` reads the subquery, not the table.
+    expressions = [rule["expression"] for rule in reader["rules"]]
+    assert any("dt" in text and "bizdate" in text for text in expressions)
+    assert not any("rn" in text for text in expressions)
+    assert all("id" not in rule for rule in reader["rules"])
+    # Column lineage goes through the subquery: the reader's column and where it comes from.
+    by_source = {item["source"]: item for item in reader["columns"]}
+    assert by_source["cust_no"]["column"] == f"{DEMO_TABLE}.customer_id"
+    assert by_source["gender"]["column"] == f"{DEMO_TABLE}.gender_cd"
+
+
+def test_the_packet_markdown_says_it_is_a_source_table(demo, tmp_path) -> None:
+    out = _packed(demo, tmp_path / "p", SOURCE)[1]
+    text = (out / SOURCE / "packet.md").read_text(encoding="utf-8")
+    assert "源表：这份语料里没有解析到写入它的任务" in text
+    assert "dwd_party_customer_info_daily" in text
+
+
+def test_a_table_the_corpus_does_not_know_is_refused(demo, tmp_path, capsys) -> None:
+    code, _ = _packed(demo, tmp_path / "p", "demo_ods.no_such_table")
+    assert code == 1
+    assert "the corpus neither writes nor reads a table named demo_ods.no_such_table" in (
+        capsys.readouterr().err)
+
+
+def test_a_source_table_without_metadata_is_refused(demo, tmp_path, capsys) -> None:
+    code, _ = _packed(demo, tmp_path / "p", SOURCE, schema=False)
+    assert code == 1
+    assert f"no metadata for source table {SOURCE}" in capsys.readouterr().err
+
+
+def test_a_table_a_task_writes_but_the_lineage_misses_is_refused(demo, tmp_path, capsys) -> None:
+    corpus, lineage = demo
+    other = copy_corpus(tmp_path / "corpus")
+    task = {"meta": {"task_name": "unparsed_writer", "sql": (
+        f"INSERT OVERWRITE TABLE {SOURCE} PARTITION (dt = '${{bizdate}}') SELECT 1")}}
+    (other / "tasks" / "unparsed_writer.json").write_text(json.dumps(task), encoding="utf-8")
+    code = pack(other, lineage, tmp_path / "p", "--only", SOURCE)
+    assert code == 1
+    assert f"{SOURCE} is written by task unparsed_writer but its lineage has no write" in (
+        capsys.readouterr().err)
+
+
+def test_naming_a_source_table_too_leaves_the_written_tables_packet_alone(demo, tmp_path) -> None:
+    alone = _packed(demo, tmp_path / "a", DEMO_TABLE)[1]
+    mixed = _packed(demo, tmp_path / "m", DEMO_TABLE, SOURCE)[1]
+    for name in ("packet.json", "packet.md"):
+        assert (mixed / DEMO_TABLE / name).read_bytes() == (alone / DEMO_TABLE / name).read_bytes()
+
+
+def test_without_only_no_source_table_is_packed(demo, tmp_path) -> None:
+    out = _packed(demo, tmp_path / "p")[1]
+    assert not (out / SOURCE).exists()
+    assert all(read_json(path).get("kind") is None for path in out.glob("*/packet.json"))
+
+
+def test_the_summary_line_counts_and_names_the_source_tables(demo, tmp_path, capsys) -> None:
+    _packed(demo, tmp_path / "p", DEMO_TABLE, SOURCE)
+    out = capsys.readouterr().out
+    assert "source_tables=1" in out
+    assert f"source table: {SOURCE}" in out
+
+
+def test_with_table_cards_the_readers_lineage_is_still_loaded(demo, tmp_path) -> None:
+    """S3 passes ``--tables``: then only producers were loaded, and a source table had none."""
+    from .table_semantics_demo import run
+
+    corpus, lineage = demo
+    assert run("tables", "--lineage", lineage, "--out", tmp_path / "cards") == 0
+    out = tmp_path / "p"
+    assert pack(corpus, lineage, out, "--tables", tmp_path / "cards" / "tables.json",
+                "--only", SOURCE) == 0
+    (reader,) = read_json(out / SOURCE / "packet.json")["readers"]
+    assert reader["rules"] and reader["columns"]
