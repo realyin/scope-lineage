@@ -424,14 +424,21 @@ def source_readers(table: str, reading: list[tuple[str, dict]], corpus: _Corpus)
     for task in sorted(by_task):
         rules, columns = [], []
         for statement in by_task[task]:
-            for rule in facts.statement_rules(task, statement):
+            statement_rules = facts.statement_rules(task, statement)
+            # Judged the way a written table's packet judges its inputs: a filter by the
+            # metadata's partition columns, a JOIN by the ON conditions that pick this
+            # table's partitions (``partition_reads``).
+            facts.mark_partition_filters(statement_rules, corpus.metadata)
+            for rule in statement_rules:
                 if table not in {bare_table(name) for name in rule.get("tables") or []}:
                     continue
+                reads_partition = any(bare_table(read["table"]) == table
+                                      for read in rule.get("partition_reads") or [])
                 entry = {
                     "kind": rule["kind"], "expression": rule.get("expression"),
                     "columns": sorted(c for c in rule.get("columns") or []
                                       if bare_table(c.rsplit(".", 1)[0]) == table),
-                    "partition_filter": rule.get("partition_filter", False),
+                    "partition_filter": bool(rule.get("partition_filter")) or reads_partition,
                     **({"join_type": rule["join_type"]} if rule.get("join_type") else {}),
                 }
                 if entry not in rules:

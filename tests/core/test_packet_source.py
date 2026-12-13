@@ -159,3 +159,26 @@ def test_create_table_as_select_is_a_write(demo, tmp_path, capsys) -> None:
     (other / "tasks" / "ctas.json").write_text(json.dumps(task), encoding="utf-8")
     assert pack(other, lineage, tmp_path / "p", "--only", SOURCE) == 1
     assert "written by task ctas" in capsys.readouterr().err
+
+
+def test_a_join_that_picks_the_source_tables_partition_is_a_partition_filter(demo, tmp_path) -> None:
+    """``JOIN src cr ON ... AND cr.dt = '${bizdate}'`` reads one partition of the source
+    table, as the written table's packet already says (``partition_reads``); the reader's
+    rule says the same, and so does ``packet.md``."""
+    source = "demo_ods.ods_credit_limit_df"
+    out = _packed(demo, tmp_path / "p", source)[1]
+    (reader,) = read_json(out / source / "packet.json")["readers"]
+    (join,) = [rule for rule in reader["rules"] if rule["kind"] == "join"]
+    assert "cr.dt" in join["expression"].replace("`", "")
+    assert join["partition_filter"] is True
+    text = (out / source / "packet.md").read_text(encoding="utf-8")
+    row = next(line for line in text.splitlines() if line.startswith("| join |"))
+    assert row.endswith("| 是 |")
+
+
+def test_a_where_on_the_source_tables_partition_column_is_judged_by_its_metadata(demo, tmp_path) -> None:
+    out = _packed(demo, tmp_path / "p", SOURCE)[1]
+    (reader,) = read_json(out / SOURCE / "packet.json")["readers"]
+    (dt,) = [rule for rule in reader["rules"]
+             if rule["kind"] == "filter" and rule["columns"] == [f"{SOURCE}.dt"]]
+    assert dt["partition_filter"] is True
