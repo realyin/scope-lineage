@@ -1,4 +1,4 @@
-# 表语义提示词（table-semantics-prompt@17）
+# 表语义提示词（table-semantics-prompt@18）
 
 用法：Agent 为每张目标表把这份提示词连同它的材料包 `<packets>/<db.table>/packet.md` 交给模型，
 模型输出一份 `table-semantics/1` JSON（格式见 `docs/zh-CN/table-semantics.md`，Schema 见
@@ -55,6 +55,19 @@
 
   下面 `how_to_read` 第②点和「容易写错的地方」第 2 条要判断的分区列，以这一行为准。这一行只有通用的一句
   「UPDATE 不改该列时行留在原分区」时（旧材料包），才按那两处说的看 2.1 SQL。
+
+## 源表（材料包开头写「源表：这份语料里没有解析到写入它的任务」时）
+
+源表只被读、没有生产任务。材料包只有第 1 节元数据、4.4 上下游和第 6 节「读它的任务」。写法：
+
+- 顶层写 `"kind": "source"`；不写 `task` / `tasks` / `steps`；`rules` 写 `[]`；`summary.upstream` 写 `[]`。
+- 来源只用 `comment` / `metadata` / `inferred` / `confirmed`；从读者的读法看出来的一律 `inferred`。
+- `summary.scope` 只写注释、元数据或负责人确认的范围；读者的过滤是读者自己的口径，**不是本表的范围**，
+  也不要写进 what、row、good_for、列含义。读者怎么读写进 `summary.downstream` 或列的 `watch`。
+- 列的 `derivation` 写空串，不写 `source_columns`。
+- 行粒度：注释或主键写明的 `declared`，从读者的关联键、去重键看出来的 `inferred`；不写 `proven`。
+- 刷新：从分区与读者的读法推断，写 `inferred`。
+- 码值只从列注释来；读者 SQL 里见到、注释没写含义的值标 `unconfirmed: true` 并提问。空串码值一律标 `unconfirmed`（注释写了也一样），只有负责人确认才去掉。
 
 ## 已确认的业务事实
 
@@ -279,7 +292,7 @@ SQL 显示取的是员工 id）时，按实际写，加一条 `conflict` 的 `wa
    依据）、`cycle`、
    `outputs`、`upstream_tasks`、`downstream_tasks`。多个任务写同一张表时改用 `tasks` 列表。
 6. **其余键**：`doc_format` 写 `table-semantics/1`；`table` 写 `库.表`；`packet_digest` 从材料包照抄；
-   `generator` 写 `{"prompt": "table-semantics-prompt@17"}`。调用方给了本体目录里这张表对应的概念与
+   `generator` 写 `{"prompt": "table-semantics-prompt@18"}`。调用方给了本体目录里这张表对应的概念与
    表现类型时，写 `concept`（`{"concept": "concept:<id>", "representation_kind": "<kind>"}`）。
 
 ## 容易写错的地方（来自验收）
