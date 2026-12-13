@@ -356,6 +356,39 @@ ENDPOINTS = [
         "params": {"concept": "a concept id", "table": "a db.table", "metric": "a metric id"},
     },
     {
+        "method": "GET", "path": "/api/ask/models", "ask": True,
+        "description": ("The models of --ask-models with those added on the page: connections ({id, "
+                        "name, provider}: never a URL or a variable name), models ({id, label, model, "
+                        "effort, max_tokens, connection, page, stale, available, reason, default}), "
+                        "writable and reason. 404 without --ask-models; 403 on a server other "
+                        "machines reach (--ask-allow-remote does not open it)."),
+        "params": {},
+    },
+    {
+        "method": "POST", "path": "/api/ask/models/add", "ask": True,
+        "description": ("Add a model on a connection of the --ask-models file: connection, id, model, "
+                        "and optionally label, effort, max_tokens, default. Written to <FILE>.page.json "
+                        "(the main file is never written); in use at once. 400 for any other field "
+                        "(base_url, api_key_env, a switch) or an unknown connection; 409 when the "
+                        "folder cannot be written."),
+        "params": {"body": "application/json"},
+    },
+    {
+        "method": "POST", "path": "/api/ask/models/update", "ask": True,
+        "description": "Change a page model's label, model, effort, max_tokens or default (id names it).",
+        "params": {"body": "application/json"},
+    },
+    {
+        "method": "POST", "path": "/api/ask/models/delete", "ask": True,
+        "description": "Delete a page model (id).",
+        "params": {"body": "application/json"},
+    },
+    {
+        "method": "POST", "path": "/api/ask/models/default", "ask": True,
+        "description": "Make any model the default (id), or null: back to the --ask-models file's.",
+        "params": {"body": "application/json"},
+    },
+    {
         "method": "POST", "path": "/api/ask/mark", "ask": True,
         "description": ("Mark a finished answer 有用 (helpful) or 已确认 (confirmed, with an optional note "
                         "of up to 200 characters), or clear its mark (level null). Marked answers are "
@@ -686,6 +719,11 @@ class CatalogHandler(BaseHTTPRequestHandler):
             "/api/graph": {"GET": self._graph},
             "/api/page-facts": {"GET": self._page_facts},
             "/api/ask/usage": {"GET": self._ask_usage},
+            "/api/ask/models": {"GET": self._models_view},
+            "/api/ask/models/add": {"POST": self._models_add},
+            "/api/ask/models/update": {"POST": self._models_update},
+            "/api/ask/models/delete": {"POST": self._models_delete},
+            "/api/ask/models/default": {"POST": self._models_default},
             "/api/ask/common": {"GET": self._ask_common},
             "/api/semantics": {"GET": self._semantics},
             "/api/units": {"GET": self._units},
@@ -917,6 +955,56 @@ class CatalogHandler(BaseHTTPRequestHandler):
         limit = params.integer("limit", NEIGHBOURHOOD_LIMIT)
         self._answer(lambda: self.server.state.neighbourhood(concept, limit=limit), "json",
                      nothing_found=404)
+
+    # ------------------------------------------------------------------ page models (W4)
+
+    def _page_models(self):
+        service = self._asking()
+        manager = getattr(service, "page_models", None)
+        if manager is None:
+            raise RequestError(404, "not_configured", "models are added on the page only when the "
+                                                      "server is started with --ask-models FILE")
+        if self.server.models_refused:
+            raise RequestError(403, "forbidden_remote", "models are changed on the page only on a "
+                                                        "server no other machine can reach")
+        return manager
+
+    def _models_view(self, query: str) -> None:
+        _Params(query, set()).json_only()
+        self._send_json(200, self._page_models().view())
+
+    def _models_payload(self) -> dict:
+        body, content_type = self._read_body()
+        if content_type != "application/json":
+            raise RequestError(415, "unsupported_media_type", f"POST {self.path.partition('?')[0]} takes application/json")
+        return self._json_object(body)
+
+    def _models_change(self, call) -> None:
+        from .ask.page_models import PageModelsError
+
+        manager = self._page_models()
+        payload = self._models_payload()
+        try:
+            self._send_json(200, call(manager, payload))
+        except PageModelsError as error:
+            kinds = {400: "bad_request", 404: "not_found", 409: "conflict"}
+            raise RequestError(error.status, kinds.get(error.status, "bad_request"), error.message) from None
+
+    def _models_add(self, query: str) -> None:
+        _Params(query, set())
+        self._models_change(lambda manager, payload: manager.add(payload))
+
+    def _models_update(self, query: str) -> None:
+        _Params(query, set())
+        self._models_change(lambda manager, payload: manager.update(payload))
+
+    def _models_delete(self, query: str) -> None:
+        _Params(query, set())
+        self._models_change(lambda manager, payload: manager.delete(str(payload.get("id") or "")))
+
+    def _models_default(self, query: str) -> None:
+        _Params(query, set())
+        self._models_change(lambda manager, payload: manager.set_default(payload.get("id")))
 
     def _page_facts(self, query: str) -> None:
         _Params(query, set()).json_only()
@@ -1452,8 +1540,9 @@ class CatalogHTTPServer(ThreadingHTTPServer):
 
     def __init__(self, address, state: CatalogState, *, max_body: int, allowed_hosts, quiet,
                  ask=None, answers_remote_refused=False, ask_history_refused=False, owners=None,
-                 featured=None):
+                 featured=None, models_refused=False):
         self.state = state
+        self.models_refused = models_refused
         self.owners = owners
         self.featured = featured
         self.turn_tables: dict = {}  # run id -> the tables its SQL read (pages.turn_tables)
@@ -1494,4 +1583,5 @@ def make_server(
         (host, port), state, max_body=max_body, allowed_hosts=allowed, quiet=quiet, ask=ask,
         answers_remote_refused=elsewhere and not answers_allow_remote,
         ask_history_refused=elsewhere and not ask_allow_remote, owners=owners, featured=featured,
+        models_refused=elsewhere,
     )

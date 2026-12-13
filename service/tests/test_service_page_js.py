@@ -557,3 +557,25 @@ def test_related_columns_share_a_word_with_the_questions_column() -> None:
     got = _views("v.relatedColumns([{column: 'act_sign_date'}], [{column: 'contract_sign_tm'},"
                  " {column: 'amt'}, {column: 'plan_sign_date'}])")
     assert got == ["contract_sign_tm", "plan_sign_date"]
+
+
+# ------------------------------------------------------------------ W4: model manager
+
+
+def test_the_model_manager_offers_only_what_the_page_may_do() -> None:
+    view = {"writable": True, "connections": [{"id": "c1", "name": "大模型"}], "models": [
+        {"id": "big", "label": "大", "model": "m", "connection": "c1", "page": False, "stale": False,
+         "default": True, "available": True},
+        {"id": "mid", "label": "中", "model": "m2", "connection": "c1", "page": True, "stale": False,
+         "default": False, "available": True},
+        {"id": "old", "label": "旧", "model": "m3", "connection": None, "page": True, "stale": True,
+         "default": False, "available": False}]}
+    rows = _run("import { managerRows } from 'STATIC/ask.js';\n"
+                f"console.log(JSON.stringify([managerRows({json.dumps(view, ensure_ascii=False)}),"
+                f" managerRows({{...{json.dumps(view, ensure_ascii=False)}, writable: false}})]));")
+    writable, read_only = rows
+    big, mid, old = writable
+    assert (big["canEdit"], big["canDelete"], big["canDefault"]) == (False, False, False)
+    assert (mid["canEdit"], mid["canDelete"], mid["canDefault"], mid["connection"]) == (True, True, True, "大模型")
+    assert (old["canEdit"], old["canDelete"], old["canDefault"], old["connection"]) == (False, True, False, "连接已不在启动文件")
+    assert not any(r["canEdit"] or r["canDelete"] or r["canDefault"] for r in read_only)

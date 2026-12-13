@@ -333,3 +333,7 @@ a.button {
 .three-col { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 6px; }
 .three-col h4 { margin: 0 0 4px; font-size: 13px; color: var(--muted); }
 @media (max-width: 900px) { .three-col { grid-template-columns: 1fr; } }
+.ask-manage-box { margin: 8px 0; }
+.ask-manage-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.ask-manage-form input { width: 9em; }
+.ask-manage td button { margin-right: 4px; }

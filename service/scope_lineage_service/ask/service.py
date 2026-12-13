@@ -120,6 +120,7 @@ class AskService:
     ) -> None:
         self.tools = tools
         self.models = models if models is not None else ModelSet.single(model, reason)
+        self.page_models = None  # ask.page_models.PageModels, set when started with --ask-models
         self.limits = limits
         self.max_conversations = max_conversations
         self.max_idle_seconds = max_idle_seconds

@@ -149,7 +149,8 @@ class Panel {
           : `对话只存在服务内存里：服务重启或闲置超过 ${Math.round(info.conversations.max_idle_seconds / 60)} 分钟就没了。`,
         `每题上限：${info.limits.max_turns} 轮、${info.limits.max_tool_calls} 次工具调用、`,
         `${info.limits.max_output_tokens} 个输出 token、${info.limits.max_seconds} 秒。`),
-      form, this.runs);
+      form, this.manage = h("div", { class: "ask-manage" }), this.runs);
+    drawModelManager(this.manage, (view) => this.modelsChanged(view));
     this.historyList = h("ul", { class: "ask-history-list" });
     this.historyNote = h("p", { class: "muted ask-history-note" });
     const wide = typeof window.matchMedia === "function" && window.matchMedia("(min-width: 60rem)").matches;
@@ -169,6 +170,22 @@ class Panel {
     // 新对话 sits above the history (outside its fold, so it shows on a narrow screen too).
     this.side = h("div", { class: "ask-side" }, this.fresh, this.history);
     this.layout = h("div", { class: "ask-layout" }, this.side, this.root);
+  }
+
+  /** After the manager changed the models: the picker shows the new list and default. */
+  modelsChanged(view) {
+    const models = (view.models || []).filter((m) => !m.stale).map((m) => ({
+      id: m.id, label: m.label, available: m.available, reason: m.reason, default: m.default,
+    }));
+    this.models = models;
+    if (this.picker) {
+      const fresh = modelPicker(models);
+      this.picker.replaceWith(fresh);
+      this.picker = fresh;
+    } else if (models.length > 1) {
+      this.picker = modelPicker(models);
+      this.submit.before(h("label", { class: "ask-model" }, "模型 ", this.picker));
+    }
   }
 
   // ------------------------------------------------------------------ the history
@@ -425,6 +442,80 @@ class Panel {
     }
     if (this.root.isConnected) this.loadHistory();
   }
+}
+
+// ------------------------------------------------------------------ models added on the page (W4)
+
+/** The manager's rows: [{id, label, model, connection name, what can be done}]. */
+export function managerRows(view) {
+  const names = new Map((view.connections || []).map((c) => [c.id, c.name]));
+  return (view.models || []).map((m) => ({
+    id: m.id, label: m.label, model: m.model || "", effort: m.effort, maxTokens: m.max_tokens,
+    connection: m.stale ? "连接已不在启动文件" : (names.get(m.connection) || "—"),
+    page: m.page, stale: m.stale, isDefault: m.default, available: m.available,
+    canEdit: m.page && !m.stale && view.writable, canDelete: m.page && view.writable,
+    canDefault: !m.default && !m.stale && m.available && view.writable,
+  }));
+}
+
+/** 管理模型: shown only when the server lists /api/ask/models and answers it (started with
+ * --ask-models, reachable from this machine only). Add on a connection, change or delete a
+ * page model, make any model the default; the connection's address never shows. */
+async function drawModelManager(box, changed) {
+  const { status, body } = await api("/api/ask/models").catch(() => ({ status: 0 }));
+  if (status !== 200 || !body) return;
+  const note = h("p", { class: "muted", role: "status" });
+  const call = async (path, payload) => {
+    note.textContent = "正在保存……";
+    const { status: code, body: answerBody } = await postJson(path, payload);
+    if (code !== 200) {
+      note.textContent = answerBody && answerBody.error ? answerBody.error.message : `没保存（HTTP ${code}）`;
+      return;
+    }
+    note.textContent = "已保存，马上生效。";
+    draw(answerBody);
+    changed(answerBody);
+  };
+  const draw = (view) => {
+    const rows = managerRows(view).map((row) => h("tr", {},
+      h("td", {}, row.label, row.isDefault ? badge("默认") : null, row.page ? badge("页面加的") : null),
+      h("td", {}, code(row.model)), h("td", {}, row.connection),
+      h("td", {}, row.effort || "—", row.maxTokens ? ` · ${row.maxTokens}` : ""),
+      h("td", {},
+        row.canDefault ? h("button", { type: "button", onclick: () => call("/api/ask/models/default", { id: row.id }) }, "设为默认") : null,
+        row.canEdit ? h("button", { type: "button", onclick: () => {
+          const label = window.prompt("新的显示名", row.label);
+          if (label) call("/api/ask/models/update", { id: row.id, label });
+        } }, "改名") : null,
+        row.canDelete ? h("button", { type: "button", onclick: () => call("/api/ask/models/delete", { id: row.id }) }, "删除") : null)));
+    const fields = {
+      connection: h("select", { "aria-label": "连接" }, (view.connections || []).map((c) => h("option", { value: c.id }, c.name))),
+      id: h("input", { placeholder: "id（小写字母数字）", "aria-label": "模型 id", maxlength: "40" }),
+      label: h("input", { placeholder: "显示名", "aria-label": "显示名", maxlength: "60" }),
+      model: h("input", { placeholder: "服务商的模型名", "aria-label": "模型名", maxlength: "200" }),
+      effort: h("input", { placeholder: "effort（可空）", "aria-label": "effort", maxlength: "20" }),
+      maxTokens: h("input", { type: "number", min: "1", placeholder: "max_tokens（可空）", "aria-label": "max_tokens" }),
+      isDefault: h("input", { type: "checkbox" }),
+    };
+    const form = h("form", { class: "ask-manage-form", onsubmit: (event) => {
+      event.preventDefault();
+      const payload = { connection: fields.connection.value, id: fields.id.value.trim(), model: fields.model.value.trim() };
+      if (fields.label.value.trim()) payload.label = fields.label.value.trim();
+      if (fields.effort.value.trim()) payload.effort = fields.effort.value.trim();
+      if (fields.maxTokens.value) payload.max_tokens = Number(fields.maxTokens.value);
+      if (fields.isDefault.checked) payload.default = true;
+      call("/api/ask/models/add", payload);
+    } }, "在连接 ", fields.connection, " 上加一个：", fields.id, fields.label, fields.model, fields.effort,
+    fields.maxTokens, h("label", {}, fields.isDefault, " 设为默认"), h("button", { type: "submit" }, "添加"));
+    const wasOpen = Boolean(box.querySelector("details.ask-manage-box")?.open);
+    box.replaceChildren(h("details", { class: "ask-manage-box", open: wasOpen }, h("summary", {}, "管理模型"),
+      h("p", { class: "muted" }, "页面加的模型存在启动文件旁边的 .page.json 里，启动文件不动；连接（地址、密钥变量、网关开关）只能改启动文件。"),
+      view.writable ? null : h("p", { class: "error" }, `只读：${view.reason || "不能写"}`),
+      h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {},
+        ["模型", "模型名", "连接", "effort · max_tokens", ""].map((t) => h("th", { scope: "col" }, t)))), h("tbody", {}, rows))),
+      view.writable ? form : null, note));
+  };
+  draw(body);
 }
 
 function modelPicker(models) {

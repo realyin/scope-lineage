@@ -329,8 +329,15 @@ def _ask_service_for(args, state: CatalogState, tools, options: dict):
     from .ask.service import AskService
 
     if args.ask_models:
-        models, notice = _models(args, state)
-        return AskService(tools, models=models, **options), notice
+        models, notice, specs, load = _models(args, state)
+        service = AskService(tools, models=models, **options)
+        if load is not None:
+            from .ask.page_models import PageModels
+
+            service.page_models = PageModels(args.ask_models, specs, models, load)
+            if service.page_models.warnings:
+                notice = "\n".join([notice, *(f"warning: {w}" for w in service.page_models.warnings)])
+        return service, notice
     if args.ask_dev_fake_model:
         from .ask.fake_model import FakeModel
 
@@ -368,21 +375,27 @@ def _models(args, state: CatalogState):
     if args.ask_dev_fake_model:
         from .ask.fake_model import NAME, FakeModel
 
-        models = ModelSet([ModelEntry(spec.id, spec.label, spec.provider,
-                                      FakeModel(state, name=f"{NAME}:{spec.id}"), None, spec.default,
-                                      spec) for spec in specs])
+        def fake(spec):
+            return ModelEntry(spec.id, spec.label, spec.provider, FakeModel(state, name=f"{NAME}:{spec.id}"),
+                              None, spec.default, spec)
+
+        models = ModelSet([fake(spec) for spec in specs])
         return models, (f"ask panel: DEVELOPMENT FAKE MODEL -- the {len(specs)} models of "
                         f"{args.ask_models} are all played by scripted catalog tool calls; no model "
-                        "is called and nothing leaves this machine")
+                        "is called and nothing leaves this machine"), specs, fake
+
+    def load(spec):
+        return load_entries([spec]).entries[0]
+
     models = load_entries(specs)
     lines = [_model_line(entry) for entry in models.entries]
     if not models.available:
         return models, "\n".join([f"ask panel: unavailable -- no model in {args.ask_models} can "
-                                   "answer:", *lines])
+                                   "answer:", *lines]), specs, load
     head = (f"ask panel: ON -- {len(specs)} models; each question goes to the one the asker picks "
             f"(default {models.default_id}). It costs money, and the question, the catalog text "
             "the tools return and the drafted SQL are sent to that model's endpoint. No SQL is run.")
-    return models, "\n".join([head, *lines])
+    return models, "\n".join([head, *lines]), specs, load
 
 
 def _model_line(entry) -> str:
