@@ -44,7 +44,8 @@ class UnknownTables(PacketRefused):
     """``--only`` named a table the corpus neither writes nor reads."""
 
     def __init__(self, names: list[str]):
-        super().__init__(f"the corpus neither writes nor reads a table named {', '.join(names)}")
+        super().__init__(f"the corpus neither writes nor reads a table named {', '.join(names)}, "
+                         "and the metadata has no such table")
         self.names = names
 
 
@@ -112,14 +113,23 @@ def _check_sources(sources: list[str], corpus, tasks: list[dict],
                    reading: dict[str, list]) -> None:
     """A table only read gets a packet when the corpus reads it and its metadata is known.
 
-    Refused, in order: a table no statement of this lineage reads, whatever the metadata
-    knows (a misspelt name the schema happens to have is not a source table); a table
-    whose table card names a producing task (another batch writes it: its packet needs
-    that batch's lineage); a table a task's SQL writes though the lineage has no such
-    write (a task that did not parse -- calling it a source table would say something
-    false); a table with no metadata, whose packet would have no columns of its own.
+    A table no statement reads is still packed when the metadata knows it: the owner's
+    list may name a table as an ontology input of its own. Its packet has no readers,
+    and the summary line says "metadata only", so a misspelt name shows at once.
+
+    Refused, in order: a table a task's SQL writes though the lineage has no such write (a
+    task that did not parse -- calling it a source table would say something false); a
+    table neither the lineage nor the metadata knows; a table whose table card names a
+    producing task (another batch writes it: its packet needs that batch's lineage); a
+    table with no metadata, whose packet would have no columns of its own.
     """
-    unknown = [t for t in sources if not reading.get(t)]
+    for table in sources:
+        writer = _unparsed_writer(table, tasks)
+        if writer:
+            raise PacketRefused(
+                f"{table} is written by task {writer[0]} but its lineage has no write "
+                f"({writer[1]} ...): re-parse that task, or fix its SQL if it does not parse")
+    unknown = [t for t in sources if not reading.get(t) and not corpus.metadata(t)]
     if unknown:
         raise UnknownTables(unknown)
     for table in sources:
@@ -129,12 +139,6 @@ def _check_sources(sources: list[str], corpus, tasks: list[dict],
                 f"{table} is written by task {', '.join(producers)} according to its table card, "
                 "but the lineage given has no such write: pack it with the lineage of the batch "
                 "that writes it")
-    for table in sources:
-        writer = _unparsed_writer(table, tasks)
-        if writer:
-            raise PacketRefused(
-                f"{table} is written by task {writer[0]} but its lineage has no write "
-                f"({writer[1]} ...): re-parse that task, or fix its SQL if it does not parse")
     missing = [t for t in sources if not (corpus.metadata(t) or {}).get("columns")]
     if missing:
         raise PacketRefused(
@@ -424,7 +428,8 @@ def _source_packet(table: str, reading: list[tuple[str, dict]], corpus: _Corpus)
     return packet
 
 
-_SUBQUERY = re.compile(r"\bsubq:t\d+\s*")
+_SUBQUERY = re.compile(r"\b(subq|cte|union|udtf):[\w$]+\s*")
+_SCOPE_WORDS = {"subq": "子查询", "cte": "CTE", "union": "合并分支", "udtf": "展开"}
 
 
 def source_readers(table: str, reading: list[tuple[str, dict]], corpus: _Corpus) -> list[dict]:
@@ -462,7 +467,7 @@ def source_readers(table: str, reading: list[tuple[str, dict]], corpus: _Corpus)
                     # has no expression, and only the words say a ranking keeps row 1.
                     # The subquery's task-local name goes: it shifts when the reader changes
                     # elsewhere, and two rankings alike in all else are one row.
-                    **({"text": _SUBQUERY.sub("子查询 ", rule["text"])} if rule.get("text") else {}),
+                    **({"text": _SUBQUERY.sub(lambda m: _SCOPE_WORDS[m.group(1)] + " ", rule["text"])} if rule.get("text") else {}),
                 }
                 if entry not in rules:
                     rules.append(entry)

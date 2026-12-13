@@ -4,8 +4,11 @@
 - **New: source tables get table semantics.** A table that tasks only read and no task in the corpus writes can
   now be packed (`semantic packet --only <table>`), written, validated, reviewed and rendered like a written table.
   Its packet (`"kind": "source"`) has its metadata and, per reading task, the columns read, the reader's rules on
-  it and the columns written from it; packing refuses a name no task reads or writes, a source table without
-  metadata, and a table some task's SQL writes while the lineage has no such write. A source document says
+  it and the columns written from it. A table no task reads is packed from its metadata alone when named (an
+  ontology input on the owner's list; the summary says `metadata only`); packing refuses a name neither the corpus
+  nor the metadata knows, a table its card says another batch writes, a source table without metadata, and a
+  table some task's SQL writes while the lineage has no such write. The ontology runbook turns the owner's table
+  list (plain or CSV) into `tables.txt` with `scripts/tables_from_list.py`. A source document says
   `"kind": "source"` and has no `task` / `tasks` / `steps`; validation keeps its numbered checks and judges a few of
   them for a source (no rules, upstream or lineage sources, no proven grain, a scope never inferred from readers,
   code values only from comments and confirmations). `catalog digest` marks it `Source table` and the draft summary

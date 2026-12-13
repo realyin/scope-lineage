@@ -205,8 +205,10 @@ def test_a_reader_column_fed_by_two_source_columns_prints_its_summary_once() -> 
     assert "同上" in rows[1]
 
 
-def test_a_table_only_the_metadata_knows_is_no_source_table(tmp_path, capsys) -> None:
-    """No statement reads it: a misspelt name the schema happens to have stays an error."""
+def test_a_table_only_the_metadata_knows_is_a_metadata_only_source(tmp_path, capsys) -> None:
+    """The owner's list may name a table no task reads (an ontology input of its own): it
+    is packed from its metadata alone, and the summary says so, so a misspelt name the
+    schema happens to have is seen at once."""
     from .table_semantics_demo import write_json
 
     corpus = copy_corpus(tmp_path / "corpus")
@@ -215,9 +217,17 @@ def test_a_table_only_the_metadata_knows_is_no_source_table(tmp_path, capsys) ->
     schema["tables"].append(orphan)
     write_json(corpus / "schema_info.json", schema)
     lineage = parse_corpus(corpus, tmp_path / "lineage")
-    assert pack(corpus, lineage, tmp_path / "p", "--only", "demo_ods.ods_orphan_df") == 1
-    assert "the corpus neither writes nor reads a table named demo_ods.ods_orphan_df" in (
-        capsys.readouterr().err)
+    capsys.readouterr()
+    assert pack(corpus, lineage, tmp_path / "p", "--only", "demo_ods.ods_orphan_df") == 0
+    out = capsys.readouterr().out
+    assert ("source table: demo_ods.ods_orphan_df (no task in this corpus reads or writes it: "
+            "metadata only)") in out
+    packet = read_json(tmp_path / "p" / "demo_ods.ods_orphan_df" / "packet.json")
+    assert packet["kind"] == "source" and packet["readers"] == []
+    assert [c["name"] for c in packet["target"]["columns"]][:2] == ["cust_no", "verified_no"]
+    text = (tmp_path / "p" / "demo_ods.ods_orphan_df" / "packet.md").read_text(encoding="utf-8")
+    assert "语料里没有任务读它" in text
+    assert "也没有任务读它" in text
 
 
 def test_a_table_its_card_says_another_batch_writes_is_no_source_table(tmp_path, capsys) -> None:
@@ -326,3 +336,29 @@ def test_a_registered_upstream_task_named_after_the_source_table_is_shown(tmp_pa
 def test_without_such_a_registration_the_reader_has_no_registered_writers(demo, tmp_path) -> None:
     (reader,) = read_json(_packed(demo, tmp_path / "p", SOURCE)[1] / SOURCE / "packet.json")["readers"]
     assert "registered_writers" not in reader
+
+
+@pytest.mark.parametrize("text, said", [
+    ("按 k 分组；subq:t4 以 rn = 1 消费", "按 k 分组；子查询 以 rn = 1 消费"),
+    ("按 k 分组；subq:latest 以 rn = 1 消费", "按 k 分组；子查询 以 rn = 1 消费"),
+    ("cte:base 以 rn = 1 消费", "CTE 以 rn = 1 消费"),
+])
+def test_a_steps_words_drop_the_readers_own_scope_names(text, said) -> None:
+    """Any alias, not only the tool's t<n>: a reader's rename shifts no row."""
+    from scope_lineage.semantics.packet import _SCOPE_WORDS, _SUBQUERY
+
+    assert _SUBQUERY.sub(lambda m: _SCOPE_WORDS[m.group(1)] + " ", text) == said
+
+
+def test_an_unparsed_writer_is_named_before_the_table_is_called_unknown(tmp_path, capsys) -> None:
+    """Nothing reads the table and the metadata does not know it, but a task's SQL writes
+    it: the reason is the task that did not parse, not a spelling."""
+    from .table_semantics_demo import write_json
+
+    corpus = copy_corpus(tmp_path / "corpus")
+    lineage = parse_corpus(corpus, tmp_path / "lineage")
+    write_json(corpus / "tasks" / "x_unparsed.json", {"meta": {
+        "task_id": "x", "task_name": "x_unparsed", "task_type": "Spark SQL",
+        "sql": "INSERT OVERWRITE TABLE demo_ods.ods_new_df SELECT 1"}})
+    assert pack(corpus, lineage, tmp_path / "p", "--only", "demo_ods.ods_new_df") == 1
+    assert "demo_ods.ods_new_df is written by task x_unparsed" in capsys.readouterr().err

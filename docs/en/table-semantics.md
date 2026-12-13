@@ -111,8 +111,12 @@ packet with `"kind": "source"` and `readers` in `packet.json`, and a `packet.md`
   this table, and the columns the reader writes from it (traced through subqueries and CTEs to the source column).
   These are the reader's own conditions, not the source table's scope.
 
-Packing refuses (exit code 1) when no task in the corpus reads or writes the name (`the corpus neither writes nor
-reads a table named …`), when a source table has no metadata (`no metadata for source table …: a table only read
+A table no task reads may be named too when the metadata knows it (an ontology input on the owner's list): its
+section 6 is empty and the summary line says `metadata only`.
+
+Packing refuses (exit code 1) when neither the corpus nor the metadata knows the name (`the corpus neither writes nor
+reads a table named …, and the metadata has no such table`), when the table card names a producing task the lineage
+given does not have (another batch writes it: pack it with that batch's lineage), when a source table has no metadata (`no metadata for source table …: a table only read
 needs --schema columns`), and when some task's SQL writes the table but its lineage has no such write (`… is written
 by task … but its lineage has no write (…)`; comments and string literals are ignored). The summary line gains
 `source_tables=N`, followed by one `source table: <table>` line each.

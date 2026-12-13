@@ -93,7 +93,10 @@ scope-lineage catalog render out/catalog/ontology.json --out out/pages \
 - 第 6 节「读它的任务」逐个读者列出读到的列、读者在这张表上的过滤 / 关联 / 去重规则，以及读者从它写出的列（经子查询与 CTE 追到源列）。
   这些是读者自己的口径，不是源表的范围。
 
-三种情形拒绝打包（退出码 1）：语料里没有任务读写这个表名（`the corpus neither writes nor reads a table named …`）；源表
+语料里没有任务读、只有元数据的表也可以点名（负责人清单里的本体输入）：材料包第 6 节为空，摘要行写 `metadata only`。
+
+拒绝打包（退出码 1）的情形：语料里没有任务读写、元数据里也没有这个表名（`the corpus neither writes nor reads a table named …, and the metadata has no such table`）；
+表卡写着有生产任务、本次血缘里却没有（另一批写的：用那一批的血缘打包）；源表
 没有元数据（`no metadata for source table …: a table only read needs --schema columns`）；某个任务的 SQL 写这张表、
 血缘里却没有这次写入（`… is written by task … but its lineage has no write (…)`，判断时先去掉注释和字符串）。
 摘要行多一个 `source_tables=N`，其后每张源表一行 `source table: <表>`。

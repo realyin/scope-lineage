@@ -404,8 +404,12 @@ def _run_packet(args: argparse.Namespace) -> int:
         f"(tasks_without_sql={missing}, {loaded.counters()}{_patch_report(patch)}"
         f"{f', source_tables={len(sources)}' if sources else ''})"
     )
-    for table in sources:
-        print(f"  source table: {table} (no task in this corpus was parsed writing it)")
+    for packet in packets:
+        if packet.get("kind") != "source":
+            continue
+        why = ("no task in this corpus was parsed writing it" if packet["readers"]
+               else "no task in this corpus reads or writes it: metadata only")
+        print(f"  source table: {packet['table']} ({why})")
     return 0
 
 

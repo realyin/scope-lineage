@@ -57,9 +57,13 @@ def _source_body(packet: dict) -> list[str]:
     """A source table's packet: the numbered sections keep their numbers (the checks'
     messages cite them), the producing ones say there is nothing, and 6 is its readers."""
     none = f"{SOURCE_NOTE}，本节为空。"
+    banner = (f"> {SOURCE_NOTE}：没有加工过程、过滤规则与上游。它的事实只有第 1 节的元数据和第 6 节"
+              "读它的任务怎么读它；读者的过滤是读者自己的口径，不是本表的范围。"
+              if packet.get("readers") else
+              f"> {SOURCE_NOTE}，也没有任务读它（按负责人的清单作本体输入）：没有加工过程、规则、上游和读者。"
+              "它的事实只有第 1 节的元数据。")
     return [
-        f"> {SOURCE_NOTE}：没有加工过程、过滤规则与上游。它的事实只有第 1 节的元数据和第 6 节"
-        "读它的任务怎么读它；读者的过滤是读者自己的口径，不是本表的范围。",
+        banner,
         "",
         *_target(packet["target"]),
         "## 2. 生产任务", "", none, "",
@@ -85,7 +89,7 @@ _ROLE_IN_TASK_TEXT = {
 def _readers(readers: list[dict]) -> list[str]:
     lines = ["## 6. 读它的任务", ""]
     if not readers:
-        return [*lines, "（语料里没有读它的语句）", ""]
+        return [*lines, "（语料里没有任务读它：这张表按负责人的清单作本体输入，事实只有第 1 节的元数据）", ""]
     for index, reader in enumerate(readers, start=1):
         read = "；".join(
             f"{_code(c['name'])}（{'、'.join(_USAGE_TEXT.get(u, u) for u in c['usages']) or '—'}）"

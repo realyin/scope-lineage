@@ -7,7 +7,7 @@ $RUN/
   ledger.md                  编排者账本（每次派发、回收都更新）
   candidates.tsv             有生产任务的表（S3）
   source_candidates.tsv      源表：只被读、没有任务写它；表名、读它的任务数、读它的任务（S3）
-  tables.txt                 本轮范围内的表，一行一个 库.表（S3 写；blocked 时删行）
+  tables.txt                 本轮范围内的表，一行一个 库.表（S3 写，owner 给了清单就由 tables_from_list.py 转成；blocked 时删行）
   blocked.txt                blocked 的表（S5）
   artifacts/[<子目录>/]<任务名>/  血缘 lineage.json（S1；子目录照搬 $TASKS 的）
   corpus/                    tables.json、glossary.json（S2）
