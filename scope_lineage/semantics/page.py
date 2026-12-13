@@ -145,7 +145,12 @@ def _rate_phrase(context: PageContext) -> str:
     return f"校验通过率 {percent(entry['pass_rate'])}{tail}"
 
 
+SOURCE_PROCESS = "源表：这份语料里没有解析到写入它的任务，没有加工过程"
+
+
 def _process_lines(document: dict) -> list[str]:
+    if document.get("kind") == "source":
+        return [SOURCE_PROCESS]
     tasks = document.get("tasks") or [document["task"]]
     blocks = []
     for task in tasks:

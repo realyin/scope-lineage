@@ -17,14 +17,14 @@ from scope_lineage.semantics.validate import check_file
 
 from .table_semantics_demo import (
     DEMO_TABLE,
+    SOURCE_TABLE as SOURCE,
     copy_corpus,
     example,
     pack,
     packet_of,
     parse_corpus,
+    source_document,
 )
-
-SOURCE = "demo_ods.ods_core_customer_df"
 
 
 @pytest.fixture(scope="module")
@@ -34,31 +34,6 @@ def packets(tmp_path_factory) -> Path:
     lineage = parse_corpus(corpus, work / "lineage")
     assert pack(corpus, lineage, work / "packets", "--only", SOURCE, DEMO_TABLE) == 0
     return work / "packets"
-
-
-def source_document(packet: dict) -> dict:
-    document = example()
-    for key in ("task", "tasks", "steps", "concept"):
-        document.pop(key, None)
-    document.update(kind="source", table=SOURCE, packet_digest=packet["packet_digest"], rules=[])
-    summary = document["summary"]
-    summary.update(
-        what="核心系统导出的客户注册记录。",
-        row={"text": "一条客户注册记录。", "grain_columns": ["cust_no", "dt"],
-             "grain_source": "inferred", "unique": "unknown", "sources": ["inferred"]},
-        refresh={"cycle": "daily", "time": "snapshot", "sources": ["metadata"],
-                 "how_to_read": "按 dt 分区读某一天。"},
-        scope=[], upstream=[],
-        downstream=[{"task": "dwd_party_customer_info_daily", "table": DEMO_TABLE}],
-        watch=[], questions=[],
-    )
-    document["columns"] = [
-        {"column": column["name"], "meaning": column["comment"] or column["name"],
-         "category": "time" if column["name"] == "dt" else "descriptive",
-         "derivation": "", "sources": ["metadata"], "confidence": "medium"}
-        for column in packet["target"]["columns"]
-    ]
-    return document
 
 
 def _failures(document: dict, packet: dict) -> list[tuple[str, str]]:
