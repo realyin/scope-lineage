@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.26.0
+- **Changed (service): requires `scope-lineage>=0.26`.** The redesigned catalog page filters lists in the core
+  package, and the ask views read source-table documents.
 - **New: source tables get table semantics.** A table that tasks only read and no task in the corpus writes can
   now be packed (`semantic packet --only <table>`), written, validated, reviewed and rendered like a written table.
   Its packet (`"kind": "source"`) has its metadata and, per reading task, the columns read, the reader's rules on

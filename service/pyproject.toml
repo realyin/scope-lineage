@@ -14,7 +14,7 @@ license = "Apache-2.0"
 # kind and `check_sql` with the table semantics (partition value format) first ship in 0.19.0;
 # the ask panel's forgiving `query_catalog` / `catalog_context` spellings and the same-source
 # usage of a column without values first ship in 0.20.0.
-dependencies = ["scope-lineage>=0.20", "mcp>=2.3,<3"]
+dependencies = ["scope-lineage>=0.26", "mcp>=2.3,<3"]
 
 [project.optional-dependencies]
 # The ask panel (`http --ask`): a model answers data questions on the server through the
