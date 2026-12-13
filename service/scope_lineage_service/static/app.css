@@ -155,7 +155,9 @@ ul.plain li { padding: 0.15rem 0; }
 .ask-length:empty { display: none; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .ask-side { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }
-.ask-new { width: 100%; }
+/* 新对话 heads the side column at the height of the 问数 heading beside it, so their tops line up. */
+.ask-new { width: 100%; height: 2.25rem; margin: 0; }
+.ask > h1:first-child { margin-top: 0; line-height: 2.25rem; }
 .ask-model { display: inline-flex; align-items: center; gap: 0.3rem; min-width: 0; max-width: 100%; }
 .ask-model select { min-width: 0; max-width: 18rem; }
 .ask-notice { background: var(--accent-soft); padding: 0.5rem 0.75rem; border-radius: 4px; }
