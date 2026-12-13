@@ -666,6 +666,15 @@ class CatalogState:
     def neighbourhood(self, concept: str, **request) -> answers.CatalogAnswer:
         return answers.neighbourhood(self.inputs().document, concept, **request)
 
+    def graph(self) -> dict:
+        """Every concept and relation (``graph.catalog_graph``), each concept with its open
+        questions as the questions board files them."""
+        from .graph import catalog_graph
+
+        board = self.questions(status="open", limit=1).result
+        counts = {entry["id"]: entry["count"] for entry in board.get("concepts") or []}
+        return catalog_graph(self.inputs().document, counts)
+
     def table_semantics(self, table: str) -> answers.CatalogAnswer:
         """One table's document whole (overlaid). With an answers file the answer gains,
         beside the document, ``unwritten`` (the ids of the questions answered on the page

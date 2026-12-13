@@ -18,6 +18,7 @@ const ROUTES = {
   metrics: views.metrics,
   questions: views.questions,
   search: views.search,
+  map: views.map,
   ask,
 };
 
@@ -27,13 +28,14 @@ const NAV = [
   ["", "目录"],
   ["tables", "表"],
   ["metrics", "指标"],
+  ["map", "全局图"],
   ["questions", "待确认问题"],
   ["ask", "问数"],
 ];
 
 const TITLES = {
   "": "本体目录", domain: "业务域", concept: "概念", metric: "指标", table: "表",
-  tables: "表", metrics: "指标", questions: "待确认问题", search: "搜索", ask: "问数",
+  tables: "表", metrics: "指标", questions: "待确认问题", search: "搜索", ask: "问数", map: "全局图",
 };
 
 let current = 0;

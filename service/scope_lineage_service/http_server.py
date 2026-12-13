@@ -29,7 +29,7 @@ joined to a directory. Every response carries a ``Content-Security-Policy`` that
 page run only this server's own scripts and styles and connect only back to it, so
 catalog text placed in the page cannot load or run anything. The page calls the browse
 endpoints (``/api/browse``, ``/api/list``, ``/api/neighbourhood``, ``/api/semantics``,
-``/api/units``, ``/api/questions``), which answer what ``cli_catalog_answers`` answers a view at a time;
+``/api/units``, ``/api/questions``, ``/api/graph``), which answer what ``cli_catalog_answers`` answers a view at a time;
 they have no command of their own and answer JSON only.
 
 The ask endpoints (``/api/ask...``) exist only when the server was started with ``--ask``
@@ -472,6 +472,12 @@ ENDPOINTS = [
         },
     },
     {
+        "method": "GET", "path": "/api/graph",
+        "description": "Every concept (with its domain, tables, metrics and open questions) and "
+                       "every relation, for the whole-catalog map. " + BROWSE_NOTE,
+        "params": {},
+    },
+    {
         "method": "GET", "path": "/api/semantics",
         "description": "One table's table-semantics document, whole. 404 when it has none. "
                        + BROWSE_NOTE,
@@ -643,6 +649,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
             "/api/browse": {"GET": self._browse},
             "/api/list": {"GET": self._list},
             "/api/neighbourhood": {"GET": self._neighbourhood},
+            "/api/graph": {"GET": self._graph},
             "/api/semantics": {"GET": self._semantics},
             "/api/units": {"GET": self._units},
             "/api/questions": {"GET": self._questions},
@@ -873,6 +880,10 @@ class CatalogHandler(BaseHTTPRequestHandler):
         limit = params.integer("limit", NEIGHBOURHOOD_LIMIT)
         self._answer(lambda: self.server.state.neighbourhood(concept, limit=limit), "json",
                      nothing_found=404)
+
+    def _graph(self, query: str) -> None:
+        _Params(query, set()).json_only()
+        self._send_json(200, self.server.state.graph())
 
     def _units(self, query: str) -> None:
         params = _Params(query, {"table"})

@@ -279,3 +279,24 @@ a.button {
   .kv { grid-template-columns: minmax(0, 1fr); }
   .kv dt { margin-top: 0.3rem; }
 }
+
+.graph-bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+.graph-tools { display: inline-flex; gap: 4px; }
+.graph-tools button { min-width: 2em; }
+.graph-box .edge.side { stroke-opacity: 0.55; }
+.graph-box .node[role="button"] { cursor: pointer; }
+.graph-box .node.open rect { stroke: var(--accent); stroke-dasharray: 3 2; }
+.graph-box .node.added rect { fill: var(--panel); }
+.graph-box .node[role="button"]:focus rect { stroke: var(--accent); stroke-width: 2; }
+.map-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; align-items: start; }
+.map-box { max-height: 75vh; }
+.map-side { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--panel); }
+.map-block rect { fill: none; stroke: var(--line); stroke-width: 1; }
+.map-block text { fill: var(--muted); font-size: 13px; }
+.map-edge { stroke: var(--edge); stroke-width: 1.2; }
+.map-edge.across { stroke-opacity: 0.25; }
+.map-edge.hot { stroke: var(--accent); stroke-opacity: 1; stroke-width: 2; }
+.map-label { display: none; fill: var(--text); font-size: 12px; paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }
+.map-label.hot { display: inline; }
+.linkish { background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; font: inherit; }
+@media (max-width: 900px) { .map-wrap { grid-template-columns: 1fr; } }

@@ -74,7 +74,7 @@ function boxEdge(from, node) {
   return { x: node.x - dx * scale, y: node.y - dy * scale };
 }
 
-function placeNodes(graph) {
+function placeNodes(graph, order = null) {
   const others = graph.nodes.filter((node) => !node.centre);
   const n = others.length;
   let ry = Math.max(110, Math.min(320, n * 26));
@@ -87,7 +87,8 @@ function placeNodes(graph) {
     const w = Math.max(textWidth(label, NODE_FONT), textWidth(sub, SUB_FONT)) + 24;
     placed.set(node.id, { id: node.id, name: node.name, centre: !!node.centre, x: 0, y: 0, w, h: NODE_H, label, sub });
   }
-  const ring = [...placed.values()].filter((node) => !node.centre);
+  let ring = [...placed.values()].filter((node) => !node.centre);
+  if (order) ring = order.map((id) => placed.get(id)).filter(Boolean);
   // widen the ring until no two boxes come close (a crowded neighbourhood draws larger,
   // and the box scrolls it); room between them is room for the labels
   for (let attempt = 0; attempt < 60; attempt += 1) {
@@ -150,6 +151,132 @@ function samples(curve, count = 14) {
   return out;
 }
 
+/** Whether two straight segments cross (touching at a shared end does not count). */
+export function segmentsCross(a, b, c, d) {
+  const same = (p, q) => Math.abs(p.x - q.x) < 0.01 && Math.abs(p.y - q.y) < 0.01;
+  if (same(a, c) || same(a, d) || same(b, c) || same(b, d)) return false;
+  const turn = (p, q, r) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x));
+  return turn(a, b, c) * turn(a, b, d) < 0 && turn(c, d, a) * turn(c, d, b) < 0;
+}
+
+/** Straight-line crossings among edges {from, to} over points id -> {x, y}. */
+export function crossings(edges, points) {
+  const segments = [];
+  const seen = new Set();
+  for (const edge of edges) {
+    const a = points.get(edge.from);
+    const b = points.get(edge.to);
+    if (!a || !b || edge.from === edge.to) continue;
+    const key = edge.from < edge.to ? `${edge.from}\u0000${edge.to}` : `${edge.to}\u0000${edge.from}`;
+    if (seen.has(key)) continue; // one line per related pair, as drawn
+    seen.add(key);
+    segments.push([a, b]);
+  }
+  let count = 0;
+  for (let i = 0; i < segments.length; i += 1) {
+    for (let j = i + 1; j < segments.length; j += 1) {
+      if (segmentsCross(segments[i][0], segments[i][1], segments[j][0], segments[j][1])) count += 1;
+    }
+  }
+  return count;
+}
+
+/**
+ * The neighbours' order on the ring: starting from the answer's order, swap two
+ * neighbours' places whenever that lowers the straight-line crossings of all the edges (as
+ * drawn with 「显示邻居之间的关系」 on), until no swap does. Deterministic; the positions are
+ * the ring's own, so the order is the same whether or not the extra edges are shown.
+ */
+export function ringOrder(graph) {
+  const ring = graph.nodes.filter((node) => !node.centre).map((node) => node.id);
+  if (ring.length < 4) return ring;
+  const placed = placeNodes(graph, ring);
+  const slots = ring.map((id) => ({ x: placed.get(id).x, y: placed.get(id).y }));
+  const centre = graph.nodes.find((node) => node.centre);
+  const cost = (order) => {
+    const points = new Map(order.map((id, i) => [id, slots[i]]));
+    if (centre) points.set(centre.id, { x: 0, y: 0 });
+    return crossings(graph.edges, points);
+  };
+  const order = [...ring];
+  let best = cost(order);
+  for (let pass = 0; pass < 50 && best > 0; pass += 1) {
+    let improved = false;
+    for (let i = 0; i < order.length; i += 1) {
+      for (let j = i + 1; j < order.length; j += 1) {
+        [order[i], order[j]] = [order[j], order[i]];
+        const value = cost(order);
+        if (value < best) {
+          best = value;
+          improved = true;
+        } else {
+          [order[i], order[j]] = [order[j], order[i]];
+        }
+      }
+    }
+    if (!improved) break;
+  }
+  return order;
+}
+
+/** The edges drawn by default: those touching the centre (and loops on it). */
+export function centreEdges(graph) {
+  const centre = (graph.nodes.find((node) => node.centre) || {}).id;
+  return graph.edges.filter((edge) => edge.from === centre || edge.to === centre);
+}
+
+function edgeKey(edge) {
+  return edge.id ? `id:${edge.id}` : `${edge.kind}\u0000${edge.from}\u0000${edge.to}\u0000${edge.name || ""}`;
+}
+
+/**
+ * A neighbourhood with one neighbour expanded in place: ``expansion`` is that neighbour's own
+ * neighbourhood answer. Returns {nodes, edges, added} -- the concepts new to the drawing
+ * (``added``, in the expansion's order) and every edge of the expansion not drawn yet.
+ */
+export function mergeExpansion(graph, expansion) {
+  const have = new Set(graph.nodes.map((node) => node.id));
+  const added = expansion.nodes.filter((node) => !have.has(node.id))
+    .map((node) => ({ ...node, centre: false, expanded: true }));
+  const keys = new Set(graph.edges.map(edgeKey));
+  const edges = [...graph.edges];
+  for (const edge of expansion.edges) {
+    if (!keys.has(edgeKey(edge))) {
+      keys.add(edgeKey(edge));
+      edges.push({ ...edge, expanded: true });
+    }
+  }
+  return { nodes: [...graph.nodes, ...added], edges, added: added.map((node) => node.id) };
+}
+
+/** Put the concepts ``added`` on an arc outside the neighbour ``id``: the arc's middle is on
+ * the neighbour's direction from the centre, its radius the neighbour's distance plus three
+ * node heights, its spacing the widest box; the radius grows until nothing overlaps. */
+function placeArc(placed, id, added) {
+  const anchor = placed.get(id);
+  if (!anchor || added.length === 0) return;
+  const theta = Math.atan2(anchor.y, anchor.x);
+  const boxes = () => [...placed.values()].filter((node) => !added.includes(node.id))
+    .map((node) => box(node.x, node.y, node.w, node.h));
+  const fixed = boxes();
+  const widest = Math.max(...added.map((nid) => placed.get(nid).w));
+  let radius = Math.hypot(anchor.x, anchor.y) + 3 * NODE_H;
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    const step = Math.min((widest + 24) / radius, (2 * Math.PI) / Math.max(added.length, 1));
+    const first = theta - (step * (added.length - 1)) / 2;
+    added.forEach((nid, i) => {
+      const node = placed.get(nid);
+      node.x = Math.cos(first + step * i) * radius;
+      node.y = Math.sin(first + step * i) * radius;
+    });
+    const mine = added.map((nid) => placed.get(nid)).map((node) => box(node.x, node.y, node.w, node.h));
+    const clash = mine.some((a, i) => fixed.some((b) => overlaps(a, b, 16)) ||
+      mine.slice(i + 1).some((b) => overlaps(a, b, 16)));
+    if (!clash) return;
+    radius *= 1.08;
+  }
+}
+
 /**
  * The geometry of a neighbourhood answer: {width, height, viewBox, nodes, edges, labelled}.
  * ``edges`` has one entry per pair of related concepts: ``indexes`` (the relations it
@@ -157,13 +284,36 @@ function samples(curve, count = 14) {
  * relation runs from the first end to the second, or back), and, when labels are shown,
  * ``label`` {x, y, w, h, cx, cy, lines, full, leader}.
  */
-export function layoutGraph(graph) {
-  const placed = placeNodes(graph);
+export function layoutGraph(graph, options = {}) {
+  const { all: showAll = true, expand = null } = options;
+  const centreId = (graph.nodes.find((node) => node.centre) || {}).id;
+  const order = ringOrder(graph);
+  let source = graph;
+  let added = [];
+  if (expand && expand.graph) {
+    const merged = mergeExpansion(graph, expand.graph);
+    source = { ...graph, nodes: merged.nodes, edges: merged.edges };
+    added = merged.added;
+  }
+  const placed = placeNodes({ ...source, nodes: source.nodes.filter((node) => !node.expanded) }, order);
+  for (const node of source.nodes.filter((item) => item.expanded)) {
+    const label = clip(node.name, LABEL_CHARS);
+    const sub = `${word(KIND_TEXT, node.kind)} · ${node.tables} 张表`;
+    const w = Math.max(textWidth(label, NODE_FONT), textWidth(sub, SUB_FONT)) + 24;
+    placed.set(node.id, { id: node.id, name: node.name, centre: false, expanded: true, x: 0, y: 0, w, h: NODE_H, label, sub });
+  }
+  if (expand) placeArc(placed, expand.id, added);
+  if (expand && placed.has(expand.id)) placed.get(expand.id).open = true;
   const nodeBoxes = [...placed.values()].map((node) => box(node.x, node.y, node.w, node.h));
-  const labelled = graph.nodes.length <= EDGE_LABELS_UP_TO;
+  const labelled = placed.size <= EDGE_LABELS_UP_TO;
+  // drawn: the centre's edges; with ``all``, every edge between drawn concepts; with an
+  // expanded neighbour, its edges too. Labels go on the centre's edges only; the others
+  // carry their relations in the line's tooltip.
+  const drawn = (edge) => showAll || edge.from === centreId || edge.to === centreId ||
+    (expand && (edge.from === expand.id || edge.to === expand.id));
   const bundles = new Map();
-  graph.edges.forEach((edge, index) => {
-    if (!placed.has(edge.from) || !placed.has(edge.to)) return;
+  source.edges.forEach((edge, index) => {
+    if (!placed.has(edge.from) || !placed.has(edge.to) || !drawn(edge)) return;
     const [p, q] = edge.from <= edge.to ? [edge.from, edge.to] : [edge.to, edge.from];
     const key = `${p}\u0000${q}`;
     if (!bundles.has(key)) bundles.set(key, { p, q, indexes: [] });
@@ -175,7 +325,7 @@ export function layoutGraph(graph) {
   for (const bundle of bundles.values()) {
     const a = placed.get(bundle.p);
     const b = placed.get(bundle.q);
-    const members = bundle.indexes.map((i) => graph.edges[i]);
+    const members = bundle.indexes.map((i) => source.edges[i]);
     let path;
     let mid;
     let curve = null;
@@ -209,13 +359,15 @@ export function layoutGraph(graph) {
       backward: members.some((e) => e.kind !== "role" && e.from === bundle.q && e.to === bundle.p),
       role: members.every((e) => e.kind === "role"),
       joined: members.some((e) => Boolean((e.joins && e.joins.count) || (e.keys && e.keys.length))),
+      central: bundle.p === centreId || bundle.q === centreId,
       label: null,
     });
   }
   const labels = [];
   if (labelled) {
     edges.forEach((edge, index) => {
-      const { lines, full } = bundleLines(edge.indexes.map((i) => graph.edges[i]));
+      if (!edge.central) return;
+      const { lines, full } = bundleLines(edge.indexes.map((i) => source.edges[i]));
       const others = curves.filter((curve) => curve.bundle !== index).flatMap((curve) => curve.points);
       edge.label = placeLabel(lines, full, edge.mid, nodeBoxes, labels, others);
       labels.push(edge.label);
@@ -232,7 +384,8 @@ export function layoutGraph(graph) {
   const height = Math.ceil(maxY - minY);
   return {
     width, height, viewBox: `${Math.floor(minX)} ${Math.floor(minY)} ${width} ${height}`,
-    nodes: [...placed.values()], edges, labelled,
+    nodes: [...placed.values()], edges, labelled, source,
+    hidden: showAll ? 0 : source.edges.filter((edge) => placed.has(edge.from) && placed.has(edge.to) && !drawn(edge)).length,
   };
 }
 
@@ -299,13 +452,16 @@ export function relationTitle(edge, names) {
 }
 
 /**
- * The SVG for a neighbourhood answer ({nodes, edges}); a node links to its concept view.
- * It is drawn at its natural size (text at the page's size), never stretched; a box
- * narrower than the drawing scrolls it sideways.
+ * The SVG for a neighbourhood answer ({nodes, edges}). Options: ``all`` (draw the edges
+ * between neighbours too; default only the centre's), ``expand`` ({id, graph}: a neighbour
+ * expanded in place), ``onNode`` (called with a concept id when a box, not its name, is
+ * clicked or Enter is pressed on it). A concept's name links to its view. Drawn at its
+ * natural size; ``zoomable`` wraps it for zoom and pan.
  */
-export function drawGraph(graph) {
-  const layout = layoutGraph(graph);
-  const names = new Map(graph.nodes.map((node) => [node.id, node.name]));
+export function drawGraph(graph, options = {}) {
+  const layout = layoutGraph(graph, { all: false, ...options });
+  const source = layout.source;
+  const names = new Map(source.nodes.map((node) => [node.id, node.name]));
   const svg = el("svg", {
     viewBox: layout.viewBox, width: layout.width, height: layout.height, role: "img",
     "aria-label": `关系图：${graph.nodes.length} 个概念，${graph.edges.length} 条关系`,
@@ -317,8 +473,9 @@ export function drawGraph(graph) {
   const lines = el("g", {});
   const labels = el("g", {});
   for (const placed of layout.edges) {
-    const title = placed.indexes.map((i) => relationTitle(graph.edges[i], names)).join("\n");
-    const cls = "edge" + (placed.role ? " role" : "") + (placed.joined ? " joined" : "");
+    const title = placed.indexes.map((i) => relationTitle(source.edges[i], names)).join("\n");
+    const cls = "edge" + (placed.role ? " role" : "") + (placed.joined ? " joined" : "") +
+      (placed.central ? "" : " side");
     const line = el("path", { d: placed.path, class: cls });
     if (placed.forward) line.setAttribute("marker-end", "url(#arrow)");
     if (placed.backward) line.setAttribute("marker-start", "url(#arrow)");
@@ -338,14 +495,213 @@ export function drawGraph(graph) {
   svg.append(lines);
   const nodes = el("g", {});
   for (const node of layout.nodes) {
+    const rect = el("rect", { x: node.x - node.w / 2, y: node.y - node.h / 2, width: node.w, height: node.h, rx: 6 });
     const anchor = el("a", { href: href("concept", node.id) },
+      el("text", { x: node.x, y: node.y - 3, "text-anchor": "middle" }, node.label));
+    const cls = "node" + (node.centre ? " centre" : "") + (node.expanded ? " added" : "") + (node.open ? " open" : "");
+    const group = el("g", { class: cls }, el("title", {}, `${node.name}（${node.id}）`), rect, anchor,
+      el("text", { x: node.x, y: node.y + 13, "text-anchor": "middle", class: "sub" }, node.sub));
+    if (options.onNode && !node.centre) {
+      group.setAttribute("tabindex", "0");
+      group.setAttribute("role", "button");
+      group.setAttribute("aria-label", `${node.open ? "收起" : "展开"}「${node.name}」的相关概念`);
+      const act = (event) => {
+        if (event.target.closest && event.target.closest("a")) return; // the name opens its page
+        event.preventDefault();
+        options.onNode(node.id);
+      };
+      group.addEventListener("click", act);
+      group.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") act(event); });
+    }
+    nodes.append(group);
+  }
+  svg.append(nodes);
+  svg.append(labels); // last: a label is never under a line or a node
+  return svg;
+}
+
+/**
+ * A drawn SVG inside a box that zooms (wheel, the +/− buttons) and pans (drag the
+ * background) by changing the SVG's viewBox; the layout is never recomputed.
+ */
+export function zoomable(svg) {
+  const start = svg.getAttribute("viewBox").split(/\s+/).map(Number);
+  let view = [...start];
+  const set = () => svg.setAttribute("viewBox", view.map((v) => Math.round(v * 10) / 10).join(" "));
+  const zoom = (factor) => {
+    const [x, y, w, h] = view;
+    const nw = Math.min(start[2] * 4, Math.max(start[2] / 4, w * factor));
+    const nh = (nw / w) * h;
+    view = [x + (w - nw) / 2, y + (h - nh) / 2, nw, nh];
+    set();
+  };
+  svg.addEventListener("wheel", (event) => {
+    event.preventDefault();
+    zoom(event.deltaY > 0 ? 1.15 : 1 / 1.15);
+  }, { passive: false });
+  let drag = null;
+  svg.addEventListener("pointerdown", (event) => {
+    if (event.target !== svg) return; // only the background pans
+    drag = { x: event.clientX, y: event.clientY, view: [...view] };
+    svg.setPointerCapture(event.pointerId);
+  });
+  svg.addEventListener("pointermove", (event) => {
+    if (!drag) return;
+    const scale = view[2] / (svg.clientWidth || view[2]);
+    view = [drag.view[0] - (event.clientX - drag.x) * scale, drag.view[1] - (event.clientY - drag.y) * scale, view[2], view[3]];
+    set();
+  });
+  svg.addEventListener("pointerup", () => { drag = null; });
+  const button = (label, title, onclick) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label;
+    b.title = title;
+    b.addEventListener("click", onclick);
+    return b;
+  };
+  const bar = document.createElement("div");
+  bar.className = "graph-tools";
+  bar.append(button("+", "放大", () => zoom(1 / 1.25)), button("−", "缩小", () => zoom(1.25)),
+    button("复位", "回到原来大小", () => { view = [...start]; set(); }));
+  return bar;
+}
+
+// ------------------------------------------------------------------ the whole-catalog map
+
+const BLOCK_PAD = 28;
+const BLOCK_TITLE = 30;
+const MAP_ROW_WIDTH = 1500;
+
+/**
+ * The whole catalog (``/api/graph``): each domain a block, its concepts on a ring inside
+ * (one concept: in the middle), blocks left to right in rows. Lines are straight between
+ * boxes. Returns {width, height, viewBox, blocks, nodes, edges}; ``edges`` one per related
+ * pair with the relations' indexes into ``graph.edges``.
+ */
+export function layoutMap(graph) {
+  const groups = new Map((graph.domains || []).map((d) => [d.id, { id: d.id, name: d.name, nodes: [] }]));
+  for (const node of graph.nodes) {
+    const key = node.domain && node.domain.id;
+    if (!groups.has(key)) groups.set(key, { id: key || "", name: (node.domain && node.domain.name) || "（无业务域）", nodes: [] });
+    groups.get(key).nodes.push(node);
+  }
+  const blocks = [];
+  const nodes = [];
+  let x = 0;
+  let y = 0;
+  let rowHeight = 0;
+  for (const group of groups.values()) {
+    if (!group.nodes.length) continue;
+    const local = group.nodes.map((node) => {
+      const label = clip(node.name, LABEL_CHARS);
+      const sub = `${word(KIND_TEXT, node.kind)} · ${node.tables} 张表`;
+      const w = Math.max(textWidth(label, NODE_FONT), textWidth(sub, SUB_FONT)) + 24;
+      return { id: node.id, name: node.name, label, sub, w, h: NODE_H, x: 0, y: 0, domain: group.id };
+    });
+    const n = local.length;
+    if (n > 1) {
+      let r = Math.max(70, n * 22);
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        local.forEach((node, i) => {
+          const angle = -Math.PI / 2 + (2 * Math.PI * i) / n;
+          node.x = Math.cos(angle) * r * 1.5;
+          node.y = Math.sin(angle) * r;
+        });
+        const boxes = local.map((node) => box(node.x, node.y, node.w, node.h));
+        if (!boxes.some((a, i) => boxes.slice(i + 1).some((b) => overlaps(a, b, 18)))) break;
+        r *= 1.1;
+      }
+    }
+    const minX = Math.min(...local.map((node) => node.x - node.w / 2));
+    const maxX = Math.max(...local.map((node) => node.x + node.w / 2));
+    const minY = Math.min(...local.map((node) => node.y - node.h / 2));
+    const maxY = Math.max(...local.map((node) => node.y + node.h / 2));
+    const w = Math.max(maxX - minX, textWidth(group.name, NODE_FONT)) + 2 * BLOCK_PAD;
+    const h = maxY - minY + 2 * BLOCK_PAD + BLOCK_TITLE;
+    if (x > 0 && x + w > MAP_ROW_WIDTH) {
+      x = 0;
+      y += rowHeight + BLOCK_PAD;
+      rowHeight = 0;
+    }
+    const block = { id: group.id, name: group.name, x, y, w, h, count: n };
+    blocks.push(block);
+    const offsetX = x + BLOCK_PAD - minX + (w - 2 * BLOCK_PAD - (maxX - minX)) / 2;
+    const offsetY = y + BLOCK_PAD + BLOCK_TITLE - minY;
+    for (const node of local) nodes.push({ ...node, x: node.x + offsetX, y: node.y + offsetY });
+    x += w + BLOCK_PAD;
+    rowHeight = Math.max(rowHeight, h);
+  }
+  const placed = new Map(nodes.map((node) => [node.id, node]));
+  const pairs = new Map();
+  graph.edges.forEach((edge, index) => {
+    if (!placed.has(edge.from) || !placed.has(edge.to) || edge.from === edge.to) return;
+    const [p, q] = edge.from <= edge.to ? [edge.from, edge.to] : [edge.to, edge.from];
+    const key = `${p}\u0000${q}`;
+    if (!pairs.has(key)) pairs.set(key, { from: p, to: q, indexes: [] });
+    pairs.get(key).indexes.push(index);
+  });
+  const edges = [...pairs.values()].map((pair) => {
+    const a = placed.get(pair.from);
+    const b = placed.get(pair.to);
+    const from = boxEdge(b, a);
+    const to = boxEdge(a, b);
+    return { ...pair, x1: from.x, y1: from.y, x2: to.x, y2: to.y,
+      mid: { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }, across: a.domain !== b.domain };
+  });
+  const width = Math.ceil(Math.max(...blocks.map((b) => b.x + b.w), 0));
+  const height = Math.ceil(Math.max(...blocks.map((b) => b.y + b.h), 0));
+  return { width, height, viewBox: `0 0 ${width} ${height}`, blocks, nodes, edges };
+}
+
+/**
+ * The map's SVG. Lines across domains are faint; hovering or focusing a concept lights its
+ * lines and shows their relation names; clicking one calls ``onSelect`` (the side panel).
+ */
+export function drawMap(graph, { onSelect } = {}) {
+  const layout = layoutMap(graph);
+  const names = new Map(graph.nodes.map((node) => [node.id, node.name]));
+  const svg = el("svg", { viewBox: layout.viewBox, width: layout.width, height: layout.height, role: "img",
+    "aria-label": `全局图：${graph.nodes.length} 个概念，${graph.edges.length} 条关系` });
+  const back = el("g", {});
+  for (const block of layout.blocks) {
+    back.append(el("g", { class: "map-block" },
+      el("rect", { x: block.x, y: block.y, width: block.w, height: block.h, rx: 10 }),
+      el("text", { x: block.x + 14, y: block.y + 22 }, `${block.name}（${block.count}）`)));
+  }
+  const lines = el("g", {});
+  const labels = el("g", {});
+  const byNode = new Map();
+  for (const edge of layout.edges) {
+    const title = edge.indexes.map((i) => relationTitle(graph.edges[i], names)).join("\n");
+    const line = el("line", { x1: edge.x1, y1: edge.y1, x2: edge.x2, y2: edge.y2,
+      class: "map-edge" + (edge.across ? " across" : "") });
+    const label = el("text", { x: edge.mid.x, y: edge.mid.y - 3, "text-anchor": "middle", class: "map-label" },
+      clip(bundleLines(edge.indexes.map((i) => graph.edges[i])).lines.join(" / "), 24));
+    lines.append(el("g", {}, el("title", {}, title), line));
+    labels.append(label);
+    for (const id of [edge.from, edge.to]) {
+      if (!byNode.has(id)) byNode.set(id, []);
+      byNode.get(id).push(line, label);
+    }
+  }
+  const light = (id, on) => (byNode.get(id) || []).forEach((item) => item.classList.toggle("hot", on));
+  const nodes = el("g", {});
+  for (const node of layout.nodes) {
+    const group = el("g", { class: "node", tabindex: 0, role: "button", "aria-label": `${node.name}：看摘要` },
       el("title", {}, `${node.name}（${node.id}）`),
       el("rect", { x: node.x - node.w / 2, y: node.y - node.h / 2, width: node.w, height: node.h, rx: 6 }),
       el("text", { x: node.x, y: node.y - 3, "text-anchor": "middle" }, node.label),
       el("text", { x: node.x, y: node.y + 13, "text-anchor": "middle", class: "sub" }, node.sub));
-    nodes.append(el("g", { class: node.centre ? "node centre" : "node" }, anchor));
+    group.addEventListener("mouseenter", () => light(node.id, true));
+    group.addEventListener("mouseleave", () => light(node.id, false));
+    group.addEventListener("focus", () => light(node.id, true));
+    group.addEventListener("blur", () => light(node.id, false));
+    const pick = () => onSelect && onSelect(node.id);
+    group.addEventListener("click", pick);
+    group.addEventListener("keydown", (event) => { if (event.key === "Enter") pick(); });
+    nodes.append(group);
   }
-  svg.append(nodes);
-  svg.append(labels); // last: a label is never under a line or a node
+  svg.append(back, lines, nodes, labels);
   return svg;
 }
