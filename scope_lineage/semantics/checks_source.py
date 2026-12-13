@@ -46,16 +46,30 @@ def check_source_columns(document: dict, _packet: dict) -> list[dict]:
                f"{_NO_PROCESSING}，列没有血缘来源；删掉 source_columns，derivation 写空串")
         for ci, column in enumerate(document["columns"])
         for si, _ in enumerate(column.get("source_columns") or [])
+    ] + [
+        # A source column is not derived here; a reader's computation is the reader's, and
+        # in derivation it would reach the digest as this table's.
+        result("source_columns", "fail", f"columns[{ci}].derivation",
+               f"{_NO_PROCESSING}，列不是在这里加工出来的；derivation 写空串。"
+               "读者怎么算这一列写进这一列的 watch，标明是读者的读法")
+        for ci, column in enumerate(document["columns"])
+        if str(column.get("derivation") or "").strip()
     ]
 
 
 def check_rules(document: dict, _packet: dict) -> list[dict]:
     failures = [
         result("rules", "fail", f"rules[{index}]",
-               f"{_NO_PROCESSING}，没有规则；rules 写 []。读者的过滤与关联写进 summary.downstream 的说明或列的 watch")
+               f"{_NO_PROCESSING}，没有规则；rules 写 []。读者的过滤与关联写进 summary.watch（refs 写 column:<列>）或列的 watch，标明是读者的读法")
         for index, _ in enumerate(document["rules"])
     ]
-    return failures or _context._rule_refs(document)
+    refs = [
+        result("rules", "fail", f"summary.scope[{si}].rule_refs[{ri}]",
+               f"{_NO_PROCESSING}，没有规则可引用；删掉 rule_refs")
+        for si, scope in enumerate(document["summary"]["scope"])
+        for ri, _ in enumerate(scope.get("rule_refs") or [])
+    ]
+    return failures + refs
 
 
 def check_neighbours(document: dict, packet: dict, confirmed=None) -> list[dict]:
@@ -96,7 +110,7 @@ def check_sources(document: dict, packet: dict) -> list[dict]:
             continue
         if allowed is SCOPE_SOURCES:
             message = ("源表自己的范围只能来自注释、元数据或负责人确认；读者的过滤是读者的口径，"
-                       "不是本表的范围：删掉这一条，或把读者怎么读写进 summary.downstream")
+                       "不是本表的范围：删掉这一条，或把读者怎么读写进 summary.watch（refs 写 column:<列>）或列的 watch")
         else:
             message = (f"源表没有自己的 SQL 与任务，来源不能写 {'、'.join(wrong)}；"
                        "来自注释写 comment，来自元数据写 metadata，从读者的读法看出来的写 inferred")

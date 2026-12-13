@@ -210,7 +210,7 @@ _ROW_LEAD = re.compile(r"^(?:在每个\s*\w+\s*分区内[，,]\s*)?一行是[：
 
 def _table_fact(fact: dict) -> str:
     row = _ROW_LEAD.sub("", str(fact.get("row") or "").strip()) or "（没写）"
-    parts = [f"{fact.get('table')}" + ("（源表，没有任务写入）" if fact.get("source") else "")
+    parts = [f"{fact.get('table')}" + ("（源表，语料里没有解析到写入它的任务）" if fact.get("source") else "")
              + f"：一行是{_short(row, 60)}"]
     partition = fact.get("partition") or {}
     if partition.get("reading") == "full_copy":

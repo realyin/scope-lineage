@@ -67,7 +67,9 @@ CONTEXT = {
         "Everything one question needs about a few tables, columns and concepts in one "
         "answer: keys, time columns, join targets, constraints and metrics from the catalog; "
         "how to read each table, what it is not for, what to watch and its open questions from "
-        "the table-semantics documents. Name at least one table, column or concept. Same as "
+        "the table-semantics documents. A table marked as a source table is one no task in the "
+        "corpus was parsed writing: its facts come from its metadata and the tables that read "
+        "it, and it has no upstream. Name at least one table, column or concept. Same as "
         "`scope-lineage catalog context`."
     ),
     "input_schema": _schema({

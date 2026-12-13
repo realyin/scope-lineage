@@ -184,8 +184,15 @@ def run_digest(args: argparse.Namespace) -> int:
             f"  lineage: {len(unwritten)} table(s) with no writing statement in the lineage"
             + (f" ({', '.join(unwritten)})" if unwritten else "")
         )
+        # A source document over a table the lineage now writes (a later batch added its
+        # task) is stale, not expected: it says no task writes the table.
+        stale = [table for table in sources if table in written]
+        sources = [table for table in sources if table not in written]
         if sources:
             print(f"  source tables: {len(sources)} (read only, expected: {', '.join(sources)})")
+        if stale:
+            print(f"  source documents over written tables: {len(stale)} ({', '.join(stale)}): "
+                  "the lineage writes them now; rewrite each from its new packet")
     if "catalog" in digest:
         gaps = digest["catalog"]
         unbound = sum(len(columns) for columns in gaps["columns_without_binding"].values())

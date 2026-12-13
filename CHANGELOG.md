@@ -14,7 +14,8 @@
   「## 下游」 and says no task in the lineage writes it. Prompts: `table-semantics-prompt@18`, with matching review and
   fix prompts; the ontology runbook lists source candidates (`source_candidates.tsv`) in S3 and says how a source
   table is represented in the catalog. Packets of written tables, and the default `semantic packet` run, are
-  unchanged.
+  unchanged. A tool older than this release refuses a `kind: source` document as a schema error; the service
+  needs a core package that knows source tables.
 - **Fixed (ask page): a conversation reopened from the history shows its answers as a live answer does.** A turn
   read back from the ask store was shown as its raw answer text. A finished turn's record now also keeps its
   answer view (SQL, brief, process view, memory event, placeholders and usage), and the page draws a stored turn

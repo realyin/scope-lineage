@@ -50,3 +50,18 @@ def test_a_source_tables_entry_says_so_and_the_count_leaves_it_out(run, tmp_path
     assert f"source tables: 1 (read only, expected: {SOURCE_TABLE})" in out
     assert "- Source table: no task in this corpus was parsed writing it" in (
         tmp_path / "d" / "digest.md").read_text(encoding="utf-8")
+
+
+def test_a_source_document_over_a_table_the_lineage_writes_is_called_stale(run, tmp_path, capsys) -> None:
+    """A later batch added the writing task: the document still says no task writes it."""
+    docs, lineage = run
+    stale = tmp_path / "docs"
+    stale.mkdir()
+    document = read_json(docs / f"{SOURCE_TABLE}.json")
+    written = example()["table"]
+    write_json(stale / f"{written}.json", {**document, "table": written})
+    capsys.readouterr()
+    main(["catalog", "digest", str(stale), "--out", str(tmp_path / "d"), "--lineage", str(lineage)])
+    out = capsys.readouterr().out
+    assert "read only, expected" not in out
+    assert f"source documents over written tables: 1 ({written})" in out

@@ -9,6 +9,7 @@
 | `semantic packet` | `no metadata for source table …` / `… is written by task … but its lineage has no write` | 1 | S3：源表 |
 | `semantic validate` | 汇总行 `N with failures`（N ≥ 1）；含第 8 项过期、没有材料包 | 1 | S5（工具早于 0.8.0 时退出 0，照样按汇总行判）；报告照常写出 |
 | `semantic validate` | `FAIL [8 digest] … 材料包变了，按新材料包整份重写 …` | 1 | S4 重写准备，整份重写 |
+| `semantic validate` | `FAIL [8 digest] kind: 材料包是源表的（kind: source），文档却按被写入的表写…` 或 `…文档写了 kind: source，但材料包是被任务写入的表的…` | 1 | 表变成了源表或有了写入任务：S4 重写准备，整份重写 |
 | `semantic validate --only` | `--only: no document for …` | 1 | 附录 A |
 | `semantic validate` | 目录或 `--packets` 不存在 | 2 | 路径写错 |
 | `semantic status` | 有表过期或无效 | 0 | 正常；看阶段和标记 |

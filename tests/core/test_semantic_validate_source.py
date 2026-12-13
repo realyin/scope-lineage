@@ -200,3 +200,45 @@ def test_the_published_source_example_passes(packets) -> None:
     document = json.loads((EXAMPLES.parent / "table-semantics-source" / f"{SOURCE}.json").read_text(encoding="utf-8"))
     entry = check_file(document, packet, "x.json")
     assert entry["schema_errors"] == [] and entry["failures"] == []
+
+
+def test_where_the_messages_send_a_readers_reading_the_schema_takes_it(packets) -> None:
+    """The rules and scope messages say where a reader's reading goes: summary.watch with
+    column refs, or a column's watch. Written there, the document is clean."""
+    packet = packet_of(packets, SOURCE)
+    document = source_document(packet)
+    document["rules"] = [{"id": "r1", "kind": "filter", "text": "x", "sql": "dt = 1", "sources": ["sql"]}]
+    messages = " ".join(message for _, message in _failures(document, packet))
+    assert "summary.watch" in messages and "summary.downstream" not in messages
+    clean = source_document(packet)
+    clean["summary"]["watch"].append({
+        "text": "读者 dwd_party_customer_info_daily 只读当天分区，按客户号取最后更新的一条（读者的读法）。",
+        "kind": "risk", "refs": ["column:cust_no"]})
+    clean["columns"][0]["watch"] = "读者按本列分组去重（读者的读法）"
+    assert _failures(clean, packet) == []
+
+
+def test_a_rule_ref_on_a_source_document_is_told_to_go(packets) -> None:
+    packet = packet_of(packets, SOURCE)
+    document = source_document(packet)
+    document["summary"]["scope"] = [{"text": "注释说只收注册客户", "rule_refs": ["r1"], "sources": ["comment"]}]
+    failures = _failures(document, packet)
+    assert ("summary.scope[0].rule_refs[0]", failures[0][1]) == failures[0]
+    assert "删掉 rule_refs" in failures[0][1] and "改成 rules 里的编号" not in failures[0][1]
+
+
+def test_a_source_column_with_a_derivation_fails(packets) -> None:
+    packet = packet_of(packets, SOURCE)
+    document = source_document(packet)
+    document["columns"][2]["derivation"] = "CASE WHEN gender = 'F' THEN '女' END，取自上游"
+    assert [at for at, _ in _failures(document, packet)] == ["columns[2].derivation"]
+
+
+def test_observed_inputs_on_a_source_document_fail(packets) -> None:
+    """A source table has no input to observe; its own observations go on summary.row."""
+    packet = packet_of(packets, SOURCE)
+    document = source_document(packet)
+    document["observed_inputs"] = [{"table": "demo_ods.x", "query": "q1"}]
+    entry = check_file(document, packet, "x.json")
+    ats = [item["at"] for item in entry["failures"]] + [e["at"] for e in entry["schema_errors"]]
+    assert any(at.startswith("observed_inputs[0]") for at in ats)

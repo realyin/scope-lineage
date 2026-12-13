@@ -223,5 +223,5 @@ def test_a_source_table_in_a_context_pack_is_marked_in_its_facts() -> None:
     facts = _table_facts({"table": "demo_ods.t", "source": True,
                           "semantics": {"present": True, "row": {"text": "一条注册记录"}}})
     assert facts["source"] is True
-    assert _table_fact(facts).startswith("demo_ods.t（源表，没有任务写入）：一行是")
+    assert _table_fact(facts).startswith("demo_ods.t（源表，语料里没有解析到写入它的任务）：一行是")
     assert "source" not in _table_facts({"table": "demo_dwd.t", "semantics": {"present": False}})

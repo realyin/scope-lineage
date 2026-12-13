@@ -18,7 +18,7 @@ from typing import Callable, Iterable, Mapping, Optional
 
 from . import packet_facts as facts
 from .digests import canonical_digest
-from .names import bare_table, scrub
+from .names import _COMMENT_OR_STRING, bare_table, scrub
 from .packet_comments import References, marker_keys
 from .packet_confirmed import Confirmed
 from .packet_notes import (
@@ -80,6 +80,7 @@ def build_packets(
     it every input's ``name_convention`` is ``unknown`` and none is a ``full_snapshot``.
     """
     documents = list(documents)
+    tasks = list(tasks)  # read twice: the task index, then the unparsed-writer search
     wanted = {bare_table(name) for name in only} if only else None
     producers = [
         pair for pair in documents if wanted is None or document_writes(pair[0]) & wanted
@@ -96,8 +97,8 @@ def build_packets(
     )
     corpus.script = _task_statements(profiles)
     corpus.name_convention = name_convention
-    _check_sources(sources, corpus, tasks)
     reading = _reading_statements(_profiles(readers, documents, cards)[0], set(sources))
+    _check_sources(sources, corpus, tasks, reading)
     selected = _selected({**produced, **{table: [] for table in sources}}, only)
     return [
         _source_packet(table, reading.get(table, []), corpus) if table in sources
@@ -106,17 +107,27 @@ def build_packets(
     ]
 
 
-def _check_sources(sources: list[str], corpus, tasks: Iterable[dict]) -> None:
+def _check_sources(sources: list[str], corpus, tasks: list[dict],
+                   reading: dict[str, list]) -> None:
     """A table only read gets a packet when the corpus reads it and its metadata is known.
 
-    Refused, in order: a table nothing reads (no card) and no metadata knows; a table a
-    task's SQL writes though the lineage has no such write (a task that did not parse --
-    calling it a source table would say something false); a table with no metadata,
-    whose packet would have no columns of its own.
+    Refused, in order: a table no statement of this lineage reads, whatever the metadata
+    knows (a misspelt name the schema happens to have is not a source table); a table
+    whose table card names a producing task (another batch writes it: its packet needs
+    that batch's lineage); a table a task's SQL writes though the lineage has no such
+    write (a task that did not parse -- calling it a source table would say something
+    false); a table with no metadata, whose packet would have no columns of its own.
     """
-    unknown = [t for t in sources if not corpus.card(t) and not corpus.metadata(t)]
+    unknown = [t for t in sources if not reading.get(t)]
     if unknown:
         raise UnknownTables(unknown)
+    for table in sources:
+        producers = sorted({str(item.get("task")) for item in corpus.card(table).get("produced_by") or []})
+        if producers:
+            raise PacketRefused(
+                f"{table} is written by task {', '.join(producers)} according to its table card, "
+                "but the lineage given has no such write: pack it with the lineage of the batch "
+                "that writes it")
     for table in sources:
         writer = _unparsed_writer(table, tasks)
         if writer:
@@ -146,7 +157,8 @@ def _unparsed_writer(table: str, tasks: Iterable[dict]) -> tuple[str, str] | Non
     out INSERT or a quoted one is no write, and a ``CREATE TABLE`` counts only with
     ``AS SELECT`` -- a bare DDL creates the table, it writes no row. Not found (accepted):
     a name without its database after ``USE``, ``MERGE INTO``, a database named by a
-    parameter; the packet only says no write was *parsed*.
+    parameter, ``LOAD DATA ... INTO TABLE``, ``CREATE TEMPORARY TABLE ... AS SELECT``; the
+    packet only says no write was *parsed*.
     """
     for record in tasks:
         sql = _code_only(record)
@@ -161,11 +173,13 @@ def _unparsed_writer(table: str, tasks: Iterable[dict]) -> tuple[str, str] | Non
 
 
 def _code_only(record: Mapping) -> str:
-    """A task's SQL with comments and string literals blanked. The caller hands the text
-    with its comments blanked over as ``code`` (``cli_semantic`` reads the scripts, and
-    this package does not scan SQL); without it the SQL is taken as it is."""
-    sql = str(record.get("code") if record.get("code") is not None else record.get("sql") or "")
-    return _STRING.sub(lambda m: " " * len(m.group(0)), sql)
+    """A task's SQL with comments and string literals blanked. The CLI hands the text with
+    its comments blanked over as ``code`` (by the scope package's comment reader); a caller
+    that does not gets them blanked here, comments and strings in one left-to-right pass so
+    an apostrophe inside a comment opens no string."""
+    if record.get("code") is not None:
+        return _STRING.sub(lambda m: " " * len(m.group(0)), str(record["code"]))
+    return _COMMENT_OR_STRING.sub(lambda m: " " * len(m.group(0)), str(record.get("sql") or ""))
 
 
 def _reading_statements(profiles: list[dict], sources: set[str]) -> dict[str, list[tuple]]:

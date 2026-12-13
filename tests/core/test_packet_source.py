@@ -203,3 +203,102 @@ def test_a_reader_column_fed_by_two_source_columns_prints_its_summary_once() -> 
                                 {**item, "source": "c", "column": "w.t.d"}])
     assert [row.count("长摘要") for row in rows] == [1, 0, 1]
     assert "同上" in rows[1]
+
+
+def test_a_table_only_the_metadata_knows_is_no_source_table(tmp_path, capsys) -> None:
+    """No statement reads it: a misspelt name the schema happens to have stays an error."""
+    from .table_semantics_demo import write_json
+
+    corpus = copy_corpus(tmp_path / "corpus")
+    schema = read_json(corpus / "schema_info.json")
+    orphan = {**schema["tables"][0], "table_name": "demo_ods.ods_orphan_df"}
+    schema["tables"].append(orphan)
+    write_json(corpus / "schema_info.json", schema)
+    lineage = parse_corpus(corpus, tmp_path / "lineage")
+    assert pack(corpus, lineage, tmp_path / "p", "--only", "demo_ods.ods_orphan_df") == 1
+    assert "the corpus neither writes nor reads a table named demo_ods.ods_orphan_df" in (
+        capsys.readouterr().err)
+
+
+def test_a_table_its_card_says_another_batch_writes_is_no_source_table(tmp_path, capsys) -> None:
+    """Table cards merged over two batches name the producing task; the lineage given is the
+    other batch, which only reads the table. Packing it as a source would say no task
+    writes it."""
+    from .table_semantics_demo import run
+
+    full = copy_corpus(tmp_path / "full")
+    cards = tmp_path / "cards"
+    assert run("tables", "--lineage", parse_corpus(full, tmp_path / "full-lineage"), "--out", cards) == 0
+    batch = copy_corpus(tmp_path / "batch")
+    (batch / "tasks" / "dwd_lending_loan_daily.json").unlink()
+    lineage = parse_corpus(batch, tmp_path / "batch-lineage")
+    table = "demo_dwd.dwd_lending_loan_df"
+    assert pack(batch, lineage, tmp_path / "p", "--tables", cards / "tables.json", "--only", table) == 1
+    err = capsys.readouterr().err
+    assert f"{table} is written by task dwd_lending_loan_daily according to its table card" in err
+
+
+def test_with_table_cards_a_written_tables_packet_is_unchanged_by_naming_sources_too(demo, tmp_path) -> None:
+    """S3 always packs with --tables: a written table's packet is the same whatever else
+    --only names."""
+    from .table_semantics_demo import run
+
+    corpus, lineage = demo
+    cards = tmp_path / "cards"
+    assert run("tables", "--lineage", lineage, "--out", cards) == 0
+    alone = tmp_path / "alone"
+    mixed = tmp_path / "mixed"
+    assert pack(corpus, lineage, alone, "--tables", cards / "tables.json", "--only", DEMO_TABLE) == 0
+    assert pack(corpus, lineage, mixed, "--tables", cards / "tables.json",
+                "--only", DEMO_TABLE, SOURCE, "demo_ods.ods_credit_limit_df") == 0
+    for name in ("packet.json", "packet.md"):
+        assert (alone / DEMO_TABLE / name).read_bytes() == (mixed / DEMO_TABLE / name).read_bytes()
+
+
+CTE_READER_SQL = """INSERT OVERWRITE TABLE demo_dwd.x_female_df
+WITH f AS (
+  SELECT cust_no, gender, verify_flag FROM demo_ods.ods_core_customer_df
+  WHERE dt = '${bizdate}' AND gender = 'F'
+)
+SELECT f.cust_no AS customer_id,
+       CASE WHEN f.verify_flag = '1' THEN 'verified' ELSE 'other' END AS seg,
+       COUNT(1) AS n
+FROM f
+WHERE f.verify_flag IN ('0','1')
+GROUP BY f.cust_no, CASE WHEN f.verify_flag = '1' THEN 'verified' ELSE 'other' END"""
+
+
+def test_a_reader_through_a_cte_keeps_its_own_filters_and_says_what_it_computes(tmp_path) -> None:
+    """The CTE's filters on the source are the source's rows (dt is a partition filter);
+    the outer filter reads the CTE, not the table; a CASE over a source column is computed."""
+    from .table_semantics_demo import write_json
+
+    corpus = copy_corpus(tmp_path / "corpus")
+    write_json(corpus / "tasks" / "x_female_daily.json", {"meta": {
+        "task_id": "demo-task-9001", "task_name": "x_female_daily", "task_type": "Spark SQL",
+        "schedule": "0 0 2 * * ?", "schedule_cycle": "day", "description": "d",
+        "sql": CTE_READER_SQL}})
+    lineage = parse_corpus(corpus, tmp_path / "lineage")
+    assert pack(corpus, lineage, tmp_path / "p", "--only", SOURCE) == 0
+    readers = {r["task"]: r for r in read_json(tmp_path / "p" / SOURCE / "packet.json")["readers"]}
+    reader = readers["x_female_daily"]
+    by_expression = {rule["expression"].replace("`", ""): rule for rule in reader["rules"]}
+    assert by_expression["ods_core_customer_df.dt = '${bizdate}'"]["partition_filter"] is True
+    assert by_expression["ods_core_customer_df.gender = 'F'"]["partition_filter"] is False
+    assert not any("IN (" in text for text in by_expression)
+    transforms = {item["column"].rsplit(".", 1)[1]: item["transform"] for item in reader["columns"]}
+    assert transforms["customer_id"] == "DIRECT"
+    assert transforms["seg"] == "CONDITIONAL"
+
+
+@pytest.mark.parametrize("sql, writes", [
+    ("-- INSERT INTO demo_ods.ods_core_customer_df SELECT 1", False),
+    ("-- don't\nINSERT INTO demo_ods.ods_core_customer_df SELECT 1", True),
+    ("/* INSERT INTO demo_ods.ods_core_customer_df */ SELECT 1", False),
+])
+def test_without_code_the_sql_has_its_comments_blanked_here(sql, writes) -> None:
+    """A caller that hands no ``code`` (the CLI does) still has comments read as comments."""
+    from scope_lineage.semantics.packet import _unparsed_writer
+
+    found = _unparsed_writer(SOURCE, [{"task_name": "t", "sql": sql}])
+    assert (found is not None) is writes

@@ -63,7 +63,7 @@
 - 顶层写 `"kind": "source"`；不写 `task` / `tasks` / `steps`；`rules` 写 `[]`；`summary.upstream` 写 `[]`。
 - 来源只用 `comment` / `metadata` / `inferred` / `confirmed`；从读者的读法看出来的一律 `inferred`。
 - `summary.scope` 只写注释、元数据或负责人确认的范围；读者的过滤是读者自己的口径，**不是本表的范围**，
-  也不要写进 what、row、good_for、列含义。读者怎么读写进 `summary.downstream` 或列的 `watch`。
+  也不要写进 what、row、good_for、列含义。读者怎么读写进 `summary.watch`（`refs` 写 `column:<列>`）或列的 `watch`，写明是哪个读者的读法；`summary.downstream` 只登记读者任务与它写的表（只有 `task`、`table` 两个键）。
 - 列的 `derivation` 写空串，不写 `source_columns`。
 - 行粒度：注释或主键写明的 `declared`，从读者的关联键、去重键看出来的 `inferred`；不写 `proven`。
 - 刷新：从分区与读者的读法推断，写 `inferred`。
