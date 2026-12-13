@@ -123,11 +123,12 @@ STATIC_FILES = {
     "/dom.js": ("dom.js", "text/javascript; charset=utf-8"),
     "/views.js": ("views.js", "text/javascript; charset=utf-8"),
     "/graph.js": ("graph.js", "text/javascript; charset=utf-8"),
+    "/map.js": ("map.js", "text/javascript; charset=utf-8"),
     "/ask.js": ("ask.js", "text/javascript; charset=utf-8"),
     "/askview.js": ("askview.js", "text/javascript; charset=utf-8"),
     # the pages rebuilt in the redesign, one module each (views.js re-exports them)
     **{f"/views/{name}.js": (f"views/{name}.js", "text/javascript; charset=utf-8")
-       for name in ("shared", "home", "domain", "concept", "table", "metric")},
+       for name in ("shared", "home", "domain", "concept", "table", "metric", "map")},
     # third-party code, vendored unchanged (name carries the version; see VENDOR_CACHE)
     "/vendor/cytoscape-3.35.1.min.js": ("vendor/cytoscape-3.35.1.min.js",
                                         "text/javascript; charset=utf-8"),

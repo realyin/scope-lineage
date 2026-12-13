@@ -8,7 +8,6 @@ import {
   answer, api, append, badge, breakableName, code, conceptLink, fold, grid, h, href, joined, kv, link, pager,
   section, tableLink, text, word,
 } from "./dom.js";
-import { centreEdges, drawGraph, drawMap, relationTitle, zoomable } from "./graph.js";
 
 const PAGE = 50;
 
@@ -84,6 +83,7 @@ export { domain } from "./views/domain.js";
 export { concept } from "./views/concept.js";
 export { table } from "./views/table.js";
 export { metric } from "./views/metric.js";
+export { map, mapRows } from "./views/map.js";
 
 // ------------------------------------------------------------------ W6 page pieces
 
@@ -171,50 +171,6 @@ export function recentSeen() {
   } catch (error) {
     return [];
   }
-}
-
-/** The interactive one-hop graph's starting state: only the centre's lines, nothing
- * expanded, and how many lines between neighbours the switch would add. */
-export function graphState(graph) {
-  return { all: false, expand: null, side: graph.edges.length - centreEdges(graph).length };
-}
-
-/** The one-hop graph: a switch for the lines between neighbours, a neighbour expanded in
- * place on click (one at a time; click again to fold), zoom and pan. ``fetchOne`` answers a
- * concept's neighbourhood (the same endpoint). */
-export function interactiveGraph(graph, fetchOne) {
-  const state = graphState(graph);
-  const box = h("div", { class: "graph-box" });
-  const tools = h("div", { class: "graph-bar" });
-  const note = h("p", { class: "muted graph-note" });
-  const nameOf = (id) => ((graph.nodes.find((n) => n.id === id)) || {}).name || id;
-  const toggle = async (id) => {
-    if (state.expand && state.expand.id === id) {
-      state.expand = null;
-    } else {
-      note.textContent = "正在取相关概念……";
-      try {
-        state.expand = { id, graph: await fetchOne(id) };
-      } catch (error) {
-        note.textContent = `取不到相关概念：${error.message}`;
-        return;
-      }
-    }
-    redraw();
-  };
-  const redraw = () => {
-    const svg = drawGraph(graph, { all: state.all, expand: state.expand, onNode: toggle });
-    box.replaceChildren(svg);
-    const input = h("input", {
-      type: "checkbox", checked: state.all, disabled: state.side === 0,
-      onchange: (event) => { state.all = event.target.checked; redraw(); },
-    });
-    tools.replaceChildren(h("label", {}, input, ` 显示邻居之间的关系（${state.side} 条）`), zoomable(svg));
-    note.textContent = "点节点展开 · 点名字打开" +
-      (state.expand ? `；已展开「${nameOf(state.expand.id)}」` : "");
-  };
-  redraw();
-  return [tools, box, note];
 }
 
 export function joinsCell(edge) {
@@ -1748,73 +1704,4 @@ function hitLink(hit) {
     return [hit.name, " ", code(hit.id), " ", button];
   }
   return [hit.name, " ", code(hit.id)];
-}
-
-// ------------------------------------------------------------------ the whole-catalog map
-
-/** The list view's rows: one per concept with its relation, table, metric and open-question
- * counts, filtered by kind and domain (empty: all). */
-export function mapRows(graph, { kind = "", domain = "" } = {}) {
-  const degree = new Map();
-  for (const edge of graph.edges) {
-    for (const id of new Set([edge.from, edge.to])) degree.set(id, (degree.get(id) || 0) + 1);
-  }
-  return graph.nodes
-    .filter((node) => (!kind || node.kind === kind) && (!domain || (node.domain && node.domain.id) === domain))
-    .map((node) => ({ id: node.id, name: node.name, kind: node.kind, domain: node.domain,
-      relations: degree.get(node.id) || 0, tables: node.tables, metrics: node.metrics || 0, open: node.open || 0 }));
-}
-
-export async function map(_, params) {
-  const graph = await answer("/api/graph");
-  const asList = params.get("view") === "list";
-  const switcher = h("p", { class: "tabs" },
-    asList ? link("map", null, "图") : h("strong", {}, "图"), " · ",
-    asList ? h("strong", {}, "清单") : link("map", null, "清单", { view: "list" }));
-  const head = [h("h1", {}, "全局图"),
-    h("p", { class: "muted" }, `${graph.nodes.length} 个概念，${graph.edges.length} 条关系`), switcher];
-  if (!graph.nodes.length) return [...head, h("p", { class: "muted" }, "目录里没有概念。")];
-  if (asList) {
-    const kind = params.get("kind") || "";
-    const domainId = params.get("domain") || "";
-    const kinds = [...new Set(graph.nodes.map((node) => node.kind))];
-    const select = (name, value, choices) => h("select", {
-      "aria-label": name === "kind" ? "按种类筛选" : "按业务域筛选",
-      onchange: (event) => {
-        const next = new URLSearchParams(params);
-        next.set("view", "list");
-        if (event.target.value) next.set(name, event.target.value); else next.delete(name);
-        window.location.hash = `#/map?${next}`;
-      },
-    }, h("option", { value: "" }, name === "kind" ? "全部种类" : "全部业务域"),
-    choices.map(([v, label]) => h("option", { value: v, selected: v === value }, label)));
-    const rows = mapRows(graph, { kind, domain: domainId }).map((row) => [
-      link("concept", row.id, row.name), word(KIND_TEXT, row.kind),
-      row.domain ? link("domain", row.domain.id, row.domain.name) : "—",
-      String(row.relations), String(row.tables), String(row.metrics), String(row.open)]);
-    return [...head,
-      h("p", {}, select("kind", kind, kinds.map((k) => [k, word(KIND_TEXT, k)])), " ",
-        select("domain", domainId, (graph.domains || []).map((d) => [d.id, d.name]))),
-      rows.length ? grid(["概念", "种类", "业务域", "关系数", "表数", "指标数", "待确认数"], rows)
-        : h("p", { class: "muted" }, "没有符合条件的概念。")];
-  }
-  const side = h("aside", { class: "map-side", "aria-live": "polite" },
-    h("p", { class: "muted" }, "点一个概念，在这里看它的摘要。"));
-  const rowsById = new Map(mapRows(graph).map((row) => [row.id, row]));
-  const names = new Map(graph.nodes.map((node) => [node.id, node.name]));
-  const select = (id) => {
-    const row = rowsById.get(id);
-    const related = graph.edges.filter((edge) => edge.from === id || edge.to === id);
-    side.replaceChildren(
-      h("h2", {}, link("concept", id, row.name)),
-      kv([["种类", word(KIND_TEXT, row.kind)], ["业务域", row.domain ? link("domain", row.domain.id, row.domain.name) : "—"],
-        ["表", `${row.tables} 张`], ["指标", `${row.metrics} 个`], ["待确认", `${row.open} 条`]]),
-      related.length ? h("ul", {}, related.map((edge) => {
-        const other = edge.from === id ? edge.to : edge.from;
-        return h("li", {}, relationTitle(edge, names), " ", other !== id ? link("concept", other, "→") : null);
-      })) : h("p", { class: "muted" }, "没有关系。"));
-  };
-  const svg = drawMap(graph, { onSelect: select });
-  return [...head, h("p", { class: "muted" }, "跨业务域的线是淡色；指向概念看它的线与关系名，点它看摘要。"),
-    h("div", { class: "map-wrap" }, h("div", {}, zoomable(svg), h("div", { class: "graph-box map-box" }, svg)), side)];
 }

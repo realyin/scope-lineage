@@ -732,3 +732,111 @@ def test_a_relation_reads_as_two_sentences_and_says_where_it_was_seen() -> None:
     assert got == ["每个合同可以对应多个收款；每个收款对应恰好 1 个合同", None, None,
                    "加工 SQL 里目录表之间关联过 3 次，生产任务内关联过 1 次", "加工 SQL 里生产任务内关联过 2 次",
                    "加工 SQL 里没有见到这条关联，是从字段含义推出来的"]
+
+
+# ------------------------------------------------------------------ P3: the map on Cytoscape
+
+_RANDOM_CATALOG = """
+let seed = 20261213;
+const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const groups = Array.from({length: 20}, (_, g) => ({id: `d${g}`, members: []}));
+const sizes = {};
+for (let i = 0; i < 200; i++) {
+  // uneven domains: a few large, many small
+  const g = Math.min(19, Math.floor(rnd() * rnd() * 20));
+  groups[g].members.push(`c${i}`);
+  sizes[`c${i}`] = 64 + Math.floor(rnd() * 200);
+}
+const links = [];
+for (let i = 0; i < 400; i++) links.push({from: `c${Math.floor(rnd() * 200)}`, to: `c${Math.floor(rnd() * 200)}`});
+const input = {groups, sizes, links};
+"""
+
+
+def _map(expression: str, prelude: str = ""):
+    return _run(f"import * as m from 'STATIC/map.js';\n{prelude}\n"
+                f"console.log(JSON.stringify({expression}));")
+
+
+def test_the_domain_boxes_never_overlap_and_hold_their_concepts() -> None:
+    result = _map(
+        "(() => { const out = m.packLayout(input, 1.6); const boxes = Object.entries(out.boxes);"
+        " const clash = []; for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {"
+        "  const [, a] = boxes[i]; const [, b] = boxes[j];"
+        "  if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) clash.push([boxes[i][0], boxes[j][0]]); }"
+        " const outside = []; for (const g of input.groups) for (const id of g.members) {"
+        "  const p = out.positions[id]; const b = out.boxes[g.id];"
+        "  if (!(p.x > b.x && p.x < b.x + b.w && p.y > b.y && p.y < b.y + b.h)) outside.push(id); }"
+        " return {boxes: boxes.length, used: input.groups.filter((g) => g.members.length).length,"
+        "  placed: Object.keys(out.positions).length, clash, outside}; })()",
+        _RANDOM_CATALOG)
+    assert result["boxes"] == result["used"]
+    assert result["placed"] == 200
+    assert result["clash"] == []
+    assert result["outside"] == []
+
+
+def test_the_same_catalog_is_always_laid_out_the_same_way() -> None:
+    first, second, reordered_links = _map(
+        "[m.packLayout(input, 1.6), m.packLayout(JSON.parse(JSON.stringify(input)), 1.6),"
+        " m.packLayout({...input, links: [...input.links]}, 1.6)]", _RANDOM_CATALOG)
+    assert first == second == reordered_links
+
+
+def test_the_row_width_is_the_one_that_shows_the_picture_largest() -> None:
+    # three equal one-concept domains: a wide frame puts them in one row, a tall one in a column
+    groups = [{"id": f"d{i}", "members": [f"c{i}"]} for i in range(3)]
+    wide, tall = _map(f"[m.packLayout({{groups: {json.dumps(groups)}}}, 4), m.packLayout({{groups: {json.dumps(groups)}}}, 0.25)]")
+    assert len({round(b["y"]) for b in wide["boxes"].values()}) == 1
+    assert len({round(b["x"]) for b in tall["boxes"].values()}) == 1
+
+
+def test_a_domain_starts_with_its_busiest_concept_and_places_neighbours_next() -> None:
+    groups = [{"id": "d", "members": ["a", "b", "c", "hub", "e"]}]
+    links = [{"from": "hub", "to": x} for x in "abce"] + [{"from": "e", "to": "a"}]
+    out = _map(f"m.packLayout({{groups: {json.dumps(groups)}, links: {json.dumps(links)}}})")
+    order = sorted(out["positions"], key=lambda k: (out["positions"][k]["y"], out["positions"][k]["x"]))
+    assert order[0] == "hub"
+    assert order[1] in {"a", "e"}  # the two with a second link to what is placed
+
+
+def test_closed_domains_draw_as_one_box_and_their_lines_add_up() -> None:
+    graph = {"nodes": [
+        {"id": "a1", "name": "甲一", "kind": "entity", "domain": {"id": "A"}},
+        {"id": "a2", "name": "甲二", "kind": "event", "domain": {"id": "A"}},
+        {"id": "b1", "name": "乙一", "kind": "entity", "domain": {"id": "B"}},
+        {"id": "x", "name": "无域", "kind": "role"}],
+        "edges": [{"id": "r1", "from": "a1", "to": "b1", "name": "属于"}, {"id": "r2", "from": "a2", "to": "b1", "name": "关联"},
+                  {"id": "r3", "from": "a1", "to": "a2", "name": "包含"}, {"id": "r4", "from": "x", "to": "a1", "name": "承担"}]}
+    domains = [{"id": "A", "name": "甲", "cls": "d0"}, {"id": "B", "name": "乙", "cls": "d1"}]
+    open_all, closed_a = _map(
+        f"(() => {{ const g = {json.dumps(graph, ensure_ascii=False)}; const d = {json.dumps(domains, ensure_ascii=False)};"
+        " const pick = (els) => els.map((e) => [e.data.id, e.data.parent || null, e.data.label, e.classes || '']);"
+        " return [pick(m.mapElements(g, d)), pick(m.mapElements(g, d, {expanded: new Set(['B', 'none'])}))]; })()")
+    ids = [row[0] for row in open_all]
+    assert {"grp:A", "grp:B", "grp:none", "a1", "a2", "b1", "x"} <= set(ids)
+    assert ["a1", "grp:A", "甲一", ""] in open_all
+    assert any(row[0] == "e:a1|b1" and "across" in row[3] for row in open_all)
+    assert any(row[0] == "e:a1|a2" and row[3] == "" for row in open_all)
+    closed_ids = [row[0] for row in closed_a]
+    assert "a1" not in closed_ids and "a2" not in closed_ids
+    assert ["grp:A", None, "甲\n2 个概念", "closed"] in closed_a
+    sums = {row[0]: row[2] for row in closed_a if row[0].startswith("s:")}
+    assert sums == {"s:b1|grp:A": "2 条关系", "s:grp:A|x": "1 条关系"}
+
+
+def test_a_closed_box_label_grows_with_the_box() -> None:
+    assert _map("[m.boxFont(100, 60), m.boxFont(600, 400), m.boxFont(5000, 5000)]") == [16, 44, 56]
+
+
+def test_a_concepts_neighbours_come_with_the_relations_among_them() -> None:
+    graph = {"nodes": [{"id": i} for i in "abcd"],
+             "edges": [{"from": "a", "to": "b"}, {"from": "c", "to": "a"}, {"from": "b", "to": "c"}, {"from": "c", "to": "d"}]}
+    got = _module("concept", f"m.neighbours({json.dumps(graph)}, 'a')")
+    assert [n["id"] for n in got["nodes"]] == ["a", "b", "c"]
+    assert len(got["edges"]) == 3
+
+
+def test_the_map_module_loads_without_a_browser() -> None:
+    # node imports it for the tests above: nothing at the top may touch window or the library
+    assert _map("[typeof m.library, m.COLLAPSE_ABOVE]") == ["function", 80]

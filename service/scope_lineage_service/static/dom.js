@@ -225,6 +225,12 @@ const ICONS = {
   ask: "M4 4h12v9H9l-4 3v-3H4z",
   menu: "M3 5h14M3 10h14M3 15h14",
   search: "M8.5 15a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13M13.2 13.2 18 18",
+  plus: "M10 4v12M4 10h12",
+  minus: "M4 10h12",
+  fit: "M3 7.5V3h4.5M17 7.5V3h-4.5M3 12.5V17h4.5M17 12.5V17h-4.5",
+  relayout: "M3.5 10a6.5 6.5 0 0 1 11.4-4.3M16.5 10a6.5 6.5 0 0 1-11.4 4.3M15 2.5V6h-3.5M5 17.5V14h3.5",
+  close: "M5 5l10 10M15 5 5 15",
+  focus: "M10 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M10 2v3M10 15v3M2 10h3M15 10h3",
 };
 
 /** An SVG element, as ``h`` builds an HTML one (attributes set through the DOM, text as

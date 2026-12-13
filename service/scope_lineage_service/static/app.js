@@ -6,6 +6,7 @@
 import { answer, domainClass, errorState, h, href, icon, pageTitle, skeleton } from "./dom.js";
 import * as views from "./views.js";
 import { ask } from "./ask.js";
+import { dropGraphs } from "./map.js";
 
 // view name -> function(id, URLSearchParams) returning the nodes of <main>
 const ROUTES = {
@@ -172,6 +173,7 @@ function setDrawer(open) {
 async function render() {
   const token = ++current;
   const main = document.getElementById("main");
+  dropGraphs(); // the page being left may hold graphs; they go before the next page draws
   const { view, id, params } = parse(window.location.hash);
   const route = Object.prototype.hasOwnProperty.call(ROUTES, view) ? ROUTES[view] : null;
   drawNav(view, id);

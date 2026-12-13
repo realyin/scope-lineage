@@ -3,8 +3,9 @@
 // listed (from the whole-catalog graph), one row per pair of concepts.
 
 import { answer, emptyState, h, href } from "../dom.js";
+import { miniGraph } from "../map.js";
 import {
-  attributeTiers, conceptOwners, interactiveGraph, keyAttributeIds, listed, ownersMap, ownersText,
+  attributeTiers, conceptOwners, keyAttributeIds, listed, ownersMap, ownersText,
   pageFacts, remember,
 } from "../views.js";
 import {
@@ -23,6 +24,17 @@ export function conceptRelations(edges, id) {
 
 /** Where each attribute is kept: ``{attribute id: [{table, column, code_sets}]}`` from the
  * bound columns of the concept's tables (``/api/query?kind=table`` matches). */
+/** The concept, its neighbours and every relation among them (from the whole graph). */
+export function neighbours(graph, id) {
+  const near = new Set([id]);
+  for (const edge of graph.edges || []) {
+    if (edge.from === id) near.add(edge.to);
+    if (edge.to === id) near.add(edge.from);
+  }
+  return { nodes: (graph.nodes || []).filter((n) => near.has(n.id)),
+    edges: (graph.edges || []).filter((e) => near.has(e.from) && near.has(e.to)) };
+}
+
 export function attributePlaces(matches) {
   const places = new Map();
   for (const match of matches) {
@@ -151,7 +163,7 @@ function overviewTab(match, ctx, tables, metrics, names, graphLoader) {
     ctx && ctx.notes ? h("div", { class: "section" }, h("div", { class: "section-head" }, h("h2", {}, "整理时的说明")),
       h("div", { class: "card pad" }, h("p", { class: "prose" }, ctx.notes))) : null,
     h("div", { class: "section" }, h("div", { class: "section-head" }, h("h2", {}, "和谁有关"),
-      h("span", { class: "aside" }, "点概念展开它的邻居，点名字打开")), h("div", { class: "card pad graph-card" }, graphLoader())),
+      h("span", { class: "aside" }, "指向概念看它的关系，点它打开")), graphLoader()),
     commonQuestions(match.id),
   ];
 }
@@ -185,10 +197,11 @@ export async function concept(id, params) {
   const ownerFound = conceptOwners(tables.items, owners);
   const overview = match.overview || {};
   const identified = overview.identified_by || [];
-  const graphLoader = () => lazy(() => answer("/api/neighbourhood", { concept: match.id }),
-    (hood) => interactiveGraph(hood, (other) => answer("/api/neighbourhood", { concept: other })),
-    { isEmpty: (hood) => !hood || !hood.centre || !(hood.nodes || []).length,
-      empty: emptyState("还没有关系", "整理出和其他概念的关系后会画在这里。") });
+  const graphLoader = () => {
+    const near = neighbours(graph, match.id);
+    return near.nodes.length > 1 ? miniGraph(near, [...byId.values()], { centre: match.id })
+      : emptyState("还没有关系", "整理出和其他概念的关系后会画在这里。");
+  };
   const [bar, body] = tabs([
     { key: "overview", label: "概览", render: () => overviewTab(match, ctx, tables, metrics, names, graphLoader) },
     { key: "relations", label: "关系", count: groups.length, render: () => relationCard(groups, nodes, byId, { detail: true }) },

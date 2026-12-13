@@ -1,6 +1,7 @@
 // 业务域: what the domain holds -- its concepts, the relations among them and to other
 // domains, its tables, metrics and open questions -- with the numbers beside.
 
+import { miniGraph } from "../map.js";
 import { answer, emptyState, h, href } from "../dom.js";
 import {
   KIND_WORDS, actionLink, askAbout, catalogGraph, copyable, crumbs, domainChip,
@@ -75,6 +76,10 @@ export async function domain(id, params) {
   const [bar, body] = tabs([
     { key: "concepts", label: "概念", count: concepts.total, render: () => conceptRows(ordered, nodes, degree) },
     { key: "relations", label: "关系", count: relationCount, render: () => relationList(graph, id, byId) },
+    { key: "graph", label: "关系图", count: relationCount ? null : 0, render: () => miniGraph(
+      { nodes: (graph.nodes || []).filter((n) => inside(n.id)),
+        edges: (graph.edges || []).filter((e) => inside(e.from) && inside(e.to)) },
+      [...byId.values()], { domain: id }) },
     { key: "tables", label: "数据表", count: tables.total, render: () => [tableList(tables.items, names),
       more(tables, "tables", `全部 ${tables.total} 张`)] },
     { key: "metrics", label: "指标", count: metrics.total, render: () => [metricList(metrics.items),
