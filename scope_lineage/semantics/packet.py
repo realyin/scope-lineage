@@ -121,7 +121,8 @@ def _check_sources(sources: list[str], corpus, tasks: Iterable[dict]) -> None:
         writer = _unparsed_writer(table, tasks)
         if writer:
             raise PacketRefused(
-                f"{table} is written by task {writer} but its lineage has no write: re-parse it")
+                f"{table} is written by task {writer[0]} but its lineage has no write "
+                f"({writer[1]} ...): re-parse that task, or fix its SQL if it does not parse")
     missing = [t for t in sources if not (corpus.metadata(t) or {}).get("columns")]
     if missing:
         raise PacketRefused(
@@ -132,15 +133,41 @@ def _check_sources(sources: list[str], corpus, tasks: Iterable[dict]) -> None:
 _WRITE = re.compile(
     r"\b(?:INSERT\s+(?:INTO|OVERWRITE)(?:\s+TABLE)?|CREATE\s+(?:OR\s+REPLACE\s+)?TABLE"
     r"(?:\s+IF\s+NOT\s+EXISTS)?)\s+([`\w.${}]+)", re.IGNORECASE)
+_CREATE = re.compile(r"\bCREATE\b", re.IGNORECASE)
+_AS_QUERY = re.compile(r"^\s*(?:\([^;]*?\)\s*)?(?:[^;]*?\s)?AS\s*\(?\s*(?:SELECT|WITH)\b",
+                       re.IGNORECASE)
+_STRING = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"")
 
 
-def _unparsed_writer(table: str, tasks: Iterable[dict]) -> str | None:
-    """The name of a task whose SQL text writes ``table``, read without parsing it."""
+def _unparsed_writer(table: str, tasks: Iterable[dict]) -> tuple[str, str] | None:
+    """``(task, the statement's head)`` of a task whose SQL text writes ``table``.
+
+    Read without parsing: comments and string literals are blanked first, so a commented
+    out INSERT or a quoted one is no write, and a ``CREATE TABLE`` counts only with
+    ``AS SELECT`` -- a bare DDL creates the table, it writes no row. Not found (accepted):
+    a name without its database after ``USE``, ``MERGE INTO``, a database named by a
+    parameter; the packet only says no write was *parsed*.
+    """
     for record in tasks:
-        for name in _WRITE.findall(str(record.get("sql") or "")):
-            if bare_table(name.replace("`", "")) == table:
-                return str(record.get("name"))
+        sql = _code_only(str(record.get("sql") or ""))
+        for match in _WRITE.finditer(sql):
+            if bare_table(match.group(1).replace("`", "")) != table:
+                continue
+            if _CREATE.match(match.group(0)) and not _AS_QUERY.match(sql[match.end():]):
+                continue
+            head = " ".join(sql[match.start():match.end() + 40].split())
+            return str(record.get("name")), head
     return None
+
+
+def _code_only(sql: str) -> str:
+    """``sql`` with every comment and string literal blanked, same length."""
+    from ..scope.sql_comments import _comment_bodies
+
+    chars = list(sql)
+    for start, end in _comment_bodies(sql):
+        chars[max(start - 2, 0):end] = " " * (end - max(start - 2, 0))
+    return _STRING.sub(lambda m: " " * len(m.group(0)), "".join(chars))
 
 
 def _reading_statements(profiles: list[dict], sources: set[str]) -> dict[str, list[tuple]]:
@@ -416,9 +443,12 @@ def source_readers(table: str, reading: list[tuple[str, dict]], corpus: _Corpus)
                 for source in field.get("sources") or []:
                     if bare_table(source.get("table")) != table:
                         continue
+                    # The source's own transform: a field computed from several sources
+                    # is DIRECT of one and an EXPRESSION of another.
                     entry = {"source": source.get("column"),
                              "column": f"{target}.{field.get('column')}",
-                             "transform": field.get("transform"), "summary": field.get("summary")}
+                             "transform": source.get("transform") or field.get("transform"),
+                             "summary": field.get("summary")}
                     if entry not in columns:
                         columns.append(entry)
         card = usage.get(task) or {}

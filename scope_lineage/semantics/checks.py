@@ -162,6 +162,9 @@ def check_code_values(document: dict, packet: dict, confirmed=None) -> list[dict
     """
     sql = "\n".join(task["sql"] or "" for task in packet["tasks"])
     headers = [line for task in packet["tasks"] for line in task["header_comments"]]
+    # A source table (`kind: "source"`) has no SQL writing it: nothing a confirmation could
+    # contradict, and no producer that writes ''.
+    source = packet.get("kind") == "source"
     results = []
     for ci, column in enumerate(document["columns"]):
         name = column["column"]
@@ -176,7 +179,7 @@ def check_code_values(document: dict, packet: dict, confirmed=None) -> list[dict
             value = str(code["value"])
             written.add(value)
             contradiction = (
-                value in owner and _contradicts_sql(value, literals, constant)
+                value in owner and not source and _contradicts_sql(value, literals, constant)
             )
             if contradiction:
                 results.append(_contradicted(at, name, value, literals, constant))
@@ -186,6 +189,10 @@ def check_code_values(document: dict, packet: dict, confirmed=None) -> list[dict
                 results.append(_constant_code(at, name, value, literals))
             elif code.get("unconfirmed"):
                 continue
+            elif not value.strip() and source:
+                results.append(result("code_values", "fail", at, (
+                    f"空串作列 {name} 的码值没有依据：源表没有 SQL，空串的含义只能由负责人确认；"
+                    "标 unconfirmed: true 并在 questions 里提问")))
             elif not value.strip():
                 results.append(result("code_values", "pass", at) if "" in literals else result(
                     "code_values", "fail", at, (
@@ -198,14 +205,15 @@ def check_code_values(document: dict, packet: dict, confirmed=None) -> list[dict
                 results.append(result("code_values", "pass", at))
             else:
                 seen = "观测到它，但含义没有依据；" if seen_value(observation, value) else ""
+                where = "注释里（源表的读者 SQL 不算依据）" if source else "注释和 SQL 里都"
                 results.append(result("code_values", "fail", at, (
-                    f"码值 {code['value']!r} 在注释和 SQL 里都找不到；{seen}有依据就写明来源，"
+                    f"码值 {code['value']!r} 在{where}找不到；{seen}有依据就写明来源，"
                     "没有就标 unconfirmed: true 并在 questions 里提问")))
         at = f"columns[{ci}].code_values"
         for value, meaning in owner.items():
             if value in written:
                 continue
-            if _contradicts_sql(value, literals, constant):
+            if not source and _contradicts_sql(value, literals, constant):
                 results.append(_contradicted(at, name, value, literals, constant))
             else:
                 results.append(result("code_values", "fail", at, (

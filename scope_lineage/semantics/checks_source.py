@@ -35,7 +35,9 @@ def kind_mismatch(document: dict, packet: dict) -> list[dict]:
                    "不写 task / tasks / steps，rules 与 summary.upstream 为空；按材料包整份重写")
     else:
         message = ("文档写了 kind: source，但材料包是被任务写入的表的：删掉 kind，按材料包写 task、steps 与 rules")
-    return [result("digest", "fail", "kind", message)]
+    # Read by `report_flags` as `packet_stale`: the document must be rewritten against the
+    # packet, which is what a stale one asks for too.
+    return [{**result("digest", "fail", "kind", message), "reason_code": "stale"}]
 
 
 def check_source_columns(document: dict, _packet: dict) -> list[dict]:
@@ -82,7 +84,11 @@ def check_grain(document: dict, packet: dict, confirmed=None) -> list[dict]:
 
 
 def check_sources(document: dict, packet: dict) -> list[dict]:
-    results = _context.check_sources(document, packet)
+    results = [
+        {**item, "message": f"没有来源；写明 {' / '.join(ALLOWED_SOURCES)}"}
+        if item["status"] == "fail" and item["at"].endswith(".sources") else item
+        for item in _context.check_sources(document, packet)
+    ]
     for at, item in _context._sourced_items(document):
         allowed = SCOPE_SOURCES if at.startswith("summary.scope[") else ALLOWED_SOURCES
         wrong = [source for source in item.get("sources") or [] if source not in allowed]

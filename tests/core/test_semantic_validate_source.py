@@ -132,3 +132,59 @@ def test_a_written_tables_document_is_validated_as_before(packets) -> None:
     before = check_file(example(packets), packet, "x.json")
     assert copy.deepcopy(before)["failures"] == before["failures"]
     assert all(item["at"] != "kind" for item in before["failures"])
+
+
+def _confirmed_empty(validate_with_codes: bool, packets) -> list[tuple[str, str]]:
+    from scope_lineage.semantics.confirmed import Confirmations, Fact, TableConfirmed
+
+    packet = packet_of(packets, SOURCE)
+    document = source_document(packet)
+    if validate_with_codes:
+        document["columns"][2]["code_values"] = [
+            {"value": "", "meaning": "未填", "sources": ["confirmed"]}]
+    state = TableConfirmed(codes={"gender": {"": Fact("未填", "demo-reviewer", "2026-12-13")}})
+    confirmations = Confirmations(path="c", files=[], entries=[], tables={SOURCE: state})
+    entry = check_file(document, packet, "x.json", confirmations=confirmations)
+    return [(item["at"], item["message"]) for item in entry["failures"]]
+
+
+def test_an_empty_code_the_owner_confirmed_passes_on_a_source_table(packets) -> None:
+    """No SQL writes a source table's values, so a confirmed '' contradicts nothing."""
+    assert _confirmed_empty(True, packets) == []
+    failures = _confirmed_empty(False, packets)
+    assert [at for at, _ in failures] == ["columns[2].code_values"]
+    assert "SQL" not in failures[0][1]
+
+
+def test_an_empty_code_nobody_confirmed_needs_unconfirmed(packets) -> None:
+    def empty(d):
+        d["columns"][2]["code_values"] = [{"value": "", "meaning": "未填", "sources": ["inferred"]}]
+
+    failures = _changed(packets, empty)
+    assert [a for a, _ in failures] == ["columns[2].code_values[0]"]
+    assert "4.1" not in failures[0][1] and "unconfirmed" in failures[0][1]
+
+    def unconfirmed(d):
+        empty(d)
+        d["columns"][2]["code_values"][0]["unconfirmed"] = True
+
+    assert _changed(packets, unconfirmed) == []
+
+
+def test_a_missing_source_on_a_source_table_names_only_the_allowed_ones(packets) -> None:
+    def bare(d):
+        d["columns"][0]["sources"] = []
+
+    ((at, message),) = _changed(packets, bare)
+    assert at == "columns[0].sources"
+    assert "sql" not in message and "task" not in message and "metadata" in message
+
+
+def test_a_kind_mismatch_reads_as_a_stale_packet(packets) -> None:
+    from scope_lineage.semantics.validate import report_flags
+
+    packet = packet_of(packets, SOURCE)
+    document = example(packets)
+    document["table"] = SOURCE
+    entry = check_file(document, packet, "x.json")
+    assert report_flags({"tables": [entry]}) == {SOURCE: ["packet_stale"]}

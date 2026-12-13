@@ -129,3 +129,33 @@ def test_with_table_cards_the_readers_lineage_is_still_loaded(demo, tmp_path) ->
                 "--only", SOURCE) == 0
     (reader,) = read_json(out / SOURCE / "packet.json")["readers"]
     assert reader["rules"] and reader["columns"]
+
+
+@pytest.mark.parametrize("sql", [
+    f"-- INSERT OVERWRITE TABLE {SOURCE} SELECT 1\nSELECT 1",
+    f"/* 旧逻辑: INSERT INTO {SOURCE} SELECT 1 */ SELECT 1",
+    f"SELECT 'insert into {SOURCE}' AS note",
+    f"CREATE TABLE IF NOT EXISTS {SOURCE} (id string)",
+])
+def test_a_commented_quoted_or_ddl_only_mention_is_no_write(demo, tmp_path, sql) -> None:
+    _corpus, lineage = demo
+    other = copy_corpus(tmp_path / "corpus")
+    task = {"meta": {"task_name": "mentions_it", "sql": sql}}
+    (other / "tasks" / "mentions_it.json").write_text(json.dumps(task), encoding="utf-8")
+    assert pack(other, lineage, tmp_path / "p", "--only", SOURCE) == 0
+
+
+def test_a_column_computed_from_the_source_says_so(demo, tmp_path) -> None:
+    packet = read_json(_packed(demo, tmp_path / "p", SOURCE)[1] / SOURCE / "packet.json")
+    by_source = {item["source"]: item for item in packet["readers"][0]["columns"]}
+    assert by_source["register_ts"]["transform"] != "DIRECT"
+
+
+def test_create_table_as_select_is_a_write(demo, tmp_path, capsys) -> None:
+    _corpus, lineage = demo
+    other = copy_corpus(tmp_path / "corpus")
+    task = {"meta": {"task_name": "ctas", "sql": (
+        f"CREATE TABLE {SOURCE} STORED AS PARQUET AS SELECT 1 AS id")}}
+    (other / "tasks" / "ctas.json").write_text(json.dumps(task), encoding="utf-8")
+    assert pack(other, lineage, tmp_path / "p", "--only", SOURCE) == 1
+    assert "written by task ctas" in capsys.readouterr().err
