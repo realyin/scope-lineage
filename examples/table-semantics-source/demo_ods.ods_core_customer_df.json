@@ -2,7 +2,7 @@
   "doc_format": "table-semantics/1",
   "kind": "source",
   "table": "demo_ods.ods_core_customer_df",
-  "packet_digest": "227cde24bf9a3374",
+  "packet_digest": "4d7b0c70e16ad5c8",
   "generator": {
     "prompt": "table-semantics-prompt@18",
     "model": "hand-written example"

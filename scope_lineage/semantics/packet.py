@@ -409,6 +409,9 @@ def _source_packet(table: str, reading: list[tuple[str, dict]], corpus: _Corpus)
     return packet
 
 
+_SUBQUERY = re.compile(r"\bsubq:t\d+\s*")
+
+
 def source_readers(table: str, reading: list[tuple[str, dict]], corpus: _Corpus) -> list[dict]:
     """Per reading task: what it writes, how its table card says it reads ``table``, the
     rules that name ``table``'s columns and the columns it writes from them.
@@ -440,6 +443,11 @@ def source_readers(table: str, reading: list[tuple[str, dict]], corpus: _Corpus)
                                       if bare_table(c.rsplit(".", 1)[0]) == table),
                     "partition_filter": bool(rule.get("partition_filter")) or reads_partition,
                     **({"join_type": rule["join_type"]} if rule.get("join_type") else {}),
+                    # A dedup / window / union step says what it does in words; a DISTINCT
+                    # has no expression, and only the words say a ranking keeps row 1.
+                    # The subquery's task-local name goes: it shifts when the reader changes
+                    # elsewhere, and two rankings alike in all else are one row.
+                    **({"text": _SUBQUERY.sub("子查询 ", rule["text"])} if rule.get("text") else {}),
                 }
                 if entry not in rules:
                     rules.append(entry)

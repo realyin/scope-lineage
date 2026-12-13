@@ -97,22 +97,35 @@ def _readers(readers: list[dict]) -> list[str]:
             f"读法：{_text(_ROLE_IN_TASK_TEXT.get(reader['role_in_task'], reader['role_in_task']))}",
             f"- 读到的列：{read}",
             "",
-            "| 规则 | 表达式 | 本表的列 | 分区过滤 |",
-            "| --- | --- | --- | --- |",
+            "| 规则 | 表达式 | 本表的列 | 分区过滤 | 说明 |",
+            "| --- | --- | --- | --- | --- |",
             *[f"| {_text(rule['kind'])} | {_code(rule['expression'])} | "
-              f"{_names(rule['columns']) if rule['columns'] else '（未拆出，见表达式）'} | "
-              f"{'是' if rule['partition_filter'] else '—'} |"
+              f"{_names(rule['columns']) if rule['columns'] else '（未拆出，见表达式与说明）'} | "
+              f"{'是' if rule['partition_filter'] else '—'} | {_text(rule.get('text') or '—')} |"
               for rule in reader["rules"]],
-            *(["| — | — | — | — |"] if not reader["rules"] else []),
+            *(["| — | — | — | — | — |"] if not reader["rules"] else []),
             "",
             "| 本表的列 | 读者写出的列 | 加工 | 摘要 |",
             "| --- | --- | --- | --- |",
-            *[f"| {_code(item['source'])} | {_code(item['column'])} | {_text(item['transform'])} | "
-              f"{_text(item['summary'])} |" for item in reader["columns"]],
+            *_reader_column_rows(reader["columns"]),
             *(["| — | — | — | — |"] if not reader["columns"] else []),
             "",
         ]
     return lines
+
+
+def _reader_column_rows(columns: list[dict]) -> list[str]:
+    """One row a (source column, reader column); a reader column fed by several source
+    columns has the same summary on each, so it is printed once and the later rows say so."""
+    rows, said = [], set()
+    for item in columns:
+        summary = _text(item["summary"])
+        if item["summary"] and (item["column"], item["summary"]) in said:
+            summary = "（同上：这一列的摘要见它的第一行）"
+        said.add((item["column"], item["summary"]))
+        rows.append(f"| {_code(item['source'])} | {_code(item['column'])} | "
+                    f"{_text(item['transform'])} | {summary} |")
+    return rows
 
 
 # W1: a C0 control character (a NUL in a column comment, most often) makes ``grep`` take

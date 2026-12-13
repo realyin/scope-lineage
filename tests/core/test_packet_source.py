@@ -173,7 +173,7 @@ def test_a_join_that_picks_the_source_tables_partition_is_a_partition_filter(dem
     assert join["partition_filter"] is True
     text = (out / source / "packet.md").read_text(encoding="utf-8")
     row = next(line for line in text.splitlines() if line.startswith("| join |"))
-    assert row.endswith("| 是 |")
+    assert row.endswith("| 是 | — |")
 
 
 def test_a_where_on_the_source_tables_partition_column_is_judged_by_its_metadata(demo, tmp_path) -> None:
@@ -182,3 +182,24 @@ def test_a_where_on_the_source_tables_partition_column_is_judged_by_its_metadata
     (dt,) = [rule for rule in reader["rules"]
              if rule["kind"] == "filter" and rule["columns"] == [f"{SOURCE}.dt"]]
     assert dt["partition_filter"] is True
+
+
+def test_a_ranking_says_in_words_that_it_keeps_one_row(demo, tmp_path) -> None:
+    """The ROW_NUMBER alone does not say the reader keeps ``rn = 1``; the step's words do,
+    without the subquery's task-local name, and ``packet.md`` shows them."""
+    out = _packed(demo, tmp_path / "p", SOURCE)[1]
+    (reader,) = read_json(out / SOURCE / "packet.json")["readers"]
+    (dedup,) = [rule for rule in reader["rules"] if rule["kind"] == "dedup"]
+    assert "rn = 1" in dedup["text"] and "subq:" not in dedup["text"]
+    text = (out / SOURCE / "packet.md").read_text(encoding="utf-8")
+    assert "rn = 1" in next(line for line in text.splitlines() if line.startswith("| dedup |"))
+
+
+def test_a_reader_column_fed_by_two_source_columns_prints_its_summary_once() -> None:
+    from scope_lineage.semantics.packet_markdown import _reader_column_rows
+
+    item = {"column": "w.t.c", "transform": "EXPRESSION", "summary": "长摘要"}
+    rows = _reader_column_rows([{**item, "source": "a"}, {**item, "source": "b"},
+                                {**item, "source": "c", "column": "w.t.d"}])
+    assert [row.count("长摘要") for row in rows] == [1, 0, 1]
+    assert "同上" in rows[1]
