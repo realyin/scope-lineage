@@ -7,6 +7,7 @@ import { answer, domainClass, errorState, h, href, icon, pageTitle, skeleton } f
 import * as views from "./views.js";
 import { ask } from "./ask.js";
 import { dropGraphs } from "./map.js";
+import { attachSuggest, searchWords } from "./views/search.js";
 
 // view name -> function(id, URLSearchParams) returning the nodes of <main>
 const ROUTES = {
@@ -179,7 +180,7 @@ async function render() {
   drawNav(view, id);
   if (document.body.classList.contains("nav-open")) setDrawer(false);
   // the box shows a search's words on the search view only; elsewhere it starts empty
-  document.getElementById("search-text").value = view === "search" ? params.get("text") || "" : "";
+  document.getElementById("search-text").value = view === "search" ? searchWords(params) : "";
   document.title = pageTitle(null, TITLES[view] || null, true);
   main.setAttribute("aria-busy", "true");
   main.replaceChildren(h("div", { class: "page-loading" }, h("span", { class: "visually-hidden" }, "正在加载……"), skeleton(6)));
@@ -224,10 +225,8 @@ function start() {
   });
   NARROW.addEventListener("change", () => setDrawer(false));
   setDrawer(false);
-  document.getElementById("search").addEventListener("submit", (event) => {
-    event.preventDefault();
-    const words = document.getElementById("search-text").value.trim();
-    if (words) window.location.hash = href("search", null, { text: words }).slice(1);
+  attachSuggest(document.getElementById("search"), document.getElementById("search-text"), (target) => {
+    window.location.hash = target.slice(1);
   });
   window.addEventListener("hashchange", () => {
     render();

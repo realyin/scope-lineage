@@ -92,7 +92,7 @@ export function code(value, expression = false) {
 export function href(view, id, params) {
   let url = "#/" + view;
   if (id !== undefined && id !== null) url += "/" + encodeURIComponent(id);
-  const query = params ? new URLSearchParams(cleanParams(params)).toString() : "";
+  const query = params ? new URLSearchParams(paramPairs(params)).toString() : "";
   return query ? url + "?" + query : url;
 }
 
@@ -100,6 +100,18 @@ export function cleanParams(params) {
   const out = {};
   for (const [key, value] of Object.entries(params)) {
     if (value !== null && value !== undefined && value !== "") out[key] = String(value);
+  }
+  return out;
+}
+
+/** ``[key, value]`` pairs of ``params``: an array repeats its key once per value (a
+ * multi-valued filter), empty values are left out. */
+export function paramPairs(params) {
+  const out = [];
+  for (const [key, value] of Object.entries(params || {})) {
+    for (const one of Array.isArray(value) ? value : [value]) {
+      if (one !== null && one !== undefined && one !== "") out.push([key, String(one)]);
+    }
   }
   return out;
 }
@@ -174,7 +186,7 @@ export function joined(items, separator = "、") {
 
 /** Fetch one endpoint; resolves to {status, body} (body parsed JSON, or null). */
 export async function api(path, params) {
-  const query = params ? new URLSearchParams(cleanParams(params)).toString() : "";
+  const query = params ? new URLSearchParams(paramPairs(params)).toString() : "";
   const response = await fetch(query ? path + "?" + query : path, {
     headers: { Accept: "application/json" },
     credentials: "same-origin",

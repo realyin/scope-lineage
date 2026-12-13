@@ -242,9 +242,12 @@ def test_the_width_rules_of_the_wide_lists_are_in_the_stylesheet() -> None:
         "th.col-expr, td.col-expr { min-width: 16em; }",
     ):
         assert rule in css, rule
-    views = (_static_dir() / "views.js").read_text(encoding="utf-8")
-    assert "breakableName(rep.table)" in views
-    assert "TABLE_LIST_CLASSES.concat(columns.map(() => \"short\"))" in views
+    # the table view of the list page: the physical name is a copyable technical line,
+    # which wraps anywhere (``.v2 .mono, .v2 .copy { overflow-wrap: anywhere; }``)
+    assert ".v2 .mono, .v2 .copy { overflow-wrap: anywhere; }" in css
+    lists = (_static_dir() / "views" / "lists.js").read_text(encoding="utf-8")
+    assert "copyable(rep.table)" in lists
+    assert "TABLE_LIST_CLASSES.concat(columns.map(() => \"short\"))" in lists
 
 
 def test_a_hidden_group_of_the_answer_form_stays_hidden() -> None:
@@ -252,7 +255,7 @@ def test_a_hidden_group_of_the_answer_form_stays_hidden() -> None:
     ``.answer-actions`` flex row must not be shown by that class's ``display: flex``."""
     css = re.sub(r"\s+", " ", (_static_dir() / "app.css").read_text(encoding="utf-8"))
     assert ".answer-form [hidden] { display: none !important; }" in css
-    views = (_static_dir() / "views.js").read_text(encoding="utf-8")
+    views = (_static_dir() / "views" / "questions.js").read_text(encoding="utf-8")
     for group in ("rowPart.hidden", "columnPart.hidden", "meaning.hidden", "codesPart.hidden"):
         assert group in views
 

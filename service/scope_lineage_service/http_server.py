@@ -128,7 +128,8 @@ STATIC_FILES = {
     "/askview.js": ("askview.js", "text/javascript; charset=utf-8"),
     # the pages rebuilt in the redesign, one module each (views.js re-exports them)
     **{f"/views/{name}.js": (f"views/{name}.js", "text/javascript; charset=utf-8")
-       for name in ("shared", "home", "domain", "concept", "table", "metric", "map")},
+       for name in ("shared", "home", "domain", "concept", "table", "metric", "map", "lists",
+                    "search", "questions")},
     # third-party code, vendored unchanged (name carries the version; see VENDOR_CACHE)
     "/vendor/cytoscape-3.35.1.min.js": ("vendor/cytoscape-3.35.1.min.js",
                                         "text/javascript; charset=utf-8"),

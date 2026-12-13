@@ -266,8 +266,9 @@ def test_the_wide_lists_give_every_column_a_width_class() -> None:
         "import { COLUMN_CLASSES } from 'STATIC/views/table.js';\n"
         "console.log(JSON.stringify([TABLE_LIST_CLASSES, COLUMN_CLASSES]));"
     )
-    # table list: 表, 概念, 种类, 时间形态, 绑定列, 说明 (the by-table columns are short too)
-    assert classes[0] == ["col-name", "short", "short", "short", "short", "col-prose"]
+    # table view of the list page: 表, 承载概念, 表的角色, 时间形态, 列, 待确认
+    # (the by-table columns after them are short too)
+    assert classes[0] == ["col-title", "short", "short", "short", "num", "num"]
     # a table's columns: 列, 含义, 绑定 with the lineage under it, the detail button
     assert classes[1] == ["col-name", "col-prose", "col-bind", "short"]
 
