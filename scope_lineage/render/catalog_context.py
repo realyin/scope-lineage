@@ -867,6 +867,16 @@ def _table(
     answer["upstream"] = _upstream(view, rep, document, brief=brief)
     if not view.lineage_checked():
         answer["lineage"] = False
+    if (document or {}).get("kind") == SOURCE_KIND:
+        # a table the corpus only reads: no upstream to look for, its readers instead
+        answer["source"] = True
+    elif document is None and view.lineage_checked():
+        evidence = view.rep_evidence(rep["table"])
+        if not evidence.get("producing_tasks"):
+            answer["written_in_lineage"] = False
+        if evidence.get("downstream_tables"):
+            # with no document, the readers the lineage evidence names
+            answer["downstream_tables"] = list(evidence["downstream_tables"])
     answer["semantics"] = _semantics(
         document, brief=brief, focus=focus, states=_table_states(states, rep["table"])
     )
@@ -1353,9 +1363,14 @@ def _column(
     }
     catalog = answer["catalog"] or {}
     if not (catalog.get("code_map") or catalog.get("code_sets") or (described or {}).get("code_values")):
-        usage = _same_source(documents, table, name, (described or {}).get("source_columns") or [])
+        source = (document or {}).get("kind") == SOURCE_KIND
+        # a source table's column: the tables reading this very table, the upstream itself
+        upstream = [f"{table}.{name}"] if source else (described or {}).get("source_columns") or []
+        usage = _same_source(documents, table, name, upstream)
         if usage:
             answer["same_source"] = usage
+            if source:
+                answer["source"] = True
     return answer
 
 
@@ -1695,7 +1710,7 @@ def _table_text(table: Mapping, brief: bool = False) -> list[str]:
             "- 这个概念上的指标：" + "、".join(f"{m['name']}（{m['id']}）" for m in table["metrics"])
         )
     lines += _upstream_text(table)
-    return lines + _semantics_text(table["semantics"], brief) + [""]
+    return lines + _semantics_text(table["semantics"], brief) + _lineage_readers_text(table) + [""]
 
 
 _EVIDENCE_TEXT = {"lineage": "血缘", "table_semantics": "表语义"}
@@ -1716,12 +1731,29 @@ def _upstream_text(table: Mapping) -> list[str]:
         if item.get("also_read_by"):
             lines.append(f"- 同源：{'、'.join(item['also_read_by'])} 也读 {item['table']}")
     if not upstream:
-        lines.append(
-            "目录没有血缘证据，表语义也没有写上游：本表从哪些表加工而来不知道。"
-            if table.get("lineage") is False
-            else "血缘证据和表语义都没有记录本表的上游表。"
-        )
+        if table.get("source"):
+            lines.append(SOURCE_UPSTREAM_TEXT)
+        elif table.get("written_in_lineage") is False:
+            lines.append("这份血缘证据里没有写入它的任务。")
+        else:
+            lines.append(
+                "目录没有血缘证据，表语义也没有写上游：本表从哪些表加工而来不知道。"
+                if table.get("lineage") is False
+                else "血缘证据和表语义都没有记录本表的上游表。"
+            )
     return lines
+
+
+SOURCE_KIND = "source"
+SOURCE_UPSTREAM_TEXT = "源表：这份语料里没有解析到写入它的任务，上游不知道。"
+
+
+def _lineage_readers_text(table: Mapping) -> list[str]:
+    """「## 下游」 for a table with no semantics document: the readers the lineage names."""
+    readers = table.get("downstream_tables") or []
+    if not readers:
+        return []
+    return ["", "## 下游", *[f"- {name}（血缘）" for name in readers]]
 
 
 def _refresh_line(table: Mapping) -> list[str]:
@@ -2009,15 +2041,18 @@ def _note_text(page: Mapping) -> str:
     return f"（{text}）"
 
 
-def _same_source_lines(usage: list) -> list[str]:
+def _same_source_lines(usage: list, source: bool = False) -> list[str]:
     if not usage:
         return []
-    lines = ["- 同源用法（本表没给取值；读同一上游的其他表这样用同名列，只作参考，不是本表的定义）："]
+    lines = ["- 同源用法（本表没给取值；读本表的表这样用本列（只作参考，含义以注释与确认为准））："
+             if source else
+             "- 同源用法（本表没给取值；读同一上游的其他表这样用同名列，只作参考，不是本表的定义）："]
     for item in usage:
         line = f"  - {item['table']} 规则 {item.get('rule') or '?'}：{item['sql']}"
         if item.get("text"):
             line += f"（{item['text']}）"
-        line += f"；共同上游 {item['upstream']}"
+        if not source:
+            line += f"；共同上游 {item['upstream']}"
         if item.get("ambiguous_with"):
             line += f"；这张表读的 {'、'.join(item['ambiguous_with'])} 也有同名列，规则说的可能是那边"
         lines.append(line)
@@ -2072,7 +2107,7 @@ def _column_text(column: Mapping, shown_in: Optional[str] = None) -> list[str]:
             lines.append(f"  - 码值：{pairs}" + (_unwritten_text(codes) if codes else ""))
         if sem.get("observed_values"):
             lines.append(f"  - 观测取值：{observed_values_text(sem)}")
-    lines += _same_source_lines(column.get("same_source") or [])
+    lines += _same_source_lines(column.get("same_source") or [], bool(column.get("source")))
     if shown_in and (column["watch"] or column["questions"]):
         lines.append(
             f"- 点名本列的表级注意 {len(column['watch'])} 条、待确认问题 "

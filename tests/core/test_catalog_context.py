@@ -1352,7 +1352,9 @@ def test_two_packed_tables_reading_a_common_table_say_so_in_their_link(document:
 def test_a_table_with_no_upstream_says_whether_lineage_was_there(document: dict) -> None:
     pack = context_pack(document, None, tables=[HISTORY])
     assert _table(pack, HISTORY)["upstream"] == []
-    assert "血缘证据和表语义都没有记录本表的上游表。" in render_context_text(pack)
+    # the lineage evidence holds no task writing it: said as that, not as a missing record
+    assert _table(pack, HISTORY)["written_in_lineage"] is False
+    assert "这份血缘证据里没有写入它的任务。" in render_context_text(pack)
     changed = copy.deepcopy(document)
     changed["evidence"]["inputs"].pop("lineage")
     pack = context_pack(changed, None, tables=[HISTORY])
