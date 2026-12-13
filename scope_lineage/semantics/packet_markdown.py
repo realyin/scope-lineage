@@ -96,6 +96,9 @@ def _readers(readers: list[dict]) -> list[str]:
             f"- 写入的表：{_names(reader['tables'])}；"
             f"读法：{_text(_ROLE_IN_TASK_TEXT.get(reader['role_in_task'], reader['role_in_task']))}",
             f"- 读到的列：{read}",
+            *([f"- 登记的上游任务里有按本表命名的：{_names(reader['registered_writers'])}"
+               "（语料里没有它的 SQL；可能是写本表的任务，未证实）"]
+              if reader.get("registered_writers") else []),
             "",
             "| 规则 | 表达式 | 本表的列 | 分区过滤 | 说明 |",
             "| --- | --- | --- | --- | --- |",

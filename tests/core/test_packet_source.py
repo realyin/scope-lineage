@@ -302,3 +302,27 @@ def test_without_code_the_sql_has_its_comments_blanked_here(sql, writes) -> None
 
     found = _unparsed_writer(SOURCE, [{"task_name": "t", "sql": sql}])
     assert (found is not None) is writes
+
+
+def test_a_registered_upstream_task_named_after_the_source_table_is_shown(tmp_path) -> None:
+    """The reader's schedule registers an upstream task named after the table (the usual
+    sign of the task that lands it) though the corpus has no SQL for it: the packet says
+    so, and still calls the table a source -- no write was parsed."""
+    from .table_semantics_demo import write_json
+
+    corpus = copy_corpus(tmp_path / "corpus")
+    path = corpus / "tasks" / "dwd_party_customer_info_daily.json"
+    task = read_json(path)
+    task["meta"]["upstream_tasks"] = ["ods_core_customer_df", "dwd_other_daily"]
+    write_json(path, task)
+    lineage = parse_corpus(corpus, tmp_path / "lineage")
+    assert pack(corpus, lineage, tmp_path / "p", "--only", SOURCE) == 0
+    (reader,) = read_json(tmp_path / "p" / SOURCE / "packet.json")["readers"]
+    assert reader["registered_writers"] == ["ods_core_customer_df"]
+    text = (tmp_path / "p" / SOURCE / "packet.md").read_text(encoding="utf-8")
+    assert "登记的上游任务里有按本表命名的：`ods_core_customer_df`" in text
+
+
+def test_without_such_a_registration_the_reader_has_no_registered_writers(demo, tmp_path) -> None:
+    (reader,) = read_json(_packed(demo, tmp_path / "p", SOURCE)[1] / SOURCE / "packet.json")["readers"]
+    assert "registered_writers" not in reader

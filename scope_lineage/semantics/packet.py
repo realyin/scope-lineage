@@ -21,6 +21,7 @@ from .digests import canonical_digest
 from .names import _COMMENT_OR_STRING, bare_table, scrub
 from .packet_comments import References, marker_keys
 from .packet_confirmed import Confirmed
+from .packet_context import _named_after
 from .packet_notes import (
     RightSides,
     mark_right_side_filters,
@@ -479,6 +480,13 @@ def source_readers(table: str, reading: list[tuple[str, dict]], corpus: _Corpus)
                     if entry not in columns:
                         columns.append(entry)
         card = usage.get(task) or {}
+        # A task the reader's schedule waits on, named after this table (the usual sign of
+        # the task that lands it), whose SQL the corpus does not have: a lead, not a write.
+        registered = sorted({
+            str(name) for statement in by_task[task]
+            for name in (((statement.get("task") or {}).get("meta") or {}).get("upstream_tasks") or [])
+            if _named_after(str(name).lower(), table)
+        })
         readers.append({
             "task": task,
             "tables": corpus.tables_written_by(task),
@@ -487,6 +495,7 @@ def source_readers(table: str, reading: list[tuple[str, dict]], corpus: _Corpus)
                              for c in card.get("columns") or []],
             "rules": rules,
             "columns": columns,
+            **({"registered_writers": registered} if registered else {}),
         })
     return readers
 
