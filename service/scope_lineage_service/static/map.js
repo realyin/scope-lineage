@@ -3,7 +3,7 @@
 // (mapElements) are pure functions over plain data, so node can test them; the library is
 // only looked up when a graph is drawn, and only the pages with a graph download it.
 
-import { href, icon, h } from "./dom.js";
+import { failureText, href, icon, h } from "./dom.js";
 import { groupRelations, groupVerb } from "./views/shared.js";
 
 const LIBRARY = "vendor/cytoscape-3.35.1.min.js";
@@ -343,7 +343,7 @@ export function whenShown(host, build) {
       handle.cy = build(cytoscape);
     }, (error) => {
       handle.cy = null;
-      host.replaceChildren(h("p", { class: "graph-error", role: "alert" }, error.message));
+      host.replaceChildren(h("p", { class: "graph-error", role: "alert" }, failureText(error)));
     });
   });
   handle.observer.observe(host);

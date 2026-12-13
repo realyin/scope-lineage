@@ -3,7 +3,7 @@
 // special tables: one only the table-semantics documents know (not in the catalog yet), and
 // a dictionary table that holds code values instead of a concept.
 
-import { BINDING_TEXT, answer, emptyState, h, href } from "../dom.js";
+import { BINDING_TEXT, answer, emptyState, failureText, h, href } from "../dom.js";
 import {
   ENUM_WORDS, RULE_KIND_TEXT, SUMMARY_LABELS, codeTexts, columnDetail, columnHaystack, countOf,
   inputSlotMarks, observedInputText, observedValuesText, ownersMap, pageMarks, partitionText, remember,
@@ -125,7 +125,7 @@ function columnsTab(table, columns, units, marks) {
         const found = (pack.columns || [])[0];
         cell.replaceChildren(found ? columnDetail(found, unit) : semanticsDetail(c.semantics || {}));
       } catch (error) {
-        cell.replaceChildren(h("span", { class: "error" }, `取不到这一列的详情：${error.message}`));
+        cell.replaceChildren(h("span", { class: "error" }, `取不到这一列的详情：${failureText(error)}`));
       }
     });
     body.append(row);

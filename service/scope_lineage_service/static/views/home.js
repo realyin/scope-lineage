@@ -216,7 +216,8 @@ export async function home() {
   const statusCounts = (conceptFacets && conceptFacets.status) || {};
   const confirmed = statusCounts.confirmed || 0;
   const concepts = (index.counts || {}).concepts || 0;
-  const standing = !concepts ? "目录里还没有概念。"
+  // without the status counts (that request failed) the line says nothing about confirmation
+  const standing = !concepts ? "目录里还没有概念。" : !conceptFacets ? ""
     : confirmed === 0 ? "目前全部是草拟，等业务方确认。"
       : confirmed === concepts ? "全部概念都已确认。"
         : `已确认 ${confirmed} 个概念，其余是草拟。`;

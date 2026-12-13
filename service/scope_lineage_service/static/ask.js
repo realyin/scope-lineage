@@ -12,7 +12,7 @@
 // opening one goes to #/ask/<id>, and each can be renamed or deleted (its record moves to the
 // server's trash folder).
 
-import { api, append, badge, code, fold, grid, h, joined, text } from "./dom.js";
+import { api, append, badge, code, failureText, fold, grid, h, joined, text } from "./dom.js";
 import {
   REASON_TEXT, REASONING_TEXT, SEVERITY_TEXT, STATUS_TEXT, TOOL_TEXT, groupLine, modelOptionText, pendingPayload,
   changeChoices, changeText, compareModel, pendingResult, questionCard, reasoningModel,
@@ -40,12 +40,18 @@ function remember(id) {
 const KIND_TEXT = { concept: "概念", metric: "指标", attribute: "属性", identifier: "标识", code_set: "码值集", table: "表" };
 
 async function postJson(path, payload) {
-  const response = await fetch(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify(payload),
-    credentials: "same-origin",
-  });
+  let response;
+  try {
+    response = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(payload),
+      credentials: "same-origin",
+    });
+  } catch (error) {
+    // nothing answered: shown like a server error, so the control is usable again
+    return { status: 0, body: { error: { kind: "unreachable", message: failureText(error) } } };
+  }
   let body = null;
   try {
     body = await response.json();

@@ -22,7 +22,7 @@ pytestmark = pytest.mark.skipif(NODE is None, reason="node is not on PATH")
 
 def _run(script: str):
     static = resources.files("scope_lineage_service") / "static"
-    base = static.joinpath("graph.js").as_uri().rsplit("/", 1)[0]
+    base = static.joinpath("dom.js").as_uri().rsplit("/", 1)[0]
     module = script.replace("STATIC", base)
     done = subprocess.run(
         [NODE, "--input-type=module", "-e", module], capture_output=True, text=True, timeout=60,
@@ -174,3 +174,18 @@ def test_search_groups_keep_their_order_and_derive_the_column_rows() -> None:
     assert out["targets"][0].startswith("#/concept/") and "tab=attributes" in out["targets"][0]
     assert out["targets"][1].startswith("#/table/") and "tab=columns" in out["targets"][1]
     assert out["targets"][2] is None
+
+
+def test_a_request_that_nothing_answered_is_said_in_the_pages_words() -> None:
+    out = _run(
+        "import { failureText } from 'STATIC/dom.js';\n"
+        "console.log(JSON.stringify([failureText(new TypeError('Failed to fetch')),"
+        " failureText(new TypeError('NetworkError when attempting to fetch resource.')),"
+        " failureText(new TypeError('Load failed')),"
+        " failureText(new Error('no concept concept:x')),"
+        " failureText(new TypeError('x is not a function'))]));"
+    )
+    gone = "连不上服务：它可能已经停止，或者网络断开了。"
+    assert out[:3] == [gone, gone, gone]
+    # the server's own message, and a page bug, are shown as they are
+    assert out[3] == "no concept concept:x" and out[4] == "x is not a function"

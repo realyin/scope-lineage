@@ -9,7 +9,7 @@
 // this module draws and posts.
 
 import {
-  QUESTION_STATUS_TEXT, answer, api, append, badge, emptyState, errorState, h, href, kv, skeleton,
+  QUESTION_STATUS_TEXT, answer, api, append, badge, emptyState, errorState, failureText, h, href, kv, skeleton,
   text, word,
 } from "../dom.js";
 import {
@@ -164,12 +164,19 @@ function rememberName(name) {
 }
 
 async function postJson(path, payload) {
-  const response = await fetch(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify(payload),
-    credentials: "same-origin",
-  });
+  let response;
+  try {
+    response = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(payload),
+      credentials: "same-origin",
+    });
+  } catch (error) {
+    // nothing answered: status 0, said like a server error so every form shows it and
+    // lets the reader try again
+    return { status: 0, body: { error: { kind: "unreachable", message: failureText(error) } } };
+  }
   let body = null;
   try {
     body = await response.json();
@@ -291,11 +298,17 @@ function drawToolbar(context) {
       event.preventDefault();
       const at = TABS.findIndex(([k]) => k === state.status);
       const next = TABS[(at + step + TABS.length) % TABS.length][0];
+      // the tabs are drawn again once the list has loaded: focus the new one then
+      context.focusTab = true;
       change(context, { status: next });
-      requestAnimationFrame(() => { const on = context.tabs.querySelector('[aria-selected="true"]'); if (on) on.focus(); });
     });
     return button;
   }));
+  if (context.focusTab) {
+    context.focusTab = false;
+    const on = context.tabs.querySelector('[aria-selected="true"]');
+    if (on) on.focus();
+  }
   const counted = (key, value) => {
     const n = (facets[key] || {})[value];
     return n === undefined ? "" : `（${n}）`;
@@ -570,8 +583,17 @@ function progressBadge(item) {
  * same table's related columns, the downstream tables and whether a grain column is asked. */
 function nowWritten(item, context) {
   const box = h("section", { class: "q-section q-now" }, h("h3", {}, "文档里现在怎么写"), skeleton(3));
-  (async () => {
-    const semantics = await answer("/api/semantics", { table: item.table }, { notFoundOk: true }).catch(() => null);
+  const fill = async () => {
+    box.replaceChildren(h("h3", {}, "文档里现在怎么写"), skeleton(3));
+    let semantics;
+    try {
+      // a table with no document answers 404 (null here); a failed request is not "nothing
+      // written" and says so, with a retry
+      semantics = await answer("/api/semantics", { table: item.table }, { notFoundOk: true });
+    } catch (error) {
+      box.replaceChildren(h("h3", {}, "文档里现在怎么写"), errorState(error, fill));
+      return;
+    }
     const doc = semantics && semantics.document;
     const wanted = new Set((item.columns || []).map((c) => String(c.column).toLowerCase()));
     const columnName = (c) => String(c.name || c.column || "").toLowerCase();
@@ -596,7 +618,8 @@ function nowWritten(item, context) {
     if ((related.key_columns || []).length) facts.push(["粒度或标识列", related.key_columns.map((c, i) => [i ? "、" : "", h("code", {}, c)])]);
     if (facts.length) body.push(kv(facts));
     box.replaceChildren(h("h3", {}, "文档里现在怎么写"), ...body);
-  })();
+  };
+  fill();
   return box;
 }
 
@@ -923,7 +946,7 @@ async function reloadCard(card, item, context, notice) {
     });
     fresh = board.items.find((found) => found.id === item.id) || null;
   } catch (error) {
-    card.prepend(h("p", { class: "notice-inline", role: "status" }, error.message));
+    card.prepend(h("p", { class: "notice-inline", role: "status" }, failureText(error)));
     return;
   }
   if (!fresh) {
@@ -949,7 +972,7 @@ async function refreshPage(context) {
   try {
     board = await answer("/api/questions", boardRequest(context.state));
   } catch (error) {
-    context.detail.prepend(h("p", { class: "notice-inline", role: "status" }, error.message));
+    context.detail.prepend(h("p", { class: "notice-inline", role: "status" }, failureText(error)));
     return;
   }
   context.board = { ...board, items: context.board.items, offset: context.board.offset, total: context.board.total };
@@ -1140,7 +1163,7 @@ async function showExport(context) {
       if (!page.items.length || offset >= page.total) break;
     }
   } catch (error) {
-    summary.replaceChildren(h("p", { class: "muted" }, error.message));
+    summary.replaceChildren(h("p", { class: "muted" }, failureText(error)));
     return;
   }
   for (const record of (observed && observed.records) || []) add(record.table, "observations");

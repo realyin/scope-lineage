@@ -200,7 +200,7 @@ async function render() {
   // the title is the heading the new view shows, set once it is shown
   const heading = content.querySelector("h1");
   document.title = pageTitle(heading ? heading.firstChild && heading.firstChild.textContent : null,
-    TITLES[view] || null, false);
+    TITLES[view] || (route ? null : "没有这个页面"), false);
   window.scrollTo(0, 0);
 }
 

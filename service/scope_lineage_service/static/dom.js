@@ -293,9 +293,18 @@ export function emptyState(title, detail, action) {
     detail ? h("p", { class: "empty-detail" }, detail) : null, action || null);
 }
 
+/** What a failed request says to the reader. fetch rejects with a TypeError ("Failed to
+ * fetch" in Chrome, "NetworkError …" in Firefox, "Load failed" in Safari) when nothing
+ * answered; that is said in the page's words, anything else as the server or page put it. */
+export function failureText(error) {
+  const raw = error && error.message ? error.message : String(error || "请求失败");
+  return error instanceof TypeError && /fetch|network|load failed/i.test(raw)
+    ? "连不上服务：它可能已经停止，或者网络断开了。" : raw;
+}
+
 /** A failed request: what happened, what to do, and a retry when one helps. */
 export function errorState(error, retry) {
-  const message = error && error.message ? error.message : String(error || "请求失败");
+  const message = failureText(error);
   return h("div", { class: "error-state", role: "alert" },
     h("p", { class: "error-title" }, "没能取到这部分内容"),
     h("p", { class: "error-detail" }, message),

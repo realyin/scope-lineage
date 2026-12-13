@@ -2,9 +2,9 @@
 
 There is no JavaScript test framework here and nothing is installed: node runs a small
 module that imports the page's own files and prints JSON, and the assertions are Python.
-The graph layout (one line and one label per related pair; no two labels meeting, none on
-a concept), the column filter of a wide table, the table sorts offered and the document
-title are pure functions, so their geometry and text can be checked without a browser.
+The map's grouping and packing, relation groups, the column filter of a wide table, the
+table sorts offered and the document title are pure functions, so their geometry and text
+can be checked without a browser.
 What a browser does with them (drawing, clicking, scrolling) is not exercised here.
 Skipped where node is not available.
 """
@@ -24,7 +24,7 @@ pytestmark = pytest.mark.skipif(NODE is None, reason="node is not on PATH")
 
 def _run(script: str):
     static = resources.files("scope_lineage_service") / "static"
-    base = static.joinpath("graph.js").as_uri().rsplit("/", 1)[0]
+    base = static.joinpath("dom.js").as_uri().rsplit("/", 1)[0]
     module = script.replace("STATIC", base)
     done = subprocess.run(
         [NODE, "--input-type=module", "-e", module], capture_output=True, text=True, timeout=60,
@@ -34,162 +34,8 @@ def _run(script: str):
     return json.loads(done.stdout)
 
 
-def _node(id_, centre=False):
-    return {"id": id_, "name": f"概念{id_}", "kind": "entity", "tables": 1, "centre": centre}
-
-
 def _edge(id_, source, target, name):
     return {"id": id_, "kind": "association", "from": source, "to": target, "name": name}
-
-
-def _layout(graph):
-    return _run(
-        "import { layoutGraph } from 'STATIC/graph.js';\n"
-        f"console.log(JSON.stringify(layoutGraph({json.dumps(graph, ensure_ascii=False)})));"
-    )
-
-
-def _overlap(a, b):
-    return a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"] and \
-        a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"]
-
-
-def _boxes(layout):
-    nodes = [
-        {"x": n["x"] - n["w"] / 2, "y": n["y"] - n["h"] / 2, "w": n["w"], "h": n["h"]}
-        for n in layout["nodes"]
-    ]
-    labels = [edge["label"] for edge in layout["edges"] if edge["label"]]
-    return nodes, labels
-
-
-GRAPH = {
-    "nodes": [_node("a", centre=True), _node("b"), _node("c")],
-    "edges": [
-        _edge("r1", "a", "b", "借款人"), _edge("r2", "a", "b", "付款人"),
-        _edge("r3", "b", "a", "担保人"), _edge("r4", "a", "c", "持有"),
-        _edge("r5", "a", "a", "续借"), _edge("r6", "a", "a", "合并"),
-        {"kind": "role", "from": "c", "to": "a", "name": ""},
-    ],
-}
-
-
-def _participation(event, concept, role):
-    return {"id": f"rel:{event}.{role}", "kind": "participation", "from": event, "to": concept,
-            "name": role}
-
-
-def _crowded(neighbours: int) -> dict:
-    """An event among ``neighbours`` concepts: a participation to each, three more roles
-    for the first and two for the second, a named relation to each beside it, every
-    neighbour related to the next, and long names."""
-    nodes = [_node("e", centre=True)] + [
-        {**_node(f"n{i:02d}"), "name": f"一个名字相当长的概念第{i}号"} for i in range(neighbours)
-    ]
-    edges = []
-    for i in range(neighbours):
-        edges.append(_participation("e", f"n{i:02d}", f"role_{i}"))
-        edges.append(_edge(f"r{i}", "e", f"n{i:02d}", f"一条名字也很长的关系第{i}号"))
-        edges.append(_edge(f"s{i}", f"n{i:02d}", f"n{(i + 1) % neighbours:02d}", "相邻"))
-    edges += [_participation("e", "n00", f"extra_{k}") for k in range(3)]
-    edges += [_participation("e", "n01", f"other_{k}") for k in range(2)]
-    return {"nodes": nodes, "edges": edges}
-
-
-def _assert_legible(layout) -> None:
-    nodes, labels = _boxes(layout)
-    for i, label in enumerate(labels):
-        assert not any(_overlap(label, node) for node in nodes), label
-        assert not any(_overlap(label, other) for other in labels[i + 1:]), (label, labels)
-
-
-def test_the_relations_of_one_pair_share_one_line_and_one_label() -> None:
-    layout = _layout(GRAPH)
-
-    pairs = sorted(tuple(sorted((edge["from"], edge["to"]))) for edge in layout["edges"])
-    assert pairs == [("a", "a"), ("a", "b"), ("a", "c")]
-    between = next(edge for edge in layout["edges"] if {edge["from"], edge["to"]} == {"a", "b"})
-    assert between["label"]["lines"] == ["借款人", "付款人", "担保人"]
-    assert between["forward"] and between["backward"]
-    with_role = next(edge for edge in layout["edges"] if {edge["from"], edge["to"]} == {"a", "c"})
-    assert with_role["label"]["lines"] == ["持有", "角色"]
-    _assert_legible(layout)
-
-
-@pytest.mark.parametrize("neighbours", [3, 7, 12, 23])
-def test_no_two_labels_meet_and_none_covers_a_concept(neighbours: int) -> None:
-    layout = _layout(_crowded(neighbours))
-
-    assert layout["labelled"] is True
-    # labels go on the centre's lines only; a line between neighbours has its names in its tooltip
-    assert all(bool(edge["label"]) == edge["central"] for edge in layout["edges"])
-    _assert_legible(layout)
-    view = [float(n) for n in layout["viewBox"].split()]
-    for edge in layout["edges"]:
-        label = edge["label"]
-        if not label:
-            continue
-        assert view[0] <= label["x"] and label["x"] + label["w"] <= view[0] + view[2]
-        assert view[1] <= label["y"] and label["y"] + label["h"] <= view[1] + view[3]
-
-
-def test_a_participation_is_labelled_in_words_and_its_roles_kept_whole() -> None:
-    layout = _layout(_crowded(7))
-
-    first = next(edge for edge in layout["edges"] if {edge["from"], edge["to"]} == {"e", "n00"})
-    assert first["label"]["lines"] == ["参与者（4 个角色）", "一条名字也很长的关系第0号"]
-    second = next(edge for edge in layout["edges"] if {edge["from"], edge["to"]} == {"e", "n01"})
-    assert second["label"]["lines"][0] == "参与者（3 个角色）"
-    every = " ".join(line for edge in layout["edges"] if edge["label"] for line in edge["label"]["lines"])
-    assert "role_" not in every and "extra_" not in every
-    titles = _run(
-        "import { relationTitle } from 'STATIC/graph.js';\n"
-        "const names = new Map([['e', '某事件'], ['n00', '某概念']]);\n"
-        "console.log(JSON.stringify([relationTitle({kind: 'participation', from: 'e', to: 'n00',"
-        " name: 'extra_0'}, names), relationTitle({kind: 'role', from: 'n00', to: 'e', name: ''},"
-        " names)]));"
-    )
-    assert titles == ["某事件 的参与者：某概念（角色名 extra_0）", "某概念 是 某事件 承担的角色"]
-
-
-def test_a_long_label_line_is_shortened_only_with_its_full_text_kept() -> None:
-    long = "一条非常非常非常非常非常非常长的关系名字"
-    graph = {"nodes": [_node("a", centre=True), _node("b")],
-             "edges": [_edge("r1", "a", "b", long)]}
-    (edge,) = _layout(graph)["edges"]
-
-    assert edge["label"]["full"] == [long]
-    assert edge["label"]["lines"][0].endswith("…") and len(edge["label"]["lines"][0]) <= 18
-    many = {"nodes": graph["nodes"],
-            "edges": [_edge(f"r{i}", "a", "b", f"关系{i}") for i in range(6)]}
-    (edge,) = _layout(many)["edges"]
-    assert edge["label"]["lines"] == ["关系0", "关系1", "关系2", "等 6 条关系"]
-    assert edge["label"]["full"] == [f"关系{i}" for i in range(6)]
-
-
-def test_past_the_limit_lines_carry_no_labels() -> None:
-    layout = _layout(_crowded(30))
-
-    assert layout["labelled"] is False
-    assert all(edge["label"] is None for edge in layout["edges"])
-
-
-def test_a_small_graph_is_drawn_at_a_small_natural_size() -> None:
-    layout = _layout({"nodes": GRAPH["nodes"], "edges": GRAPH["edges"][:4]})
-
-    assert layout["width"] <= 760 and layout["height"] <= 460, layout["viewBox"]
-    view = [float(n) for n in layout["viewBox"].split()]
-    assert view[2:] == [layout["width"], layout["height"]]
-
-
-def test_a_crowded_neighbourhood_spreads_its_nodes_apart() -> None:
-    nodes = [_node("c", centre=True)] + [_node(f"n{i}") for i in range(30)]
-    edges = [_edge(f"r{i}", f"n{i}", "c", "参与") for i in range(30)]
-
-    boxes, _ = _boxes(_layout({"nodes": nodes, "edges": edges}))
-
-    for i, box in enumerate(boxes):
-        assert not any(_overlap(box, other) for other in boxes[i + 1:])
 
 
 def test_the_title_names_the_view_shown_and_the_site_once() -> None:
@@ -338,91 +184,6 @@ def test_an_observation_reads_as_the_table_page_says_it_never_as_unique() -> Non
 # ------------------------------------------------------------------ W5: interactive graph, map
 
 
-def _js(call: str, graph: dict, extra: str = ""):
-    return _run(
-        "import * as g from 'STATIC/graph.js';\n"
-        f"const graph = {json.dumps(graph, ensure_ascii=False)};\n{extra}"
-        f"console.log(JSON.stringify({call}));"
-    )
-
-
-def _edge_count(layout) -> int:
-    return sum(len(edge["indexes"]) for edge in layout["edges"])
-
-
-def test_the_default_graph_draws_only_the_centres_lines_and_the_switch_draws_all() -> None:
-    graph = _crowded(7)
-    default = _js("g.layoutGraph(graph, {all: false})", graph)
-    full = _js("g.layoutGraph(graph, {all: true})", graph)
-    central = sum(1 for e in graph["edges"] if "e" in (e["from"], e["to"]))
-
-    assert all(edge["central"] for edge in default["edges"])
-    assert _edge_count(default) == central
-    assert default["hidden"] == len(graph["edges"]) - central
-    assert _edge_count(full) == len(graph["edges"]) and full["hidden"] == 0
-
-
-def test_the_ring_order_is_deterministic_and_never_crosses_more_than_the_given_order() -> None:
-    # neighbours listed so that related ones sit opposite each other
-    nodes = [_node("c", centre=True)] + [_node(f"n{i}") for i in range(10)]
-    edges = [_edge(f"r{i}", "c", f"n{i}", "连") for i in range(10)]
-    edges += [_edge(f"s{i}", f"n{i}", f"n{(i + 5) % 10}", "对面") for i in range(5)]
-    edges += [_edge(f"t{i}", f"n{i}", f"n{(i + 3) % 10}", "隔三") for i in range(10)]
-    graph = {"nodes": nodes, "edges": edges}
-
-    first = _js("g.ringOrder(graph)", graph)
-    again = _js("g.ringOrder(graph)", graph)
-    assert first == again and sorted(first) == [f"n{i}" for i in range(10)]
-    # the optimised layout crosses no more than the listed order placed on the same ring
-    listed = _js("(() => { const order = graph.nodes.filter((n) => !n.centre).map((n) => n.id);"
-                 " const slots = g.layoutGraph(graph, {all: true}).nodes;"
-                 " const pos = new Map(slots.map((n) => [n.id, n]));"
-                 " const ring = g.ringOrder(graph).map((id) => pos.get(id));"
-                 " const points = new Map(order.map((id, i) => [id, ring[i]])); points.set('c', {x: 0, y: 0});"
-                 " return g.crossings(graph.edges, points); })()", graph)
-    optimised = _js("(() => { const l = g.layoutGraph(graph, {all: true});"
-                    " return g.crossings(graph.edges, new Map(l.nodes.map((n) => [n.id, n]))); })()", graph)
-    assert optimised <= listed and optimised < listed, (optimised, listed)
-
-
-def test_expanding_a_neighbour_adds_its_concepts_on_an_arc_without_overlaps() -> None:
-    nodes = [_node("c", centre=True)] + [
-        {**_node(f"n{i:02d}"), "name": f"一个名字相当长的邻居第{i}号"} for i in range(12)]
-    edges = [_edge(f"r{i}", "c", f"n{i:02d}", f"关系{i}") for i in range(12)]
-    graph = {"nodes": nodes, "edges": edges}
-    expansion = {"nodes": [{**_node("n03", centre=True)}, _node("c")] + [
-        {**_node(f"x{k}"), "name": f"展开出来的概念第{k}号"} for k in range(9)],
-        "edges": [_edge("r3", "c", "n03", "关系3")] + [_edge(f"y{k}", "n03", f"x{k}", "下一跳") for k in range(9)]}
-
-    layout = _js("g.layoutGraph(graph, {all: false, expand: {id: 'n03', graph: exp}})", graph,
-                 f"const exp = {json.dumps(expansion, ensure_ascii=False)};\n")
-    ids = [n["id"] for n in layout["nodes"]]
-    assert sorted(ids) == sorted(["c"] + [f"n{i:02d}" for i in range(12)] + [f"x{k}" for k in range(9)])
-    assert len(ids) == len(set(ids))  # concepts already drawn are not drawn twice
-    assert next(n for n in layout["nodes"] if n["id"] == "n03")["open"] is True
-    boxes, labels = _boxes(layout)
-    for i, box in enumerate(boxes):
-        assert not any(_overlap(box, other) for other in boxes[i + 1:]), box
-    _assert_legible(layout)
-    # every new concept lies outside the first ring
-    ring = max((n["x"] ** 2 + n["y"] ** 2) ** 0.5 for n in layout["nodes"] if n["id"].startswith("n"))
-    assert all((n["x"] ** 2 + n["y"] ** 2) ** 0.5 > ring for n in layout["nodes"] if n["id"].startswith("x"))
-    # folding: the plain layout has none of them
-    plain = _js("g.layoutGraph(graph, {all: false})", graph)
-    assert not any(n["id"].startswith("x") for n in plain["nodes"])
-    # the expanded neighbour's lines are drawn
-    assert sum(1 for e in layout["edges"] if "n03" in (e["from"], e["to"])) == 10
-
-
-def test_merge_expansion_adds_only_new_concepts_and_new_edges() -> None:
-    graph = {"nodes": [_node("a", centre=True), _node("b")], "edges": [_edge("r1", "a", "b", "x")]}
-    exp = {"nodes": [_node("b", centre=True), _node("a"), _node("z")],
-           "edges": [_edge("r1", "a", "b", "x"), _edge("r2", "b", "z", "y")]}
-    merged = _js("g.mergeExpansion(graph, exp)", graph, f"const exp = {json.dumps(exp)};\n")
-    assert merged["added"] == ["z"]
-    assert [e["id"] for e in merged["edges"]] == ["r1", "r2"]
-
-
 def _map_graph(domains: int, per: int) -> dict:
     nodes, edges = [], []
     for d in range(domains):
@@ -433,24 +194,6 @@ def _map_graph(domains: int, per: int) -> dict:
         edges.append(_edge(f"m{k}", nodes[k]["id"], nodes[(k * 7 + 3) % len(nodes)]["id"], "关联"))
     return {"domains": [{"id": f"dom{d}", "name": f"业务域{d}"} for d in range(domains)],
             "nodes": nodes, "edges": edges}
-
-
-def test_the_whole_map_puts_each_domain_in_a_block_with_no_two_concepts_overlapping() -> None:
-    graph = _map_graph(7, 5)
-    layout = _js("g.layoutMap(graph)", graph)
-
-    assert len(layout["blocks"]) == 7
-    boxes = [{"x": n["x"] - n["w"] / 2, "y": n["y"] - n["h"] / 2, "w": n["w"], "h": n["h"], "d": n["domain"]}
-             for n in layout["nodes"]]
-    assert len(boxes) == 35
-    for i, box in enumerate(boxes):
-        assert not any(_overlap(box, other) for other in boxes[i + 1:]), box
-        block = next(b for b in layout["blocks"] if b["id"] == box["d"])
-        assert block["x"] <= box["x"] and box["x"] + box["w"] <= block["x"] + block["w"]
-        assert block["y"] <= box["y"] and box["y"] + box["h"] <= block["y"] + block["h"]
-    for i, block in enumerate(layout["blocks"]):
-        assert not any(_overlap(block, other) for other in layout["blocks"][i + 1:])
-    assert any(edge["across"] for edge in layout["edges"])
 
 
 def test_the_map_list_counts_relations_tables_metrics_and_open_and_filters() -> None:
