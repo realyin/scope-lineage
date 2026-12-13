@@ -32,11 +32,14 @@
 ```bash
 . /RUN/env.sh && sl semantic digest "$RUN/docs/demo_x.t.json"
 . /RUN/env.sh && python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["packet_digest"])' "$RUN/packets/demo_x.t/packet.json"
+. /RUN/env.sh && batch_run_id
 ```
 
 第一条输出两列，`reviewed_doc_digest` 只取**第一列**（16 位十六进制）；第二条的输出就是 `reviewed_packet_digest`。
+第三条只在分批加表的运行里有输出（`r25:` 开头），那时它就是 `reviewed_run_id`；没有输出就不写这个键。
 
-**写到哪里**：`/RUN/reviews/demo_x.t.md`，第 1 行起是 front matter，只有这五个键：
+**写到哪里**：`/RUN/reviews/demo_x.t.md`，第 1 行起是 front matter，只有这五个键（第三条有输出时再加第六个
+`reviewed_run_id`，放在 `reviewed_packet_digest` 下面一行）：
 
 ```yaml
 ---

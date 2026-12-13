@@ -46,6 +46,8 @@
 | 附录 B | 目录与文件约定 | [`steps/appendix-B.md`](steps/appendix-B.md) |
 | 附录 C | 报错与退出码速查 | [`steps/appendix-C.md`](steps/appendix-C.md) |
 | 附录 D | 成本与并发 | [`steps/appendix-D.md`](steps/appendix-D.md) |
+| 附录 E | 分批加表（交付后再加一批表） | [`steps/appendix-E.md`](steps/appendix-E.md) |
+| 附录 F | 分批加表：停下、拒绝与运行目录 | [`steps/appendix-F.md`](steps/appendix-F.md) |
 
 ## 0. 开跑前（0.1–0.4 在 [`steps/00-before.md`](steps/00-before.md)）
 

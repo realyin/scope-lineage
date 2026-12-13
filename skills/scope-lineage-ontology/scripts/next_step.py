@@ -16,6 +16,8 @@ holds and prints:
     (``references/steps/<step>.md``);
   - while table semantics is in progress (S4–S9), each table's next action and template,
     taken from appendix A.
+  - in a run built for later batches (``inputs.json``, appendix E), from S9 on, the tables whose
+    documents are not yet recorded against this run, with the ``doc_runs.py mark`` command.
 
 It never recomputes a table's stage. It reads ``$RUN/status.json`` as ``semantic status
 --json`` wrote it, and when that file is missing or older than anything under ``docs/``,
@@ -41,6 +43,7 @@ library only.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import sys
@@ -386,6 +389,30 @@ def _probes_hint(state: str | None) -> list[str]:
     ]
 
 
+def _mark_fix(run: Path, current: str) -> list[str]:
+    """A run built by build_run.sh (appendix E: it has inputs.json) records, before S9, the run each table's document
+    was written and reviewed in (doc_runs.py mark). Tables not recorded against this run are listed; the next batch
+    rewrites them otherwise. Only the record is read: whether mark accepts a table is mark's to say."""
+    if not (run / "inputs.json").is_file() or current == REFRESH or ORDER.get(current, len(STEPS)) < ORDER["S9"]:
+        return []
+    try:
+        record = json.loads((run / "doc_runs.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        record = {}
+    here = os.path.realpath(run)
+    blocked = set(_lines(run / "blocked.txt"))
+    unmarked = [t for t in _lines(run / "tables.txt") if t not in blocked
+                and not (isinstance(record, dict) and isinstance(record.get(t), dict) and record[t].get("run") == here)]
+    if not unmarked:
+        return []
+    return [
+        "先 mark：这是分批加表的运行（有 inputs.json），这些表的文档还没记在这次运行上：" + "、".join(unmarked) + "。",
+        f"S9 之前跑（{STEP_FILES}/appendix-E.md；exit=2 时照 refused 做，见 appendix-F.md）：",
+        '  slpy "$SKILL/scripts/batch/doc_runs.py" mark "$RUN" --all; echo "exit=$?"',
+        "",
+    ]
+
+
 def _confirmations_fix(run: Path, current: str) -> list[str]:
     """FACTS and the replay after every write read $RUN/confirmations; S0 makes it."""
     if current == "S0" or (run / "confirmations").is_dir():
@@ -409,7 +436,7 @@ def main(argv: list[str]) -> int:
     position = ORDER["S4"] if current == REFRESH else ORDER.get(current, len(STEPS))
 
     probes = _probes_state(run)
-    out = [f"运行目录：{run}", *_env_fix(run), *_confirmations_fix(run, current), "进度："]
+    out = [f"运行目录：{run}", *_env_fix(run), *_confirmations_fix(run, current), *_mark_fix(run, current), "进度："]
     for step, title in STEPS:
         if step == "S9b":
             mark = "[-]" if probes is None else "[x]" if probes == "checked" else "[ ]"

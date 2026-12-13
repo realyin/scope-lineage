@@ -1,0 +1,340 @@
+{
+  "doc_format": "table-semantics/1",
+  "table": "demo_dwd.dwd_lending_loan_df",
+  "packet_digest": "8dd62b7d2fdf1bd9",
+  "generator": {
+    "prompt": "table-semantics-prompt@17"
+  },
+  "summary": {
+    "what": "贷款日快照：以贷款合同表为主，每个分区一份合同快照，并带上截至该分区日期累计的罚息和合同系统抄来的借款人性别码。",
+    "row": {
+      "text": "一行是一笔贷款合同（loan_no）在某个批次日分区（dt）的状态：行数来自合同表 demo_ods.ods_loan_contract_df 在该分区读到的行，LEFT JOIN 罚息汇总不丢行；loan_no 在合同表该分区内是否唯一材料未证明。",
+      "grain_columns": [
+        "loan_no"
+      ],
+      "grain_source": "inferred",
+      "unique": "unknown",
+      "note": "材料包 4.3 只给出候选键 loan_no（键置信 candidate，未证明），粒度依据是驱动表行数（driving_table_rows）；合同表 loan_no 是否唯一材料未说明，重复时本表同一 loan_no 会有多行，计数前先核对（推断）。p3 是 LEFT JOIN，右侧罚息子查询按 loan_no GROUP BY，每个 loan_no 聚合成一行，材料包标 safe；行数以合同表该分区的行数为准。",
+      "sources": [
+        "sql",
+        "inferred"
+      ],
+      "confidence": "medium"
+    },
+    "refresh": {
+      "cycle": "day（调度 0 20 2 * * ?）",
+      "time": "snapshot",
+      "how_to_read": "每日 INSERT OVERWRITE 写一个静态分区 dt = ${bizdate}，整分区重写；合同表只读 dt = ${bizdate} 这一个分区、没有按业务日期筛行，所以本表是快照，分区 dt=X 是批次日 X 的整份贷款快照（合同表该分区是否为全量快照材料未证明，表名约定 unknown，推断）。某日状态：取 dt = X 的分区。一段时间的状态：逐日取各分区，不要把多个分区的 penalty_amt 相加，因为每个分区里的 penalty_amt 已经是截至当天的累计值。${bizdate} 是调度参数，材料包未给出它的定义，按任务平台对该参数的定义；规则的 sql 保留 ${bizdate} 原样。罚息一路读 dt <= ${bizdate} 的全部分区，历史罚息分区若被清理或补数，累计值会随之变化（推断）。",
+      "sources": [
+        "sql",
+        "inferred"
+      ],
+      "confidence": "medium"
+    },
+    "scope": [
+      {
+        "text": "只保留合同表 demo_ods.ods_loan_contract_df 中 dt = ${bizdate} 分区的贷款；其他分区的合同不进入本分区。",
+        "rule_refs": [
+          "r1"
+        ],
+        "sources": [
+          "sql"
+        ],
+        "confidence": "high"
+      },
+      {
+        "text": "罚息读 demo_ods.ods_loan_penalty_di 的 dt <= ${bizdate} 的全部分区再按 loan_no 求和；该过滤只决定右侧读哪些分区，不丢目标行（p1 在 p3 右侧）。",
+        "rule_refs": [
+          "r3",
+          "r4"
+        ],
+        "sources": [
+          "sql"
+        ],
+        "confidence": "high"
+      }
+    ],
+    "upstream": [
+      {
+        "table": "demo_ods.ods_loan_contract_df",
+        "role": "main",
+        "provides": "贷款合同行及合同列：贷款号、客户号、原贷款号、本金、状态码、借款人性别码。",
+        "sources": [
+          "sql"
+        ],
+        "confidence": "high"
+      },
+      {
+        "table": "demo_ods.ods_loan_penalty_di",
+        "role": "enrich",
+        "provides": "每日罚息明细，按 loan_no 汇总出截至批次日的累计罚息（penalty_amt）。",
+        "sources": [
+          "sql"
+        ],
+        "confidence": "high"
+      }
+    ],
+    "downstream": [
+      {
+        "task": "ads_collection_overdue_borrower_daily",
+        "table": "demo_ads.ads_collection_overdue_loan_df"
+      },
+      {
+        "task": "dwd_lending_borrower_daily",
+        "table": "demo_dwd.dwd_lending_borrower_df"
+      },
+      {
+        "task": "dwd_lending_repayment_daily",
+        "table": "demo_dwd.dwd_lending_repayment_di"
+      },
+      {
+        "task": "dws_lending_loan_summary_daily",
+        "table": "demo_dws.dws_lending_loan_summary_1d"
+      }
+    ],
+    "good_for": [
+      "看某个批次日的贷款快照：取 dt = X 的分区，按 loan_no 看本金、状态码、截至当天的累计罚息。",
+      "按 customer_id 把贷款挂到客户上（下游按它关联，据血缘）。",
+      "比较两个时点的累计罚息：各取一个分区分别汇总后对齐相减。"
+    ],
+    "not_for": [
+      "不要把 loan_status、customer_gender_cd 当作有含义的码值直接解读：材料只给了列注释，没有码值含义（q1、q2）。",
+      "不要跨分区加总 penalty_amt：每个分区已是累计值，加总会重复计入。",
+      "单日新增罚息不能从本表直接得到，要回上游 demo_ods.ods_loan_penalty_di 按 dt 取。"
+    ],
+    "watch": [
+      {
+        "text": "penalty_amt 用 COALESCE(p.penalty_amt, 0) 回填：读者看到的 0 可能是「截至批次日确实累计为 0」，也可能是「罚息表里没有这笔贷款的记录」，两者无法区分。",
+        "kind": "risk",
+        "refs": [
+          "column:penalty_amt",
+          "rule:r2"
+        ]
+      },
+      {
+        "text": "customer_gender_cd 取自合同表 cust_gender，注释说明是合同系统抄过来的借款人性别码；本表注释写「repeated from the customer table」，来源是合同表而不是客户表，可能与客户表的性别不一致（推断，未核对）。",
+        "kind": "conflict",
+        "refs": [
+          "column:customer_gender_cd"
+        ]
+      },
+      {
+        "text": "罚息读 dt <= ${bizdate} 的范围分区，批次日前的历史罚息分区若缺失或被清理，累计值偏小（推断）。",
+        "kind": "coverage",
+        "refs": [
+          "rule:r3"
+        ]
+      }
+    ],
+    "questions": [
+      {
+        "id": "q1",
+        "text": "loan_status（贷款状态码）各码值分别是什么含义？下游按它过滤，本表没有任何注释或 SQL 说明。",
+        "about": [
+          "column:loan_status"
+        ],
+        "status": "open"
+      },
+      {
+        "id": "q2",
+        "text": "customer_gender_cd（借款人性别码）有哪些码值、各是什么含义？它与客户表的性别是否一致？",
+        "about": [
+          "column:customer_gender_cd"
+        ],
+        "status": "open"
+      },
+      {
+        "id": "q3",
+        "text": "合同表 demo_ods.ods_loan_contract_df 的每个 dt 分区是否是当天全量合同快照？同一分区内 loan_no 是否唯一？",
+        "about": [
+          "column:loan_no"
+        ],
+        "status": "open"
+      },
+      {
+        "id": "q4",
+        "text": "orig_loan_no 在非续贷贷款上取什么值（NULL、空串或其他）？",
+        "about": [
+          "column:orig_loan_no"
+        ],
+        "status": "open"
+      }
+    ]
+  },
+  "columns": [
+    {
+      "column": "loan_no",
+      "meaning": "贷款号，一笔贷款合同的编号",
+      "category": "identifier",
+      "derivation": "取自贷款合同表的贷款号；是与罚息汇总关联的键（p3）。",
+      "sources": [
+        "sql"
+      ],
+      "confidence": "high",
+      "source_columns": [
+        "demo_ods.ods_loan_contract_df.loan_no"
+      ],
+      "watch": "按 loan_no 唯一材料未证明（见 summary.row）。"
+    },
+    {
+      "column": "customer_id",
+      "meaning": "客户号",
+      "category": "foreign_identifier",
+      "derivation": "取自贷款合同表的客户号（cust_no）。",
+      "sources": [
+        "sql"
+      ],
+      "confidence": "high",
+      "source_columns": [
+        "demo_ods.ods_loan_contract_df.cust_no"
+      ],
+      "watch": "下游按本列关联（据血缘）。"
+    },
+    {
+      "column": "orig_loan_no",
+      "meaning": "续贷所延续的原贷款号",
+      "category": "foreign_identifier",
+      "derivation": "取自贷款合同表的原贷款号（orig_loan_no），注释：本笔续贷所延续的贷款号。",
+      "sources": [
+        "sql"
+      ],
+      "confidence": "medium",
+      "source_columns": [
+        "demo_ods.ods_loan_contract_df.orig_loan_no"
+      ],
+      "null_meaning": "非续贷贷款取值未说明，可能为空（推断，见 q4）。"
+    },
+    {
+      "column": "principal_amt",
+      "meaning": "本金",
+      "category": "measure",
+      "derivation": "取自贷款合同表的本金（principal）。",
+      "sources": [
+        "sql"
+      ],
+      "confidence": "high",
+      "source_columns": [
+        "demo_ods.ods_loan_contract_df.principal"
+      ]
+    },
+    {
+      "column": "loan_status",
+      "meaning": "贷款状态码",
+      "category": "state",
+      "derivation": "取自贷款合同表的贷款状态码，原样透传。",
+      "sources": [
+        "sql"
+      ],
+      "confidence": "medium",
+      "source_columns": [
+        "demo_ods.ods_loan_contract_df.loan_status"
+      ],
+      "watch": "码值含义材料未给出（q1）；下游按本列过滤（据血缘）。"
+    },
+    {
+      "column": "penalty_amt",
+      "meaning": "截至批次日累计罚息",
+      "category": "measure",
+      "derivation": "按 loan_no 对罚息表 dt <= ${bizdate} 的每日罚息（penalty）求和；关联不到时回填 0。",
+      "sources": [
+        "sql"
+      ],
+      "confidence": "medium",
+      "source_columns": [
+        "demo_ods.ods_loan_penalty_di.penalty"
+      ],
+      "null_meaning": "不会为空：COALESCE 把没有罚息记录的贷款回填成 0，这个 0 可能是真的为 0，也可能是没有记录。",
+      "watch": "每日罚息明细是否与每个 dt 分区一一对应、是否会被重复补数材料未说明（推断）。"
+    },
+    {
+      "column": "customer_gender_cd",
+      "meaning": "借款人性别码（合同系统抄来的）",
+      "category": "descriptive",
+      "derivation": "取自贷款合同表的 cust_gender，原样透传。",
+      "sources": [
+        "sql"
+      ],
+      "confidence": "medium",
+      "source_columns": [
+        "demo_ods.ods_loan_contract_df.cust_gender"
+      ],
+      "watch": "码值含义材料未给出（q2）；来源是合同表，不是客户表。"
+    },
+    {
+      "column": "dt",
+      "meaning": "分区日期（批次日）",
+      "category": "time",
+      "derivation": "静态分区，值为调度参数 ${bizdate}，不是 SELECT 写出的列；与合同表读取的 dt 分区相同。",
+      "sources": [
+        "sql",
+        "task"
+      ],
+      "confidence": "medium",
+      "watch": "${bizdate} 按任务平台对该参数的定义，材料包未给出定义。"
+    }
+  ],
+  "steps": [
+    "读合同表 demo_ods.ods_loan_contract_df 的 dt = ${bizdate} 分区作为主表。",
+    "读罚息表 demo_ods.ods_loan_penalty_di 的 dt <= ${bizdate} 全部分区，按 loan_no 对 penalty 求和。",
+    "以 loan_no LEFT JOIN 合同与罚息汇总，关联不到的罚息回填 0。",
+    "合同的客户号、原贷款号、本金、状态码、性别码原样投影。",
+    "INSERT OVERWRITE 写入本表 dt = ${bizdate} 分区。"
+  ],
+  "rules": [
+    {
+      "id": "r1",
+      "kind": "filter",
+      "text": "主表只读合同表 dt = ${bizdate} 这一个分区（分区过滤，位于 ROOT）。",
+      "sql": "WHERE l.dt = '${bizdate}'",
+      "sources": [
+        "sql"
+      ],
+      "confidence": "high"
+    },
+    {
+      "id": "r2",
+      "kind": "join",
+      "text": "合同表与罚息汇总按 loan_no 左关联；右侧已按 loan_no GROUP BY，关联不到的贷款保留，罚息回填 0。",
+      "sql": "LEFT JOIN (\n    SELECT loan_no, SUM(penalty) AS penalty_amt\n    FROM demo_ods.ods_loan_penalty_di\n    WHERE dt <= '${bizdate}'\n    GROUP BY loan_no\n) p ON l.loan_no = p.loan_no",
+      "sources": [
+        "sql"
+      ],
+      "confidence": "high"
+    },
+    {
+      "id": "r3",
+      "kind": "filter",
+      "text": "罚息子查询读 dt <= ${bizdate} 的全部分区（在 r2 右侧，只决定右侧读哪些分区，不丢目标行）。",
+      "sql": "WHERE dt <= '${bizdate}'",
+      "sources": [
+        "sql"
+      ],
+      "confidence": "high"
+    },
+    {
+      "id": "r4",
+      "kind": "derive",
+      "text": "罚息按 loan_no 求和得到累计罚息，空值回填 0。",
+      "sql": "COALESCE(p.penalty_amt, 0) AS penalty_amt",
+      "sources": [
+        "sql"
+      ],
+      "confidence": "high"
+    }
+  ],
+  "task": {
+    "name": "dwd_lending_loan_daily",
+    "purpose": "每日贷款快照，带截至当天累计的罚息，以及合同系统抄来的借款人性别码（据任务描述）。",
+    "cycle": "day（0 20 2 * * ?）",
+    "outputs": [
+      "demo_dwd.dwd_lending_loan_df"
+    ],
+    "upstream_tasks": [],
+    "downstream_tasks": [
+      "ads_collection_overdue_borrower_daily",
+      "dwd_lending_borrower_daily",
+      "dwd_lending_repayment_daily",
+      "dws_lending_loan_summary_daily"
+    ]
+  }
+}

@@ -1,0 +1,361 @@
+{
+ "doc_format": "table-semantics/1",
+ "table": "demo_dwd.dwd_party_customer_info_df",
+ "packet_digest": "2ebb81e25c621f41",
+ "generator": {
+  "prompt": "table-semantics-prompt@17"
+ },
+ "summary": {
+  "what": "客户主表：每个客户号保留源系统导出的最新一条注册记录，按分区日 dt 存放，每个分区是一份「每客户一行」的快照。",
+  "row": {
+   "text": "一行是一个客户号在某个分区日 dt 的最新一条注册记录（源表同一 cust_no 多条时按 update_ts 降序取第 1 条）。唯一范围是同一 dt 分区内；同一客户在不同 dt 分区各有一行。",
+   "grain_columns": [
+    "customer_id"
+   ],
+   "grain_source": "proven",
+   "unique": "yes",
+   "note": "按 ROW_NUMBER() OVER (PARTITION BY cust_no ORDER BY update_ts DESC) 取 rn = 1，同一分区内 customer_id 唯一，材料包 4.3 标「已证明」。update_ts 并列时取哪一条由引擎决定，材料未说明（推断）；cust_no 为 NULL 的源行会被分到同一组，至多留下一行 customer_id 为 NULL 的记录（推断，SQL 无非空过滤）。跨 dt 分区不唯一，取数必须限定单个 dt。",
+   "sources": [
+    "sql",
+    "metadata",
+    "comment"
+   ],
+   "confidence": "high"
+  },
+  "refresh": {
+   "cycle": "day（调度 0 0 2 * * ?）",
+   "time": "snapshot",
+   "how_to_read": "每次运行 INSERT OVERWRITE 写分区 dt = '${bizdate}'，该分区由源表同一分区 dt = '${bizdate}' 去重后整体重写，所以每个分区是按该日源表分区算出的完整一份。取「某日状态」取那天的分区 dt = X，再直接用，customer_id 在分区内唯一；取最新状态取最新分区。不要合并多个分区后直接计数，同一客户会在每个分区各出现一次。`${bizdate}` 是调度模板参数，按任务平台对该参数的定义；材料包未给出定义。源表 ods_core_customer_df 的全量快照性材料证明不了（表名约定 unknown）：若源表分区是当天全量，本表分区即全部客户；若只是增量，本表分区只含该日变动的客户（推断）。",
+   "sources": [
+    "sql",
+    "task",
+    "inferred"
+   ],
+   "confidence": "medium"
+  },
+  "scope": [
+   {
+    "text": "只读源表 dt = '${bizdate}' 这一个分区，其他分区的记录不进入本表。",
+    "rule_refs": [
+     "r1"
+    ],
+    "sources": [
+     "sql"
+    ],
+    "confidence": "high"
+   },
+   {
+    "text": "同一客户号在源表有多条记录时只保留 update_ts 最新的一条，其余被丢弃，不保留历史版本。",
+    "rule_refs": [
+     "r2",
+     "r3"
+    ],
+    "sources": [
+     "sql",
+     "task"
+    ],
+    "confidence": "high"
+   }
+  ],
+  "upstream": [
+   {
+    "table": "demo_ods.ods_core_customer_df",
+    "role": "main",
+    "provides": "客户注册记录的全部字段（客户号、实名客户号、性别、注册时间戳、实名标记）以及去重用的更新时间 update_ts",
+    "sources": [
+     "sql",
+     "metadata"
+    ],
+    "confidence": "high"
+   }
+  ],
+  "downstream": [
+   {
+    "task": "dwd_lending_borrower_daily",
+    "table": "demo_dwd.dwd_lending_borrower_df"
+   },
+   {
+    "task": "dws_lending_loan_summary_daily",
+    "table": "demo_dws.dws_lending_loan_summary_1d"
+   }
+  ],
+  "good_for": [
+   "按客户号查某个分区日的客户基本信息（性别、注册时间、实名状态）：取分区 dt = X 后按 customer_id 关联，分区内每个客户一行。",
+   "按客户统计某日分区里的客户数，customer_id 在分区内去重（NULL 客户号至多一行，见 watch）。"
+  ],
+  "not_for": [
+   "不要跨多个 dt 分区合并后直接数客户：同一客户每个分区各有一行，会重复计数。",
+   "看客户历次变更历史：每个客户每个分区只保留最新一条源记录，不含被丢弃的旧版本。"
+  ],
+  "watch": [
+   {
+    "text": "gender_cd 只列出 F、M、U 三个值的含义（来自 SQL 注释）；SQL 直接透传源列 gender，没有 CASE 限定，源表可能出现别的值，材料未说明。",
+    "kind": "coverage",
+    "refs": [
+     "column:gender_cd"
+    ]
+   },
+   {
+    "text": "verify_status 只有 1 已实名、0 未实名两个值的说明（来自 SQL 注释）；SQL 透传源列 verify_flag，其他取值及 NULL 的含义材料未说明。",
+    "kind": "coverage",
+    "refs": [
+     "column:verify_status"
+    ]
+   },
+   {
+    "text": "源表 update_ts 并列的记录取哪一条不确定（推断）；同一客户两次运行可能取到不同的一条。",
+    "kind": "risk",
+    "refs": [
+     "rule:r2"
+    ]
+   },
+   {
+    "text": "etl_time 是每次运行时的 current_timestamp()，不是业务时间；重跑同一分区会刷新它。",
+    "kind": "other",
+    "refs": [
+     "column:etl_time"
+    ]
+   },
+   {
+    "text": "下游 demo_dwd.dwd_lending_borrower_df、demo_dws.dws_lending_loan_summary_1d 按 customer_id 关联，dwd_lending_borrower_df 另按 dt 过滤（据血缘）。",
+    "kind": "other",
+    "refs": [
+     "column:customer_id",
+     "column:dt"
+    ]
+   }
+  ],
+  "questions": [
+   {
+    "id": "q1",
+    "text": "源表 demo_ods.ods_core_customer_df 的分区 dt 是每日全量快照，还是只含当天新增 / 变更的客户？这决定本表每个分区是全部客户还是增量客户。",
+    "about": [
+     "table:demo_ods.ods_core_customer_df"
+    ],
+    "status": "open"
+   },
+   {
+    "id": "q2",
+    "text": "gender_cd、verify_status 除 SQL 注释写出的值（F/M/U、1/0）外，源系统还有哪些取值？NULL 代表什么？",
+    "about": [
+     "column:gender_cd",
+     "column:verify_status"
+    ],
+    "status": "open"
+   },
+   {
+    "id": "q3",
+    "text": "verified_customer_no（实名客户号）与 customer_id 是什么关系：实名后才有值，还是每个客户都有？未实名客户该列取什么值？",
+    "about": [
+     "column:verified_customer_no"
+    ],
+    "status": "open"
+   }
+  ]
+ },
+ "columns": [
+  {
+   "column": "customer_id",
+   "meaning": "客户号",
+   "category": "identifier",
+   "derivation": "取自客户注册记录源表的 cust_no；本表一行的主标识，分区内唯一。",
+   "sources": [
+    "sql",
+    "comment",
+    "metadata"
+   ],
+   "confidence": "high",
+   "source_columns": [
+    "demo_ods.ods_core_customer_df.cust_no"
+   ]
+  },
+  {
+   "column": "verified_customer_no",
+   "meaning": "实名客户号",
+   "category": "descriptive",
+   "derivation": "取自客户注册记录源表的 verified_no，原样透传。",
+   "sources": [
+    "sql",
+    "comment"
+   ],
+   "confidence": "medium",
+   "source_columns": [
+    "demo_ods.ods_core_customer_df.verified_no"
+   ],
+   "null_meaning": "源表该列为空时为空；材料未说明未实名客户该列的取值（见 q3）。"
+  },
+  {
+   "column": "gender_cd",
+   "meaning": "性别代码",
+   "category": "descriptive",
+   "derivation": "取自客户注册记录源表的 gender，原样透传，无映射。",
+   "sources": [
+    "sql",
+    "sql_comment",
+    "comment"
+   ],
+   "confidence": "medium",
+   "source_columns": [
+    "demo_ods.ods_core_customer_df.gender"
+   ],
+   "code_values": [
+    {
+     "value": "F",
+     "meaning": "女",
+     "sources": [
+      "sql_comment"
+     ]
+    },
+    {
+     "value": "M",
+     "meaning": "男",
+     "sources": [
+      "sql_comment"
+     ]
+    },
+    {
+     "value": "U",
+     "meaning": "未知",
+     "sources": [
+      "sql_comment"
+     ]
+    }
+   ],
+   "watch": "SQL 透传源列，源表可能有 F/M/U 以外的值，材料未说明（见 q2）。"
+  },
+  {
+   "column": "register_time",
+   "meaning": "注册时间",
+   "category": "time",
+   "derivation": "对源表注册时间戳（epoch 秒）register_ts 做 FROM_UNIXTIME，得到默认格式 yyyy-MM-dd HH:mm:ss 的时间。",
+   "sources": [
+    "sql",
+    "comment"
+   ],
+   "confidence": "medium",
+   "source_columns": [
+    "demo_ods.ods_core_customer_df.register_ts"
+   ],
+   "null_meaning": "源表 register_ts 为空时结果为空（推断）。",
+   "watch": "转换使用引擎所在时区，材料未说明；列类型是 timestamp，表达式是 FROM_UNIXTIME。"
+  },
+  {
+   "column": "verify_status",
+   "meaning": "实名认证状态",
+   "category": "state",
+   "derivation": "取自客户注册记录源表的 verify_flag，原样透传。",
+   "sources": [
+    "sql",
+    "sql_comment",
+    "comment"
+   ],
+   "confidence": "medium",
+   "source_columns": [
+    "demo_ods.ods_core_customer_df.verify_flag"
+   ],
+   "code_values": [
+    {
+     "value": "1",
+     "meaning": "已实名",
+     "sources": [
+      "sql_comment"
+     ]
+    },
+    {
+     "value": "0",
+     "meaning": "未实名",
+     "sources": [
+      "sql_comment"
+     ]
+    }
+   ],
+   "watch": "其他取值及 NULL 的含义材料未说明（见 q2）。"
+  },
+  {
+   "column": "etl_time",
+   "meaning": "数据加载时间",
+   "category": "technical",
+   "derivation": "每次运行时取 CURRENT_TIMESTAMP()，不来自源表。",
+   "sources": [
+    "sql",
+    "comment"
+   ],
+   "confidence": "high",
+   "watch": "每次（含重跑）运行都会变，不代表业务发生时间。"
+  },
+  {
+   "column": "dt",
+   "meaning": "分区日期",
+   "category": "technical",
+   "derivation": "分区列，由任务写入 dt = '${bizdate}'，不由 SELECT 写出；与源表分区 dt 取同一个参数值。",
+   "sources": [
+    "sql",
+    "metadata"
+   ],
+   "confidence": "high",
+   "watch": "`${bizdate}` 的定义按任务平台对该参数的定义，材料包未给出。"
+  }
+ ],
+ "steps": [
+  "读源表 demo_ods.ods_core_customer_df 的分区 dt = '${bizdate}'。",
+  "按 cust_no 分组，按 update_ts 降序给每条记录编号 rn。",
+  "只保留 rn = 1，即每个客户号最新的一条。",
+  "把 register_ts 用 FROM_UNIXTIME 转成注册时间，生成 etl_time（CURRENT_TIMESTAMP()），其余列直接透传并改名。",
+  "INSERT OVERWRITE 写入本表分区 dt = '${bizdate}'。"
+ ],
+ "rules": [
+  {
+   "id": "r1",
+   "kind": "filter",
+   "text": "源表只读分区 dt = '${bizdate}'（子查询 latest 内）。",
+   "sql": "WHERE dt = '${bizdate}'",
+   "sources": [
+    "sql"
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "r2",
+   "kind": "dedup",
+   "text": "按客户号 cust_no 分组、按 update_ts 降序编号 rn（子查询 latest 内）。",
+   "sql": "ROW_NUMBER() OVER (PARTITION BY cust_no ORDER BY update_ts DESC) AS rn",
+   "sources": [
+    "sql"
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "r3",
+   "kind": "filter",
+   "text": "最外层只保留 rn = 1，即每个客户号最新一条。",
+   "sql": "WHERE rn = 1",
+   "sources": [
+    "sql"
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "r4",
+   "kind": "derive",
+   "text": "注册时间由 epoch 秒转成时间。",
+   "sql": "from_unixtime(register_ts) AS register_time",
+   "sources": [
+    "sql"
+   ],
+   "confidence": "high"
+  }
+ ],
+ "task": {
+  "name": "dwd_party_customer_info_daily",
+  "purpose": "客户主表：每个客户号保留最新一条注册记录（据任务描述与 SQL 头注释）。",
+  "cycle": "day",
+  "outputs": [
+   "demo_dwd.dwd_party_customer_info_df"
+  ],
+  "upstream_tasks": [],
+  "downstream_tasks": [
+   "dwd_lending_borrower_daily",
+   "dws_lending_loan_summary_daily"
+  ]
+ }
+}

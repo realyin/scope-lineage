@@ -35,7 +35,8 @@ python3 <SKILL>/scripts/init_run.py \
 - 最后一行 `. "$SKILL/scripts/runlib.sh"`：它定义函数 `sl`（调用工具：`TOOL` 非空时 `uv run --project "$TOOL" --extra catalog scope-lineage`，
   为空时用已安装的 `scope-lineage`）、`fill`（填模板：模板写编号或名字，参数写 `KEY=值`，值写 `@文件` 表示取文件内容；用法见 `runbook-templates.md`「怎么填模板」）、
   `load_tables`（把 `tables.txt` 读进数组 `TABLES`，读到 0 张表就报错）、`note`（账本流水：每一步做完的最后一条命令，
-  例：`note "S4 派 T1 demo_dwd.x 第1轮"`），以及变量 `SCHEMAS`（工具自带的 JSON Schema 目录）和 `set -o pipefail`。
+  例：`note "S4 派 T1 demo_dwd.x 第1轮"`）、`slpy`（用工具包所在的 Python 跑脚本：分批加表的脚本要它，附录 E）、
+  `batch_run_id`（分批加表的运行打印运行身份，审读模板用），以及变量 `SCHEMAS`（工具自带的 JSON Schema 目录）和 `set -o pipefail`。
 
 `env.sh` 已经存在时脚本退出 1、不改它：要换某个路径就直接改那一行等号右边。Windows 上 `python3` 指向应用商店占位程序
 （退出码 49、「Python was not found」）时，取消 `env.sh` 里 `# python3() { python "$@"; }` 那行的注释。

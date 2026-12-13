@@ -1,0 +1,329 @@
+{
+ "doc_format": "table-semantics/1",
+ "table": "demo_dwd.dwd_lending_repayment_di",
+ "packet_digest": "f120f4b98b2027a6",
+ "generator": {
+  "prompt": "table-semantics-prompt@17"
+ },
+ "summary": {
+  "what": "还款流水（Repayments）：把当日还款交易按还款流水号汇总成一行，带上贷款号、客户号、还款金额合计和最晚还款时间；只含能关联到当日贷款快照的还款。（上游贷款表已排除取消的贷款）",
+  "row": {
+   "text": "一行是一笔还款交易（repay_txn_no），在同一个 dt 分区内由 ODS 还款流水按 repay_txn_no 聚合而来：同一流水号的多条明细合并成一行，金额求和。跨分区是否出现同一流水号，材料未证明。",
+   "grain_columns": [
+    "repay_txn_no"
+   ],
+   "grain_source": "proven",
+   "unique": "yes",
+   "note": "GROUP BY repay_txn_no 在每次写入的分区内证明 repay_txn_no 唯一；每个分区由 INSERT OVERWRITE 整体重写。ODS 源表按 dt 等值读取，其分区是否是全量快照未证明（表名约定 unknown），若同一流水号出现在多个 ODS 分区，则会出现在多个本表分区，跨分区汇总前需按 repay_txn_no 去重（推断）。p2（关联 demo_dwd.dwd_lending_loan_df）材料包标 unknown：若贷款快照在 dt=${bizdate} 分区内 loan_no 不重复，p2 不放大明细行；不成立时（loan_no 重复）p2 会放大行数（聚合前的明细行），repay_amt 的 SUM 会重复计入，输出行数仍由 GROUP BY 限定为每个流水号一行（未证明）。",
+   "sources": [
+    "sql",
+    "inferred"
+   ],
+   "confidence": "medium"
+  },
+  "refresh": {
+   "cycle": "每日（day；调度 0 30 2 * * ?）",
+   "time": "incremental",
+   "how_to_read": "每次运行 INSERT OVERWRITE 写入 PARTITION (dt = '${bizdate}')，只重写该分区。批次日参数是 ${bizdate}（按任务平台对该参数的定义，材料包未给定义）。分区 X 装的是：ODS 还款流水 demo_ods.ods_repay_txn_di 的 dt=X 分区里的还款交易，经与贷款快照 dt=X 分区内连接后按流水号汇总；分区列由批次参数决定，不是由 repay_time 派生，分区日与还款发生日是否同一天材料未证明（推断）。①某日的还款：取 dt=X 分区；按事件日取数则用 repay_time 过滤（可先按 dt 放宽），并写明 dt 与还款日是否一致未证明。②一段时间：合并这段时间的分区，再按 repay_txn_no 去重，因为 ODS 分区是否是全量快照未证明，同一流水号可能出现在多个分区（推断）。③本表没有「某日状态」概念：它只含与当日贷款快照能关联上的还款，贷款快照不包含的贷款对应的还款不会出现。",
+   "sources": [
+    "sql",
+    "task",
+    "inferred"
+   ],
+   "confidence": "medium"
+  },
+  "scope": [
+   {
+    "text": "只保留 ODS 还款流水 dt=${bizdate} 分区的记录，不限还款状态或其他条件。",
+    "rule_refs": [
+     "r1"
+    ],
+    "sources": [
+     "sql"
+    ],
+    "confidence": "high"
+   },
+   {
+    "text": "内连接贷款快照（贷款快照取 dt=${bizdate}）：loan_no 在该分区贷款快照里找不到的还款会被丢掉，不会以空客户号保留。",
+    "rule_refs": [
+     "r2"
+    ],
+    "sources": [
+     "sql"
+    ],
+    "confidence": "high"
+   },
+   {
+    "text": "未按贷款快照的 loan_status 过滤，各状态的贷款对应的还款都会进入本表；loan_status 没有码值说明，含义待确认。",
+    "sources": [
+     "sql",
+     "inferred"
+    ],
+    "confidence": "medium"
+   }
+  ],
+  "upstream": [
+   {
+    "table": "demo_ods.ods_repay_txn_di",
+    "role": "main",
+    "provides": "还款交易明细：流水号、贷款号、金额（字符串，转成 DECIMAL(18,2) 后求和）、还款时间",
+    "sources": [
+     "sql"
+    ],
+    "confidence": "high"
+   },
+   {
+    "table": "demo_dwd.dwd_lending_loan_df",
+    "role": "enrich",
+    "provides": "按贷款号补客户号 customer_id，并通过内连接限定只保留能关联上当日贷款快照的还款",
+    "sources": [
+     "sql"
+    ],
+    "confidence": "high"
+   }
+  ],
+  "downstream": [
+   {
+    "task": "ads_collection_overdue_borrower_daily",
+    "table": "demo_ads.ads_collection_overdue_loan_df"
+   }
+  ],
+  "good_for": [
+   "按还款流水号查一笔还款的合计金额、最晚还款时间、贷款号和客户号（先取定 dt 分区）。",
+   "统计某个分区内的还款笔数（count 流水号）和还款金额合计；跨分区汇总先按 repay_txn_no 去重。",
+   "按 loan_no 关联贷款维度（下游 ads_collection_overdue_borrower_daily 按本表 loan_no 关联，据血缘）。"
+  ],
+  "not_for": [
+   "不适合作为全部还款的完整清单：只含能关联到当日贷款快照的还款，关联不上的被丢弃。",
+   "不适合看还款对应贷款的状态：本表不含 loan_status，也未按它过滤。",
+   "一个流水号涉及多个贷款号时，本表只留 MAX(loan_no)，不适合按贷款号拆分金额。"
+  ],
+  "watch": [
+   {
+    "text": "材料包标 p2 行数放大 unknown（贷款快照按分区写入，键只在每个分区内唯一；连接没有按 dt 对齐，表卡）：本任务 ON 条件已限定 l.dt = '${bizdate}'。若贷款快照 dt=${bizdate} 内 loan_no 不重复，p2 不放大；不成立时（loan_no 重复）p2 会放大行数，repay_amt 的 SUM 重复计入（未证明）。",
+    "kind": "risk",
+    "refs": [
+     "rule:r2",
+     "column:repay_amt"
+    ]
+   },
+   {
+    "text": "治理线索 state_column_unfiltered：贷款快照有疑似状态列 loan_status，本任务既不过滤也不输出，各状态的贷款对应的还款都会进入本表，目标表看不出状态；是否应按状态取行需核实。",
+    "kind": "coverage",
+    "refs": [
+     "rule:r2"
+    ]
+   },
+   {
+    "text": "loan_no、customer_id 用 MAX 聚合：同一流水号对应多个贷款号（或客户号）时只留最大的一个，其余被丢弃，且 customer_id 不一定与最大 loan_no 同属一行（推断）。",
+    "kind": "risk",
+    "refs": [
+     "column:loan_no",
+     "column:customer_id"
+    ]
+   },
+   {
+    "text": "ODS 源 amount 是字符串，经 CAST 为 DECIMAL(18,2) 后求和；无法转换的值转成什么取决于引擎（常见为 NULL，被 SUM 忽略），需核实。",
+    "kind": "other",
+    "refs": [
+     "column:repay_amt"
+    ]
+   },
+   {
+    "text": "SQL 日期参数 ${bizdate} 在材料包中没有参数定义，只能按参数名理解；SQL 里没有写死的日期字面量。",
+    "kind": "other",
+    "refs": [
+     "column:dt"
+    ]
+   }
+  ],
+  "questions": [
+   {
+    "id": "q1",
+    "text": "demo_ods.ods_repay_txn_di 的 dt 分区是当日新增的还款，还是源系统截至当日的全部还款？同一 repay_txn_no 会不会出现在多个 dt 分区？（决定一段时间取数是否要去重）",
+    "about": [
+     "column:dt",
+     "column:repay_txn_no"
+    ],
+    "status": "open"
+   },
+   {
+    "text": "demo_dwd.dwd_lending_loan_df 的 dt=${bizdate} 分区内，loan_no 是否唯一？（决定 p2 是否放大 repay_amt）",
+    "about": [
+     "rule:r2"
+    ],
+    "id": "q2",
+    "status": "open"
+   },
+   {
+    "id": "q3",
+    "text": "loan_status 各码值的含义是什么，还款统计是否应排除某些状态的贷款？",
+    "about": [
+     "rule:r2"
+    ],
+    "status": "open"
+   },
+   {
+    "id": "q4",
+    "text": "一个 repay_txn_no 会不会对应多个 loan_no（一笔还款分摊到多笔贷款）？",
+    "about": [
+     "column:loan_no",
+     "column:customer_id"
+    ],
+    "status": "open"
+   },
+   {
+    "id": "q5",
+    "text": "repay_amt 的币种和单位是什么？ODS amount 无法转成数字时如何处理？",
+    "about": [
+     "column:repay_amt"
+    ],
+    "status": "open"
+   }
+  ]
+ },
+ "columns": [
+  {
+   "column": "repay_txn_no",
+   "meaning": "还款流水号（Repayment transaction number）",
+   "category": "identifier",
+   "derivation": "取自还款交易（ODS）.repay_txn_no；也是聚合键。",
+   "source_columns": [
+    "demo_ods.ods_repay_txn_di.repay_txn_no"
+   ],
+   "sources": [
+    "comment",
+    "sql"
+   ],
+   "confidence": "high"
+  },
+  {
+   "column": "loan_no",
+   "meaning": "贷款号（Loan number）",
+   "category": "foreign_identifier",
+   "derivation": "按 repay_txn_no 聚合：取还款交易（ODS）.loan_no 的最大值 MAX(loan_no)。",
+   "source_columns": [
+    "demo_ods.ods_repay_txn_di.loan_no"
+   ],
+   "watch": "同一流水号对应多个贷款号时只留最大值。",
+   "sources": [
+    "comment",
+    "sql"
+   ],
+   "confidence": "high"
+  },
+  {
+   "column": "customer_id",
+   "meaning": "客户号（Customer number）",
+   "category": "foreign_identifier",
+   "derivation": "按 repay_txn_no 聚合：取贷款快照.customer_id 的最大值 MAX(customer_id)，按 loan_no 内连接得到。",
+   "source_columns": [
+    "demo_dwd.dwd_lending_loan_df.customer_id"
+   ],
+   "null_meaning": "内连接，关联不上的还款已被丢弃，正常不为空；贷款快照里该列本身为空时才为空（推断）。",
+   "watch": "同一流水号对应多个客户号时只留最大值。",
+   "sources": [
+    "comment",
+    "sql",
+    "inferred"
+   ],
+   "confidence": "medium"
+  },
+  {
+   "column": "repay_amt",
+   "meaning": "还款金额（Amount repaid）",
+   "category": "measure",
+   "derivation": "按 repay_txn_no 聚合：SUM(CAST(amount AS DECIMAL(18,2)))，把 ODS 字符串金额转成 DECIMAL(18,2) 后求和。",
+   "source_columns": [
+    "demo_ods.ods_repay_txn_di.amount"
+   ],
+   "null_meaning": "没有可转换的金额时可能为空（取决于引擎的 CAST 行为，推断）。",
+   "watch": "p2 若放大明细行，SUM 会重复计入（未证明）；币种和单位材料未说明。",
+   "sources": [
+    "comment",
+    "sql",
+    "inferred"
+   ],
+   "confidence": "medium"
+  },
+  {
+   "column": "repay_time",
+   "meaning": "还款时间（Repaid at）：同一流水号下最晚的到账时间",
+   "category": "time",
+   "derivation": "按 repay_txn_no 聚合：取还款交易（ODS）.paid_time（Received at）的最大值 MAX(paid_time)。",
+   "source_columns": [
+    "demo_ods.ods_repay_txn_di.paid_time"
+   ],
+   "sources": [
+    "comment",
+    "sql"
+   ],
+   "confidence": "high"
+  },
+  {
+   "column": "dt",
+   "meaning": "分区日期（Partition date）",
+   "category": "technical",
+   "derivation": "不由 SELECT 写出，是写入语句的静态分区 dt = '${bizdate}'；批次日参数 ${bizdate}，也是读取 ODS 和贷款快照的 dt 分区。分区日与 repay_time 的日期是否一致材料未证明（推断）。",
+   "sources": [
+    "comment",
+    "sql",
+    "inferred"
+   ],
+   "confidence": "medium"
+  }
+ ],
+ "steps": [
+  "读取 ODS 还款流水 demo_ods.ods_repay_txn_di 的 dt = ${bizdate} 分区。",
+  "按 loan_no 内连接贷款快照 demo_dwd.dwd_lending_loan_df 的 dt = ${bizdate} 分区，取客户号；关联不上的还款被丢掉。",
+  "按 repay_txn_no 聚合：loan_no、customer_id、repay_time 取 MAX，金额转 DECIMAL(18,2) 后求和。",
+  "INSERT OVERWRITE 写入本表 dt = ${bizdate} 分区。"
+ ],
+ "rules": [
+  {
+   "id": "r1",
+   "kind": "filter",
+   "text": "只读 ODS 还款流水的 dt=${bizdate} 分区（分区过滤）。",
+   "sql": "r.dt = '${bizdate}'",
+   "sources": [
+    "sql"
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "r2",
+   "kind": "join",
+   "text": "还款流水按 loan_no 内连接贷款快照，贷款快照限定 dt=${bizdate}；关联不上的还款丢弃；材料包标 p2 行数放大 unknown，见 summary.row.note。",
+   "sql": "r.loan_no = l.loan_no AND l.dt = '${bizdate}'",
+   "sources": [
+    "sql"
+   ],
+   "confidence": "high",
+   "watch": "贷款快照 loan_no 在该分区内是否唯一未证明；不唯一时会放大行数并使 repay_amt 重复计入。"
+  },
+  {
+   "id": "r3",
+   "kind": "dedup",
+   "text": "按还款流水号聚合成一行：loan_no、customer_id、repay_time 取最大值，金额求和。",
+   "sql": "GROUP BY r.repay_txn_no",
+   "sources": [
+    "sql"
+   ],
+   "confidence": "high"
+  }
+ ],
+ "task": {
+  "name": "dwd_lending_repayment_daily",
+  "purpose": "Repayments received on the business date.（任务描述：按业务日期汇总当日收到的还款）",
+  "cycle": "day",
+  "outputs": [
+   "demo_dwd.dwd_lending_repayment_di"
+  ],
+  "upstream_tasks": [
+   "dwd_lending_loan_daily"
+  ],
+  "downstream_tasks": [
+   "ads_collection_overdue_borrower_daily"
+  ]
+ }
+}
