@@ -29,6 +29,7 @@ from .checks_context import (
 from .confirmed import TableConfirmed
 from .checks_documented import QUALIFIER_TERMS, check_documented_meaning, check_header_facts
 from .checks_meaning import check_derived_codes, check_fan_out
+from .checks_source import SOURCE, checks_for_source, kind, kind_mismatch
 from .checks_text import check_placeholder
 from .schema import DOC_FORMAT, schema_errors
 
@@ -76,10 +77,14 @@ def validate_document(
     """
     if packet is None:
         results = [missing_packet(document)]
+    elif kind_mismatch(document, packet):
+        results = kind_mismatch(document, packet)
     else:
         confirmed = None if confirmations is None else (
             confirmations.for_table(document.get("table")) or TableConfirmed())
-        checks = [_bound(check, qualifier_terms, confirmed) for check in _CHECK_FUNCTIONS]
+        functions = checks_for_source(_CHECK_FUNCTIONS) if kind(packet) == SOURCE \
+            else _CHECK_FUNCTIONS
+        checks = [_bound(check, qualifier_terms, confirmed) for check in functions]
         results = [item for check in checks for item in check(document, packet)]
     counts = Counter(item["status"] for item in results)
     checks: dict[str, dict[str, int]] = {}
@@ -105,8 +110,8 @@ def validate_document(
 def _bound(check, qualifier_terms: tuple[str, ...], confirmed):
     if check is check_documented_meaning:
         return partial(check, terms=qualifier_terms)
-    if confirmed is not None and check in (
-        check_code_values, check_grain, check_neighbours, check_fan_out,
+    if confirmed is not None and getattr(check, "__name__", "") in (
+        "check_code_values", "check_grain", "check_neighbours", "check_fan_out",
     ):
         return partial(check, confirmed=confirmed)
     return check
