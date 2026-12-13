@@ -45,5 +45,6 @@ include = ["scope_lineage_service*"]
 # static/vendor/*: third-party files copied unchanged, each with its licence (a test pins
 # their hashes).
 scope_lineage_service = [
-    "static/*.html", "static/*.css", "static/*.js", "static/vendor/*", "ask/*.md",
+    "static/*.html", "static/*.css", "static/*.js", "static/views/*.js", "static/vendor/*",
+    "ask/*.md",
 ]

@@ -66,7 +66,7 @@ function setHash(conversation) {
 
 // ------------------------------------------------------------------ the view
 
-export async function ask(id) {
+export async function ask(id, params) {
   const { status, body } = await api("/api/ask/status");
   if (status === 404) return notConfigured(body);
   if (status !== 200) throw new Error(message(body, status));
@@ -74,6 +74,15 @@ export async function ask(id) {
   const panel = new Panel(body);
   if (id) await panel.resume(id);
   panel.loadHistory();
+  // a catalog page's 「问关于 X 的数」 begins the question; the reader finishes it
+  const begun = !id && params ? (params.get("q") || "").slice(0, 200) : "";
+  if (begun && !panel.question.value) {
+    panel.question.value = begun;
+    window.setTimeout(() => {
+      panel.question.focus();
+      panel.question.setSelectionRange(begun.length, begun.length);
+    }, 0);
+  }
   return [panel.layout];
 }
 

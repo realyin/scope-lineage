@@ -1,6 +1,7 @@
 // The browse views. Each takes the route's id and parameters, fetches the answers it
 // shows and returns the nodes to put in <main>. Every catalog string goes in as text.
 
+import { catalogIndex } from "./views/shared.js";
 import {
   BINDING_TEXT, CATEGORY_TEXT, CONSTRAINT_KIND_TEXT, GRAIN_SOURCE_TEXT, KIND_TEXT,
   QUESTION_STATUS_TEXT, RELATION_KIND_TEXT, REP_KIND_TEXT, STATUS_TEXT, STRENGTH_TEXT,
@@ -76,137 +77,11 @@ function list(items, render) {
   return h("ul", { class: "plain" }, items.map((item) => h("li", {}, render(item))));
 }
 
-// ------------------------------------------------------------------ home
+// ------------------------------------------------------------------ home and domain
+// Rebuilt in the redesign: views/home.js (业务全景) and views/domain.js (业务域).
 
-export async function home() {
-  const [index, facts, board, asking] = await Promise.all([
-    answer("/api/browse"), pageFacts(),
-    answer("/api/questions", { status: "open", sort: "impact", limit: 5 }).catch(() => null),
-    listed("/api/ask/usage"),
-  ]);
-  const usage = asking ? await answer("/api/ask/usage").catch(() => null) : null;
-  const counts = index.counts || {};
-  const summary = [
-    ["概念", counts.concepts], ["属性", counts.attributes], ["关系", counts.relations],
-    ["表现表", counts.representations], ["指标", counts.metrics], ["码值集", counts.code_sets],
-  ].filter(([, n]) => n !== undefined).map(([label, n]) => `${n} 个${label}`);
-  const featuredBlock = featuredList(facts && facts.featured);
-  const domains = h("ul", {}, index.domains.map((domain) => h("li", {}, link("domain", domain.id, domain.name),
-    h("span", { class: "muted" }, ` ${domain.concepts} 个概念 · ${domain.tables} 张表`))));
-  const take = await takeBlock(usage, index);
-  const recent = recentSeen();
-  const searchBox = h("form", { class: "home-search", onsubmit: (event) => {
-    event.preventDefault();
-    const q = event.target.querySelector("input").value.trim();
-    if (q) window.location.hash = `#/search?text=${encodeURIComponent(q)}`;
-  } }, h("input", { type: "search", placeholder: "找概念、指标、表、属性……", "aria-label": "搜索目录" }),
-  h("button", { type: "submit" }, "搜索"), " ", link("ask", null, "去问数"));
-  return [
-    h("h1", {}, `本体目录：${text(index.catalog.name)}`),
-    index.catalog.description ? h("p", {}, index.catalog.description) : null,
-    searchBox,
-    h("p", { class: "muted" }, summary.join(" · ")),
-    h("div", { class: "home-blocks" },
-      h("div", { class: "card" }, h("h2", {}, "了解业务"), featuredBlock,
-        h("h3", {}, "业务域"), domains, h("p", {}, link("map", null, "看全局图"))),
-      h("div", { class: "card" }, h("h2", {}, "取数"), take),
-      h("div", { class: "card" }, h("h2", {}, "待确认"), homePending(board))),
-    recent.length ? section("最近看过", h("ul", { class: "inline-list" }, recent.map((item) =>
-      h("li", {}, item.kind === "table" ? tableLink(item.id) : link(item.kind, item.id, item.name))))) : null,
-    ...useFirst(index.use_first),
-  ];
-}
-
-/** The featured concepts (--featured), or the most related marked 自动选. */
-export function featuredParts(featured) {
-  if (!featured || !featured.concepts || !featured.concepts.length) return null;
-  return { title: featured.auto ? "精选概念（自动选：关系最多的）" : "精选概念", concepts: featured.concepts };
-}
-
-function featuredList(featured) {
-  const parts = featuredParts(featured);
-  if (!parts) return h("p", { class: "muted" }, "目录里没有概念。");
-  return [h("h3", {}, parts.title), h("ul", {}, parts.concepts.map((c) => h("li", {}, link("concept", c.id, c.name),
-    c.definition ? h("span", { class: "muted" }, ` ${clipText(c.definition, 40)}`) : null)))];
-}
-
-function clipText(value, most) {
-  const s = String(value || "");
-  return s.length <= most ? s : s.slice(0, most - 1) + "…";
-}
-
-/** The 取数 block's shape: by the ask records when an answer used something, else the
- * catalog's own lists (no 「常用」). */
-export function takeShape(usage) {
-  if (usage && usage.answered && (usage.tables.length || usage.metrics.length)) {
-    return { byRecords: true, title: `按问数记录（${usage.answered} 个回答）`, metrics: usage.metrics, tables: usage.tables };
-  }
-  return { byRecords: false };
-}
-
-async function takeBlock(usage, index) {
-  const shape = takeShape(usage);
-  if (shape.byRecords) {
-    return [h("p", { class: "muted" }, shape.title),
-      h("h3", {}, "用得最多的指标"), shape.metrics.length ? h("ol", {}, shape.metrics.map((m) =>
-        h("li", {}, link("metric", m.id, m.name), h("span", { class: "muted" }, ` ${m.count} 次`)))) : h("p", { class: "muted" }, "（回答里没点名指标）"),
-      h("h3", {}, "用得最多的表"), h("ol", {}, shape.tables.map((t) =>
-        h("li", {}, tableLink(t.table), h("span", { class: "muted" }, ` ${t.count} 次`))))];
-  }
-  const withMetrics = index.domains.filter((d) => d.metrics);
-  return [
-    h("h3", {}, "指标（按业务域）"),
-    withMetrics.length ? h("ul", {}, withMetrics.map((d) => h("li", {},
-      link("metrics", null, `${d.name}：${d.metrics} 个`, { domain: d.id })))) : h("p", { class: "muted" }, "目录里没有指标。"),
-    h("h3", {}, "表（按承载概念）"),
-    h("p", {}, link("tables", null, "全部表"), "，或进概念页看「数据在哪」。"),
-  ];
-}
-
-function homePending(board) {
-  if (!board) return h("p", { class: "muted" }, "（取不到待确认问题）");
-  if (!board.total) return h("p", { class: "muted" }, "没有待确认的问题。");
-  return [h("p", { class: "muted" }, "按影响排在最前的 5 条"), h("ol", {}, board.items.map((item) => h("li", {}, text(item.text || item.id),
-    item.table ? h("div", { class: "muted" }, item.table, item.impact ? ` · ${impactText(item.impact)}` : "") : null))),
-  h("p", {}, link("questions", null, `全部 ${board.total} 条`, { sort: "impact" }))];
-}
-
-/** The summary catalog render puts first in index.md, as the server counted it. */
-function useFirst(block) {
-  if (!block) return [];
-  const rows = block.rows.map((row) => h("tr", {}, h("td", {}, row.name), h("td", { class: "num" }, row.value)));
-  return section(block.heading,
-    block.notes.map((note) => h("p", {}, note)),
-    h("div", { class: "table-wrap" }, h("table", { class: "summary-table" },
-      h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "缺口"), h("th", { scope: "col" }, "数量"))),
-      h("tbody", {}, rows))),
-    h("p", { class: "muted" }, "逐张表看见", link("tables", null, "表清单"), "。"));
-}
-
-// ------------------------------------------------------------------ domain
-
-export async function domain(id, params) {
-  const offset = offsetOf(params);
-  const [index, page] = await Promise.all([
-    answer("/api/browse"),
-    answer("/api/list", { kind: "concepts", domain: id, offset, limit: PAGE }),
-  ]);
-  const found = index.domains.find((item) => item.id === id);
-  if (!found) return [crumbs(), h("p", { class: "error" }, `目录里没有业务域 ${id}`)];
-  const rows = page.items.map((concept) => [
-    link("concept", concept.id, concept.name), word(KIND_TEXT, concept.kind),
-    text(concept.definition), String(concept.tables), word(STATUS_TEXT, concept.status),
-  ]);
-  return [
-    crumbs(found.name),
-    h("h1", {}, found.name, badge(id)),
-    found.description ? h("p", {}, found.description) : null,
-    h("p", {}, link("tables", null, `本域的 ${found.tables} 张表`, { domain: id }),
-      found.metrics ? [" · ", link("metrics", null, `${found.metrics} 个指标`, { domain: id })] : null),
-    ...section("概念", grid(["概念", "种类", "定义", "表现表", "状态"], rows),
-      pager(page, (next) => go("domain", id, { offset: next }))),
-  ];
-}
+export { home } from "./views/home.js";
+export { domain } from "./views/domain.js";
 
 // ------------------------------------------------------------------ concept
 
@@ -1239,10 +1114,12 @@ export const EXPORT_FILE = "semantic-confirmations.json";
 const ANSWER_KEYS = ["answer", "answered_by", "answered_on"];
 
 /** The status filter's choices: 已搁置 only when the server takes the page's answers. */
-export function statusChoices(answersOn) {
+export function statusChoices(answersOn, current) {
   const choices = [["open", "待确认"], ["answered", "已回答"]];
-  if (answersOn) choices.push(["set_aside", "已搁置"]);
+  if (answersOn) choices.push(["unwritten", "已答未写回"], ["written", "已写回"], ["set_aside", "已搁置"]);
   choices.push(["all", "全部"]);
+  const words = { unwritten: "已答未写回", written: "已写回", set_aside: "已搁置" };
+  if (current && !choices.some(([value]) => value === current)) choices.push([current, words[current] || current]);
   return choices;
 }
 
@@ -1704,9 +1581,12 @@ export async function questions(_, params) {
   const filters = {
     status: params.get("status") || "open", source: params.get("source"), table: params.get("table"),
     concept: params.get("concept"), text: params.get("text"), sort: params.get("sort"), about: params.get("about"),
+    domain: params.get("domain"),
   };
   const offset = offsetOf(params);
-  const board = await answer("/api/questions", { ...filters, queue: "1", offset, limit: PAGE });
+  const [board, index] = await Promise.all([
+    answer("/api/questions", { ...filters, queue: "1", offset, limit: PAGE }),
+    catalogIndex().catch(() => ({ domains: [] }))]);
   const answers = board.answers || null;
   const select = (name, label, options, current) => h("label", {}, label,
     h("select", { name }, options.map(([valueOf, labelOf]) =>
@@ -1734,7 +1614,8 @@ export async function questions(_, params) {
     h("p", { class: "muted" }, "三个入口：待确认问题 = 目录自己提出的；回答与写回 = 负责人答的；问数里的疑问 = 读答案的人对目录提出的（在本页最下面）。"),
     notes.map((note) => h("p", { class: "muted" }, note)),
     filterForm([
-      select("status", "状态", statusChoices(Boolean(answers)), filters.status),
+      select("status", "状态", statusChoices(Boolean(answers), filters.status), filters.status),
+      select("domain", "业务域", [["", "全部"], ...(index.domains || []).map((d) => [d.id, d.name])], filters.domain),
       select("source", "来源", [["", "全部"], ["semantics", "表语义"], ["pending", "待确认的定义"]], filters.source),
       select("concept", "概念", conceptOptions, filters.concept),
       input("table", "表", filters.table, "db.table"),

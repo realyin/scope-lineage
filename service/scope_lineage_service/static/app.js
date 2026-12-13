@@ -97,6 +97,7 @@ async function drawCatalog() {
   const tables = index.counts && index.counts.representations;
   const sub = document.getElementById("brand-sub");
   sub.textContent = tables ? `依据 ${tables} 张表整理` : "";
+  drawNotice();
   const domains = index.domains || [];
   const box = document.getElementById("nav-domains");
   box.replaceChildren(
@@ -107,6 +108,49 @@ async function drawCatalog() {
       h("span", { class: "nav-count" }, String(domain.concepts)))));
   const { view, id } = parse(window.location.hash);
   drawNav(view, id);
+}
+
+const NOTICE_KEY = "scope-lineage-notice-closed";
+
+/** What the server was started without that every page misses, as one line the reader
+ * can close for this visit; each page still says what it cannot show. */
+export function noticeText(board) {
+  if (board && board.checked && board.checked.semantics === false) {
+    return "服务启动时没有给表语义文档（--semantics）：表的用法、待确认问题和按表的数字都看不到，加上它重启服务即可。";
+  }
+  return null;
+}
+
+async function drawNotice() {
+  const box = document.getElementById("notice");
+  let board = null;
+  try {
+    board = await answer("/api/questions", { limit: 1 });
+  } catch (error) {
+    return;
+  }
+  const words = noticeText(board);
+  let closed = false;
+  try {
+    closed = window.sessionStorage.getItem(NOTICE_KEY) === words;
+  } catch (error) {
+    closed = false;
+  }
+  if (!words || closed) {
+    box.hidden = true;
+    return;
+  }
+  const close = h("button", { class: "icon-btn notice-close", type: "button", "aria-label": "关闭提示" }, "×");
+  close.addEventListener("click", () => {
+    box.hidden = true;
+    try {
+      window.sessionStorage.setItem(NOTICE_KEY, words);
+    } catch (error) {
+      // the notice comes back on the next page
+    }
+  });
+  box.replaceChildren(h("span", {}, words), close);
+  box.hidden = false;
 }
 
 function setDrawer(open) {

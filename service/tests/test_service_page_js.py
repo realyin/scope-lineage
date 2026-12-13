@@ -510,22 +510,78 @@ def test_the_status_says_how_many_questions_are_open() -> None:
         "草拟 · 待确认 3", "草拟", "已确认 · 待确认 1"]
 
 
-def test_featured_falls_back_to_the_auto_choice_and_says_so() -> None:
-    concepts = [{"id": "concept:a", "name": "甲"}]
-    found = _views(f"[v.featuredParts({{concepts: {json.dumps(concepts)}, auto: true}}),"
-                   f" v.featuredParts({{concepts: {json.dumps(concepts)}, auto: false}}),"
-                   " v.featuredParts({concepts: [], auto: true}), v.featuredParts(null)]")
-    assert found[0]["title"] == "精选概念（自动选：关系最多的）"
-    assert found[1]["title"] == "精选概念"
-    assert found[2] is None and found[3] is None
+def _module(name: str, expression: str):
+    return _run(f"import * as m from 'STATIC/views/{name}.js';\n"
+                f"console.log(JSON.stringify({expression}));")
 
 
-def test_the_take_block_uses_the_ask_records_only_when_an_answer_used_something() -> None:
-    used = {"answered": 3, "tables": [{"table": "db.t", "count": 2}], "metrics": []}
-    shapes = _views(f"[v.takeShape(null), v.takeShape({{answered: 0, tables: [], metrics: []}}),"
-                    f" v.takeShape({json.dumps(used)})]")
-    assert shapes[0] == {"byRecords": False} and shapes[1] == {"byRecords": False}
-    assert shapes[2]["byRecords"] is True and shapes[2]["title"] == "按问数记录（3 个回答）"
+def test_a_table_is_named_by_its_description_and_twins_get_their_last_segment() -> None:
+    rows = [{"table": "db.a_fact_df", "about": "应收明细"}, {"table": "db.b_fact_df", "about": "应收明细"},
+            {"table": "db.c_df", "about": "合同"}, {"table": "db.d_df", "about": ""},
+            {"table": "plain"}]
+    names = _module("shared", f"[...m.tableNames({json.dumps(rows, ensure_ascii=False)})]")
+    assert dict(names) == {"db.a_fact_df": "应收明细（a_fact_df）", "db.b_fact_df": "应收明细（b_fact_df）",
+                           "db.c_df": "合同", "db.d_df": "d_df", "plain": "plain"}
+
+
+def test_relations_between_the_same_two_concepts_are_one_group() -> None:
+    edges = [{"from": "a", "to": "b", "kind": "association", "name": "签订"},
+             {"from": "b", "to": "a", "kind": "association", "name": "签订"},
+             {"from": "a", "to": "b", "kind": "participation", "name": "payer"},
+             {"from": "a", "to": "b", "kind": "participation", "name": "payee"},
+             {"from": "a", "to": "c", "kind": "participation", "name": "x"},
+             {"from": "c", "to": "d", "kind": "association", "name": ""}]
+    groups = _module("shared", f"m.groupRelations({json.dumps(edges, ensure_ascii=False)})"
+                     ".map((g) => [g.from, g.to, g.rels.length, m.groupVerb(g)])")
+    assert groups == [["a", "b", 4, "签订、以 2 种身份参与"], ["a", "c", 1, "参与"], ["c", "d", 1, "关联"]]
+
+
+def test_cardinalities_read_as_words() -> None:
+    got = _module("shared", "['0..1', '1', '1..1', '0..*', '1..*', '2..5', null].map(m.cardWords)")
+    assert got == ["最多对应 1 个", "对应恰好 1 个", "对应恰好 1 个", "可以对应多个", "对应至少 1 个",
+                   "对应 2..5 个", ""]
+
+
+def test_domain_pairs_count_relations_across_domains_only() -> None:
+    graph = {"nodes": [{"id": "a", "domain": {"id": "d1"}}, {"id": "b", "domain": {"id": "d2"}},
+                       {"id": "c", "domain": {"id": "d2"}}, {"id": "e"}],
+             "edges": [{"from": "a", "to": "b"}, {"from": "c", "to": "a"}, {"from": "b", "to": "c"},
+                       {"from": "a", "to": "e"}]}
+    got = _module("shared", f"(() => {{ const p = m.domainPairs({json.dumps(graph)});"
+                  " return [[...p], m.domainLinks(p, 'd2'), m.domainLinks(p, 'd3')]; })()")
+    assert got == [[["d1|d2", 2]], [["d1", 2]], []]
+
+
+def test_the_panorama_is_drawn_only_when_it_says_something() -> None:
+    got = _module("home", "[m.panoramaWorthDrawing([1, 2], new Map([['a|b', 1]])),"
+                  " m.panoramaWorthDrawing([1, 2, 3], new Map()),"
+                  " m.panoramaWorthDrawing([1, 2, 3], new Map([['a|b', 1]]))]")
+    assert got == [False, False, True]
+
+
+def test_panorama_circles_stay_inside_and_grow_with_concepts() -> None:
+    domains = [{"id": f"d{i}", "concepts": n} for i, n in enumerate([1, 4, 9, 0, 16, 2, 3, 30])]
+    spots = _module("home", f"m.panoramaLayout({json.dumps(domains)}, 720, 360)")
+    assert [s["id"] for s in spots] == [d["id"] for d in domains]
+    for spot in spots:
+        assert spot["r"] <= spot["x"] <= 720 - spot["r"] / 2 and 0 <= spot["y"] <= 360
+    assert spots[7]["r"] > spots[4]["r"] > spots[0]["r"] > spots[3]["r"] == 22
+
+
+def test_the_progress_bar_parts_are_shares_of_the_whole() -> None:
+    got = _module("home", "[m.progressParts({open: 3, unwritten: 1, written: 0, set_aside: 0}),"
+                  " m.progressParts({})]")
+    assert [(p["key"], p["count"], p["share"]) for p in got[0]] == [
+        ("open", 3, 0.75), ("unwritten", 1, 0.25), ("written", 0, 0), ("set_aside", 0, 0)]
+    assert all(p["share"] == 0 for p in got[1])
+
+
+def test_a_domain_lists_its_own_relations_before_those_that_leave_it() -> None:
+    edges = [{"from": "a", "to": "b"}, {"from": "a", "to": "x"}, {"from": "x", "to": "y"}]
+    got = _module("domain", f"(() => {{ const r = m.relationRows({json.dumps(edges)},"
+                  " (id) => ['a', 'b'].includes(id)); return [r.own.length, r.out.length,"
+                  " r.out[0].to]; })()")
+    assert got == [1, 1, "x"]
 
 
 def test_recently_seen_keeps_the_newest_first_without_repeats() -> None:

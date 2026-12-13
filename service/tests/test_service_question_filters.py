@@ -107,6 +107,21 @@ def test_domains_keep_the_questions_about_a_concept_of_them(server) -> None:
     assert status == 400 and "no such domain" in refused["error"]["message"]
 
 
+def test_a_domain_scopes_the_progress_and_the_concept_choices_too(server, answered) -> None:
+    whole = _board(server, queue="1", status="all", limit=200)[1]
+    party = _board(server, queue="1", domain="domain:party", limit=1)[1]
+    mine = [item for item in whole["items"] if "domain:party" in _homes(server, item)]
+    assert sum(party["queue"]["progress"].values()) == len(mine) < len(whole["items"])
+    assert party["queue"]["progress"]["unwritten"] == 1
+    assert {c["id"] for c in party["concepts"]} <= {c["id"] for item in mine for c in item["concepts"]}
+    assert party["concepts"]
+
+
+def _homes(server, item) -> set:
+    view = server.state.inputs().document
+    return {c["domain"] for c in view["concepts"] if c["id"] in {x["id"] for x in item["concepts"]}}
+
+
 def test_several_concepts_keep_a_question_about_any_of_them(server) -> None:
     customer = _board(server, concept="concept:customer", status="all", limit=200)[1]
     loan = _board(server, concept="concept:loan", status="all", limit=200)[1]

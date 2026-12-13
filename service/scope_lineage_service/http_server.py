@@ -125,6 +125,9 @@ STATIC_FILES = {
     "/graph.js": ("graph.js", "text/javascript; charset=utf-8"),
     "/ask.js": ("ask.js", "text/javascript; charset=utf-8"),
     "/askview.js": ("askview.js", "text/javascript; charset=utf-8"),
+    # the pages rebuilt in the redesign, one module each (views.js re-exports them)
+    **{f"/views/{name}.js": (f"views/{name}.js", "text/javascript; charset=utf-8")
+       for name in ("shared", "home", "domain")},
     # third-party code, vendored unchanged (name carries the version; see VENDOR_CACHE)
     "/vendor/cytoscape-3.35.1.min.js": ("vendor/cytoscape-3.35.1.min.js",
                                         "text/javascript; charset=utf-8"),
@@ -625,7 +628,8 @@ ENDPOINTS = [
                     "table name, then question id",
             "about": "column, rule, summary or other: only questions about that",
             "queue": "1: add each item's about_kind, impact and related, and the queue's "
-                     "progress and about counts (implied by every parameter but the board's own)",
+                     "progress and about counts (implied by every parameter but the board's own; "
+                     "with domain, the progress and the concept list cover those domains only)",
             "facets": "1: add facets, {status, domain, source, about: {value: count}} under "
                       "every other filter (status counts open, unwritten, written, set_aside)",
             **PAGE_PARAMS,
@@ -1238,6 +1242,11 @@ class CatalogHandler(BaseHTTPRequestHandler):
         answer.result["query"] = {**(answer.result.get("query") or {}), "sort": sort, "about": about}
         _, every = self._every({**request, "status": "all", "concept": None, "table": None, "text": None,
                                 "source": None})
+        if domains:
+            # a domain's page: its progress and its concepts, not the whole catalog's
+            every = [item for item in every if homes(item) & domains]
+            answer.result["concepts"] = [c for c in answer.result.get("concepts") or []
+                                         if (view.concepts.get(c["id"]) or {}).get("domain") in domains]
         answer.result["queue"] = {"progress": question_queue.progress(None, every), "about": about_counts}
         if extra.get("facets"):
             answer.result["facets"] = self._question_facets(request, about, extra, view, wanted)
