@@ -5,7 +5,7 @@
 
 export const STATUS_TEXT = {
   running: "进行中", done: "完成", refused: "模型拒答", max_tokens: "输出被截断",
-  cap_reached: "到达上限", cancelled: "已停止", error: "出错",
+  cap_reached: "到达上限", cancelled: "已停止", error: "出错", interrupted: "中断（服务重启）",
 };
 export const REASON_TEXT = {
   turns: "模型轮数到上限", tool_calls: "工具调用次数到上限", output_tokens: "输出 token 到上限",
@@ -33,9 +33,10 @@ export function questionLength(question, limit) {
   const max = Number.isInteger(limit) && limit > 0 ? limit : DEFAULT_MAX_QUESTION_CHARS;
   const chars = [...String(question || "").trim()].length;
   const over = chars > max;
+  // The limit itself is in the box's placeholder; the note under the box speaks only near it.
   const text = over
     ? `问题有 ${chars} 字，超过上限 ${max} 字：请分段贴，先贴一段问完，再在追问里贴下一段。`
-    : `最多 ${max} 字${chars ? `（已 ${chars} 字）` : ""}。`;
+    : chars >= max * 0.8 ? `已 ${chars} 字，最多 ${max} 字。` : "";
   return { chars, limit: max, over, text };
 }
 
@@ -232,16 +233,7 @@ export function viewModel(events) {
     } else if (event.type === "answer") {
       const last = vm.steps[vm.steps.length - 1];
       if (last && last.kind === "note" && last.text === event.text) vm.steps.pop();
-      const fromServer = !event.placeholder_check_error && Array.isArray(event.placeholders);
-      vm.answer = {
-        text: event.text || "", sql: event.sql || null, brief: event.brief || "",
-        briefMissing: Boolean(event.brief_missing),
-        placeholders: fromServer ? event.placeholders
-          : extractPlaceholders(event.sql).map((p) => ({ text: p.text, table: null, column: null })),
-        parsed: parseBrief(event.brief),
-        memory: memoryView(event.memory),
-        process: event.process || null,
-      };
+      vm.answer = answerView(event, event.text);
     } else if (event.type === "finished") {
       vm.status = event.status;
       vm.reason = event.reason || null;
@@ -251,6 +243,37 @@ export function viewModel(events) {
     }
   }
   return vm;
+}
+
+// The answer part of the view model, from an answer event or a stored turn's view (the same
+// keys): the server's placeholder list when it gave one, else the ones read from the SQL.
+function answerView(source, text) {
+  const fromServer = !source.placeholder_check_error && Array.isArray(source.placeholders);
+  return {
+    text: text || "", sql: source.sql || null, brief: source.brief || "",
+    briefMissing: Boolean(source.brief_missing),
+    placeholders: fromServer ? source.placeholders
+      : extractPlaceholders(source.sql).map((p) => ({ text: p.text, table: null, column: null })),
+    parsed: parseBrief(source.brief),
+    memory: memoryView(source.memory),
+    process: source.process || null,
+  };
+}
+
+/**
+ * A turn read back from the server's record (a conversation reopened after a restart) as
+ * the same view model a live run makes, so the page draws it with the same parts: the
+ * answer from the turn's ``view`` (what the record kept of the answer event), no steps
+ * (the tool results were not recorded), the usage when it was kept.
+ */
+export function storedViewModel(turn) {
+  const view = turn.view || null;
+  return {
+    question: turn.question, followUp: Number(turn.turn) > 1, model: null, modelId: null, modelLabel: null,
+    status: turn.status, reason: null, detail: null, usage: view ? view.usage || null : null,
+    storeProblem: null, elapsed: 0, steps: [], answer: view && turn.answer ? answerView(view, turn.answer) : null,
+    candidates: [], taken: { tables: [], columns: [] }, checks: [],
+  };
 }
 
 /**
@@ -323,3 +346,10 @@ export function markText(mark) {
   const day = typeof mark.at === "string" ? mark.at.slice(0, 10) : "";
   return [level, day, mark.note ? `依据：${mark.note}` : ""].filter(Boolean).join(" · ");
 }
+
+/**
+ * The keys that send the question, as the page says them: both, on every system (the page
+ * sends on Ctrl + Enter and on ⌘ + Enter alike), so the hint never names a key the asker's
+ * keyboard lacks.
+ */
+export const SEND_KEYS = "Ctrl + Enter 或 ⌘ + Enter 发送";

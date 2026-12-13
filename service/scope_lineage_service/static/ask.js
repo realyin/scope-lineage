@@ -15,7 +15,7 @@
 import { api, append, badge, code, fold, grid, h, joined, text } from "./dom.js";
 import {
   REASON_TEXT, SEVERITY_TEXT, STATUS_TEXT, TOOL_TEXT, modelOptionText, pendingPayload, pendingResult,
-  historyMeta, markText, pickModel, questionLength, usageText, viewModel,
+  historyMeta, markText, pickModel, questionLength, SEND_KEYS, storedViewModel, usageText, viewModel,
 } from "./askview.js";
 
 const MODEL_KEY = "scope-lineage-service.ask.model";
@@ -106,22 +106,26 @@ class Panel {
     // it is over the server's limit and send() refuses it.
     this.maxChars = info.max_question_chars;
     this.question = h("textarea", { id: "ask-question", rows: "3",
-      placeholder: "问一个数据问题，比如：上个月新增了多少客户？也可以贴一段 SQL 让它审查或解释。",
+      placeholder: `问一个数据问题，比如：上个月新增了多少客户？也可以贴一段 SQL 让它审查或解释（最多 ${questionLength("", this.maxChars).limit} 字）。`,
       "aria-label": "数据问题" });
     this.length = h("p", { class: "muted ask-length", "aria-live": "polite" },
       questionLength("", this.maxChars).text);
     this.question.addEventListener("input", () => this.showLength());
-    this.submit = h("button", { type: "submit" }, "提问");
+    // The send key and the stop key take the same place (one shows at a time); 新对话 sits above
+    // the history, away from them, so a miss does not drop the conversation's context.
+    this.submit = h("button", { type: "submit", class: "primary" }, "提问");
     this.stop = h("button", { type: "button", onclick: () => this.cancel() }, "停止");
-    this.fresh = h("button", { type: "button", onclick: () => this.restart() }, "新对话");
+    this.fresh = h("button", { type: "button", class: "ask-new", onclick: () => this.restart(),
+    }, "＋ 新对话");
     this.status = h("p", { class: "muted", role: "status" });
     this.stop.disabled = true;
+    this.stop.hidden = true;
     this.models = info.models || [];
     this.picker = this.models.length > 1 ? modelPicker(this.models) : null;
     const form = h("form", { class: "ask-form", onsubmit: (event) => { event.preventDefault(); this.send(); } },
       this.question, this.length, h("div", { class: "ask-buttons" },
         this.picker ? h("label", { class: "ask-model" }, "模型 ", this.picker) : null,
-        this.submit, this.stop, this.fresh, this.status));
+        this.submit, this.stop, h("span", { class: "muted ask-keys" }, SEND_KEYS), this.status));
     this.question.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); this.send(); }
     });
@@ -162,7 +166,9 @@ class Panel {
     h("label", { class: "muted" }, this.searchCases, " 只看已标记的回答"));
     this.history = h("details", { class: "ask-history", open: wide },
       h("summary", {}, "历史对话"), searchForm, this.historyNote, this.historyList);
-    this.layout = h("div", { class: "ask-layout" }, this.history, this.root);
+    // 新对话 sits above the history (outside its fold, so it shows on a narrow screen too).
+    this.side = h("div", { class: "ask-side" }, this.fresh, this.history);
+    this.layout = h("div", { class: "ask-layout" }, this.side, this.root);
   }
 
   // ------------------------------------------------------------------ the history
@@ -320,7 +326,9 @@ class Panel {
 
   setBusy(busy) {
     this.submit.disabled = busy;
+    this.submit.hidden = busy;
     this.stop.disabled = !busy;
+    this.stop.hidden = !busy;
     this.status.textContent = busy ? "回答中……" : "";
   }
 
@@ -432,9 +440,12 @@ function modelPicker(models) {
 
 // ------------------------------------------------------------------ one run
 
-function drawRun(box, vm, panel, runId) {
+// ``options.badges`` adds badges to the heading (a stored turn's round, topic and SQL
+// version); ``options.readOnly`` draws the mark bar without its buttons.
+function drawRun(box, vm, panel, runId, options = {}) {
   const head = h("h2", {}, text(vm.question),
-    vm.followUp ? badge("追问") : null,
+    ...(options.badges || []),
+    vm.followUp && !options.badges ? badge("追问") : null,
     panel.picker && vm.modelLabel ? badge(vm.modelLabel) : null,
     panel.info.fake ? badge("假模型", "warn") : null,
     badge(STATUS_TEXT[vm.status] || vm.status, vm.status === "done" ? "ok" : vm.status === "running" ? null : "warn"));
@@ -450,10 +461,11 @@ function drawRun(box, vm, panel, runId) {
     ? [h("p", { class: "ask-process-summary" }, h("strong", {}, "这道题是怎么答出来的："), text(process.summary)),
       fold(`过程（${process.phases.reduce((n, p) => n + p.steps.length, 0)} 步）：每一步要干什么、做了什么、得到什么、怎么用上的`,
         false, drawProcess(process, vm.steps))]
-    : [folded ? fold(`过程（${vm.steps.length} 步）`, false, steps) : steps])];
+    : !vm.steps.length && vm.status !== "running" ? []
+      : [folded ? fold(`过程（${vm.steps.length} 步）`, false, steps) : steps])];
   if (vm.status === "running") parts.push(h("p", { class: "muted" }, `回答中…… 已用 ${vm.elapsed} 秒`));
   if (vm.answer) parts.push(drawAnswer(vm, panel));
-  if (vm.answer && vm.status === "done" && runId) parts.push(panel.markBar(runId, false));
+  if (vm.answer && vm.status === "done" && runId) parts.push(panel.markBar(runId, Boolean(options.readOnly)));
   if (vm.status !== "running") parts.push(drawEnd(vm));
   box.replaceChildren(...parts);
 }
@@ -636,20 +648,21 @@ function drawEnd(vm) {
   return h("div", { class: vm.status === "done" ? "ask-end" : "ask-end error" },
     h("p", {}, parts, detail ? ["（", detail, "）"] : null,
       vm.status === "max_tokens" && vm.detail ? h("span", { class: "ask-note" }, vm.detail) : null),
-    vm.usage ? h("p", { class: "muted" }, usageText(vm.usage), ` · ${vm.elapsed} 秒`) : null,
+    vm.usage ? h("p", { class: "muted" }, usageText(vm.usage), vm.elapsed ? ` · ${vm.elapsed} 秒` : null) : null,
     vm.storeProblem ? h("p", {}, badge("没存上", "warn"), " ", text(vm.storeProblem)) : null);
 }
 
-// A turn read back from the server's record (a conversation reloaded after a restart): the
-// question, how it ended, its topic and SQL version, the answer text and the lines added to it.
+// A turn read back from the server's record (a conversation reloaded after a restart), drawn
+// with the same parts as a live answer (``storedViewModel``): its round, topic and SQL
+// version as badges; the steps' raw results were not recorded, so only the process view
+// (when it was kept) says how it was answered.
 function drawTurn(turn, panel, readOnly) {
+  const vm = storedViewModel(turn);
   const tag = [turn.topic ? `话题 #${turn.topic}` : null, turn.version ? `SQL v${turn.version}` : null]
     .filter(Boolean).join(" · ");
-  return h("section", { class: "ask-run" },
-    h("h2", {}, text(turn.question), badge(`第 ${turn.turn} 轮`), tag ? badge(tag) : null,
-      badge(STATUS_TEXT[turn.status] || (turn.status === "interrupted" ? "中断（服务重启）" : text(turn.status)),
-        turn.status === "done" ? "ok" : "warn")),
-    turn.answer ? h("div", { class: "ask-note" }, turn.answer)
-      : h("p", { class: "muted" }, "这一轮没有回答。"),
-    turn.answer && turn.status === "done" && turn.run ? panel.markBar(turn.run, Boolean(readOnly)) : null);
+  const box = h("section", { class: "ask-run" });
+  drawRun(box, vm, panel, turn.answer && turn.status === "done" ? turn.run : null,
+    { readOnly: Boolean(readOnly), badges: [badge(`第 ${turn.turn} 轮`), tag ? badge(tag) : null] });
+  if (!vm.answer) box.append(h("p", { class: "muted" }, "这一轮没有回答。"));
+  return box;
 }

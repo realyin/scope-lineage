@@ -137,6 +137,9 @@ class Run:
     # ``finished`` is emitted (it commits the turn's record), so no one sees the run done
     # before its record is.
     on_finish: Callable[[str], None] | None = field(default=None, repr=False, compare=False)
+    # The usage the run ends with, set by ``finish`` before ``on_finish`` runs, so the turn's
+    # record can keep it.
+    usage: dict | None = field(default=None, repr=False, compare=False)
     # set by on_finish when the record could not be written: the finished event carries it
     store_problem: str | None = field(default=None, repr=False, compare=False)
 
@@ -173,6 +176,7 @@ class Run:
             LOG.warning("ask trace: observer failed on %s: %s", item.get("type"), error)
 
     def finish(self, status: str, **data) -> None:
+        self.usage = data.get("usage")
         if self.on_finish is not None:
             try:
                 self.on_finish(status)

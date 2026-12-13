@@ -1,6 +1,17 @@
 # Changelog
 
 ## Unreleased
+- **Fixed (ask page): a conversation reopened from the history shows its answers as a live answer does.** A turn
+  read back from the ask store was shown as its raw answer text. A finished turn's record now also keeps its
+  answer view (SQL, brief, process view, memory event, placeholders and usage), and the page draws a stored turn
+  with the same parts as a live one: how it was answered, conclusion, SQL, tables and joins, conditions,
+  assumptions, placeholders, the mark bar and the usage. A turn recorded before this keeps no view; it gets the
+  SQL and the brief read from its answer text, without process view or usage. A stored turn has no raw tool
+  results, so its process steps have no 「看原始结果」.
+- **Changed (ask page): the send keys are written out, and 新对话 moved away from 提问.** The page says
+  「Ctrl + Enter 或 ⌘ + Enter 发送」 beside the send button (both keys send on every system, as before). 提问 and 停止
+  take the same place, one shown at a time. 新对话 sits above the history list, outside its fold. The question
+  limit is in the box's placeholder; the note under the box shows only from 80% of the limit.
 - **New: three binding checks in `catalog_check.py`.** Each is counted and has its own skip line in
   `catalog_changes.md`. `binding_kind_mismatch`: a code column (`*_code`, `*_no`, `*_id`, `*_cd`) bound to a name
   attribute, a name column (`*_name`, `*_nm`, `*_desc`) bound to a code attribute, or a name column bound as an

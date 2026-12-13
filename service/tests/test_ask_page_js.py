@@ -123,7 +123,12 @@ def test_a_finished_event_that_was_not_stored_reaches_the_view() -> None:
 
 def test_the_question_length_shows_the_limit_and_asks_for_parts_when_over() -> None:
     empty = _call("questionLength", "", 20000)
-    assert empty == {"chars": 0, "limit": 20000, "over": False, "text": "最多 20000 字。"}
+    assert empty == {"chars": 0, "limit": 20000, "over": False, "text": ""}  # the limit is in the placeholder
+
+    short = _call("questionLength", "字" * 15999, 20000)
+    assert short["text"] == ""
+    near = _call("questionLength", "字" * 16000, 20000)
+    assert near["text"] == "已 16000 字，最多 20000 字。"
 
     fits = _call("questionLength", "  " + "字" * 20000 + "\n", 20000)  # trimmed, as the server does
     assert fits["chars"] == 20000 and not fits["over"] and "已 20000 字" in fits["text"]
@@ -282,3 +287,52 @@ def test_the_history_row_counts_marked_answers() -> None:
 def test_the_history_row_says_an_agent_asked_over_mcp() -> None:
     assert _call("historyMeta", {"turns": 1, "via": "mcp"}) == "1 问 · Agent 经 MCP 问的"
     assert _call("historyMeta", {"turns": 1, "via": "page"}) == "1 问"
+
+
+def test_a_turn_read_back_from_the_store_draws_like_the_live_answer(state, tmp_path) -> None:
+    import time
+
+    from scope_lineage_service.ask.service import AskService
+    from scope_lineage_service.ask.store import Store
+
+    service = AskService(ToolBox(state, max_sql=8192), FakeModel(state, delay=0), store=Store(tmp_path / "s"))
+    conv, run = service.ask("客户数", None)
+    while not run.wait_events(0, 5)[1]:
+        pass
+    for _ in range(200):
+        if all(item["status"] != "running" for item in conv.turns):
+            break
+        time.sleep(0.01)
+    live = _call("viewModel", run.events)
+    again = AskService(ToolBox(state, max_sql=8192), FakeModel(state, delay=0), store=Store(tmp_path / "s"))
+    stored = _call("storedViewModel", again.conversation(conv.id)["turns"][0])
+
+    assert stored["question"] == "客户数" and stored["status"] == "done"
+    assert stored["steps"] == []
+    for key in ("text", "sql", "brief", "parsed", "memory", "process", "placeholders"):
+        assert stored["answer"][key] == live["answer"][key], key
+    assert stored["usage"] == live["usage"]
+
+
+def test_a_turn_without_a_view_still_reads_its_brief_and_a_turn_without_an_answer_has_none() -> None:
+    old = _call("storedViewModel", {"turn": 1, "question": "q", "status": "done", "answer": "全文",
+                                    "view": {"sql": "SELECT /* 待确认：口径 */ 1", "brief": "问题：q\n结论：有 3 个",
+                                             "brief_missing": False, "placeholders": None, "process": None,
+                                             "memory": None, "usage": None}})
+    assert old["answer"]["parsed"]["conclusion"] == "有 3 个"
+    assert old["answer"]["placeholders"] == [{"text": "口径", "table": None, "column": None}]
+    assert old["answer"]["text"] == "全文"
+    none = _call("storedViewModel", {"turn": 2, "question": "q2", "status": "interrupted", "answer": None,
+                                     "view": None})
+    assert none["answer"] is None and none["status"] == "interrupted"
+
+
+def test_the_send_hint_names_both_keys() -> None:
+    static = resources.files("scope_lineage_service") / "static"
+    script = (f"import {{ SEND_KEYS }} from '{static.joinpath('askview.js').as_uri()}';\n"
+              "console.log(JSON.stringify(SEND_KEYS));")
+    done = subprocess.run([NODE, "--input-type=module", "-e", script], capture_output=True, text=True,
+                          timeout=60, check=False)
+    assert done.returncode == 0, done.stderr
+    hint = json.loads(done.stdout)
+    assert "Ctrl + Enter" in hint and "⌘ + Enter" in hint
