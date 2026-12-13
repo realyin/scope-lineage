@@ -43,7 +43,7 @@ from typing import Callable
 from scope_lineage.cli_catalog_answers import CatalogAnswerError
 
 from . import history_search, memory
-from .loop import Limits, Model, Run, run_question
+from .loop import Limits, Model, Run, final_brief, run_question
 from .models import ModelEntry, ModelSet
 from .store import MAX_TURNS, Store, not_saved, summary
 from .store import SCHEMA as STORE_SCHEMA
@@ -515,6 +515,7 @@ class AskService:
                            for e in run.events if e.get("type") == "tool_call"]
         if status == "done" and run.answer is not None:
             record["answer"] = run.answer["text"]
+            record["view"] = _answer_view(run)
             outcome = (run.memory or {}).get("outcome")
             if outcome is not None:
                 conversation.state = outcome["state"]
@@ -649,10 +650,41 @@ class AskService:
 
 
 def _turn_summary(record: dict) -> dict:
-    """A turn as the page lists it (a conversation read back from the store has no runs)."""
+    """A turn as the page lists it (a conversation read back from the store has no runs).
+    ``view`` is what the page draws the answer from, as it drew it live (``_answer_view``);
+    a turn recorded before the view was kept gets the SQL and the brief read from its text;
+    a turn with no answer has none."""
     return {"turn": record.get("turn"), "question": record.get("question"), "status": record.get("status"),
             "topic": record.get("topic"), "version": record.get("version"), "answer": record.get("answer"),
-            "notices": record.get("notices") or [], "run": record.get("run"), "mark": record.get("mark")}
+            "notices": record.get("notices") or [], "run": record.get("run"), "mark": record.get("mark"),
+            "view": record.get("view") or _view_from_text(record)}
+
+
+# What of the answer event the record keeps: what the page needs to draw the answer again.
+_VIEW_KEYS = ("sql", "brief", "brief_missing", "placeholders", "process", "memory")
+
+
+def _answer_view(run: Run) -> dict | None:
+    """The run's last answer event, cut to what the page draws, with the run's usage."""
+    answers = [event for event in run.events if event.get("type") == "answer"]
+    if not answers:
+        return None
+    view = {key: answers[-1].get(key) for key in _VIEW_KEYS}
+    view["usage"] = run.usage
+    return view
+
+
+def _view_from_text(record: dict) -> dict | None:
+    """A view for a turn recorded before ``view`` was kept: the brief read from the answer
+    text as the loop reads it, and the first SQL segment (as the loop shows when no state
+    card was read). No process view, memory or usage: those were never recorded."""
+    text = record.get("answer")
+    if not text:
+        return None
+    brief = final_brief(text)
+    segments = [item.get("sql") for item in record.get("segments") or [] if item.get("sql")]
+    return {"sql": segments[0] if segments else None, "brief": brief or "", "brief_missing": brief is None,
+            "placeholders": None, "process": None, "memory": None, "usage": None}
 
 
 def _local_user() -> str | None:
