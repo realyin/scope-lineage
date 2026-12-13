@@ -579,3 +579,11 @@ def test_the_model_manager_offers_only_what_the_page_may_do() -> None:
     assert (mid["canEdit"], mid["canDelete"], mid["canDefault"], mid["connection"]) == (True, True, True, "大模型")
     assert (old["canEdit"], old["canDelete"], old["canDefault"], old["connection"]) == (False, True, False, "连接已不在启动文件")
     assert not any(r["canEdit"] or r["canDelete"] or r["canDefault"] for r in read_only)
+
+
+def test_challenged_counts_are_said_in_a_fixed_order() -> None:
+    said = _run(
+        "import { challengeCounts } from 'STATIC/views.js';\n"
+        "console.log(JSON.stringify([challengeCounts({unsure: 1, doubt: 2}), challengeCounts({})]));"
+    )
+    assert said == ["有疑问 2 · 不清楚 1", ""]

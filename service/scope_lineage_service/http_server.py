@@ -356,6 +356,29 @@ ENDPOINTS = [
         "params": {"concept": "a concept id", "table": "a db.table", "metric": "a metric id"},
     },
     {
+        "method": "GET", "path": "/api/ask/reasoning", "ask": True,
+        "description": ("A turn's reasoning view (how its SQL reads part by part, where each step came "
+                        "from, what is still unconfirmed, whether the number can be used yet), computed "
+                        "when the answer finished; null for a turn answered before it was kept. With the "
+                        "checklist verdicts given on it. Refused remotely like the conversation list."),
+        "params": {"conversation": "the conversation id", "run": "the answer's run id"},
+    },
+    {
+        "method": "POST", "path": "/api/ask/verdict", "ask": True,
+        "description": ("Answer one checklist item of a turn: conversation, run, ref (from the view's "
+                        "unconfirmed list), verdict (grain: ok, doubt, unsure; question: answer, unsure; "
+                        "tentative: keep, change, unsure; null clears) and an optional note. Kept with the "
+                        "conversation, the newest per item wins; the catalog is not changed."),
+        "params": {"body": "application/json"},
+    },
+    {
+        "method": "GET", "path": "/api/ask/challenged", "ask": True,
+        "description": ("The checklist answers other than ok/keep across every conversation, grouped "
+                        "by catalog item, each entry marked same / changed (the catalog text now differs) "
+                        "/ gone / not_loaded."),
+        "params": {},
+    },
+    {
         "method": "GET", "path": "/api/ask/models", "ask": True,
         "description": ("The models of --ask-models with those added on the page: connections ({id, "
                         "name, provider}: never a URL or a variable name), models ({id, label, model, "
@@ -720,6 +743,9 @@ class CatalogHandler(BaseHTTPRequestHandler):
             "/api/page-facts": {"GET": self._page_facts},
             "/api/ask/usage": {"GET": self._ask_usage},
             "/api/ask/models": {"GET": self._models_view},
+            "/api/ask/reasoning": {"GET": self._ask_reasoning},
+            "/api/ask/verdict": {"POST": self._ask_verdict},
+            "/api/ask/challenged": {"GET": self._ask_challenged},
             "/api/ask/models/add": {"POST": self._models_add},
             "/api/ask/models/update": {"POST": self._models_update},
             "/api/ask/models/delete": {"POST": self._models_delete},
@@ -1325,6 +1351,26 @@ class CatalogHandler(BaseHTTPRequestHandler):
             raise _bad("limit takes an integer >= 1")
         self._send_json(200, service.search(params.one("q", required=True) or "",
                                             cases_only=params.flag("cases"), limit=limit))
+
+    def _ask_reasoning(self, query: str) -> None:
+        params = _Params(query, {"conversation", "run"})
+        params.json_only()
+        service = self._ask_history()
+        self._send_json(200, service.reasoning(params.one("conversation", required=True),
+                                               params.one("run", required=True)))
+
+    def _ask_verdict(self, query: str) -> None:
+        _Params(query, set())
+        service = self._ask_history()
+        payload = self._json_request({"conversation": str, "run": str, "ref": str, "verdict": str, "note": str})
+        if not all(isinstance(payload.get(k), str) for k in ("conversation", "run", "ref")):
+            raise _bad("conversation, run and ref are required")
+        self._send_json(200, service.verdict(payload["conversation"], payload["run"], payload["ref"],
+                                             payload.get("verdict"), note=payload.get("note")))
+
+    def _ask_challenged(self, query: str) -> None:
+        _Params(query, set()).json_only()
+        self._send_json(200, self._ask_history().challenged())
 
     def _ask_mark(self, query: str) -> None:
         _Params(query, set())

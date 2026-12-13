@@ -1728,6 +1728,7 @@ export async function questions(_, params) {
   const out = [
     crumbs("待确认问题"),
     h("h1", {}, "待确认问题"),
+    h("p", { class: "muted" }, "三个入口：待确认问题 = 目录自己提出的；回答与写回 = 负责人答的；问数里的疑问 = 读答案的人对目录提出的（在本页最下面）。"),
     notes.map((note) => h("p", { class: "muted" }, note)),
     filterForm([
       select("status", "状态", statusChoices(Boolean(answers)), filters.status),
@@ -1754,7 +1755,40 @@ export async function questions(_, params) {
     drawAnswersBlock(context.bottom, answers, context);
     out.push(context.bottom);
   }
+  const challenged = h("div", { class: "challenged" });
+  out.push(challenged);
+  fillChallenged(challenged);
   return out;
+}
+
+const VERDICT_TEXT = { doubt: "有疑问", unsure: "不清楚", answer: "回答了", change: "要改" };
+const CATALOG_STATE = {
+  same: null, changed: "目录已变", gone: "目录里已没有这一条",
+  not_loaded: "规则未加载，无法比对", not_catalog: null,
+};
+
+/** The counts of one challenged item, in a fixed order: 「有疑问 2 · 不清楚 1」. */
+export function challengeCounts(counts) {
+  return Object.entries(VERDICT_TEXT).filter(([key]) => counts[key]).map(([key, label]) => `${label} ${counts[key]}`).join(" · ");
+}
+
+/** 问数里被质疑的目录内容: the checklist answers from the ask page, by catalog item (W3);
+ * shown only when the server lists /api/ask/challenged and answers it. */
+async function fillChallenged(box) {
+  if (!(await listed("/api/ask/challenged"))) return;
+  const { status, body } = await api("/api/ask/challenged").catch(() => ({ status: 0 }));
+  if (status !== 200 || !body) return;
+  box.replaceChildren(h("div", {}, section(`问数里被质疑的目录内容（${body.total}）`,
+    h("p", { class: "muted" }, "读答案的人在问数页「请帮忙核对」里留下的。「不清楚」也记着；这里只汇总，不改目录，处理仍走上面的待确认与写回。"),
+    body.items.length ? h("ul", { class: "challenged-list" }, body.items.map((item) => h("li", {},
+      h("strong", {}, text(item.name || item.ref)), item.table ? h("span", { class: "muted" }, ` · ${item.table}${item.question ? ` · ${item.question}` : ""}`) : null,
+      " ", badge(challengeCounts(item.counts) || "—"),
+      h("ul", {}, item.entries.map((entry) => h("li", {},
+        h("a", { href: `#/ask/${encodeURIComponent(entry.conversation)}` }, `「${text(entry.question_asked)}」第 ${entry.turn} 轮`),
+        " ", VERDICT_TEXT[entry.verdict] || entry.verdict, entry.note ? `：${text(entry.note)}` : "",
+        CATALOG_STATE[entry.catalog] ? [" ", badge(CATALOG_STATE[entry.catalog], "warn")] : null,
+        entry.catalog === "changed" && entry.text_now ? h("div", { class: "muted" }, `原文：${text(entry.text)}；现在：${text(entry.text_now)}`) : null)))))) 
+      : h("p", { class: "muted" }, "还没有。"))));
 }
 
 const ABOUT_TEXT = { column: "列", rule: "规则", summary: "摘要", other: "其他" };

@@ -337,3 +337,37 @@ a.button {
 .ask-manage-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .ask-manage-form input { width: 9em; }
 .ask-manage td button { margin-right: 4px; }
+
+/* the reasoning view (W3) */
+.reasoning { border: 1px solid var(--line, #d0d7de); border-radius: 6px; padding: 10px 12px; margin: 8px 0 12px; }
+.reasoning h3 { margin: 0 0 6px; font-size: 1.05rem; }
+.reasoning h4 { margin: 14px 0 6px; font-size: .95rem; }
+.reasoning .chip { display: inline-block; border-radius: 10px; padding: 0 8px; margin: 0 2px; font-size: 12px; line-height: 20px; }
+.reasoning .chip.you { background: #ddf4ff; color: #0a3069; }
+.reasoning .chip.cat { background: #dafbe1; color: #116329; }
+.reasoning .chip.warn { background: #fff8c5; color: #6b4b00; }
+.reasoning .chip.none { background: #eaeef2; color: #57606a; }
+.rz-legend { font-size: 12px; }
+.rz-ask { background: #fff8c5; padding: 6px 8px; border-radius: 4px; margin: 6px 0; }
+.rz-use { font-weight: 600; }
+.rz-use.stop { color: #a40e26; }
+.rz-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: 6px; margin: 10px 0 0; }
+.rz-step { text-align: left; border: 1px solid var(--line, #d0d7de); border-radius: 6px; padding: 6px 8px; background: transparent; cursor: pointer; font: inherit; }
+.rz-step.on { border-color: #0969da; box-shadow: inset 0 0 0 1px #0969da; }
+.rz-step.ask { background: #fff8c5; }
+.rz-step-t { font-weight: 600; }
+.rz-step-r { font-size: 12px; }
+.rz-panel { border: 1px solid var(--line, #d0d7de); border-top: none; padding: 8px 10px; border-radius: 0 0 6px 6px; }
+.rz-block { margin: 8px 0 12px; }
+.rz-title { font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+.rz-grid { display: grid; grid-template-columns: 1.2fr 1fr 2fr; gap: 4px 10px; align-items: start; }
+.rz-h { font-size: 12px; color: #57606a; border-bottom: 1px solid var(--line, #d0d7de); }
+.rz-src { border-left: 3px solid #8c959f; padding-left: 6px; }
+.rz-src.solid { border-left-style: solid; border-left-color: #1a7f37; }
+.rz-src.dashed { border-left-style: dashed; }
+.rz-src q { quotes: none; }
+.rz-det summary { font-size: 12px; color: #57606a; cursor: pointer; }
+.rz-det pre { white-space: pre-wrap; font-size: 12px; }
+.rz-check td { vertical-align: top; padding: 6px 4px; border-top: 1px solid var(--line, #d0d7de); }
+.rz-check textarea { display: block; width: 100%; margin-top: 4px; }
+@media (max-width: 48rem) { .rz-grid { grid-template-columns: 1fr; } }

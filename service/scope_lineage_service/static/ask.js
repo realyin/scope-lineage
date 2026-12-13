@@ -14,7 +14,8 @@
 
 import { api, append, badge, code, fold, grid, h, joined, text } from "./dom.js";
 import {
-  REASON_TEXT, SEVERITY_TEXT, STATUS_TEXT, TOOL_TEXT, modelOptionText, pendingPayload, pendingResult,
+  REASON_TEXT, REASONING_TEXT, SEVERITY_TEXT, STATUS_TEXT, TOOL_TEXT, groupLine, modelOptionText, pendingPayload,
+  pendingResult, reasoningModel,
   historyMeta, markText, pickModel, questionLength, SEND_KEYS, storedViewModel, usageText, viewModel,
 } from "./askview.js";
 
@@ -156,6 +157,7 @@ class Panel {
     const wide = typeof window.matchMedia === "function" && window.matchMedia("(min-width: 60rem)").matches;
     this.marks = new Map();     // run id -> its mark, as the conversation's record has it
     this.markBars = new Map();  // run id -> the mark bar drawn under its answer
+    this.reasonings = new Map();  // run id -> its reasoning view box (fetched once)
     this.searchQuery = "";
     this.searchInput = h("input", { type: "search", maxlength: "200", placeholder: "搜历史：问题、SQL、答案",
       "aria-label": "搜历史对话" });
@@ -248,6 +250,27 @@ class Panel {
   // The bar under a finished answer: mark it 有用 (one click) or 确认为标准答案 (an optional
   // note), or clear the mark. Marked answers are what the model's search_cases tool finds,
   // in other conversations, as leads. Kept per run, so redrawing the run keeps its state.
+  /** The reasoning view of a finished answer, fetched once per run and kept (W3). */
+  reasoningBox(runId, readOnly) {
+    if (this.reasonings.has(runId)) return this.reasonings.get(runId);
+    const box = h("section", { class: "reasoning", "aria-label": REASONING_TEXT.heading, hidden: true });
+    this.reasonings.set(runId, box);
+    const conversation = this.conversation;
+    const load = async (tries) => {
+      const { status, body } = await api("/api/ask/reasoning", { conversation, run: runId }).catch(() => ({ status: 0 }));
+      if (status !== 200 || !body) return;
+      if (body.pending && tries > 0) { setTimeout(() => load(tries - 1), 700); return; }
+      if (!body.reasoning) return;
+      drawReasoning(box, body.reasoning, body.verdicts || {}, {
+        readOnly: readOnly || body.read_only,
+        save: (ref, verdict, note) => postJson("/api/ask/verdict", { conversation, run: runId, ref, verdict, note }),
+        showSql: () => { const sql = box.parentNode && box.parentNode.querySelector(".ask-answer pre, .ask-answer code, pre"); if (sql) sql.scrollIntoView({ block: "center" }); },
+      });
+    };
+    load(6);
+    return box;
+  }
+
   markBar(runId, readOnly) {
     if (this.markBars.has(runId)) return this.markBars.get(runId);
     const conversation = this.conversation;
@@ -355,6 +378,7 @@ class Panel {
     this.runs.replaceChildren();
     this.marks.clear();
     this.markBars.clear();
+    this.reasonings.clear();
     setHash(null);
     this.question.focus();
     this.loadHistory();
@@ -548,17 +572,159 @@ function drawRun(box, vm, panel, runId, options = {}) {
   const folded = vm.answer && vm.status !== "running" && vm.steps.length;
   const process = vm.answer && vm.answer.process;
   const shown = process && process.phases && process.phases.length;
-  const parts = [head, ...(shown
+  const processParts = [...(shown
     ? [h("p", { class: "ask-process-summary" }, h("strong", {}, "这道题是怎么答出来的："), text(process.summary)),
       fold(`过程（${process.phases.reduce((n, p) => n + p.steps.length, 0)} 步）：每一步要干什么、做了什么、得到什么、怎么用上的`,
         false, drawProcess(process, vm.steps))]
     : !vm.steps.length && vm.status !== "running" ? []
       : [folded ? fold(`过程（${vm.steps.length} 步）`, false, steps) : steps])];
+  // A finished answer with a reasoning view (W3) shows it right under the question and folds
+  // the tool-call process to the end; otherwise the process stays where it was.
+  const reasoned = vm.answer && vm.status === "done" && runId && panel.conversation;
+  const parts = [head, ...(reasoned ? [panel.reasoningBox(runId, Boolean(options.readOnly))] : processParts)];
   if (vm.status === "running") parts.push(h("p", { class: "muted" }, `回答中…… 已用 ${vm.elapsed} 秒`));
   if (vm.answer) parts.push(drawAnswer(vm, panel));
   if (vm.answer && vm.status === "done" && runId) parts.push(panel.markBar(runId, Boolean(options.readOnly)));
+  if (reasoned) parts.push(...processParts);
   if (vm.status !== "running") parts.push(drawEnd(vm));
   box.replaceChildren(...parts);
+}
+
+// ------------------------------------------------------------------ the reasoning view (W3)
+
+/** Text with where it came from (A): every span of the view says its source on the DOM. */
+function src(kind, content, tag = "span", attrs = {}) {
+  return h(tag, { "data-src": kind, ...attrs }, content);
+}
+
+function details(label, ...content) {
+  return h("details", { class: "rz-det", "data-src": "详情层" }, h("summary", {}, label), h("div", {}, ...content));
+}
+
+export function drawReasoning(box, view, verdicts, options = {}) {
+  const T = REASONING_TEXT;
+  const m = reasoningModel(view);
+  const sourceCell = (r) => {
+    if (r.cat === "you" && r.quote) {
+      return [r.quote[1] ? [src("提问者原话", `「${text(r.quote[1])}」`, "q"), h("br")] : null,
+        src("固定文案", `你说的 · 第 ${r.quote[0]} 轮`, "span", { class: "chip you" })];
+    }
+    const cls = { cat: "chip cat", tent: "chip warn" }[r.cat] || "chip none";
+    return src("固定文案", r.chip, "span", { class: cls });
+  };
+  const rowCells = (r) => {
+    const basis = r.basis && r.basis.length
+      ? [src("固定文案", r.strength === "strong" ? T.basisStrong : T.basisWeak), h("ul", {}, r.basis.map((w) => src("模型写的", text(w), "li")))]
+      : [];
+    const prem = r.premises && r.premises.length
+      ? [src("固定文案", T.premises), h("ul", {}, r.premises.map((p) => src("模型写的", text(p), "li")))] : [];
+    return [
+      h("div", { class: `rz-src ${r.solid ? "solid" : "dashed"}` }, sourceCell(r)),
+      h("div", { class: "rz-where" }, r.where ? src(r.tables && r.tables.length ? "目录名称" : "固定文案", r.where, "div", { class: "muted" }) : null),
+      h("div", { class: "rz-what" },
+        r.branch_label ? src("固定文案", `${r.branch_label}：`) : null,
+        r.branch_all ? src("固定文案", "（各段都有）", "span", { class: "muted" }) : null,
+        src("模板句", text(r.s)),
+        r.warn.length ? [" ", src("固定文案", `待确认：${r.warn.join("、")}`, "span", { class: "chip warn" })] : null,
+        details("详情", ...basis, ...prem, src("物理名与 SQL", r.sql.map((q) => text(q)).join("\n"), "pre"))),
+    ];
+  };
+  const head = () => ["从哪来", "用的数据", "查询里怎么做的"].map((t) => src("固定文案", t, "div", { class: "rz-h" }));
+  const blocks = m.blocks.map((b) => h("div", { class: "rz-block" },
+    src("固定文案", b.title, "div", { class: "rz-title" }),
+    b.shown.length ? h("div", { class: "rz-grid" }, head(), b.shown.map(rowCells)) : null,
+    b.rest.length ? h("details", { class: "rz-more", "data-src": "固定文案" },
+      h("summary", {}, `这一部分${b.shown.length ? "还有" : "有"} ${b.rest.length} 项做法（展开）`),
+      h("div", { class: "rz-grid" }, head(), b.rest.map(rowCells))) : null,
+    b.listed.length ? h("p", { class: "muted" }, src("固定文案", T.listed), src("目录名称", b.listed.join("、"))) : null));
+  // the six steps: click one to see its panel (6 by default: the conclusion and what is unconfirmed)
+  const panel = h("div", { class: "rz-panel" });
+  const panels = {
+    1: () => [src("提问者原话", `「${text(view.question)}」`, "p"),
+      view.prev ? h("p", {}, src("固定文案", "接着上一个问题："), src("提问者原话", `「${text(view.prev)}」`)) : null],
+    "1′": () => [src("固定文案", "模型这轮有一个问题要你回答：", "p"), src("模型写的", text(view.open_question), "p")],
+    2: () => [src("固定文案", "按顺序用过的目录工具：", "p"),
+      h("ol", {}, (view.tools || []).map((t) => src("固定文案", TOOL_TEXT[t] || t, "li")))],
+    3: () => [h("ul", {}, (view.tables || []).map((t) => src("目录名称", t, "li")))],
+    4: () => [src("固定文案", "每一项做法从哪来，见下面「每项做法从哪来」。", "p")],
+    5: () => [src("固定文案", "检查只说查询和目录不矛盾，不说口径一定对。最后一次检查：", "p"), src("模型写的", text(view.check || "（没有记录）"), "p")],
+    6: () => [src("固定文案", `${m.n} 处待确认`, "strong"),
+      src("固定文案", "（目录里还没写清楚的地方，可在下面「请帮忙核对」里回答）", "span", { class: "muted" }),
+      h("ul", {}, m.groups.map((g) => h("li", {}, src("目录名称", g.name), src("固定文案", groupLine(g))))),
+      (view.params || []).length ? h("details", {}, src("固定文案", `模型写下的 ${view.params.length} 条前提（模型写的，展开看）`, "summary"),
+        h("ul", {}, view.params.map((p) => src("模型写的", text(p), "li")))) : null],
+  };
+  const stepButtons = m.steps.map((st) => h("button", {
+    type: "button", class: `rz-step${st.ask ? " ask" : ""}`, "data-step": String(st.n),
+    onclick: () => select(String(st.n)),
+  }, src("固定文案", `第 ${st.n} 步`, "div", { class: "muted" }), src("固定文案", st.title, "div", { class: "rz-step-t" }),
+  src("固定文案", st.line, "div", { class: "rz-step-r" })));
+  const select = (n) => {
+    stepButtons.forEach((b) => b.classList.toggle("on", b.dataset.step === n));
+    panel.replaceChildren(...[].concat((panels[n] || panels[6])()).filter(Boolean));
+  };
+  // the checklist: one row per unconfirmed item, its buttons by kind
+  const checkRow = (u) => {
+    const mine = verdicts[u.ref];
+    const note = h("span", { class: "muted rz-verdict", role: "status" }, mine ? T.verdictDone[mine.verdict] || "" : "");
+    const save = async (verdict, text_) => {
+      note.textContent = "正在记……";
+      const { status, body } = await options.save(u.ref, verdict, text_ || null);
+      if (status !== 200) { note.textContent = body && body.error ? body.error.message : `没记上（HTTP ${status}）`; return; }
+      verdicts[u.ref] = body.verdicts[u.ref];
+      note.textContent = T.verdictDone[verdict] || "";
+    };
+    const answerBox = h("textarea", { rows: "2", maxlength: "200", "aria-label": "你的回答", hidden: true });
+    const buttons = options.readOnly ? [] : (T.verdicts[u.kind] || []).map(([value, label]) => h("button", {
+      type: "button", class: "btn", "data-src": "固定文案",
+      onclick: () => {
+        if (value === "answer" || value === "doubt" || value === "change") {
+          if (answerBox.hidden) { answerBox.hidden = false; answerBox.focus(); return; }
+          save(value, answerBox.value.trim());
+          return;
+        }
+        save(value);
+      },
+    }, label));
+    let body;
+    if (u.kind === "question") {
+      body = [src("目录名称", u.name), u.table_label && u.table_label !== u.name ? src("固定文案", `（${u.table_label}）`) : null,
+        h("div", {}, src("固定文案", "目录里的问题："), src("目录原文", text(u.text))),
+        u.gloss ? h("div", { class: "muted" }, src("目录名称", `（文中 ${u.gloss}）`)) : null];
+    } else if (u.kind === "tentative") {
+      body = [src("目录名称", u.name), src("固定文案", "：答案说这一步是暂定的"), h("div", {}, src("模板句", text(u.text))),
+        h("div", { class: "muted" }, src("固定文案", T.basisStrong), src("模型写的", (u.basis || []).join("；")))];
+    } else {
+      body = [src("目录名称", u.name), src("固定文案", "：一行是什么"),
+        h("div", {}, src("固定文案", "目录写的（推断）："), src("目录原文", text(u.text)))];
+    }
+    return h("tr", {}, h("td", {}, body), h("td", {}, buttons, answerBox, " ", note));
+  };
+  box.replaceChildren(h("div", { class: "rz-body" },
+    h("h3", {}, src("固定文案", T.heading)),
+    src("固定文案", ["颜色：", h("span", { class: "chip you" }, T.cats.you), h("span", { class: "chip cat" }, T.cats.cat),
+      h("span", { class: "chip warn" }, T.cats.tent), h("span", { class: "chip none" }, "答案没写明 / 没写依据"),
+      h("span", { class: "chip warn" }, "待确认"), " · ", T.legend], "p", { class: "muted rz-legend" }),
+    view.open_question ? h("div", { class: "rz-ask" }, src("固定文案", "这轮有一个问题等你回答：", "strong"), src("模型写的", text(view.open_question))) : null,
+    h("div", { class: "rz-top" },
+      h("p", {}, src("固定文案", "结论", "strong"), " ", src("固定文案", "模型写的", "span", { class: "chip none" }), " ",
+        src("模型写的", text(view.conclusion || "（模型没写结论）"))),
+      src("固定文案", m.use, "p", { class: `rz-use ${view.tier}` }),
+      h("button", { type: "button", class: "btn", "data-src": "固定文案", onclick: () => options.showSql && options.showSql() }, "查看查询")),
+    h("div", { class: "rz-steps", role: "group", "aria-label": "六步" }, stepButtons),
+    panel,
+    h("h4", {}, src("固定文案", "每项做法从哪来"), " ", src("固定文案", m.summary, "span", { class: "muted" })),
+    blocks,
+    h("h4", {}, src("固定文案", T.unmatched)),
+    (view.unmatched || []).length ? h("ul", {}, view.unmatched.map((w) => src("模型写的", text(w), "li")))
+      : src("固定文案", T.unmatchedNone, "p", { class: "muted" }),
+    (view.unconfirmed || []).length ? [
+      h("h4", {}, src("固定文案", T.checkTitle(m.n, m.total))),
+      src("固定文案", T.checkHelp, "p", { class: "muted" }),
+      h("table", { class: "rz-check" }, h("tbody", {}, view.unconfirmed.map(checkRow)))] : null,
+  ));
+  select("6");
+  box.hidden = false;
 }
 
 const USE_MARK = { used: "✓", unused: "✗", info: "·" };
