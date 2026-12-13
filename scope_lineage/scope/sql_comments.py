@@ -133,6 +133,18 @@ def redact_comments_in_sql(text: object) -> str:
     return "".join(pieces)
 
 
+def blank_comments(text: object) -> str:
+    """The SQL text with every comment, markers included, turned into blanks.
+
+    The same scan :func:`comments_in_sql` reads with, so a quoted ``'-- x'`` stays; the
+    length is kept, so an offset into the result is one into the text.
+    """
+    chars = list(str(text or ""))
+    for start, end in _comment_bodies("".join(chars)):
+        chars[start - 2:end] = " " * (end - start + 2)
+    return "".join(chars)
+
+
 def _comment_bodies(source: str):
     """``(start, end)`` of every comment body in ``source``, markers excluded, in order."""
     index = 0

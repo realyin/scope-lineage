@@ -71,24 +71,37 @@ def _source_body(packet: dict) -> list[str]:
     ]
 
 
+_USAGE_TEXT = {
+    "output": "输出", "filter": "过滤", "join_key": "关联键", "join_condition": "关联条件",
+    "group_by": "分组", "partition_filter": "分区过滤", "window_partition": "窗口分区",
+    "window_order": "窗口排序",
+}
+_ROLE_IN_TASK_TEXT = {
+    "driving": "主表", "enrich": "补充字段", "aggregate_source": "聚合来源",
+    "dedup_source": "去重来源", "filter_partner": "过滤用", "union_branch": "合并分支",
+}
+
+
 def _readers(readers: list[dict]) -> list[str]:
     lines = ["## 6. 读它的任务", ""]
     if not readers:
         return [*lines, "（语料里没有读它的语句）", ""]
     for index, reader in enumerate(readers, start=1):
         read = "；".join(
-            f"{_code(c['name'])}（{'、'.join(_READ_BY.get(u, u) for u in c['usages']) or '—'}）"
+            f"{_code(c['name'])}（{'、'.join(_USAGE_TEXT.get(u, u) for u in c['usages']) or '—'}）"
             for c in reader["read_columns"]) or "—"
         lines += [
             f"### 6.{index} {_code(reader['task'])}",
             "",
-            f"- 写入的表：{_names(reader['tables'])}；读法：{_text(reader['role_in_task'])}",
+            f"- 写入的表：{_names(reader['tables'])}；"
+            f"读法：{_text(_ROLE_IN_TASK_TEXT.get(reader['role_in_task'], reader['role_in_task']))}",
             f"- 读到的列：{read}",
             "",
             "| 规则 | 表达式 | 本表的列 | 分区过滤 |",
             "| --- | --- | --- | --- |",
             *[f"| {_text(rule['kind'])} | {_code(rule['expression'])} | "
-              f"{_names(rule['columns'])} | {'是' if rule['partition_filter'] else '—'} |"
+              f"{_names(rule['columns']) if rule['columns'] else '（未拆出，见表达式）'} | "
+              f"{'是' if rule['partition_filter'] else '—'} |"
               for rule in reader["rules"]],
             *(["| — | — | — | — |"] if not reader["rules"] else []),
             "",

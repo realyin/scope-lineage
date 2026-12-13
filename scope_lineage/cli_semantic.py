@@ -40,7 +40,7 @@ from .metadata.schema_metadata import (
     partition_columns_for_table,
     table_details_for_table,
 )
-from .scope.sql_comments import redact_comments_in_sql
+from .scope.sql_comments import blank_comments, redact_comments_in_sql
 from .semantics import (
     CONFIRMATIONS_FORMAT,
     DOC_FORMAT,
@@ -523,13 +523,15 @@ def _task_records(directory: str, templates: dict[str, dict[str, int]] | None = 
             bound = (templates or {}).get(f"file:{source_file}")
         record = {"name": item.task_name, "source_file": source_file}
         if bound is None or item.template_sql is None:
-            records.append({**record, "sql": redact_comments_in_sql(item.sql)})
+            records.append({**record, "sql": redact_comments_in_sql(item.sql),
+                            "code": blank_comments(item.sql)})
             continue
         values = {name: item.parameters[name] for name in bound if name in item.parameters}
         sql, _ = substitute_parameters(item.template_sql, values)
         records.append({
             **record,
             "sql": redact_comments_in_sql(sql),
+            "code": blank_comments(sql),
             "scheduling_parameters": {
                 "definitions": dict(item.parameters),
                 "descriptions": dict(item.parameter_descriptions),

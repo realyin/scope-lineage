@@ -149,7 +149,7 @@ def _unparsed_writer(table: str, tasks: Iterable[dict]) -> tuple[str, str] | Non
     parameter; the packet only says no write was *parsed*.
     """
     for record in tasks:
-        sql = _code_only(str(record.get("sql") or ""))
+        sql = _code_only(record)
         for match in _WRITE.finditer(sql):
             if bare_table(match.group(1).replace("`", "")) != table:
                 continue
@@ -160,14 +160,12 @@ def _unparsed_writer(table: str, tasks: Iterable[dict]) -> tuple[str, str] | Non
     return None
 
 
-def _code_only(sql: str) -> str:
-    """``sql`` with every comment and string literal blanked, same length."""
-    from ..scope.sql_comments import _comment_bodies
-
-    chars = list(sql)
-    for start, end in _comment_bodies(sql):
-        chars[max(start - 2, 0):end] = " " * (end - max(start - 2, 0))
-    return _STRING.sub(lambda m: " " * len(m.group(0)), "".join(chars))
+def _code_only(record: Mapping) -> str:
+    """A task's SQL with comments and string literals blanked. The caller hands the text
+    with its comments blanked over as ``code`` (``cli_semantic`` reads the scripts, and
+    this package does not scan SQL); without it the SQL is taken as it is."""
+    sql = str(record.get("code") if record.get("code") is not None else record.get("sql") or "")
+    return _STRING.sub(lambda m: " " * len(m.group(0)), sql)
 
 
 def _reading_statements(profiles: list[dict], sources: set[str]) -> dict[str, list[tuple]]:
