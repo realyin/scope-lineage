@@ -15,7 +15,7 @@
 import { api, append, badge, code, fold, grid, h, joined, text } from "./dom.js";
 import {
   REASON_TEXT, REASONING_TEXT, SEVERITY_TEXT, STATUS_TEXT, TOOL_TEXT, groupLine, modelOptionText, pendingPayload,
-  compareModel, pendingResult, reasoningModel,
+  changeChoices, changeText, compareModel, pendingResult, questionCard, reasoningModel,
   historyMeta, markText, pickModel, questionLength, SEND_KEYS, storedViewModel, usageText, viewModel,
 } from "./askview.js";
 
@@ -268,8 +268,11 @@ class Panel {
         if (compare) { box.replaceChildren(compare); box.hidden = false; }
         return;
       }
+      const ask = readOnly || body.read_only || !body.latest ? null
+        : (question) => { this.question.value = question; this.showLength(); this.send(); };
       drawReasoning(box, body.reasoning, body.verdicts || {}, {
-        compare, topicLabel: body.topic_label,
+        compare, topicLabel: body.topic_label, ask,
+        card: questionCard(body.reasoning.open_card, body.turn, body.latest && !(readOnly || body.read_only), body.answered_by),
         readOnly: readOnly || body.read_only,
         save: (ref, verdict, note) => postJson("/api/ask/verdict", { conversation, run: runId, ref, verdict, note }),
         showSql: () => { const sql = box.parentNode && box.parentNode.querySelector(".ask-answer pre, .ask-answer code, pre"); if (sql) sql.scrollIntoView({ block: "center" }); },
@@ -435,6 +438,7 @@ class Panel {
     }
     this.conversation = body.conversation;
     setHash(body.conversation);
+    retireCards(this.runs);
     this.question.value = "";
     this.showLength();
     this.loadHistory();
@@ -618,7 +622,8 @@ export function drawReasoning(box, view, verdicts, options = {}) {
         src("固定文案", `你说的 · 第 ${r.quote[0]} 轮`, "span", { class: "chip you" })];
     }
     const cls = { cat: "chip cat", tent: "chip warn" }[r.cat] || "chip none";
-    return src("固定文案", r.chip, "span", { class: cls });
+    return [src("固定文案", r.chip, "span", { class: cls }),
+      r.found ? [" ", src("固定文案", "出处存在", "span", { class: "chip ok", title: "答案写的「表 + 编号」在这一轮读到的目录材料里确实有；只说出处在，不说依据正确" })] : null];
   };
   const rowCells = (r) => {
     const basis = r.basis && r.basis.length
@@ -634,7 +639,8 @@ export function drawReasoning(box, view, verdicts, options = {}) {
         r.branch_all ? src("固定文案", "（各段都有）", "span", { class: "muted" }) : null,
         src("模板句", text(r.s)),
         r.warn.length ? [" ", src("固定文案", `待确认：${r.warn.join("、")}`, "span", { class: "chip warn" })] : null,
-        details("详情", ...basis, ...prem, src("物理名与 SQL", r.sql.map((q) => text(q)).join("\n"), "pre"))),
+        details("详情", ...basis, ...prem, src("物理名与 SQL", r.sql.map((q) => text(q)).join("\n"), "pre")),
+        options.ask ? changeBox(r, options.ask) : null),
     ];
   };
   const head = () => ["从哪来", "用的数据", "查询里怎么做的"].map((t) => src("固定文案", t, "div", { class: "rz-h" }));
@@ -650,7 +656,7 @@ export function drawReasoning(box, view, verdicts, options = {}) {
   const panels = {
     1: () => [src("提问者原话", `「${text(view.question)}」`, "p"),
       view.prev ? h("p", {}, src("固定文案", "接着上一个问题："), src("提问者原话", `「${text(view.prev)}」`)) : null],
-    "1′": () => [src("固定文案", "模型这轮有一个问题要你回答：", "p"), src("模型写的", text(view.open_question), "p")],
+    "1′": () => [src("固定文案", "模型这轮有一个问题要你回答：", "p"), src("模型写的", text(view.open_card ? view.open_card.text : view.open_question), "p")],
     2: () => [src("固定文案", "按顺序用过的目录工具：", "p"),
       h("ol", {}, (view.tools || []).map((t) => src("固定文案", TOOL_TEXT[t] || t, "li")))],
     3: () => [h("ul", {}, (view.tables || []).map((t) => src("目录名称", t, "li")))],
@@ -713,7 +719,8 @@ export function drawReasoning(box, view, verdicts, options = {}) {
     src("固定文案", ["颜色：", h("span", { class: "chip you" }, T.cats.you), h("span", { class: "chip cat" }, T.cats.cat),
       h("span", { class: "chip warn" }, T.cats.tent), h("span", { class: "chip none" }, "答案没写明 / 没写依据"),
       h("span", { class: "chip warn" }, "待确认"), " · ", T.legend], "p", { class: "muted rz-legend" }),
-    view.open_question ? h("div", { class: "rz-ask" }, src("固定文案", "这轮有一个问题等你回答：", "strong"), src("模型写的", text(view.open_question))) : null,
+    options.card ? drawCard(options.card, options.ask)
+      : view.open_question ? h("div", { class: "rz-ask" }, src("固定文案", "这轮有一个问题等你回答：", "strong"), src("模型写的", text(view.open_question))) : null,
     h("div", { class: "rz-top" },
       h("p", {}, src("固定文案", "结论", "strong"), " ", src("固定文案", "模型写的", "span", { class: "chip none" }), " ",
         src("模型写的", text(view.conclusion || "（模型没写结论）"))),
@@ -734,6 +741,46 @@ export function drawReasoning(box, view, verdicts, options = {}) {
   ));
   select("6");
   box.hidden = false;
+}
+
+/** Once a newer question is sent, the earlier turns' cards and change boxes stop asking:
+ * only the latest turn is answered by a click (W1). */
+function retireCards(root) {
+  for (const control of root.querySelectorAll(".rz-card button, .rz-card input, .rz-change button, .rz-change input, .rz-change select")) {
+    control.disabled = true;
+  }
+  for (const card of root.querySelectorAll(".rz-card")) {
+    if (!card.querySelector(".rz-retired")) card.append(h("p", { class: "muted rz-retired", "data-src": "固定文案" }, "已有新的一问：这里只能看。"));
+  }
+}
+
+/** W1: the question card -- on the latest turn, one button per option (its whole text is
+ * sent), 「其他」 with a box; on an earlier turn, read only, with what was asked next. */
+function drawCard(card, ask) {
+  const live = card.clickable && ask;
+  const other = h("input", { type: "text", placeholder: "其他：写你的意思", "aria-label": "其他回答" });
+  return h("div", { class: "rz-ask rz-card" },
+    src("固定文案", live ? "这轮有一个问题等你回答：" : "这一轮模型问过：", "strong"), " ", src("模型写的", text(card.text)),
+    card.options.length ? h("div", { class: "rz-options" }, card.options.map((o) => live
+      ? h("button", { type: "button", class: o.isDefault ? "btn primary" : "btn", "data-src": "模型写的", onclick: () => ask(o.send) },
+        o.label, o.isDefault ? src("固定文案", "（暂按此计算）", "span", { class: "muted" }) : null)
+      : src("模型写的", [o.label, o.isDefault ? "（暂按此计算）" : ""], "span", { class: "chip none" }))) : null,
+    card.defaultLine ? src("模型写的", card.defaultLine, "p", { class: "muted" }) : null,
+    live ? h("form", { class: "rz-other", onsubmit: (event) => { event.preventDefault(); if (other.value.trim()) ask(card.other(other.value)); } },
+      other, h("button", { type: "submit", class: "btn", "data-src": "固定文案" }, "发送")) : null,
+    live ? src("固定文案", "点选项或发送都会再问一次模型。", "p", { class: "muted" }) : null,
+    card.answered ? src("固定文案", card.answered, "p", { class: "muted" }) : null);
+}
+
+/** W1: change one step the answer marked 暂定 or gave no reason for: a follow-up that names it. */
+function changeBox(row, ask) {
+  const choices = changeChoices(row);
+  if (!choices || !choices.length) return null;
+  const pick = choices.length > 1 ? h("select", { "aria-label": "改哪一条" }, choices.map((c) => h("option", { value: c }, c))) : null;
+  const wanted = h("input", { type: "text", placeholder: "改成……", "aria-label": "改成" });
+  return h("details", { class: "rz-change", "data-src": "固定文案" }, h("summary", {}, "改这一条"),
+    h("form", { onsubmit: (event) => { event.preventDefault(); if (wanted.value.trim()) ask(changeText(pick ? pick.value : choices[0], wanted.value)); } },
+      pick, wanted, h("button", { type: "submit", class: "btn" }, "发送"), h("span", { class: "muted" }, " 会再问一次模型")));
 }
 
 /** W2: the strip that says how this turn's SQL differs from the turn it follows, with the

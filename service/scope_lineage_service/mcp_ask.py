@@ -28,6 +28,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from .ask.loop import Run
+from .ask.memory import parse_open_question
 from .ask.process import describe_call
 from .ask.service import AskError, AskService
 from .ask.tools import placeholders_of
@@ -192,6 +193,26 @@ ANSWER_START = "===== 答案开始 ====="
 ANSWER_END = "===== 答案结束 ====="
 
 
+def question_lines(line: str | None) -> list[str]:
+    """The turn's 未决问题 as the asker should read it first (W1): the question, its numbered
+    options and the default, before the answer. [] when the turn asked nothing."""
+    card = parse_open_question(line)
+    if card is None:
+        return []
+    lines = [f"这一轮有一个问题要你回答：{card['text']}"]
+    lines += [f"{i}. {option}" + ("（不回答就按这个算）" if option == card["default"] else "")
+              for i, option in enumerate(card["options"], 1)]
+    if card["default"] and card["default"] not in card["options"]:
+        lines.append(f"不回答就按：{card['default']}")
+    if card["options"]:
+        lines.append("回复编号或选项原文都可以。")
+    return lines + [""]
+
+
+def _block_question(block) -> str | None:
+    return block.get("open_question") if isinstance(block, dict) else None
+
+
 def _tail(conversation: str) -> str:
     return (f"照抄上面「答案开始」到「答案结束」之间的全文给提问者（SQL 逐字，注释、「待确认」不删）；"
             f"同一话题追问时带 conversation={conversation}，question 仍传提问者原话；新问题不带。")
@@ -213,7 +234,8 @@ def _result(service: AskService, conversation: str, run: Run, steps: int, last: 
         detail = finished.get("detail")
         lines.append(f"没有答完：{reason or run.status}" + (f"（{detail}）" if detail and not isinstance(detail, dict) else ""))
     if answer is not None:
-        lines += [RELAY, "", ANSWER_START, str(answer.get("text") or ""), ANSWER_END]
+        asked = question_lines(_block_question(((run.memory or {}).get("outcome") or {}).get("block")))
+        lines += [RELAY, "", ANSWER_START, *asked, str(answer.get("text") or ""), ANSWER_END]
     lines += ["", "—— 服务核对 ——"]
     check = (run.memory or {}).get("check")
     if isinstance(check, dict):
@@ -241,7 +263,8 @@ def _stored_result(service: AskService, conversation: str, run_id: str) -> str:
         lines.append("这一题在另一个进程里答（页面的服务），这里等不到；到页面上看，或稍后再取。")
         return "\n".join(lines)
     if turn.get("answer"):
-        lines += [RELAY, "", ANSWER_START, str(turn["answer"]), ANSWER_END]
+        lines += [RELAY, "", ANSWER_START, *question_lines(_block_question(turn.get("block"))),
+                  str(turn["answer"]), ANSWER_END]
     else:
         lines.append("这一轮没有回答" + ("（服务重启时中断）" if status == "interrupted" else "") + "。")
     lines += ["", "—— 服务核对 ——", "（这一题已不在内存里：核对信息只在答题时可得）", _tail(conversation)]

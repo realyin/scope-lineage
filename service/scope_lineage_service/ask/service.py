@@ -552,7 +552,11 @@ class AskService:
             inputs = self.tools.state.inputs()
             if self._reasoning_catalog is None or self._reasoning_catalog[0] is not inputs:
                 self._reasoning_catalog = (inputs, reasoning.Catalog(inputs.document, inputs.semantics))
-            return reasoning.build(list(conversation.turns), record["turn"], self._reasoning_catalog[1])
+            # what the model read: its catalog_context calls run again on the same catalog
+            texts = [self.tools.call("catalog_context", call.get("input") or {}).text
+                     for call in record.get("tools") or [] if call.get("name") == "catalog_context"]
+            return reasoning.build(list(conversation.turns), record["turn"], self._reasoning_catalog[1],
+                                   sources=reasoning.context_sections(texts))
         except Exception:  # noqa: BLE001 -- a view the rules cannot draw is left out, logged
             logging.getLogger(__name__).exception("reasoning view failed for turn %s", record.get("turn"))
             return None
@@ -571,6 +575,9 @@ class AskService:
                     "reasoning": record.get("reasoning"), "verdicts": record.get("verdicts") or {},
                     "compare": compare_turns.compare(turns, record),
                     "topic_label": compare_turns.topic_label(turns, record),
+                    "latest": record is turns[-1],
+                    "answered_by": next((t.get("question") for t in turns
+                                         if (t.get("turn") or 0) == (record.get("turn") or 0) + 1), None),
                     "read_only": conversation.read_only}
 
     def verdict(self, conversation_id: str, run_id: str, ref: str, verdict: str | None,

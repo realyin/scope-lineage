@@ -380,3 +380,10 @@ a.button {
 .rz-diff .add { background: #e6f4ea; }
 .rz-diff .del { background: #fdecea; text-decoration: line-through; }
 .rz-prev { white-space: pre-wrap; max-height: 24rem; overflow: auto; font-size: 0.85em; }
+
+/* W1: the question card */
+.rz-card { border: 2px solid #c58b00; background: #fff8e1; border-radius: 6px; padding: 0.6rem 0.8rem; margin: 0.6rem 0; }
+.rz-options { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.4rem 0; }
+.rz-other { display: flex; gap: 0.4rem; margin: 0.3rem 0; }
+.rz-other input { flex: 1; }
+.rz-change summary { font-size: 0.85em; color: var(--muted, #666); cursor: pointer; }

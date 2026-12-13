@@ -479,3 +479,36 @@ export function compareModel(cmp) {
     back: `回到第 ${cmp.against} 轮的 SQL`,
   };
 }
+
+// ------------------------------------------------------------------ W1: the question card, changing a step
+
+/** The question card of a turn's 未决问题 (``card`` from the reasoning view's ``open_card``).
+ * Clickable only on the latest turn; each option sends its whole text, never its number. A
+ * default that is not one of the options is its own line. */
+export function questionCard(card, turn, latest, answeredBy) {
+  if (!card) return null;
+  const prefix = `（回答第 ${turn} 轮的问题）`;
+  const marked = card.options.includes(card.default);
+  return {
+    text: card.text,
+    clickable: Boolean(latest),
+    options: card.options.map((option) => ({ label: option, send: prefix + option,
+      isDefault: marked && option === card.default })),
+    defaultLine: card.default && !marked ? `暂按此计算：${card.default}` : null,
+    other: (said) => prefix + said.trim(),
+    answered: latest ? null : (answeredBy ? `后来第 ${turn + 1} 轮问的是：「${answeredBy}」` : "后来没有再问"),
+  };
+}
+
+/** Rows a reader may change by a follow-up (W1): 暂定, 答案没写明, 答案没写依据. Each change
+ * names the text it replaces -- the answer's condition rows when there are any (the reader
+ * picks one when several), else the query fragment. */
+export function changeChoices(row) {
+  if (!["tent", "maybe", "none"].includes(row.cat) || row.kind === "fallback") return null;
+  const said = (row.basis || []).filter(Boolean);
+  return said.length ? said : (row.sql || []).slice(0, 1);
+}
+
+export function changeText(original, wanted) {
+  return `把『${original}』改为：${wanted.trim()}`;
+}

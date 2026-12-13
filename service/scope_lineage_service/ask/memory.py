@@ -213,6 +213,28 @@ def parse_block(text: str | None) -> dict | None:
     return block
 
 
+def parse_open_question(line: str | None) -> dict | None:
+    """A ``未决问题`` line cut into its question, options and default (W1):
+    ``<问题>；选项：<A>｜<B>[｜<C>]；不答按：<默认>``. The options are kept only when there are
+    2 or 3 of them and none is empty (else ``options`` is []); the line without ``选项：`` is
+    the older form and stays valid. ``line`` is the whole line, as the card keeps it."""
+    if not line or not line.strip():
+        return None
+    line = line.strip()
+    rest, default = line, None
+    cut = re.search(r"[；;]\s*不答按[：:]", rest)
+    if cut:
+        rest, default = rest[:cut.start()], rest[cut.end():].strip().rstrip("。；;") or None
+    options: list[str] = []
+    cut = re.search(r"[；;]\s*选项[：:]", rest)
+    if cut:
+        rest, listed = rest[:cut.start()], rest[cut.end():]
+        items = [item.strip().rstrip("。；;") for item in listed.split("｜")]
+        if 2 <= len(items) <= 3 and all(items):
+            options = items
+    return {"text": rest.strip(), "options": options, "default": default, "line": line}
+
+
 def parse_roles(value: str | None, problems: list) -> list | None:
     """The 段N=<role>（<note>） items of a SQL角色 line, split at each 段N= (a note may hold
     ；, ， or a lost closing bracket). None when the line is absent, [] for 无."""
@@ -896,7 +918,7 @@ def view(state: dict) -> dict:
         "topics": [{"id": t["id"], "name": t["name"], "first": t["first"], "last": t["last"],
                     "versions": [v["v"] for v in t["versions"]], "archived": t["archived"]}
                    for t in state["topics"]],
-        "open_question": state.get("open_question"),
+        "open_question": parse_open_question(state.get("open_question")),
         "missing_streak": state.get("missing_streak", 0),
     }
 

@@ -24,6 +24,8 @@ from sqlglot import exp
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import traverse_scope
 
+from .memory import parse_open_question as _parse_open_question
+
 FORMAT = 1
 _LOCK = threading.Lock()
 
@@ -1551,6 +1553,7 @@ def build13(turns, turn, pieces, counts):
                 r["cat"] = "tent"
             r["quote"] = q
             r["quote_how"] = how
+            r["basis_raw"] = list(dict.fromkeys(rws))  # as the model wrote them, ids and all
             r["basis"] = [subst(w, pieces, tabs) for w in dict.fromkeys(rws)]
             phys = {c[0] for x in r["x"] for c in x["cols"]} | set(re.findall(r"「([^」]+)」", r["s"]))
             r["premises"] = [subst(p, pieces, tabs) for p in pieces[0]["params"]
@@ -1596,9 +1599,69 @@ def tier13(pieces, U):
 # ------------------------------------------------------------------ the view
 
 
-def build(turns: list[dict], turn: int, catalog: Catalog) -> dict | None:
+_CONTEXT_TABLE = re.compile(r"^# 表 (\S+)\s*$", re.M)
+_CITED_ID = re.compile(r"(?<![\w:])(r\d+|q\d+|cons:[a-z0-9_.]+)(?![\w])", re.I)
+
+
+def context_sections(texts) -> dict[str, set[str]]:
+    """{table: the rule, question and constraint ids its section shows}, from the text of the
+    turn's ``catalog_context`` calls (each table's section starts ``# 表 <table>``)."""
+    sections: dict[str, set[str]] = {}
+    for text in texts:
+        heads = list(_CONTEXT_TABLE.finditer(text or ""))
+        for i, head in enumerate(heads):
+            body = text[head.end(): heads[i + 1].start() if i + 1 < len(heads) else len(text)]
+            sections.setdefault(head.group(1).lower(), set()).update(m.group(1).lower() for m in _CITED_ID.finditer(body))
+    return sections
+
+
+def source_found(lines, sections: dict[str, set[str]] | None, row_tables=(), aliases=(), labels=None) -> bool:
+    return source_hit(lines, sections, row_tables, aliases, labels) is not None
+
+
+def source_hit(lines, sections: dict[str, set[str]] | None, row_tables=(), aliases=(), labels=None):
+    """W1 「出处存在」: some line names a table and, after it, an id that this turn's context
+    output shows in *that table's* section. A table is named by its full name, the part after
+    the dot, its catalog name (``labels``), or -- only when the whole query reads exactly one
+    table (``row_tables`` is then that table) -- by an alias the row's own SQL uses (「表 a」)
+    or as 「表」/「本表」. An id with no table named before it on its line
+    counts for nothing (rule numbers repeat across tables), and so does a table the turn did
+    not read. Says only that the cited place exists, not that the reasoning is right."""
+    if not sections:
+        return None
+    names: dict[str, list[str]] = {}
+    for table in sections:
+        names.setdefault(table, []).append(table)
+        names.setdefault(table.rsplit(".", 1)[-1], []).append(table)
+        label = (labels or {}).get(table)
+        if label:
+            names.setdefault(label.lower(), []).append(table)
+    pattern = re.compile(r"(?<![\w.])(" + "|".join(sorted(map(re.escape, names), key=len, reverse=True)) + r")(?![\w])")
+    own = [t.lower() for t in row_tables]
+    single = [own[0]] if len(own) == 1 else None
+    aliases = {a.lower() for a in aliases}
+    for line in lines or []:
+        low = str(line).lower()
+        mentions = [(m.start(), names[m.group(1)]) for m in pattern.finditer(low)]
+        if single:
+            for m in re.finditer(r"(本表|表)\s*([a-z_]\w*)?", low):
+                word = m.group(2)
+                if word and word in aliases:
+                    mentions.append((m.start(), single))
+                elif not word or _CITED_ID.fullmatch(word):
+                    mentions.append((m.start(), single))
+        mentions.sort(key=lambda item: item[0])
+        for cited in _CITED_ID.finditer(low):
+            before = [tables for at, tables in mentions if at < cited.start()]
+            if before and len(before[-1]) == 1 and cited.group(1) in sections.get(before[-1][0], set()):
+                return before[-1][0], cited.group(1), str(line)
+    return None
+
+
+def build(turns: list[dict], turn: int, catalog: Catalog, sources: dict[str, set[str]] | None = None) -> dict | None:
     """The reasoning view of ``turn`` (its record must be in ``turns``, with ``view.sql``).
-    None when the turn shows no SQL or its SQL does not parse."""
+    None when the turn shows no SQL or its SQL does not parse. ``sources``: this turn's
+    context sections (``context_sections``), for the 「出处存在」 mark."""
     global C
     record = next((t for t in turns if t.get("turn") == turn), None)
     if record is None:
@@ -1640,6 +1703,7 @@ def build(turns: list[dict], turn: int, catalog: Catalog) -> dict | None:
             "conclusion": subst(block.get("conclusion") or "", ps, tabs),
             "has_block": record.get("block_status") in (None, "ok", "valid") and bool(block),
             "open_question": block.get("open_question"),
+            "open_card": _parse_open_question(block.get("open_question")),
             "check": block.get("check"),
             "statements": len(block.get("statements") or []),
             "tools": [u.get("name") for u in record.get("tools") or []],
@@ -1652,6 +1716,10 @@ def build(turns: list[dict], turn: int, catalog: Catalog) -> dict | None:
                             rows=[dict(kind=r["kind"], s=r["s"], cat=r["cat"], strength=r["strength"],
                                        quote=list(r["quote"]) if r["quote"] else None, quote_how=r["quote_how"],
                                        basis=r["basis"], premises=r["premises"], tables=row_tables(r),
+                                       found=source_found(r.get("basis_raw") or [], sources,
+                                                          sorted({z.lower() for z in r["tables"]}) if len(tabs) == 1 else (),
+                                                          {q for x in r["x"] for q in re.findall(r"\b([a-z_]\w*)\.\w+", x["sql"].lower())},
+                                                          {z.lower(): C.TL.get(z) for z in tabs if C.TL.get(z)}),
                                        branch_label=r["branch_label"], branch_all=r["branch_all"], multi=r["multi"],
                                        sql=[x["sql"] for x in r["x"]]) for r in bl["rows"]])
                        for bl in b["blocks"]],
