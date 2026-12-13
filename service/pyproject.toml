@@ -42,4 +42,8 @@ include = ["scope_lineage_service*"]
 # The browse page: plain HTML, CSS and JavaScript served by the HTTP server, no build step.
 # ask/*.md: exact copies of the skill's walk, the ask panel's instructions (a test holds
 # them to skills/scope-lineage/).
-scope_lineage_service = ["static/*.html", "static/*.css", "static/*.js", "ask/*.md"]
+# static/vendor/*: third-party files copied unchanged, each with its licence (a test pins
+# their hashes).
+scope_lineage_service = [
+    "static/*.html", "static/*.css", "static/*.js", "static/vendor/*", "ask/*.md",
+]

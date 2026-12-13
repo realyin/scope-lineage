@@ -587,3 +587,15 @@ def test_challenged_counts_are_said_in_a_fixed_order() -> None:
         "console.log(JSON.stringify([challengeCounts({unsure: 1, doubt: 2}), challengeCounts({})]));"
     )
     assert said == ["有疑问 2 · 不清楚 1", ""]
+
+
+def test_each_domain_keeps_one_colour_and_the_ninth_starts_again() -> None:
+    got = _run(
+        "import { domainClass, DOMAIN_COLOURS } from 'STATIC/dom.js';\n"
+        "console.log(JSON.stringify({n: DOMAIN_COLOURS, "
+        "seq: [0, 1, 7, 8, 9, 16].map(domainClass), "
+        "odd: [-1, null, undefined, 1.5].map(domainClass)}));"
+    )
+    assert got["n"] == 8
+    assert got["seq"] == ["d0", "d1", "d7", "d0", "d1", "d0"]
+    assert got["odd"] == ["dx", "dx", "dx", "dx"]

@@ -5,23 +5,42 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>本体目录</title>
-<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="app.css" id="__________cytoscape_stylesheet">
 <script type="module" src="app.js"></script>
 </head>
 <body>
-<header class="top">
-  <a class="brand" href="#/" id="brand">本体目录</a>
-  <nav class="nav" id="nav" aria-label="主导航"></nav>
-  <form class="search" id="search" role="search">
-    <input id="search-text" type="search" name="text" autocomplete="off"
-           placeholder="搜索概念、指标、属性、表……" aria-label="搜索目录">
-    <button type="submit">搜索</button>
-  </form>
-</header>
-<main id="main" class="main" tabindex="-1">
-  <p class="muted">正在加载……</p>
-  <noscript><p>这个页面需要 JavaScript 才能浏览目录。</p></noscript>
-</main>
-<footer class="foot">不执行 SQL，也不改目录：浏览只读取目录；只有你在问数页提交待确认定义时，才会追加到服务的待确认文件；服务给了回答文件时，你在待确认问题页的回答存进那个文件，不改表语义文档。</footer>
+<a class="skip" href="#main">跳到正文</a>
+<div class="shell">
+  <aside class="side" id="side" aria-label="导航">
+    <a class="brand" href="#/" id="brand">
+      <span class="brand-mark" aria-hidden="true">本</span>
+      <span class="brand-text"><span class="brand-name">本体目录</span><span class="brand-sub" id="brand-sub"></span></span>
+    </a>
+    <nav class="nav" id="nav" aria-label="主导航"></nav>
+    <nav class="nav nav-domains" id="nav-domains" aria-label="业务域"></nav>
+    <details class="about">
+      <summary>关于这个页面</summary>
+      <p>不执行 SQL，也不改目录：浏览只读取目录；只有你在问数页提交待确认定义时，才会追加到服务的待确认文件；服务给了回答文件时，你在待确认问题页的回答存进那个文件，不改表语义文档。</p>
+    </details>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+  <div class="frame">
+    <header class="top">
+      <button class="icon-btn nav-toggle" id="nav-toggle" type="button" aria-label="打开导航"
+              aria-controls="side" aria-expanded="false"></button>
+      <form class="search" id="search" role="search">
+        <input id="search-text" type="search" name="text" autocomplete="off"
+               placeholder="搜索概念、指标、属性、表……" aria-label="搜索目录"
+               aria-keyshortcuts="/">
+        <kbd class="search-key" aria-hidden="true">/</kbd>
+      </form>
+      <a class="btn primary" href="#/ask" id="ask-link">问数</a>
+    </header>
+    <main id="main" class="main" tabindex="-1">
+      <p class="muted">正在加载……</p>
+      <noscript><p>这个页面需要 JavaScript 才能浏览目录。</p></noscript>
+    </main>
+  </div>
+</div>
 </body>
 </html>

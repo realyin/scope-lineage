@@ -121,7 +121,16 @@ STATIC_FILES = {
     "/graph.js": ("graph.js", "text/javascript; charset=utf-8"),
     "/ask.js": ("ask.js", "text/javascript; charset=utf-8"),
     "/askview.js": ("askview.js", "text/javascript; charset=utf-8"),
+    # third-party code, vendored unchanged (name carries the version; see VENDOR_CACHE)
+    "/vendor/cytoscape-3.35.1.min.js": ("vendor/cytoscape-3.35.1.min.js",
+                                        "text/javascript; charset=utf-8"),
+    "/vendor/cytoscape-3.35.1.LICENSE.txt": ("vendor/cytoscape-3.35.1.LICENSE.txt",
+                                             "text/plain; charset=utf-8"),
 }
+# A vendored file never changes under its versioned name, so the browser may keep it; every
+# other response stays ``no-store``.
+VENDOR_PREFIX = "/vendor/"
+VENDOR_CACHE = "public, max-age=31536000, immutable"
 ASK_NOT_CONFIGURED = (
     "this server was started without --ask: asking calls a model through the Anthropic API, "
     "costs money and sends catalog text to the model provider; start the server with --ask "
@@ -955,8 +964,10 @@ class CatalogHandler(BaseHTTPRequestHandler):
     def _static(self, query: str) -> None:
         if query:
             raise _bad("the page's files take no parameters")
-        name, content_type = STATIC_FILES[self.path.partition("?")[0]]
-        self._send(200, _static_bytes(name), content_type, {})
+        path = self.path.partition("?")[0]
+        name, content_type = STATIC_FILES[path]
+        headers = {"Cache-Control": VENDOR_CACHE} if path.startswith(VENDOR_PREFIX) else {}
+        self._send(200, _static_bytes(name), content_type, headers)
 
     def _browse(self, query: str) -> None:
         _Params(query, set()).json_only()
@@ -1473,10 +1484,14 @@ class CatalogHandler(BaseHTTPRequestHandler):
         self._send(error.status, body, "application/json; charset=utf-8", headers)
 
     def _send(self, status: int, body: bytes, content_type: str, headers: dict) -> None:
+        """Send one response; ``headers`` may replace ``Cache-Control`` (sent once either
+        way) and add others."""
+        headers = dict(headers)
+        cache = headers.pop("Cache-Control", "no-store")
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", CONTENT_SECURITY_POLICY)
         self.send_header("Referrer-Policy", "no-referrer")
@@ -1492,7 +1507,10 @@ class CatalogHandler(BaseHTTPRequestHandler):
 @lru_cache(maxsize=None)
 def _static_bytes(name: str) -> bytes:
     """A packaged page file, read once; ``name`` comes from ``STATIC_FILES`` only."""
-    return (resources.files(__package__) / "static" / name).read_bytes()
+    place = resources.files(__package__) / "static"
+    for part in name.split("/"):
+        place = place / part
+    return place.read_bytes()
 
 
 def _answer_request(payload: dict) -> dict:
