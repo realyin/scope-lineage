@@ -44,6 +44,7 @@ ENTRIES: tuple[tuple[str, str, str, str], ...] = (
     ("docs", "表语义，一张表一个 <表>.json：问数时的 --semantics", "S4 写、S7 改、S12 确认", DELIVERABLE),
     ("site", "页面：index.md（首页、缺口汇总）、概念页；site/semantics/ 是表语义页", "S9、S10g", DELIVERABLE),
     ("validation.json", "全量校验报告", "S9", DELIVERABLE),
+    ("owners.json", "表 → 任务负责人（export_owners.py 从 artifacts/ 导出）：页面的 --owners，只在本机用", "按需", DELIVERABLE),
     ("catalog_check.txt", "目录遗漏检查的报告（含单位的两段「供人看」）", "S10g", DELIVERABLE),
     ("merged", "合并后的目录源文件：构建 onto/ 的输入，手工修正只改这里", "S10e、S10f", DELIVERABLE),
     ("confirmations", "owner 对待确认问题的回答，一天一个 <日期>.json", "S12", DELIVERABLE),
@@ -124,6 +125,9 @@ def _ask_block(run: Path) -> list[str]:
     lines += [
         "  # 问数页面（浏览器打开它打印的地址）；--ask-models 是你的模型配置文件",
         f"  scope-lineage-service http {args} --ask --ask-models <模型配置.json>",
+        "  # 页面显示「任务负责人」（可选，只在本机）：先导出，再给 http 加 --owners",
+        f"  python3 {q(str(Path(__file__).resolve().parent / 'export_owners.py'))} {q(str(run))}",
+        f"  #   scope-lineage-service http ... --owners {q(str(run / 'owners.json'))}",
         "  # 给别的 Agent 用的 MCP（stdio），工具 ask / ask_result",
         f"  scope-lineage-service mcp {args} --ask --ask-models <模型配置.json>",
         "  # 不调模型、只查目录",

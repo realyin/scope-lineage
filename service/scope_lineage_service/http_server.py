@@ -133,6 +133,13 @@ ASK_HISTORY_REMOTE_REFUSED = (
     "and delete would show and change every conversation for whoever reaches it; start it with "
     "--ask-allow-remote to answer them anyway"
 )
+OWNERS_NOT_CONFIGURED = (
+    "this server was started without --owners: the page shows no task owners"
+)
+OWNERS_REMOTE_REFUSED = (
+    "--owners shows the people who own each table's task: it serves this machine only, and "
+    "other machines can reach this server (a non-loopback --host, or --allow-host)"
+)
 DEFAULT_LIST_LIMIT = 50
 ANSWERS_REMOTE_REFUSED = (
     "this server can be reached from other machines (a non-loopback --host, or --allow-host): "
@@ -414,6 +421,15 @@ ENDPOINTS = [
         "params": {"body": "application/json: seen (the record as shown)"},
     },
     {
+        "method": "GET", "path": "/api/owners", "owners": True,
+        "description": (
+            "The --owners file: each table's task owners ({tables: {db.table: [name, ...]}}), "
+            "shown on the page as 「任务负责人」. Only on a server other machines cannot reach; "
+            "never in the context pack, the ask panel or MCP. JSON only."
+        ),
+        "params": {},
+    },
+    {
         "method": "GET", "path": "/",
         "description": "The browse page (HTML); its scripts and styles are served beside it.",
         "params": {},
@@ -630,6 +646,8 @@ class CatalogHandler(BaseHTTPRequestHandler):
             "/api/semantics": {"GET": self._semantics},
             "/api/units": {"GET": self._units},
             "/api/questions": {"GET": self._questions},
+            # Answered 404 not_configured when the server was started without --owners.
+            "/api/owners": {"GET": self._owners},
             # Answered 404 not_configured when the server was started without --answers.
             "/api/answers": {"POST": self._answer_post},
             "/api/answers/withdraw": {"POST": self._answer_withdraw},
@@ -685,12 +703,14 @@ class CatalogHandler(BaseHTTPRequestHandler):
         asking = self.server.ask is not None
         answering = self.server.state.answers_path is not None
         probing = self.server.state.probes is not None
+        owning = self.server.owners is not None
         listing = [
             {key: value for key, value in item.items()
-             if key not in ("pending", "ask", "answers", "probes")}
+             if key not in ("pending", "ask", "answers", "probes", "owners")}
             for item in ENDPOINTS
             if (configured or not item.get("pending")) and (asking or not item.get("ask"))
             and (answering or not item.get("answers")) and (probing or not item.get("probes"))
+            and (owning or not item.get("owners"))
         ]
         if answering:
             for item in listing:
@@ -866,6 +886,12 @@ class CatalogHandler(BaseHTTPRequestHandler):
         table = params.one("table", required=True)
         self._answer(lambda: self.server.state.table_semantics(table), "json",
                      nothing_found=404)
+
+    def _owners(self, query: str) -> None:
+        _Params(query, set()).json_only()
+        if self.server.owners is None:
+            raise RequestError(404, "not_configured", OWNERS_NOT_CONFIGURED)
+        self._send_json(200, {"tables": self.server.owners})
 
     def _questions(self, query: str) -> None:
         params = _Params(
@@ -1294,8 +1320,9 @@ class CatalogHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, address, state: CatalogState, *, max_body: int, allowed_hosts, quiet,
-                 ask=None, answers_remote_refused=False, ask_history_refused=False):
+                 ask=None, answers_remote_refused=False, ask_history_refused=False, owners=None):
         self.state = state
+        self.owners = owners
         self.ask = ask
         self.answers_remote_refused = answers_remote_refused
         self.ask_history_refused = ask_history_refused
@@ -1316,16 +1343,20 @@ def make_server(
     ask=None,
     answers_allow_remote: bool = False,
     ask_allow_remote: bool = False,
+    owners: dict | None = None,
 ) -> CatalogHTTPServer:
     """A server bound to ``host:port`` (port 0: any free port); call ``serve_forever``.
     ``ask`` is an ``ask.service.AskService``, or None for no ask endpoints.
     ``answers_allow_remote`` lets the answers endpoints write on a server other machines
     can reach (``_reachable_from_elsewhere``); ``ask_allow_remote`` does the same for the ask
-    panel's conversation list, rename and delete."""
+    panel's conversation list, rename and delete. ``owners`` (``owners.read_owners``) is
+    answered by ``GET /api/owners``; refused when other machines can reach the server."""
     allowed = set(LOOPBACK) | {_host_of(host)} | {_host_of(item) for item in allow_hosts}
     elsewhere = _reachable_from_elsewhere(host, allow_hosts)
+    if owners is not None and elsewhere:
+        raise ValueError(OWNERS_REMOTE_REFUSED)
     return CatalogHTTPServer(
         (host, port), state, max_body=max_body, allowed_hosts=allowed, quiet=quiet, ask=ask,
         answers_remote_refused=elsewhere and not answers_allow_remote,
-        ask_history_refused=elsewhere and not ask_allow_remote,
+        ask_history_refused=elsewhere and not ask_allow_remote, owners=owners,
     )

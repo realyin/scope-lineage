@@ -31,6 +31,48 @@ function statusBadge(status) {
   return badge(word(STATUS_TEXT, status), status === "confirmed" ? "ok" : null);
 }
 
+// ------------------------------------------------------------------ task owners (--owners)
+
+let ownersCache = null;
+
+/** db.table -> [owner, ...] when the server was started with --owners; null otherwise. */
+export async function ownersMap() {
+  if (ownersCache === null) {
+    ownersCache = api("/api/owners").then(({ status, body }) =>
+      status === 200 && body && body.tables ? body.tables : {}).catch(() => ({}));
+  }
+  const map = await ownersCache;
+  return Object.keys(map).length ? map : null;
+}
+
+/** A concept's task owners: its core tables' owners; with no core table, the owners of its
+ * other tables and noCore; null when none of its tables has an owner (or no --owners). */
+export function conceptOwners(tables, owners) {
+  if (!owners || !tables || tables.length === 0) return null;
+  const namesOf = (reps) => {
+    const out = [];
+    for (const rep of reps) {
+      for (const name of owners[String(rep.table).toLowerCase()] || []) {
+        if (!out.includes(name)) out.push(name);
+      }
+    }
+    return out;
+  };
+  const core = tables.filter((rep) => rep.kind === "core");
+  if (core.length) {
+    const names = namesOf(core);
+    return names.length ? { names, noCore: false } : null;
+  }
+  const names = namesOf(tables);
+  return names.length ? { names, noCore: true } : null;
+}
+
+/** The words the page shows for a conceptOwners() answer (null: no line). */
+export function ownersText(found) {
+  if (!found) return null;
+  return found.noCore ? `无核心表；它的其他表：${found.names.join("、")}` : found.names.join("、");
+}
+
 function list(items, render) {
   if (!items || items.length === 0) return h("p", { class: "muted" }, "（无）");
   return h("ul", { class: "plain" }, items.map((item) => h("li", {}, render(item))));
@@ -102,11 +144,12 @@ export async function domain(id, params) {
 
 export async function concept(id, params) {
   const offset = offsetOf(params);
-  const [query, graph, tables, metrics] = await Promise.all([
+  const [query, graph, tables, metrics, owners] = await Promise.all([
     answer("/api/query", { kind: "concept", term: id }, { notFoundOk: true }),
     answer("/api/neighbourhood", { concept: id }, { notFoundOk: true }),
     answer("/api/list", { kind: "tables", concept: id, offset, limit: PAGE }),
     answer("/api/list", { kind: "metrics", concept: id, limit: 200 }),
+    ownersMap(),
   ]);
   const match = query.matches.find((item) => item.id === id) || query.matches[0];
   if (!match) return [crumbs(), h("p", { class: "error" }, `目录里没有概念 ${id}`)];
@@ -128,6 +171,7 @@ export async function concept(id, params) {
     ...section("一页纸", kv([
       ["是什么", overview.what || match.definition || "（目录未写定义）"],
       ["所属域", link("domain", match.domain.id, match.domain.name)],
+      ["任务负责人", ownersText(conceptOwners(tables.items, owners))],
       ["同义词", (match.synonyms || []).join("、")],
       ["怎么认出来", identified.length ? list(identified, (line) => line) : null],
       ["状态流转", overview.states],
@@ -233,11 +277,12 @@ function columnLink(column) {
 // ------------------------------------------------------------------ table
 
 export async function table(name) {
-  const [query, pack, semantics, units] = await Promise.all([
+  const [query, pack, semantics, units, owners] = await Promise.all([
     answer("/api/query", { kind: "table", term: name }, { notFoundOk: true }),
     answer("/api/context", { table: name, brief: "true" }, { notFoundOk: true }),
     answer("/api/semantics", { table: name }, { notFoundOk: true }),
     answer("/api/units", { table: name }, { notFoundOk: true }),
+    ownersMap(),
   ]);
   const match = query.matches[0];
   const entry = pack.tables[0];
@@ -254,18 +299,20 @@ export async function table(name) {
   if (!match && !doc) return [...out, h("p", { class: "error" }, `目录和表语义里都没有表 ${name}`)];
   if (!match) out.push(h("p", { class: "muted" }, "目录里没有这张表；下面只有它的表语义。"));
   if (match && !entry) out.push(h("p", { class: "muted" }, "这张表是码值表：它存放码值，不承载概念。"));
-  if (match) out.push(...catalogPart(match, entry, units));
+  if (match) out.push(...catalogPart(match, entry, units, owners));
   out.push(...section("表语义", doc ? semanticsDocument(doc, pageMarks(semantics))
     : h("p", { class: "muted" }, "这张表没有表语义文档：怎么读、注意事项和待确认问题都没有人写下来。")));
   out.push(h("p", {}, link("questions", null, "这张表的待确认问题", { table: title, status: "all" })));
   return out;
 }
 
-function catalogPart(match, entry, units) {
+function catalogPart(match, entry, units, owners) {
   const out = [];
   const grain = entry ? entry.grain : null;
+  const taskOwners = owners && owners[String(match.table).toLowerCase()];
   out.push(...section("目录", kv([
     ["承载概念", match.concept ? conceptLink(match.concept) : null],
+    ["任务负责人", taskOwners && taskOwners.length ? taskOwners.join("、") : null],
     ["表的种类", match.kind ? word(REP_KIND_TEXT, match.kind) : null],
     ["粒度", grain && grain.columns.length
       ? `${grain.columns.join("、")}（${word(GRAIN_SOURCE_TEXT, grain.source)}）` : (entry ? "未声明" : null)],

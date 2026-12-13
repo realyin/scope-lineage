@@ -86,6 +86,11 @@ def _parser() -> argparse.ArgumentParser:
                 help="Another Host/Origin name to accept besides this machine (repeatable)",
             )
             mode.add_argument("--quiet", action="store_true", help="Do not log each request")
+            mode.add_argument(
+                "--owners", metavar="FILE",
+                help="An owners.json (export_owners.py writes it from a run's lineage contracts): "
+                     "the page shows each table's and concept's task owners. This machine only: "
+                     "refused with a non-loopback --host or any --allow-host")
             _ask_options(mode)
         else:
             _ask_options(mode, mcp=True)
@@ -467,13 +472,20 @@ def main(argv: list[str] | None = None) -> int:
         except CatalogAnswerError as error:
             print(error.message, file=sys.stderr)
             return error.exit_code
+    try:
+        owners, warning = _owners(args)
+    except CatalogAnswerError as error:
+        print(error.message, file=sys.stderr)
+        return error.exit_code
+    if warning:
+        print(warning, file=sys.stderr)
     answers_notice = _answers_notice(args)
     if answers_notice:
         print(answers_notice, file=sys.stderr)
     httpd = make_server(
         state, args.host, args.port, max_body=args.max_body, allow_hosts=args.allow_host,
         quiet=args.quiet, ask=ask, answers_allow_remote=args.answers_allow_remote,
-        ask_allow_remote=args.ask_allow_remote,
+        ask_allow_remote=args.ask_allow_remote, owners=owners,
     )
     host, port = httpd.server_address[:2]
     print(f"Serving catalog answers on http://{host}:{port}/ (open it in a browser to browse "
@@ -514,6 +526,29 @@ def _mcp(args, state: CatalogState, asking: bool) -> int:
           file=sys.stderr, flush=True)
     serve_stdio(state, ask, catalog_tools=args.with_catalog_tools, wait=args.ask_mcp_wait)
     return 0
+
+
+def _owners(args):
+    """``--owners``: the file's owners and the start warning about tables the catalog does
+    not carry (None when every one is known); CatalogAnswerError when the file cannot be used
+    or other machines can reach the server (person names serve this machine only)."""
+    if not getattr(args, "owners", None):
+        return None, None
+    from .http_server import OWNERS_REMOTE_REFUSED, _reachable_from_elsewhere
+    from .owners import OwnersFileError, catalog_tables, read_owners
+
+    if _reachable_from_elsewhere(args.host, args.allow_host):
+        raise CatalogAnswerError(2, OWNERS_REMOTE_REFUSED)
+    try:
+        owners = read_owners(args.owners)
+    except OwnersFileError as error:
+        raise CatalogAnswerError(2, error.message) from None
+    unknown = sorted(set(owners) - catalog_tables(args.ontology))
+    if not unknown:
+        return owners, None
+    return owners, (f"warning: --owners names {len(unknown)} table(s) the catalog does not carry "
+                    f"(not shown on any concept): {', '.join(unknown[:10])}"
+                    + (" ..." if len(unknown) > 10 else ""))
 
 
 def _check_ask_args(args, asking: bool) -> str | None:
