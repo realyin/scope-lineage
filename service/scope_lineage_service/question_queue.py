@@ -1,0 +1,143 @@
+"""The 待确认 queue (W7): what each question on the board is about, and how much hangs on it.
+
+``about_kind`` sorts a question by its ``about``: ``column`` (``column:x``, or a bare name
+that is a column of its table), ``rule`` (``rule:…``), ``summary`` (``summary:…``) and
+``other`` (any other bare name, or none).
+
+``impact`` is three numbers, never folded into one score, so the page can say each:
+``metrics`` -- how many metrics measure or group by an attribute the question's columns are
+bound to; ``downstream`` -- how many catalog tables list the question's table among their
+upstream tables (the lineage evidence ``catalog build`` attached); ``key`` -- 1 when one of
+its columns is a grain or identifier column. The 影响 order is that tuple descending, then
+table name and question id. Answers in the ask records do not count (W7: no real records
+yet, and matching table.column in text was never swept for false hits).
+"""
+
+from __future__ import annotations
+
+from typing import Mapping
+
+from scope_lineage.semantics.names import bare_table
+
+ABOUT_KINDS = ("column", "rule", "summary", "other")
+SORTS = ("default", "impact")
+
+
+class Facts:
+    """What the queue reads from the catalog, built once per document."""
+
+    def __init__(self, document: Mapping) -> None:
+        self.bindings: dict[str, dict[str, dict]] = {}
+        self.grain: dict[str, set[str]] = {}
+        self.downstream: dict[str, list[str]] = {}
+        uses: dict[str, list[dict]] = {}
+        for metric in document.get("metrics") or []:
+            refs = {metric.get("measure")} | set(metric.get("dimensions") or [])
+            for ref in refs:
+                if isinstance(ref, str) and ref.startswith("attr:"):
+                    uses.setdefault(ref, []).append({"id": metric.get("id"), "name": metric.get("name") or metric.get("id")})
+        self.metric_uses = uses
+        for rep in document.get("representations") or []:
+            table = bare_table(rep["table"]).lower()
+            columns = {}
+            for binding in rep.get("bindings") or []:
+                if isinstance(binding, Mapping) and binding.get("column"):
+                    columns[str(binding["column"]).lower()] = dict(binding)
+            self.bindings[table] = columns
+            grain = rep.get("grain") or {}
+            identifiers = set(grain.get("identifiers") or [])
+            keyed = {str(c).lower() for c in grain.get("extra") or []}
+            keyed |= {name for name, b in columns.items()
+                      if b.get("to") == "identifier" or (b.get("ref") in identifiers)}
+            self.grain[table] = keyed
+        evidence = ((document.get("evidence") or {}).get("representations") or {})
+        for table, found in evidence.items():
+            for upstream in (found or {}).get("upstream_tables") or []:
+                key = bare_table(upstream).lower()
+                self.downstream.setdefault(key, []).append(table)
+
+    def columns_of(self, item: Mapping) -> list[str]:
+        named = [str(c.get("column")).lower() for c in item.get("columns") or [] if c.get("column")]
+        for about in item.get("about") or []:
+            text = str(about)
+            if text.startswith("column:"):
+                named.append(text.split(":", 1)[1].lower())
+            elif ":" not in text and text.lower() in self.bindings.get(self.table(item), {}):
+                named.append(text.lower())
+        return list(dict.fromkeys(named))
+
+    @staticmethod
+    def table(item: Mapping) -> str:
+        return bare_table(str(item.get("table") or "")).lower()
+
+    def about_kind(self, item: Mapping) -> str:
+        about = [str(a) for a in item.get("about") or []]
+        if not about:
+            return "other"
+        first = about[0]
+        if ":" in first:
+            prefix = first.split(":", 1)[0]
+            return prefix if prefix in ("column", "rule", "summary") else "other"
+        return "column" if first.lower() in self.bindings.get(self.table(item), {}) else "other"
+
+    def related(self, item: Mapping) -> dict:
+        """The metrics using the question's columns and the catalog tables downstream of its
+        table, by name: what the 影响 numbers count."""
+        table = self.table(item)
+        columns = self.columns_of(item)
+        bound = self.bindings.get(table, {})
+        attributes = sorted({bound[c]["ref"] for c in columns
+                             if c in bound and str(bound[c].get("ref", "")).startswith("attr:")})
+        metrics = [m for a in attributes for m in self.metric_uses.get(a, [])]
+        return {"metrics": metrics, "downstream": sorted(self.downstream.get(table, [])),
+                "key_columns": [c for c in columns if c in self.grain.get(table, set())]}
+
+    def impact(self, item: Mapping) -> dict:
+        related = self.related(item)
+        return {"metrics": len(related["metrics"]), "downstream": len(related["downstream"]),
+                "key": int(bool(related["key_columns"]))}
+
+
+def impact_key(item: Mapping) -> tuple:
+    impact = item["impact"]
+    return (-impact["metrics"], -impact["downstream"], -impact["key"],
+            str(item.get("table") or ""), _id_order(str(item.get("id") or "")))
+
+
+def _id_order(value: str) -> tuple:
+    digits = "".join(ch for ch in value if ch.isdigit())
+    return (value.rstrip("0123456789"), int(digits) if digits else -1, value)
+
+
+def enrich(items: list[dict], facts: Facts) -> None:
+    for item in items:
+        if item.get("source") == "semantics":
+            item["about_kind"] = facts.about_kind(item)
+            item["related"] = facts.related(item)
+            item["impact"] = facts.impact(item)
+        else:
+            item["about_kind"] = "other"
+            item["related"] = {"metrics": [], "downstream": [], "key_columns": []}
+            item["impact"] = {"metrics": 0, "downstream": 0, "key": 0}
+
+
+def arrange(items: list[dict], *, about: str | None, sort: str) -> list[dict]:
+    kept = [item for item in items if about is None or item["about_kind"] == about]
+    if sort == "impact":
+        kept.sort(key=impact_key)
+    return kept
+
+
+def progress(page_states: Mapping | None, items_all: list[dict]) -> dict:
+    """Unanswered / answered not written back / written back / set aside, by the board's
+    own marks (``status`` and ``written``)."""
+    counts = {"open": 0, "unwritten": 0, "written": 0, "set_aside": 0}
+    for item in items_all:
+        status = item.get("status")
+        if status == "set_aside":
+            counts["set_aside"] += 1
+        elif status == "answered":
+            counts["unwritten" if item.get("written") is False else "written"] += 1
+        else:
+            counts["open"] += 1
+    return counts

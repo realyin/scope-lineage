@@ -81,7 +81,7 @@ function list(items, render) {
 export async function home() {
   const [index, facts, board, asking] = await Promise.all([
     answer("/api/browse"), pageFacts(),
-    answer("/api/questions", { status: "open", limit: 5 }).catch(() => null),
+    answer("/api/questions", { status: "open", sort: "impact", limit: 5 }).catch(() => null),
     listed("/api/ask/usage"),
   ]);
   const usage = asking ? await answer("/api/ask/usage").catch(() => null) : null;
@@ -166,9 +166,9 @@ async function takeBlock(usage, index) {
 function homePending(board) {
   if (!board) return h("p", { class: "muted" }, "（取不到待确认问题）");
   if (!board.total) return h("p", { class: "muted" }, "没有待确认的问题。");
-  return [h("ol", {}, board.items.map((item) => h("li", {}, text(item.text || item.id),
-    item.table ? h("div", { class: "muted" }, item.table) : null))),
-  h("p", {}, link("questions", null, `全部 ${board.total} 条`))];
+  return [h("p", { class: "muted" }, "按影响排在最前的 5 条"), h("ol", {}, board.items.map((item) => h("li", {}, text(item.text || item.id),
+    item.table ? h("div", { class: "muted" }, item.table, item.impact ? ` · ${impactText(item.impact)}` : "") : null))),
+  h("p", {}, link("questions", null, `全部 ${board.total} 条`, { sort: "impact" }))];
 }
 
 /** The summary catalog render puts first in index.md, as the server counted it. */
@@ -1700,10 +1700,10 @@ function errorText(status, body) {
 export async function questions(_, params) {
   const filters = {
     status: params.get("status") || "open", source: params.get("source"), table: params.get("table"),
-    concept: params.get("concept"), text: params.get("text"),
+    concept: params.get("concept"), text: params.get("text"), sort: params.get("sort"), about: params.get("about"),
   };
   const offset = offsetOf(params);
-  const board = await answer("/api/questions", { ...filters, offset, limit: PAGE });
+  const board = await answer("/api/questions", { ...filters, queue: "1", offset, limit: PAGE });
   const answers = board.answers || null;
   const select = (name, label, options, current) => h("label", {}, label,
     h("select", { name }, options.map(([valueOf, labelOf]) =>
@@ -1722,7 +1722,7 @@ export async function questions(_, params) {
   name.addEventListener("change", () => rememberName(normalised(name.value)));
   const context = {
     answers, writable, name, bottom: h("div", {}), cards: new Map(),
-    filters: { ...filters, offset, limit: PAGE },
+    filters: { ...filters, queue: "1", offset, limit: PAGE },
   };
   const readOnly = board.checked.semantics ? readOnlyReason(answers) : null;
   const out = [
@@ -1735,7 +1735,10 @@ export async function questions(_, params) {
       select("concept", "概念", conceptOptions, filters.concept),
       input("table", "表", filters.table, "db.table"),
       input("text", "包含", filters.text),
+      select("sort", "排序", [["", "默认"], ["impact", "影响（指标·下游表·粒度/标识列）"]], filters.sort),
+      select("about", "类型", aboutChoices(board.queue), filters.about),
     ], (values) => go("questions", null, values)),
+    board.queue ? progressBar(board.queue.progress) : null,
     h("p", { class: "muted" },
       `表语义 ${counts.semantics} 条 · 待确认的定义 ${counts.pending} 项 · 目录里没有的 ${counts.not_in_catalog} 项`),
     readOnly ? h("p", { class: "muted" }, readOnly) : null,
@@ -1752,6 +1755,79 @@ export async function questions(_, params) {
     out.push(context.bottom);
   }
   return out;
+}
+
+const ABOUT_TEXT = { column: "列", rule: "规则", summary: "摘要", other: "其他" };
+
+export function aboutChoices(queue) {
+  const counts = (queue && queue.about) || {};
+  return [["", "全部类型"], ...Object.entries(ABOUT_TEXT).map(([key, label]) =>
+    [key, counts[key] !== undefined ? `${label}（${counts[key]}）` : label])];
+}
+
+/** The three numbers of the 影响 order, each said, never one score. */
+export function impactText(impact) {
+  return `指标 ${impact.metrics} · 下游表 ${impact.downstream} · 粒度/标识列 ${impact.key ? "是" : "否"}`;
+}
+
+const PROGRESS = [["open", "未答"], ["unwritten", "已答未写回"], ["written", "已写回"], ["set_aside", "搁置"]];
+
+/** The progress bar's parts: [{key, label, count, percent}] in a fixed order. */
+export function progressParts(progress) {
+  const total = PROGRESS.reduce((sum, [key]) => sum + (progress[key] || 0), 0);
+  return PROGRESS.map(([key, label]) => ({ key, label, count: progress[key] || 0,
+    percent: total ? Math.round(((progress[key] || 0) * 1000) / total) / 10 : 0 }));
+}
+
+function progressBar(progress) {
+  const parts = progressParts(progress);
+  return h("div", { class: "progress-box" },
+    h("div", { class: "progress-bar", role: "img", "aria-label": parts.map((p) => `${p.label} ${p.count}`).join("，") },
+      parts.filter((p) => p.count).map((p) => {
+        const seg = h("span", { class: `seg ${p.key}` });
+        seg.style.width = `${p.percent}%`; // CSSOM, not a style attribute: the CSP allows it
+        return seg;
+      })),
+    h("div", { class: "progress-legend" }, parts.map((p) => h("span", { class: `key ${p.key}` }, `${p.label} ${p.count}`))));
+}
+
+/** 对照: the question | how its column is written now | what hangs on it, side by side. The
+ * middle column is read from the table's semantics document when opened. */
+function sideBySide(item) {
+  const box = h("details", { class: "side-by-side" }, h("summary", {}, "对照（现在怎么写的 · 相关的）"));
+  let loaded = false;
+  box.addEventListener("toggle", async () => {
+    if (!box.open || loaded) return;
+    loaded = true;
+    const semantics = await answer("/api/semantics", { table: item.table }, { notFoundOk: true }).catch(() => null);
+    const doc = semantics && semantics.document;
+    const names = new Set((item.columns || []).map((c) => String(c.column).toLowerCase()));
+    const written = doc && doc.columns ? doc.columns.filter((c) => names.has(String(c.name || c.column || "").toLowerCase())) : [];
+    const others = doc && doc.columns ? doc.columns.filter((c) => !names.has(String(c.name || c.column || "").toLowerCase())) : [];
+    const sameTable = relatedColumns(written, others);
+    const related = item.related || { metrics: [], downstream: [], key_columns: [] };
+    box.append(h("div", { class: "three-col" },
+      h("div", {}, h("h4", {}, "问题"), h("p", {}, text(item.text)),
+        item.about.length ? h("p", { class: "muted" }, `涉及 ${item.about.join("、")}`) : null),
+      h("div", {}, h("h4", {}, "现在怎么写的"), written.length ? written.map((c) => h("div", { class: "col-now" },
+        code(c.name || c.column), kv([["含义（含列注释）", c.meaning], ["取值方式", c.derivation], ["空值", c.null_meaning],
+          ["注意", c.watch], ["单位", c.unit]].map(([k, v]) => [k, v ? value(v) : null])))) : h("p", { class: "muted" }, "表语义里没有这一列的写法。"),
+        sameTable.length ? h("p", { class: "muted" }, "同表相关列：", joined(sameTable.map((c) => code(c)))) : null),
+      h("div", {}, h("h4", {}, "相关的"), kv([
+        ["引用它的指标", related.metrics.length ? joined(related.metrics.map((m) => link("metric", m.id, m.name))) : "（无）"],
+        ["下游表", related.downstream.length ? joined(related.downstream.map(tableLink)) : "（无）"],
+        ["粒度/标识列", related.key_columns.length ? joined(related.key_columns.map((c) => code(c))) : "（否）"],
+        ["平台查询", item.probes && item.probes.length ? `${item.probes.length} 条（见下）` : "（无）"],
+      ]))));
+  });
+  return box;
+}
+
+/** Columns of the same table whose name shares a word (split on _) with a question's column. */
+export function relatedColumns(written, others, most = 6) {
+  const words = new Set(written.flatMap((c) => String(c.name || c.column || "").toLowerCase().split("_").filter((w) => w.length > 2)));
+  return others.map((c) => String(c.name || c.column || ""))
+    .filter((name) => name.toLowerCase().split("_").some((w) => words.has(w))).slice(0, most);
 }
 
 function questionCard(item, context) {
@@ -1782,6 +1858,7 @@ function drawCard(card, item, context, notice) {
       ["表", tableLink(item.table)],
       ["概念", concepts],
       ["编号", item.id],
+      ["影响", item.impact ? impactText(item.impact) : null],
       ["涉及", item.about.length ? item.about.join("、") : null],
       ["列", item.columns.length ? joined(item.columns.map((c) =>
         [code(c.column), c.bound ? "" : "（目录未绑定）"])) : null],
@@ -1791,6 +1868,7 @@ function drawCard(card, item, context, notice) {
         `（${[item.page.by, item.page.date].filter(Boolean).join("，")}）`)] : null],
     ]),
   ];
+  parts.push(sideBySide(item));
   if (context.answers) parts.push(answerPart(card, item, context));
   if (item.probes && item.probes.length) parts.push(probesPart(card, item, context));
   if (notice) parts.push(h("p", { class: "error", role: "status" }, notice));

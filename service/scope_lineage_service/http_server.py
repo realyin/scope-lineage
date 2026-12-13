@@ -88,7 +88,7 @@ from scope_lineage.semantics.names import bare_table
 
 from . import __version__
 from . import answers as records_file
-from . import pages
+from . import pages, question_queue
 from .ask.service import AskError
 from .probes import MAX_PASTE
 from .state import (
@@ -530,6 +530,12 @@ ENDPOINTS = [
             "status": f"{', '.join(BOARD_STATUSES)} (default open)",
             "source": ", ".join(BOARD_SOURCES),
             "text": "a piece of the question, the missing definition or the table name",
+            "sort": "default (the board's order) or impact: (metrics using the question's "
+                    "columns, catalog tables downstream of its table, whether a column is a grain "
+                    "or identifier column) descending, then table and question id",
+            "about": "column, rule, summary or other: only questions about that",
+            "queue": "1: add each item's about_kind, impact and related, and the queue's "
+                     "progress and about counts (implied by sort=impact or about)",
             **PAGE_PARAMS,
         },
     },
@@ -976,7 +982,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
 
     def _questions(self, query: str) -> None:
         params = _Params(
-            query, {"table", "concept", "status", "source", "text", "offset", "limit"}
+            query, {"table", "concept", "status", "source", "text", "offset", "limit", "sort", "about", "queue"}
         )
         params.json_only()
         request = dict(
@@ -985,7 +991,51 @@ class CatalogHandler(BaseHTTPRequestHandler):
             text=params.one("text"), offset=params.integer("offset", 0),
             limit=params.integer("limit", DEFAULT_LIMIT),
         )
-        self._answer(lambda: self._board(request), "json", nothing_found=200)
+        if request["offset"] < 0 or not 1 <= request["limit"] <= MAX_LIMIT:
+            raise _bad(f"offset takes an integer >= 0 and limit one from 1 to {MAX_LIMIT}")
+        sort = params.one("sort") or "default"
+        about = params.one("about")
+        if sort not in question_queue.SORTS:
+            raise _bad(f"sort takes {', '.join(question_queue.SORTS)}")
+        if about is not None and about not in question_queue.ABOUT_KINDS:
+            raise _bad(f"about takes {', '.join(question_queue.ABOUT_KINDS)}")
+        if sort == "default" and about is None and not params.flag("queue"):
+            # the board as the core answers it, byte for byte
+            self._answer(lambda: self._board(request), "json", nothing_found=200)
+            return
+        self._answer(lambda: self._queue(request, sort, about), "json", nothing_found=200)
+
+    def _every(self, request: dict) -> tuple:
+        """Every item the board has under ``request``'s filters (paged through), and the
+        first page's answer (its counts, facets and answers summary stand)."""
+        first = self._board({**request, "offset": 0, "limit": MAX_LIMIT})
+        items = list(first.result.get("items") or [])
+        while len(items) < (first.result.get("total") or 0):
+            more = self._board({**request, "offset": len(items), "limit": MAX_LIMIT}).result.get("items") or []
+            if not more:
+                break
+            items += more
+        return first, items
+
+    def _queue(self, request: dict, sort: str, about):
+        """The board with the queue's additions (W7): each item's ``about_kind`` and
+        ``impact``; ``sort=impact`` and ``about`` re-order and filter every item before the
+        page is cut; ``queue`` gives the progress counts and the count per about kind."""
+        facts = question_queue.Facts(self.server.state.inputs().document)
+        answer, items = self._every(request)
+        question_queue.enrich(items, facts)
+        about_counts = {kind: 0 for kind in question_queue.ABOUT_KINDS}
+        for item in items:
+            about_counts[item["about_kind"]] += 1
+        kept = question_queue.arrange(items, about=about, sort=sort)
+        offset, limit = request["offset"], request["limit"]
+        answer.result["items"] = kept[offset:offset + limit]
+        answer.result["total"], answer.result["offset"], answer.result["limit"] = len(kept), offset, limit
+        answer.result["query"] = {**(answer.result.get("query") or {}), "sort": sort, "about": about}
+        _, every = self._every({**request, "status": "all", "concept": None, "table": None, "text": None,
+                                "source": None})
+        answer.result["queue"] = {"progress": question_queue.progress(None, every), "about": about_counts}
+        return answer
 
     def _board(self, request: dict):
         answer = self.server.state.questions(**request)

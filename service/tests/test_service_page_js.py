@@ -532,3 +532,28 @@ def test_recently_seen_keeps_the_newest_first_without_repeats() -> None:
     got = _views("v.rememberIn([{kind: 'concept', id: 'a'}, {kind: 'table', id: 'b'}],"
                  " {kind: 'table', id: 'b', name: 'b'}, 2)")
     assert got == [{"kind": "table", "id": "b", "name": "b"}, {"kind": "concept", "id": "a"}]
+
+
+# ------------------------------------------------------------------ W7: queue
+
+
+def test_the_queue_says_each_impact_number_and_shows_progress_parts() -> None:
+    got = _views("[v.impactText({metrics: 2, downstream: 0, key: 1}),"
+                 " v.progressParts({open: 6, unwritten: 1, written: 2, set_aside: 1}),"
+                 " v.progressParts({}), v.aboutChoices({about: {column: 3, rule: 1, summary: 0, other: 2}}),"
+                 " v.aboutChoices(null)]")
+    impact, parts, empty, choices, plain = got
+    assert impact == "指标 2 · 下游表 0 · 粒度/标识列 是"
+    assert [(p["key"], p["count"], p["percent"]) for p in parts] == [
+        ("open", 6, 60), ("unwritten", 1, 10), ("written", 2, 20), ("set_aside", 1, 10)]
+    assert all(p["percent"] == 0 for p in empty)
+    assert choices[1] == ["column", "列（3）"] and choices[0] == ["", "全部类型"]
+    assert plain[1] == ["column", "列"]
+    # no 「我的」 filter (D6): only the four about kinds and 全部
+    assert [c[0] for c in choices] == ["", "column", "rule", "summary", "other"]
+
+
+def test_related_columns_share_a_word_with_the_questions_column() -> None:
+    got = _views("v.relatedColumns([{column: 'act_sign_date'}], [{column: 'contract_sign_tm'},"
+                 " {column: 'amt'}, {column: 'plan_sign_date'}])")
+    assert got == ["contract_sign_tm", "plan_sign_date"]
