@@ -22,6 +22,7 @@ export const COLUMN_KINDS = [["all", "全部"], ["bound", "已绑定"], ["unboun
 const REFRESH_WORDS = { daily: "每天", hourly: "每小时", weekly: "每周", monthly: "每月" };
 // read when used: views.js imports this module before its own constants exist
 const roleWord = (role) => ENUM_WORDS.role[role] || role;
+const SOURCE_NOTE = "源表：这份语料里没有解析到写入它的任务，没有上游与加工过程；它的事实来自元数据和读它的表。";
 
 /**
  * The columns of the 列 tab: the catalog's bound columns in their order, each with its
@@ -200,6 +201,7 @@ function madeTab(doc, marks, names) {
   const summary = doc.summary || {};
   const out = [];
   const tasks = doc.tasks || (doc.task ? [doc.task] : []);
+  if (doc.kind === "source") out.push(h("div", { class: "card pad muted" }, SOURCE_NOTE));
   if (tasks.length) out.push(h("div", { class: "card pad" }, h("h3", {}, "产出任务"), tasks.map((task) => h("div", {}, value(task)))));
   if ((doc.steps || []).length) {
     out.push(h("div", { class: "card pad" }, h("h3", {}, "加工步骤"), h("ol", { class: "steps" }, doc.steps.map((step) => h("li", {}, String(step))))));

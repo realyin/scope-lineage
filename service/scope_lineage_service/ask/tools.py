@@ -363,6 +363,8 @@ def _table_facts(table: dict) -> dict:
         row = row.get("text") or row.get("what")
     return {
         "table": table.get("table"),
+        # a table the corpus only reads: no upstream, no rules of its own
+        **({"source": True} if table.get("source") else {}),
         "row": str(row or "")[:200],
         "partition": table.get("partition"),
         "rules": [r.get("id") for r in semantics.get("rules") or [] if r.get("id")],
