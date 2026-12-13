@@ -262,13 +262,14 @@ def test_a_table_name_may_wrap_only_after_a_dot_or_an_underscore() -> None:
 
 def test_the_wide_lists_give_every_column_a_width_class() -> None:
     classes = _run(
-        "import { GRID_CLASSES, TABLE_LIST_CLASSES } from 'STATIC/views.js';\n"
-        "console.log(JSON.stringify([TABLE_LIST_CLASSES, GRID_CLASSES]));"
+        "import { TABLE_LIST_CLASSES } from 'STATIC/views.js';\n"
+        "import { COLUMN_CLASSES } from 'STATIC/views/table.js';\n"
+        "console.log(JSON.stringify([TABLE_LIST_CLASSES, COLUMN_CLASSES]));"
     )
     # table list: 表, 概念, 种类, 时间形态, 绑定列, 说明 (the by-table columns are short too)
     assert classes[0] == ["col-name", "short", "short", "short", "short", "col-prose"]
-    # a table's columns: 列, 绑定, 指向, 血缘, the detail button
-    assert classes[1] == ["short", "short", "col-prose", "col-expr", "short"]
+    # a table's columns: 列, 含义, 绑定 with the lineage under it, the detail button
+    assert classes[1] == ["col-name", "col-prose", "col-bind", "short"]
 
 
 def test_the_table_sorts_offered_are_the_ones_the_server_takes() -> None:
@@ -655,3 +656,79 @@ def test_each_domain_keeps_one_colour_and_the_ninth_starts_again() -> None:
     assert got["n"] == 8
     assert got["seq"] == ["d0", "d1", "d7", "d0", "d1", "d0"]
     assert got["odd"] == ["dx", "dx", "dx", "dx"]
+
+
+# ------------------------------------------------------------------ P2: concept, table, metric
+
+
+def test_a_concept_lists_each_pair_of_concepts_once_including_a_relation_to_itself() -> None:
+    edges = [{"id": "r1", "from": "a", "to": "b"}, {"id": "r2", "from": "b", "to": "a"},
+             {"id": "r3", "from": "a", "to": "a"}, {"id": "r4", "from": "b", "to": "c"},
+             {"id": "r5", "from": "c", "to": "a"}]
+    got = _module("concept", f"m.conceptRelations({json.dumps(edges)}, 'a')"
+                  ".map((g) => [g.from, g.to, g.rels.map((r) => r.id)])")
+    assert got == [["a", "b", ["r1", "r2"]], ["a", "a", ["r3"]], ["c", "a", ["r5"]]]
+
+
+def test_an_attribute_is_found_in_every_column_bound_to_it() -> None:
+    matches = [{"table": "db.t1", "columns": [
+        {"column": "amt", "to": "attribute", "ref": "attr:c.amount", "code_sets": []},
+        {"column": "st", "to": "attribute", "ref": "attr:c.state", "code_sets": [{"name": "状态码"}]},
+        {"column": "cid", "to": "identifier", "ref": "id:c"}, {"column": "x", "to": "technical"}]},
+        {"table": "db.t2", "columns": [{"column": "amount", "to": "attribute", "ref": "attr:c.amount"}]}]
+    got = _module("concept", f"[...m.attributePlaces({json.dumps(matches, ensure_ascii=False)})]")
+    assert got == [
+        ["attr:c.amount", [{"table": "db.t1", "column": "amt", "code_sets": []},
+                           {"table": "db.t2", "column": "amount", "code_sets": []}]],
+        ["attr:c.state", [{"table": "db.t1", "column": "st", "code_sets": ["状态码"]}]]]
+
+
+def test_the_columns_tab_merges_the_catalog_and_the_semantics_columns() -> None:
+    catalog = [{"column": "id", "to": "identifier"}, {"column": "amt", "to": "attribute"},
+               {"column": "etl_time", "to": "technical"}, {"column": "memo", "to": "unmapped"}]
+    semantics = [{"column": "amt", "meaning": "金额"}, {"column": "extra", "meaning": "只在文档里"},
+                 {"column": "dt", "category": "technical"}]
+    got = _module("table", f"m.mergedColumns({json.dumps(catalog)}, {json.dumps(semantics, ensure_ascii=False)})"
+                  ".map((c) => [c.name, c.kind, Boolean(c.catalog), c.semantics ? c.semantics.meaning || null : null])")
+    assert got == [["id", "bound", True, None], ["amt", "bound", True, "金额"],
+                   ["etl_time", "technical", True, None], ["memo", "unbound", True, None],
+                   ["extra", "unbound", False, "只在文档里"], ["dt", "technical", False, None]]
+
+
+def test_the_column_filter_keeps_a_kind_and_looks_in_both_sources() -> None:
+    catalog = [{"column": "id", "to": "identifier"}, {"column": "amt", "to": "attribute", "ref_name": "收款金额"},
+               {"column": "etl_time", "to": "technical"}]
+    semantics = [{"column": "id", "meaning": "主键"}, {"column": "note", "meaning": "备注说明"}]
+    call = (f"const cs = m.mergedColumns({json.dumps(catalog, ensure_ascii=False)}, "
+            f"{json.dumps(semantics, ensure_ascii=False)}); "
+            "return [m.keptColumns(cs, '', 'all'), m.keptColumns(cs, '', 'bound'), m.keptColumns(cs, '', 'technical'),"
+            " m.keptColumns(cs, '金额', 'all'), m.keptColumns(cs, '主键', 'all'), m.keptColumns(cs, '说明', 'unbound'),"
+            " m.keptColumns(cs, 'ETL', 'bound')];")
+    got = _module("table", f"(() => {{ {call} }})()")
+    assert got == [[0, 1, 2, 3], [0, 1], [2], [1], [0], [3], []]
+
+
+def test_a_table_is_titled_by_its_readable_name_or_its_last_segment() -> None:
+    got = _module("table", "(() => { const names = new Map([['db.a', '应收明细']]);"
+                  " return [m.tableTitle(names, 'db.a'), m.tableTitle(names, 'db.dim_dict', true),"
+                  " m.tableTitle(names, 'db.only_doc'), m.tableTitle(null, 'x')]; })()")
+    assert got == ["应收明细", "码值表（dim_dict）", "only_doc", "x"]
+
+
+def test_a_measure_column_splits_into_its_table_and_column() -> None:
+    got = _module("metric", "[m.splitColumn('db.t.amount'), m.splitColumn('t.c'), m.splitColumn('solo')]")
+    assert got == [{"table": "db.t", "column": "amount"}, {"table": "t", "column": "c"},
+                   {"table": "", "column": "solo"}]
+
+
+def test_a_relation_reads_as_two_sentences_and_says_where_it_was_seen() -> None:
+    rel = {"from": "a", "to": "b", "kind": "association", "cardinality": {"from": "1", "to": "0..*"},
+           "joins": {"count": 3, "on": []}, "source_joins": {"count": 1, "on": []}}
+    got = _module("shared", f"(() => {{ const n = (id) => ({{a: '合同', b: '收款'}})[id];"
+                  f" const r = {json.dumps(rel)};"
+                  " return [m.cardinalityLine(r, n), m.cardinalityLine({...r, kind: 'participation'}, n),"
+                  " m.cardinalityLine({...r, cardinality: null}, n), m.evidenceLine(r),"
+                  " m.evidenceLine({joins: null, source_joins: {count: 2}}), m.evidenceLine({})]; })()")
+    assert got == ["每个合同可以对应多个收款；每个收款对应恰好 1 个合同", None, None,
+                   "加工 SQL 里目录表之间关联过 3 次，生产任务内关联过 1 次", "加工 SQL 里生产任务内关联过 2 次",
+                   "加工 SQL 里没有见到这条关联，是从字段含义推出来的"]

@@ -499,7 +499,7 @@ export function drawGraph(graph, options = {}) {
     const anchor = el("a", { href: href("concept", node.id) },
       el("text", { x: node.x, y: node.y - 3, "text-anchor": "middle" }, node.label));
     const cls = "node" + (node.centre ? " centre" : "") + (node.expanded ? " added" : "") + (node.open ? " open" : "");
-    const group = el("g", { class: cls }, el("title", {}, `${node.name}（${node.id}）`), rect, anchor,
+    const group = el("g", { class: cls }, el("title", {}, node.name), rect, anchor,
       el("text", { x: node.x, y: node.y + 13, "text-anchor": "middle", class: "sub" }, node.sub));
     if (options.onNode && !node.centre) {
       group.setAttribute("tabindex", "0");
@@ -689,7 +689,7 @@ export function drawMap(graph, { onSelect } = {}) {
   const nodes = el("g", {});
   for (const node of layout.nodes) {
     const group = el("g", { class: "node", tabindex: 0, role: "button", "aria-label": `${node.name}：看摘要` },
-      el("title", {}, `${node.name}（${node.id}）`),
+      el("title", {}, node.name),
       el("rect", { x: node.x - node.w / 2, y: node.y - node.h / 2, width: node.w, height: node.h, rx: 6 }),
       el("text", { x: node.x, y: node.y - 3, "text-anchor": "middle" }, node.label),
       el("text", { x: node.x, y: node.y + 13, "text-anchor": "middle", class: "sub" }, node.sub));

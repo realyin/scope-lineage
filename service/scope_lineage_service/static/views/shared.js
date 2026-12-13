@@ -2,7 +2,7 @@
 // the tables' readable names (fetched once a minute at most), chips, tabs, relation
 // wording and the page scaffolding. Catalog text only ever becomes text nodes (dom.js).
 
-import { answer, domainClass, h, href, icon } from "../dom.js";
+import { answer, domainClass, emptyState, h, href, icon, loadInto } from "../dom.js";
 
 const FRESH_MS = 60_000;
 const cache = new Map();
@@ -181,7 +181,7 @@ export function sectionHead(title, aside, more) {
 
 export function crumbs(...parts) {
   const items = [h("a", { href: "#/" }, "业务全景")];
-  for (const part of parts) items.push(h("span", { "aria-hidden": "true" }, "/"), part);
+  for (const part of parts.filter(Boolean)) items.push(h("span", { "aria-hidden": "true" }, "/"), part);
   return h("nav", { class: "crumbs", "aria-label": "位置" }, items);
 }
 
@@ -241,4 +241,161 @@ export function tabs(defs, initial) {
     choose(start, false);
   }
   return [bar, body];
+}
+
+// ------------------------------------------------------------------ lists the pages share
+
+export const AGGREGATION_WORDS = { sum: "求和", count: "计数", count_distinct: "去重计数", avg: "平均",
+  min: "最小值", max: "最大值", ratio: "比率", other: "其他" };
+export const TABLE_KIND_WORDS = { core: "核心表", extension: "扩展表", dependent: "从属表", event_detail: "事件明细表",
+  state_history: "状态历史表", identifier_map: "标识对照表", role_view: "角色视图", summary: "汇总表",
+  intermediate: "中间表" };
+export const TIME_WORDS = { snapshot: "每日快照", incremental: "增量", zipper: "拉链", unknown: "时间形态未知" };
+export const RULE_KIND_WORDS = { unique: "唯一", cardinality: "数量", mandatory: "必填", value_domain: "取值范围",
+  referential: "引用", temporal: "时间范围", state_transition: "状态变化", derivation: "算法",
+  business_rule: "业务规则" };
+
+/** Table rows (``/api/list?kind=tables`` items): the readable name, then what it is. */
+export function tableList(items, names, { concept = true } = {}) {
+  return h("div", { class: "card" }, h("ul", { class: "list" }, items.map((row) => h("li", {},
+    h("a", { class: "row-link", href: href("table", row.table) },
+      h("div", { class: "row-main" }, h("div", { class: "title" }, tableName(names, row.table)),
+        h("div", { class: "meta muted" }, [TABLE_KIND_WORDS[row.kind] || "表", TIME_WORDS[row.time] || null,
+          row.columns !== undefined ? `${row.columns} 列` : null,
+          concept && row.concept ? `承载「${row.concept.name}」` : null].filter(Boolean).join("，"))),
+      row.table_status === "deprecated" ? statusBadge("deprecated")
+        : row.open_questions ? openBadge(row.open_questions) : statusBadge(row.status))))));
+}
+
+/** Metric rows (``/api/list?kind=metrics`` items or a concept's metrics). */
+export function metricList(items, { concept = true } = {}) {
+  return h("div", { class: "card" }, h("ul", { class: "list" }, items.map((metric) => h("li", {},
+    h("a", { class: "row-link", href: href("metric", metric.id) },
+      h("div", { class: "row-main" }, h("div", { class: "title" }, metric.name),
+        metric.definition ? h("div", { class: "desc" }, metric.definition) : null,
+        h("div", { class: "meta muted" }, [AGGREGATION_WORDS[metric.aggregation] || null,
+          concept && metric.on ? `在「${metric.on.name}」上` : null,
+          metric.unit ? `单位 ${metric.unit}` : null].filter(Boolean).join("，"))),
+      statusBadge(metric.status))))));
+}
+
+/** Open questions (``/api/questions`` items), each opening the questions page at its
+ * table; ``more`` the params of the full list. */
+export function questionList(board, names, more) {
+  if (!board) return emptyState("取不到待确认问题", "服务启动时没有给表语义文档，或者请求失败了。");
+  if (!board.items.length) return emptyState("没有待确认问题", "这里的表语义文档里没有未答的问题。");
+  return [h("div", { class: "card" }, h("ul", { class: "list" }, board.items.map((item) => h("li", {},
+    h("a", { class: "row-link", href: href("questions", null, { table: item.table, status: "open" }) },
+      h("div", { class: "row-main" }, h("div", { class: "desc" }, item.text || item.missing || ""),
+        h("div", { class: "meta muted" }, item.table ? tableName(names, item.table) : null))))))),
+  h("p", { class: "more-line" }, h("a", { href: href("questions", null, { status: "open", ...more }) },
+    board.total > board.items.length ? `全部 ${board.total} 个` : "在待确认问题页回答"))];
+}
+
+/** A card in the side rail. */
+export function railCard(title, ...body) {
+  return h("section", { class: "card" }, title ? h("h3", {}, title) : null, body);
+}
+
+/** The 技术信息 fold: ids and physical names, each copyable. */
+export function techCard(pairs) {
+  const shown = pairs.filter(([, value]) => value !== null && value !== undefined && value !== ""
+    && !(Array.isArray(value) && !value.length));
+  return h("section", { class: "card" }, h("details", { class: "tech" }, h("summary", {}, "技术信息"),
+    h("dl", { class: "kv" }, shown.map(([label, value]) => [h("dt", {}, label),
+      h("dd", {}, (Array.isArray(value) ? value : [value]).map((v) => h("div", {}, copyable(v))))]))));
+}
+
+/** A fact card of an overview. */
+export function factCard(title, body, tone) {
+  return h("section", { class: tone ? `card fact ${tone}` : "card fact" }, h("h3", {}, title), body);
+}
+
+/** A long text cut to a few lines, with a button to show all of it. */
+export function clamped(value) {
+  const p = h("p", { class: "clamp" }, value);
+  const button = h("button", { class: "more-btn", type: "button", hidden: true }, "展开");
+  button.addEventListener("click", () => {
+    const shut = p.classList.toggle("clamp");
+    button.textContent = shut ? "展开" : "收起";
+  });
+  requestAnimationFrame(() => { if (p.scrollHeight > p.clientHeight + 2) button.hidden = false; });
+  return [p, button];
+}
+
+/** A tab's body that fetches when first shown: skeleton, then the render, an empty state
+ * or the error with a retry (``loadInto``). */
+export function lazy(fetcher, render, options) {
+  const box = h("div", {});
+  loadInto(box, fetcher, render, options);
+  return box;
+}
+
+/** A 「问关于 X 的数」 and 「在全局图中查看」 pair of buttons. */
+export function detailActions(name, focus) {
+  return h("div", { class: "actions" },
+    focus ? actionLink("在全局图中查看", href("map", null, { focus }), "map") : null,
+    actionLink(`问关于${name}的数`, askAbout(name), "ask"));
+}
+
+// ------------------------------------------------------------------ relation rows
+
+/** A relation's cardinality as two plain sentences, or null for a participation or a
+ * relation without one. ``nameOf`` gives a concept's name. */
+export function cardinalityLine(rel, nameOf) {
+  if (!rel || !rel.cardinality || rel.kind === "participation") return null;
+  const a = nameOf(rel.from);
+  const b = nameOf(rel.to);
+  return `每个${a}${cardWords(rel.cardinality.to)}${b}；每个${b}${cardWords(rel.cardinality.from)}${a}`;
+}
+
+/** Where the catalog saw a relation used: 「目录表之间关联过 3 次，生产任务内 1 次」, or that
+ * it was not seen (read from the columns' meaning). */
+export function evidenceLine(rel) {
+  const parts = [];
+  if (rel.joins && rel.joins.count) parts.push(`目录表之间关联过 ${rel.joins.count} 次`);
+  if (rel.source_joins && rel.source_joins.count) parts.push(`生产任务内关联过 ${rel.source_joins.count} 次`);
+  return parts.length ? `加工 SQL 里${parts.join("，")}` : "加工 SQL 里没有见到这条关联，是从字段含义推出来的";
+}
+
+function conceptChipOf(nodes, byId, conceptId) {
+  const node = nodes.get(conceptId);
+  const domain = node && node.domain ? byId.get(node.domain.id) : null;
+  return node ? h("a", { class: `chip ${(domain || {}).cls || "dx"}`, href: href("concept", conceptId) },
+    h("span", { class: "dot" }), node.name) : h("span", { class: "chip dx" }, "（目录外的概念）");
+}
+
+/** One row per pair of concepts: the sentence, the cardinality when one relation, and with
+ * ``detail`` each relation's evidence, join conditions, key columns and ids (folded). */
+export function relationItem(group, nodes, byId, { detail = false } = {}) {
+  const nameOf = (id) => (nodes.get(id) || {}).name || "（目录外的概念）";
+  const one = group.rels.length === 1 ? group.rels[0] : null;
+  const card = one ? cardinalityLine(one, nameOf) : null;
+  const status = group.rels.every((r) => r.status === "confirmed") ? statusBadge("confirmed")
+    : group.rels.some((r) => r.status === "deprecated") ? statusBadge("deprecated") : statusBadge("drafted");
+  const more = detail ? h("details", { class: "rel-more" }, h("summary", {}, group.rels.length > 1
+    ? `${group.rels.length} 条关系的依据` : "依据"),
+  group.rels.map((rel) => h("div", { class: "rel-one" },
+    group.rels.length > 1 ? h("div", { class: "title" }, rel.kind === "participation" ? "参与" : rel.name || "关联",
+      " ", statusBadge(rel.status)) : null,
+    group.rels.length > 1 && cardinalityLine(rel, nameOf) ? h("div", { class: "rel-card" }, cardinalityLine(rel, nameOf)) : null,
+    h("div", { class: "rel-card" }, evidenceLine(rel)),
+    [...((rel.joins && rel.joins.on) || []), ...((rel.source_joins && rel.source_joins.on) || [])].length
+      ? h("ul", { class: "plain mono small" }, [...((rel.joins && rel.joins.on) || []),
+        ...((rel.source_joins && rel.source_joins.on) || [])].map((on) => h("li", {}, on))) : null,
+    (rel.keys || []).length ? h("div", { class: "rel-card" }, "外键列：",
+      rel.keys.map((key, i) => [i ? "；" : "", h("span", { class: "mono" }, key.column),
+        key.to && key.to.length ? ` → ${key.to.join("、")}` : ""])) : null,
+    h("div", { class: "copy-line" }, copyable(rel.id))))) : null;
+  return h("li", { class: "row-link" }, h("div", { class: "row-main" },
+    h("div", { class: "rel-sentence" }, conceptChipOf(nodes, byId, group.from),
+      h("span", { class: "verb" }, groupVerb(group)), conceptChipOf(nodes, byId, group.to)),
+    card ? h("div", { class: "rel-card" }, card) : null,
+    detail && one ? h("div", { class: "rel-card" }, evidenceLine(one)) : null,
+    more), status);
+}
+
+export function relationCard(groups, nodes, byId, options) {
+  return h("div", { class: "card rel-list" }, h("ul", { class: "list" },
+    groups.map((group) => relationItem(group, nodes, byId, options))));
 }

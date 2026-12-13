@@ -814,3 +814,48 @@ a.button {
   /* the panorama's names would be too small to read; the domain cards below say the same */
   .v2 .overview .panorama { display: none; }
 }
+/* ------------------------------------------------------------------ detail pages (P2) */
+.v2 .pad { padding: 16px 18px; }
+.v2 .card.pad + .card.pad { margin-top: 14px; }
+.v2 .small { font-size: 12.5px; }
+.v2 .prose { white-space: pre-wrap; font-size: 13.5px; }
+.v2 .fact.good { border-top: 3px solid var(--ok); }
+.v2 .fact.bad { border-top: 3px solid var(--danger); }
+.v2 .fact.warn { border-top: 3px solid var(--warn); }
+.v2 .fact ul.plain, .v2 .fact .plain { margin: 0; padding-left: 1.1em; font-size: 13.5px; display: flex; flex-direction: column; gap: 4px; }
+.v2 .fact .kv { font-size: 13.5px; }
+.v2 .section > .fact + .fact { margin-top: 14px; }
+.v2 .fact .badge { margin-right: 4px; }
+.v2 .notice-inline { background: var(--warn-soft); border-radius: var(--r-m); padding: 8px 12px; font-size: 13.5px; margin-top: 8px; }
+.v2 .detail-head .sub { margin-top: 4px; color: var(--muted); }
+.v2 .rel-more { margin-top: 8px; font-size: 13px; }
+.v2 .rel-more > summary { cursor: pointer; color: var(--accent); width: fit-content; }
+.v2 .rel-one { border-left: 3px solid var(--line); padding: 6px 0 6px 10px; margin: 8px 0 0; display: flex; flex-direction: column; gap: 4px; }
+.v2 .rel-one .title { font-weight: 500; }
+.v2 .rel-one ul.plain { margin: 0; padding-left: 1.1em; }
+.v2 .copy-line { margin-top: 2px; }
+.v2 .table-card { padding: 0; overflow: hidden; }
+.v2 .table-card .table-wrap { overflow-x: auto; }
+.v2 .table-card .table th { position: static; }
+.v2 .columns-table td:nth-child(2) { min-width: 14em; }
+.v2 .columns-table .col-expr { min-width: 14em; max-width: 26em; overflow-wrap: anywhere; }
+.v2 .columns-table .badge { margin-top: 4px; }
+.v2 .column-detail td { background: var(--sunken); }
+.v2 .column-detail .kv { font-size: 13px; }
+.v2 .btn.small { height: 28px; padding: 0 10px; font-size: 12.5px; }
+.v2 .attr-groups { display: flex; flex-direction: column; gap: 12px; }
+.v2 .attr-group > summary { cursor: pointer; padding: 12px 16px; font-weight: 500; display: flex; gap: 8px; align-items: center; }
+.v2 .attr-group > summary .n { font-size: 12px; background: var(--sunken); color: var(--muted); border-radius: 999px; padding: 0 7px; font-weight: 500; }
+.v2 .attr-group[open] > summary { border-bottom: 1px solid var(--line); }
+.v2 .graph-card { overflow: hidden; }
+.v2 .steps { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; }
+.v2 .card pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; }
+.v2 .tech > summary { cursor: pointer; }
+.v2 details { background: none; border: 0; border-radius: 0; margin: 0; }
+.v2 details > summary { padding: 0; font-weight: 500; }
+.v2 .line { margin-top: 4px; font-size: 13px; }
+.v2 .line .mono { font-size: 12.5px; }
+.v2 .clamp-box { max-height: 15em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 80%, transparent); mask-image: linear-gradient(#000 80%, transparent); }
+.v2 .columns-table td.col-bind { min-width: 12em; }
+.v2 .columns-table .lineage { color: var(--muted); margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.v2 .columns-table td.col-name { white-space: normal; overflow-wrap: anywhere; min-width: 9em; max-width: 14em; }

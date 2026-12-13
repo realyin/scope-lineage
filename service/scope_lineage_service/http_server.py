@@ -127,7 +127,7 @@ STATIC_FILES = {
     "/askview.js": ("askview.js", "text/javascript; charset=utf-8"),
     # the pages rebuilt in the redesign, one module each (views.js re-exports them)
     **{f"/views/{name}.js": (f"views/{name}.js", "text/javascript; charset=utf-8")
-       for name in ("shared", "home", "domain")},
+       for name in ("shared", "home", "domain", "concept", "table", "metric")},
     # third-party code, vendored unchanged (name carries the version; see VENDOR_CACHE)
     "/vendor/cytoscape-3.35.1.min.js": ("vendor/cytoscape-3.35.1.min.js",
                                         "text/javascript; charset=utf-8"),
@@ -602,6 +602,14 @@ ENDPOINTS = [
         "params": {"table": "required: db.table"},
     },
     {
+        "method": "GET", "path": "/api/code-sets",
+        "description": "The code sets whose values a dictionary table holds, each with its "
+                       "values and how they are looked up (code_column, meaning_columns, "
+                       "key_column, filter, valid_from, valid_to as the catalog gives them). "
+                       "404 when the table holds none. " + BROWSE_NOTE,
+        "params": {"table": "required: db.table (any spelling the catalog knows)"},
+    },
+    {
         "method": "GET", "path": "/api/units",
         "description": "The unit of each of one table's measure columns, with the mark the "
                        "context pack prints when the table-semantics documents do not give "
@@ -792,6 +800,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
             "/api/ask/models/default": {"POST": self._models_default},
             "/api/ask/common": {"GET": self._ask_common},
             "/api/semantics": {"GET": self._semantics},
+            "/api/code-sets": {"GET": self._code_sets},
             "/api/units": {"GET": self._units},
             "/api/questions": {"GET": self._questions},
             # Answered 404 not_configured when the server was started without --owners.
@@ -1133,6 +1142,20 @@ class CatalogHandler(BaseHTTPRequestHandler):
         params.json_only()
         table = params.one("table", required=True)
         self._answer(lambda: self.server.state.table_units(table), "json", nothing_found=404)
+
+    def _code_sets(self, query: str) -> None:
+        params = _Params(query, {"table"})
+        params.json_only()
+        table = params.one("table", required=True)
+        held = CatalogView(self.server.state.inputs().document).code_sets_in(table)
+        if not held:
+            raise RequestError(404, "not_found", f"the catalog knows no code values held in {table}")
+        sets = []
+        for code_set in held:
+            lookup = {key: value for key, value in (code_set.get("lookup") or {}).items() if key != "table"}
+            sets.append({"id": code_set["id"], "name": code_set["name"], "status": code_set.get("status"),
+                         "values": code_set.get("values") or [], **lookup})
+        self._send_json(200, {"table": held[0]["lookup"]["table"], "code_sets": sets})
 
     def _semantics(self, query: str) -> None:
         params = _Params(query, {"table"})
