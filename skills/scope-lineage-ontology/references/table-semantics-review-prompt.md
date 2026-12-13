@@ -7,6 +7,8 @@
 ## 源表（材料包开头写「源表」时）
 
 对照元数据注释与第 6 节读者规则行核对，不对照 SQL：凡出现加工、规则、上游、`proven` 即错；读者的过滤被写成本表事实（任何字段：what、row、scope、good_for、列含义）即「高」；第 16 项写「无」。
+读者的读法标明了是读者的、却放进 row、good_for 或列含义（写作提示词要求放 `summary.watch` 或列的 `watch`）定「中」。
+给「应改成」时守校验的规矩：源表的 `scope` 来源只能是 comment / metadata / confirmed（不能写 inferred），列的 `derivation` 写空串，没有 `rules`、`rule_refs`、`source_columns`；注释没写的范围不要让写进 scope，改让写进 `summary.watch` 或 `questions`。
 
 ## 逐项核对（每项都对照 SQL 原文）
 1. 一行是什么：驱动表的自然粒度；多分支时各分支一行是什么；一条源记录是否拆成多行；复合键的唯一范围。列的 `category` 按列本身归类，不因为它是复合键成员就要求改成 `identifier`。
