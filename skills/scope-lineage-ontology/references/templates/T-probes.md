@@ -34,7 +34,7 @@ for p in sys.argv[1:]:
 2. 每张有 open 问题的表的文档 `{RUN}/docs/<表>.json`：列的 `category`（`identifier`、`foreign_identifier` 是标识类）、`source_columns`、
    `summary.row`（粒度列）、问题的 `about`。
 3. 每张表的材料包 `{RUN}/packets/<表>/packet.md`，要结构化细节时读同目录的 `packet.json`：`target.columns`（列、`partition` 标出分区列）、
-   `inputs`（输入表、它们的列、`partition_columns`）。查询只能读本表和它的输入表，列只能用这里有的。
+   `inputs`（输入表、它们的列、`partition_columns`）。查询只能读本表和它的输入表，列只能用这里有的。源表（材料包开头写「源表」，`packet.json` 的 `kind` 是 `source`）没有输入表：查询只读本表，观测落在本表名下（`summary.row.observed`、`column:<列>.observed_values`），不写 `input:`。
 4. 只在规则说不清某个字段时，查 `{SCHEMAS}/question-probes.schema.json`。
 5. 只在返工模式读：现有的 `{RUN}/probes/question-probes.json`。
 

@@ -1,0 +1,146 @@
+{
+  "doc_format": "table-semantics/1",
+  "kind": "source",
+  "table": "demo_ods.ods_core_customer_df",
+  "packet_digest": "227cde24bf9a3374",
+  "generator": {
+    "prompt": "table-semantics-prompt@18",
+    "model": "hand-written example"
+  },
+  "summary": {
+    "what": "源表：核心系统导出的客户注册记录，按 dt 分区；这份语料里没有任务写它。",
+    "row": {
+      "text": "一条客户注册记录；同一个客户号在一个分区里可能有多条（读它的任务按客户号去重、取最后更新的一条）。",
+      "grain_columns": [
+        "cust_no",
+        "update_ts",
+        "dt"
+      ],
+      "grain_source": "inferred",
+      "unique": "unknown",
+      "note": "表结构没有声明主键；读者按客户号去重，推断同一客户号可能有多条。",
+      "sources": [
+        "metadata",
+        "inferred"
+      ],
+      "confidence": "low"
+    },
+    "refresh": {
+      "cycle": "unknown",
+      "time": "unknown",
+      "how_to_read": "按 dt 分区读；一个分区是全量还是增量，材料没有说明。",
+      "sources": [
+        "metadata"
+      ],
+      "confidence": "low"
+    },
+    "scope": [],
+    "upstream": [],
+    "downstream": [
+      {
+        "task": "dwd_party_customer_info_daily",
+        "table": "demo_dwd.dwd_party_customer_info_df"
+      }
+    ],
+    "good_for": [
+      "追查客户主表某一列的原始值"
+    ],
+    "not_for": [
+      "直接按客户统计：同一客户号可能有多条，先按客户号去重（客户主表已做）"
+    ],
+    "watch": [
+      {
+        "text": "注册时间、更新时间是秒级时间戳。",
+        "kind": "risk",
+        "refs": [
+          "column:register_ts",
+          "column:update_ts"
+        ]
+      }
+    ],
+    "questions": [
+      {
+        "id": "q1",
+        "text": "一个 dt 分区是当天的全量，还是当天新增与更新的记录？",
+        "about": [
+          "summary.refresh"
+        ],
+        "status": "open"
+      }
+    ]
+  },
+  "columns": [
+    {
+      "column": "cust_no",
+      "meaning": "客户号",
+      "category": "identifier",
+      "derivation": "",
+      "sources": [
+        "comment"
+      ],
+      "confidence": "high"
+    },
+    {
+      "column": "verified_no",
+      "meaning": "实名客户号",
+      "category": "identifier",
+      "derivation": "",
+      "sources": [
+        "comment"
+      ],
+      "confidence": "high"
+    },
+    {
+      "column": "gender",
+      "meaning": "性别码",
+      "category": "state",
+      "derivation": "",
+      "sources": [
+        "comment"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "column": "register_ts",
+      "meaning": "注册时间（秒级时间戳）",
+      "category": "time",
+      "derivation": "",
+      "sources": [
+        "comment"
+      ],
+      "confidence": "high"
+    },
+    {
+      "column": "verify_flag",
+      "meaning": "实名标志",
+      "category": "state",
+      "derivation": "",
+      "sources": [
+        "comment"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "column": "update_ts",
+      "meaning": "最后更新时间（秒级时间戳）",
+      "category": "time",
+      "derivation": "",
+      "sources": [
+        "comment"
+      ],
+      "confidence": "high"
+    },
+    {
+      "column": "dt",
+      "meaning": "分区日期",
+      "category": "time",
+      "derivation": "",
+      "sources": [
+        "metadata",
+        "comment"
+      ],
+      "confidence": "high"
+    }
+  ],
+  "rules": []
+}

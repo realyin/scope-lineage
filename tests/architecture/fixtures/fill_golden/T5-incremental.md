@@ -288,6 +288,8 @@ e. **拉链表**：时间语义是 `zipper` 的表，在分组方案的「说明
 | --- | --- | --- | --- |
 ```
 
+digest 写 `- Source table: …` 的表是源表（语料里没有任务写它）：同一概念已有被任务写的核心表时分成 `extension`（或按实际关系选别的类型），
+没有时可以是 `core`；它的粒度不会是 `proven`。
 表现类型只能是 `core` / `extension` / `dependent` / `event_detail` / `state_history` / `identifier_map` / `role_view` /
 `summary` / `intermediate`；时间语义只能是 `snapshot` / `incremental` / `zipper` / `unknown`，按 digest 的 Time 一行定。
 组名用小写英文、数字、`_`、`-`。

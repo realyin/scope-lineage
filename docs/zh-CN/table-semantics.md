@@ -84,6 +84,23 @@ scope-lineage catalog render out/catalog/ontology.json --out out/pages \
 血缘文档：有 `--tables` 时只留写这张表的文档；没有时再加上它各输入表的生产文档，用这些文档建表卡。材料包与
 全量运行完全一致；摘要行的任务数就是读了多少份文档。
 
+### 源表
+
+只被任务读、语料里没有任务写的表叫**源表**（表卡 `produced_by` 为空、`consumed_by` 不为空）。默认不为源表打包；用
+`--only` 点名时照样生成材料包，`packet.json` 带 `"kind": "source"` 和 `readers`，`packet.md` 开头写明「源表」：
+
+- 第 1 节是它的元数据，第 2、3 节与 4.1–4.3 为空，4.4 列出读它的任务；
+- 第 6 节「读它的任务」逐个读者列出读到的列、读者在这张表上的过滤 / 关联 / 去重规则，以及读者从它写出的列（经子查询与 CTE 追到源列）。
+  这些是读者自己的口径，不是源表的范围。
+
+三种情形拒绝打包（退出码 1）：语料里没有任务读写这个表名（`the corpus neither writes nor reads a table named …`）；源表
+没有元数据（`no metadata for source table …: a table only read needs --schema columns`）；某个任务的 SQL 写这张表、
+血缘里却没有这次写入（`… is written by task … but its lineage has no write (…)`，判断时先去掉注释和字符串）。
+摘要行多一个 `source_tables=N`，其后每张源表一行 `source table: <表>`。
+
+源表的文档写 `"kind": "source"`，不写 `task` / `tasks` / `steps`（Schema 拒绝），`rules`、`upstream` 为空。示例见
+`examples/table-semantics-source/demo_ods.ods_core_customer_df.json`。
+
 ### 材料包里有什么
 
 `packet.json`（`table-semantics-packet/1`）与 `packet.md` 装的是同一批事实；校验读 JSON，模型读 markdown。
@@ -299,6 +316,7 @@ R6）与 `values`（过滤所在 scope 沿单输入链读到内联 VALUES 列表
 | `concept` | 可选，链接本体目录：`concept:<id>` 与本表的表现类型 |
 | `confirmed[]` | 由 `semantic confirm` 写入：每条已套用的确认（`target`、`by`、`date`；`input:` 的记录另带 `columns`） |
 | `observed_inputs[]` | 只由 `semantic confirm` 按 `input:<db.table>` 确认写入：平台查询对本表所读输入表的观测（见 `semantic confirm` 下的「观测事实」） |
+| `kind` | 可选，只能是 `source`：源表文档（见「源表」）；这时不写 `task` / `tasks` / `steps`，其余文档必须写 `steps` 与 `task` 或 `tasks` |
 
 ### 来源与置信
 
@@ -476,6 +494,11 @@ Validated 1 document(s): 0 clean, 1 with failures, 0 with warnings only, 0 with 
 | 1 | 至少一份文档有 Schema 错误或交叉检查失败（`packet_digest` 过期、没有材料包都算；报告照常打印），或目录里没有 JSON |
 | 2 | 文档目录或 `--packets` 不存在，或确认文件读不了、不合 Schema |
 
+
+**源表文档**：材料包是源表而文档没写 `kind: source`（或反过来）时，在 `kind` 处报 FAIL（`reason_code: stale`），按材料包重写。
+源表文档仍跑同样编号的检查，其中几项换成源表的判法：不能有 `rules`、`summary.upstream`、`observed_inputs`、`source_columns`，
+粒度不能是 `proven`；来源只能是 `comment` / `metadata` / `inferred` / `confirmed`，范围（`scope`）不能是 `inferred`
+（读者的过滤是读者的口径）；码值只认注释和确认，读者的 SQL 不算依据。
 ## 独立审读与修订
 
 `semantic validate` 保证的是形式：每列都写了、出处在血缘里、规则照抄了原文、时间语义与分区一致、行数放大被点名。它保证不了含义——一个派生列在什么情况下为空、页面写的是目标码还是原码、回填的 0 是「真的为 0」还是「没有值」、取数说明和适用说明是否互相矛盾，这些在真实验收里都出现过「校验全过、内容却错」的页面。

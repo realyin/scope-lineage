@@ -5,13 +5,14 @@
 | 任意 | `no such file or directory: uv run …` | 127 | 用函数 `sl`（0.2 第 1 条） |
 | 读 YAML 的命令 | 报缺 PyYAML | 2 | `--extra catalog`（S0） |
 | `parse` | 摘要行 `failed` / `input_failed` 不为 0 | 0 或非 0 | S1 |
-| `semantic packet` | `no table written by the corpus is named …` | 1 | S3：表名 |
+| `semantic packet` | `the corpus neither writes nor reads a table named …` | 1 | S3：表名 |
+| `semantic packet` | `no metadata for source table …` / `… is written by task … but its lineage has no write` | 1 | S3：源表 |
 | `semantic validate` | 汇总行 `N with failures`（N ≥ 1）；含第 8 项过期、没有材料包 | 1 | S5（工具早于 0.8.0 时退出 0，照样按汇总行判）；报告照常写出 |
 | `semantic validate` | `FAIL [8 digest] … 材料包变了，按新材料包整份重写 …` | 1 | S4 重写准备，整份重写 |
 | `semantic validate --only` | `--only: no document for …` | 1 | 附录 A |
 | `semantic validate` | 目录或 `--packets` 不存在 | 2 | 路径写错 |
 | `semantic status` | 有表过期或无效 | 0 | 正常；看阶段和标记 |
-| `status` / `validate` / `catalog digest` / `semantic packet` | 一行空表名的 `no_packet`；`--only: no document for ` 或 `no table written by the corpus is named ` 后面是空的 | 0 / 1 | 漏了 `load_tables`（0.2 第 5 条） |
+| `status` / `validate` / `catalog digest` / `semantic packet` | 一行空表名的 `no_packet`；`--only: no document for ` 或 `the corpus neither writes nor reads a table named ` 后面是空的 | 0 / 1 | 漏了 `load_tables`（0.2 第 5 条） |
 | 任意 | `sl: command not found`，或路径以 `/docs`、`/packets` 开头 | 127 / 2 | 漏了 `. <RUN>/env.sh`（0.1） |
 | `fill` | `未填的占位：{…}`；`缺参数：…` | 1 | 补上那几个 `KEY=值` 再跑 |
 | `fill` | `没有占位 {…}：模板选错了…`；`的 MODE 只能是：…` | 1 | 模板或模式选错了：按报错和本手册那一步的命令改，不要删参数硬过 |

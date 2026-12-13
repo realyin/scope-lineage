@@ -211,7 +211,7 @@ def _table_action(run: Path, row: dict, passes: int = 1) -> tuple[str, str]:
     if "doc_misfiled" in flags:
         return "S4", "停：doc_misfiled，按附录 A 最后一行把 docs/ 里的文件改回 docs/<table>.json"
     if stage == "no_packet":
-        return "S3", "建材料包（核对 tables.txt 拼写，不带 catalog 前缀）"
+        return "S3", "建材料包（核对 tables.txt 拼写，不带 catalog 前缀；源表要在 source_candidates.tsv 里且有表结构）"
     if stage == "packet":
         return "S4", "S4 新写（T1）"
     if stage == "drafted" and "packet_stale" in flags:

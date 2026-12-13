@@ -188,3 +188,15 @@ def test_a_kind_mismatch_reads_as_a_stale_packet(packets) -> None:
     document["table"] = SOURCE
     entry = check_file(document, packet, "x.json")
     assert report_flags({"tables": [entry]}) == {SOURCE: ["packet_stale"]}
+
+
+def test_the_published_source_example_passes(packets) -> None:
+    """``examples/table-semantics-source/<SOURCE>.json`` is what the docs point a writer at."""
+    import json
+
+    from .table_semantics_demo import EXAMPLES
+
+    packet = packet_of(packets, SOURCE)
+    document = json.loads((EXAMPLES.parent / "table-semantics-source" / f"{SOURCE}.json").read_text(encoding="utf-8"))
+    entry = check_file(document, packet, "x.json")
+    assert entry["schema_errors"] == [] and entry["failures"] == []

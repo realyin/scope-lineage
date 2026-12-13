@@ -375,6 +375,11 @@ representation per table).
 | `replaced_by` | no | the table that replaces a deprecated one |
 | `bindings` | yes | `[{column, to, ref?, via?, relation?, derivation?, time_role?, code_map?, code_sets?, code_sets_by?, holds?, lang?}]` |
 
+A source table (read only, no task in the corpus writes it; table semantics `kind: source`, `Source table` in the
+digest) can have a representation too: `extension` or another kind when a written core table of the same concept
+exists, `core` when none does; its `grain.source` is only `declared` / `inferred`; its `evidence` names the table or a
+task that reads it.
+
 A binding's optional `time_role` says what time the column carries: `valid_from` /
 `valid_to` (the validity window of a zipper row), `partition`, `event_time`, `record_time`
 (when the row was written) or `business_date` (the business day it counts for).
