@@ -300,3 +300,20 @@ a.button {
 .map-label.hot { display: inline; }
 .linkish { background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; font: inherit; }
 @media (max-width: 900px) { .map-wrap { grid-template-columns: 1fr; } }
+
+.head-line { margin-top: -4px; }
+.key-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin: 12px 0; }
+.key-cards .card h3 { margin: 0 0 6px; font-size: 14px; color: var(--muted); }
+.page-toc { margin: 10px 0 4px; color: var(--muted); }
+.attr-list { columns: 2 260px; margin: 4px 0 8px; }
+.first-screen { border-left: 3px solid var(--accent); padding: 4px 12px; margin: 10px 0; background: var(--panel); }
+.tab-bar { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 14px 0 8px; flex-wrap: wrap; }
+.tab-bar button { border: 1px solid var(--line); border-bottom: none; background: none; padding: 6px 12px; border-radius: 6px 6px 0 0; cursor: pointer; color: var(--muted); font: inherit; }
+.tab-bar button[aria-selected="true"] { background: var(--panel); color: var(--text); font-weight: 600; }
+.home-blocks { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.home-blocks .card ol, .home-blocks .card ul { padding-left: 1.2em; margin: 4px 0; }
+.home-search { display: flex; gap: 6px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
+.home-search input { flex: 1 1 260px; min-width: 200px; }
+.inline-list { display: flex; flex-wrap: wrap; gap: 6px 16px; list-style: none; padding: 0; }
+.page-toc button + button::before { content: "· "; color: var(--muted); padding-right: 4px; }
+.page-toc button { margin-right: 4px; }

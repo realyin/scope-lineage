@@ -84,9 +84,11 @@ from scope_lineage.render.catalog_browse import (
 )
 from scope_lineage.render.catalog_query import QUERY_KINDS
 from scope_lineage.render.catalog_search import SEARCH_KINDS
+from scope_lineage.semantics.names import bare_table
 
 from . import __version__
 from . import answers as records_file
+from . import pages
 from .ask.service import AskError
 from .probes import MAX_PASTE
 from .state import (
@@ -337,6 +339,23 @@ ENDPOINTS = [
                    "limit": "how many to return (default 20, at most 50)"},
     },
     {
+        "method": "GET", "path": "/api/ask/usage", "ask": True,
+        "description": ("From the finished answers: answered (how many), tables ({table, count}: the "
+                        "five tables their SQL read most, by check-sql; a turn without SQL by its 表 "
+                        "lines) and metrics ({id, name, count}: the five metric ids answers named "
+                        "most). 403 on a server other machines reach, unless started with "
+                        "--ask-allow-remote. JSON only."),
+        "params": {},
+    },
+    {
+        "method": "GET", "path": "/api/ask/common", "ask": True,
+        "description": ("Answers marked 有用 or 已确认 that used the concept's tables, the table, or "
+                        "named the metric (at most five, confirmed first): conversation, title, run, "
+                        "turn, question, level. 403 on a server other machines reach, unless started "
+                        "with --ask-allow-remote. JSON only."),
+        "params": {"concept": "a concept id", "table": "a db.table", "metric": "a metric id"},
+    },
+    {
         "method": "POST", "path": "/api/ask/mark", "ask": True,
         "description": ("Mark a finished answer 有用 (helpful) or 已确认 (confirmed, with an optional note "
                         "of up to 200 characters), or clear its mark (level null). Marked answers are "
@@ -470,6 +489,15 @@ ENDPOINTS = [
             "limit": f"at most this many neighbours, 1 to {NEIGHBOURHOOD_MAX} "
                      f"(default {NEIGHBOURHOOD_LIMIT})",
         },
+    },
+    {
+        "method": "GET", "path": "/api/page-facts",
+        "description": "What the browsing pages add to the catalog answers: metric_attributes "
+                       "(the attribute ids a metric measures or groups by), state_attributes (the "
+                       "attribute each concept's 状态 is kept in) and featured "
+                       "({concepts, auto, unknown}: the --featured concepts, or the six with the "
+                       "most relations, auto true). " + BROWSE_NOTE,
+        "params": {},
     },
     {
         "method": "GET", "path": "/api/graph",
@@ -650,6 +678,9 @@ class CatalogHandler(BaseHTTPRequestHandler):
             "/api/list": {"GET": self._list},
             "/api/neighbourhood": {"GET": self._neighbourhood},
             "/api/graph": {"GET": self._graph},
+            "/api/page-facts": {"GET": self._page_facts},
+            "/api/ask/usage": {"GET": self._ask_usage},
+            "/api/ask/common": {"GET": self._ask_common},
             "/api/semantics": {"GET": self._semantics},
             "/api/units": {"GET": self._units},
             "/api/questions": {"GET": self._questions},
@@ -880,6 +911,45 @@ class CatalogHandler(BaseHTTPRequestHandler):
         limit = params.integer("limit", NEIGHBOURHOOD_LIMIT)
         self._answer(lambda: self.server.state.neighbourhood(concept, limit=limit), "json",
                      nothing_found=404)
+
+    def _page_facts(self, query: str) -> None:
+        _Params(query, set()).json_only()
+        document = self.server.state.inputs().document
+        self._send_json(200, {"metric_attributes": pages.metric_attributes(document),
+                              "state_attributes": pages.state_attributes(document),
+                              "featured": pages.featured(document, self.server.featured)})
+
+    def _pages_documents(self):
+        service = self._ask_history()
+        return service.page_documents(), (lambda sql: self.server.state.check_sql(sql).result)
+
+    def _ask_usage(self, query: str) -> None:
+        _Params(query, set()).json_only()
+        documents, check = self._pages_documents()
+        document = self.server.state.inputs().document
+        names = {m["id"]: m.get("name") or m["id"] for m in document.get("metrics") or []}
+        self._send_json(200, pages.usage(documents, check, self.server.turn_tables, names))
+
+    def _ask_common(self, query: str) -> None:
+        params = _Params(query, {"concept", "table", "metric"})
+        params.json_only()
+        given = [name for name in ("concept", "table", "metric") if params.one(name)]
+        if len(given) != 1:
+            raise _bad("give exactly one of concept, table, metric")
+        documents, check = self._pages_documents()
+        document = self.server.state.inputs().document
+        tables: set[str] = set()
+        metric = None
+        if given[0] == "concept":
+            concept = params.one("concept")
+            tables = {bare_table(rep["table"]).lower() for rep in document.get("representations") or []
+                      if rep.get("concept") == concept}
+        elif given[0] == "table":
+            tables = {bare_table(params.one("table")).lower()}
+        else:
+            metric = params.one("metric")
+        self._send_json(200, {"items": pages.common_questions(
+            documents, check, self.server.turn_tables, tables=tables, metric=metric)})
 
     def _graph(self, query: str) -> None:
         _Params(query, set()).json_only()
@@ -1331,9 +1401,12 @@ class CatalogHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, address, state: CatalogState, *, max_body: int, allowed_hosts, quiet,
-                 ask=None, answers_remote_refused=False, ask_history_refused=False, owners=None):
+                 ask=None, answers_remote_refused=False, ask_history_refused=False, owners=None,
+                 featured=None):
         self.state = state
         self.owners = owners
+        self.featured = featured
+        self.turn_tables: dict = {}  # run id -> the tables its SQL read (pages.turn_tables)
         self.ask = ask
         self.answers_remote_refused = answers_remote_refused
         self.ask_history_refused = ask_history_refused
@@ -1355,6 +1428,7 @@ def make_server(
     answers_allow_remote: bool = False,
     ask_allow_remote: bool = False,
     owners: dict | None = None,
+    featured: list | None = None,
 ) -> CatalogHTTPServer:
     """A server bound to ``host:port`` (port 0: any free port); call ``serve_forever``.
     ``ask`` is an ``ask.service.AskService``, or None for no ask endpoints.
@@ -1369,5 +1443,5 @@ def make_server(
     return CatalogHTTPServer(
         (host, port), state, max_body=max_body, allowed_hosts=allowed, quiet=quiet, ask=ask,
         answers_remote_refused=elsewhere and not answers_allow_remote,
-        ask_history_refused=elsewhere and not ask_allow_remote, owners=owners,
+        ask_history_refused=elsewhere and not ask_allow_remote, owners=owners, featured=featured,
     )

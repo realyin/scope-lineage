@@ -398,6 +398,12 @@ class AskService:
         } for score, entry in ranked[:max(1, min(limit, MAX_SEARCH_HITS))]]
         return {"hits": hits, "total": len(ranked), "stored": self.store is not None}
 
+    def page_documents(self) -> list[dict]:
+        """Every conversation's record with its ``title``, for the browsing pages (W6)."""
+        with self._lock:
+            documents = list(self._documents())
+        return [{**d, "title": summary({**d, "schema": STORE_SCHEMA})["title"]} for d in documents]
+
     def cases_for(self, conversation_id: str):
         """``search_cases`` bound to a conversation: marked answers of the other ones."""
         def cases(text: str) -> tuple[bool, str, dict]:

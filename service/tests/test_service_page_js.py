@@ -468,3 +468,67 @@ def test_the_map_list_counts_relations_tables_metrics_and_open_and_filters() -> 
     assert every[0]["open"] == 3 and every[0]["tables"] == 2
     assert [r["id"] for r in events] == ["d0c0"]
     assert [r["id"] for r in second] == ["d1c0", "d1c1"]
+
+
+# ------------------------------------------------------------------ W6: page pieces
+
+
+def _views(call: str):
+    return _run("import * as v from 'STATIC/views.js';\n" f"console.log(JSON.stringify({call}));")
+
+
+def _attrs(n, category, prefix):
+    return [{"id": f"attr:c.{prefix}{i}", "name": f"{prefix}{n - i:02d}", "category": category} for i in range(n)]
+
+
+def test_key_attributes_come_first_and_big_groups_fold() -> None:
+    attributes = _attrs(12, "descriptive", "d") + _attrs(3, "measure", "m") + [
+        {"id": "attr:c.status", "name": "状态", "category": "state"}]
+    tiers = _views(f"v.attributeTiers({json.dumps(attributes, ensure_ascii=False)},"
+                   " new Set(['attr:c.m0', 'attr:c.status']))")
+
+    assert sorted(a["id"] for a in tiers["key"]) == ["attr:c.m0", "attr:c.status"]
+    assert tiers["emptyKey"] is False and tiers["filter"] is False
+    groups = {g["category"]: g for g in tiers["groups"]}
+    assert list(groups) == ["descriptive", "measure"]
+    assert groups["descriptive"]["folded"] is True and len(groups["descriptive"]["items"]) == 12
+    assert groups["measure"]["folded"] is False and len(groups["measure"]["items"]) == 2
+
+
+def test_with_no_key_attribute_every_group_opens_sorted_with_a_filter() -> None:
+    attributes = _attrs(40, "descriptive", "d") + _attrs(7, "time", "t")
+    tiers = _views(f"v.attributeTiers({json.dumps(attributes, ensure_ascii=False)}, new Set())")
+
+    assert tiers["key"] == [] and tiers["emptyKey"] is True and tiers["filter"] is True
+    assert all(group["folded"] is False for group in tiers["groups"])
+    names = [a["name"] for a in tiers["groups"][0]["items"]]
+    assert names == sorted(names)
+
+
+def test_the_status_says_how_many_questions_are_open() -> None:
+    assert _views("[v.statusText('drafted', 3), v.statusText('drafted', 0), v.statusText('confirmed', 1)]") == [
+        "草拟 · 待确认 3", "草拟", "已确认 · 待确认 1"]
+
+
+def test_featured_falls_back_to_the_auto_choice_and_says_so() -> None:
+    concepts = [{"id": "concept:a", "name": "甲"}]
+    found = _views(f"[v.featuredParts({{concepts: {json.dumps(concepts)}, auto: true}}),"
+                   f" v.featuredParts({{concepts: {json.dumps(concepts)}, auto: false}}),"
+                   " v.featuredParts({concepts: [], auto: true}), v.featuredParts(null)]")
+    assert found[0]["title"] == "精选概念（自动选：关系最多的）"
+    assert found[1]["title"] == "精选概念"
+    assert found[2] is None and found[3] is None
+
+
+def test_the_take_block_uses_the_ask_records_only_when_an_answer_used_something() -> None:
+    used = {"answered": 3, "tables": [{"table": "db.t", "count": 2}], "metrics": []}
+    shapes = _views(f"[v.takeShape(null), v.takeShape({{answered: 0, tables: [], metrics: []}}),"
+                    f" v.takeShape({json.dumps(used)})]")
+    assert shapes[0] == {"byRecords": False} and shapes[1] == {"byRecords": False}
+    assert shapes[2]["byRecords"] is True and shapes[2]["title"] == "按问数记录（3 个回答）"
+
+
+def test_recently_seen_keeps_the_newest_first_without_repeats() -> None:
+    got = _views("v.rememberIn([{kind: 'concept', id: 'a'}, {kind: 'table', id: 'b'}],"
+                 " {kind: 'table', id: 'b', name: 'b'}, 2)")
+    assert got == [{"kind": "table", "id": "b", "name": "b"}, {"kind": "concept", "id": "a"}]

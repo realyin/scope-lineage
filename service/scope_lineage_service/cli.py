@@ -91,6 +91,10 @@ def _parser() -> argparse.ArgumentParser:
                 help="An owners.json (export_owners.py writes it from a run's lineage contracts): "
                      "the page shows each table's and concept's task owners. This machine only: "
                      "refused with a non-loopback --host or any --allow-host")
+            mode.add_argument(
+                "--featured", metavar="FILE",
+                help="Concept ids for the home page's 「了解业务」 block, one per line or a JSON "
+                     "array; without it the six concepts with the most relations, marked 自动选")
             _ask_options(mode)
         else:
             _ask_options(mode, mcp=True)
@@ -479,13 +483,21 @@ def main(argv: list[str] | None = None) -> int:
         return error.exit_code
     if warning:
         print(warning, file=sys.stderr)
+    featured = None
+    if getattr(args, "featured", None):
+        from .pages import FeaturedFileError, read_featured
+        try:
+            featured = read_featured(args.featured)
+        except FeaturedFileError as error:
+            print(error.message, file=sys.stderr)
+            return 2
     answers_notice = _answers_notice(args)
     if answers_notice:
         print(answers_notice, file=sys.stderr)
     httpd = make_server(
         state, args.host, args.port, max_body=args.max_body, allow_hosts=args.allow_host,
         quiet=args.quiet, ask=ask, answers_allow_remote=args.answers_allow_remote,
-        ask_allow_remote=args.ask_allow_remote, owners=owners,
+        ask_allow_remote=args.ask_allow_remote, owners=owners, featured=featured,
     )
     host, port = httpd.server_address[:2]
     print(f"Serving catalog answers on http://{host}:{port}/ (open it in a browser to browse "

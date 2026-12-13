@@ -26,11 +26,6 @@ function offsetOf(params, name = "offset") {
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
-function statusBadge(status) {
-  if (!status) return null;
-  return badge(word(STATUS_TEXT, status), status === "confirmed" ? "ok" : null);
-}
-
 // ------------------------------------------------------------------ task owners (--owners)
 
 let ownersCache = null;
@@ -84,26 +79,96 @@ function list(items, render) {
 // ------------------------------------------------------------------ home
 
 export async function home() {
-  const index = await answer("/api/browse");
+  const [index, facts, board, asking] = await Promise.all([
+    answer("/api/browse"), pageFacts(),
+    answer("/api/questions", { status: "open", limit: 5 }).catch(() => null),
+    listed("/api/ask/usage"),
+  ]);
+  const usage = asking ? await answer("/api/ask/usage").catch(() => null) : null;
   const counts = index.counts || {};
   const summary = [
     ["概念", counts.concepts], ["属性", counts.attributes], ["关系", counts.relations],
     ["表现表", counts.representations], ["指标", counts.metrics], ["码值集", counts.code_sets],
   ].filter(([, n]) => n !== undefined).map(([label, n]) => `${n} 个${label}`);
-  const cards = index.domains.map((domain) => h("div", { class: "card" },
-    h("h3", {}, link("domain", domain.id, domain.name)),
-    domain.description ? h("p", { class: "muted" }, domain.description) : null,
-    h("div", {}, `${domain.concepts} 个概念 · `,
-      link("tables", null, `${domain.tables} 张表`, { domain: domain.id }),
-      domain.metrics ? [" · ", link("metrics", null, `${domain.metrics} 个指标`, { domain: domain.id })] : null)));
+  const featuredBlock = featuredList(facts && facts.featured);
+  const domains = h("ul", {}, index.domains.map((domain) => h("li", {}, link("domain", domain.id, domain.name),
+    h("span", { class: "muted" }, ` ${domain.concepts} 个概念 · ${domain.tables} 张表`))));
+  const take = await takeBlock(usage, index);
+  const recent = recentSeen();
+  const searchBox = h("form", { class: "home-search", onsubmit: (event) => {
+    event.preventDefault();
+    const q = event.target.querySelector("input").value.trim();
+    if (q) window.location.hash = `#/search?text=${encodeURIComponent(q)}`;
+  } }, h("input", { type: "search", placeholder: "找概念、指标、表、属性……", "aria-label": "搜索目录" }),
+  h("button", { type: "submit" }, "搜索"), " ", link("ask", null, "去问数"));
   return [
     h("h1", {}, `本体目录：${text(index.catalog.name)}`),
     index.catalog.description ? h("p", {}, index.catalog.description) : null,
+    searchBox,
     h("p", { class: "muted" }, summary.join(" · ")),
+    h("div", { class: "home-blocks" },
+      h("div", { class: "card" }, h("h2", {}, "了解业务"), featuredBlock,
+        h("h3", {}, "业务域"), domains, h("p", {}, link("map", null, "看全局图"))),
+      h("div", { class: "card" }, h("h2", {}, "取数"), take),
+      h("div", { class: "card" }, h("h2", {}, "待确认"), homePending(board))),
+    recent.length ? section("最近看过", h("ul", { class: "inline-list" }, recent.map((item) =>
+      h("li", {}, item.kind === "table" ? tableLink(item.id) : link(item.kind, item.id, item.name))))) : null,
     ...useFirst(index.use_first),
-    ...section("业务域", index.domains.length ? h("div", { class: "cards" }, cards)
-      : h("p", { class: "muted" }, "目录里没有业务域。")),
   ];
+}
+
+/** The featured concepts (--featured), or the most related marked 自动选. */
+export function featuredParts(featured) {
+  if (!featured || !featured.concepts || !featured.concepts.length) return null;
+  return { title: featured.auto ? "精选概念（自动选：关系最多的）" : "精选概念", concepts: featured.concepts };
+}
+
+function featuredList(featured) {
+  const parts = featuredParts(featured);
+  if (!parts) return h("p", { class: "muted" }, "目录里没有概念。");
+  return [h("h3", {}, parts.title), h("ul", {}, parts.concepts.map((c) => h("li", {}, link("concept", c.id, c.name),
+    c.definition ? h("span", { class: "muted" }, ` ${clipText(c.definition, 40)}`) : null)))];
+}
+
+function clipText(value, most) {
+  const s = String(value || "");
+  return s.length <= most ? s : s.slice(0, most - 1) + "…";
+}
+
+/** The 取数 block's shape: by the ask records when an answer used something, else the
+ * catalog's own lists (no 「常用」). */
+export function takeShape(usage) {
+  if (usage && usage.answered && (usage.tables.length || usage.metrics.length)) {
+    return { byRecords: true, title: `按问数记录（${usage.answered} 个回答）`, metrics: usage.metrics, tables: usage.tables };
+  }
+  return { byRecords: false };
+}
+
+async function takeBlock(usage, index) {
+  const shape = takeShape(usage);
+  if (shape.byRecords) {
+    return [h("p", { class: "muted" }, shape.title),
+      h("h3", {}, "用得最多的指标"), shape.metrics.length ? h("ol", {}, shape.metrics.map((m) =>
+        h("li", {}, link("metric", m.id, m.name), h("span", { class: "muted" }, ` ${m.count} 次`)))) : h("p", { class: "muted" }, "（回答里没点名指标）"),
+      h("h3", {}, "用得最多的表"), h("ol", {}, shape.tables.map((t) =>
+        h("li", {}, tableLink(t.table), h("span", { class: "muted" }, ` ${t.count} 次`))))];
+  }
+  const withMetrics = index.domains.filter((d) => d.metrics);
+  return [
+    h("h3", {}, "指标（按业务域）"),
+    withMetrics.length ? h("ul", {}, withMetrics.map((d) => h("li", {},
+      link("metrics", null, `${d.name}：${d.metrics} 个`, { domain: d.id })))) : h("p", { class: "muted" }, "目录里没有指标。"),
+    h("h3", {}, "表（按承载概念）"),
+    h("p", {}, link("tables", null, "全部表"), "，或进概念页看「数据在哪」。"),
+  ];
+}
+
+function homePending(board) {
+  if (!board) return h("p", { class: "muted" }, "（取不到待确认问题）");
+  if (!board.total) return h("p", { class: "muted" }, "没有待确认的问题。");
+  return [h("ol", {}, board.items.map((item) => h("li", {}, text(item.text || item.id),
+    item.table ? h("div", { class: "muted" }, item.table) : null))),
+  h("p", {}, link("questions", null, `全部 ${board.total} 条`))];
 }
 
 /** The summary catalog render puts first in index.md, as the server counted it. */
@@ -147,16 +212,20 @@ export async function domain(id, params) {
 
 export async function concept(id, params) {
   const offset = offsetOf(params);
-  const [query, graph, tables, metrics, owners] = await Promise.all([
+  const [query, graph, tables, metrics, owners, board, facts] = await Promise.all([
     answer("/api/query", { kind: "concept", term: id }, { notFoundOk: true }),
     answer("/api/neighbourhood", { concept: id }, { notFoundOk: true }),
     answer("/api/list", { kind: "tables", concept: id, offset, limit: PAGE }),
     answer("/api/list", { kind: "metrics", concept: id, limit: 200 }),
     ownersMap(),
+    answer("/api/questions", { concept: id, status: "open", limit: 5 }).catch(() => null),
+    pageFacts(),
   ]);
   const match = query.matches.find((item) => item.id === id) || query.matches[0];
   if (!match) return [crumbs(), h("p", { class: "error" }, `目录里没有概念 ${id}`)];
+  remember("concept", match.id, match.name);
   const overview = match.overview || {};
+  const open = board ? board.total : 0;
   const identified = (overview.identified_by || []).map((item) =>
     `${item.name}${item.primary ? "（主）" : ""}：${item.scope}，${item.arises}`);
   // as catalog query prints them: the concept, then the role name the catalog gives it
@@ -166,37 +235,208 @@ export async function concept(id, params) {
     String(rep.columns), text(rep.about),
     [word(STATUS_TEXT, rep.status), rep.table_status === "deprecated" ? badge("已废弃", "warn") : null],
   ]);
-  const attributeRows = (match.attributes || []).map((a) => [a.name, code(a.id), word(CATEGORY_TEXT, a.category)]);
+  const ownerFound = conceptOwners(tables.items, owners);
+  const core = tables.items.filter((rep) => rep.kind === "core");
+  const where = core.length ? joined(core.map((rep) => tableLink(rep.table)))
+    : tables.items.length ? ["无核心表；", joined(tables.items.slice(0, 3).map((rep) => tableLink(rep.table))),
+      tables.total > 3 ? ` 等 ${tables.total} 张` : ""] : "没有表现表";
+  const cards = [
+    ["怎么认出来", identified.length ? list(identified, (line) => line) : "（目录没写标识）"],
+    ["状态", overview.states || (match.states && match.states.length ? match.states.join("、") : "（没有状态）")],
+    ["数据在哪", where],
+    ["常用指标", metrics.items.length ? joined(metrics.items.slice(0, 3).map((m) => link("metric", m.id, m.name)))
+      : "（这个概念上没有指标）"],
+  ];
+  if (match.kind === "event") cards.push(["发生", [overview.occurred_at ? `时间：${overview.occurred_at}` : "（没写发生时间）",
+    participants.length ? h("div", {}, `参与者：${participants.join("；")}`) : null]]);
+  if (match.kind === "role") cards.push(["由谁承担", [overview.player || "（没写）", overview.condition ? h("div", {}, `成立条件：${overview.condition}`) : null]]);
+  const tiers = attributeTiers(match.attributes || [], keyAttributeIds(facts));
+  const commonBox = h("div", {});
+  const sections = [
+    ["关系", graphBlock(graph)],
+    ["属性", attributesBlock(tiers)],
+    [`表（${tables.total} 张）`, [tables.total ? grid(["表", "种类", "时间形态", "绑定列", "说明", "状态"], tableRows)
+      : h("p", { class: "muted" }, "这个概念没有表现表。"),
+    tables.total > tables.limit ? pager(tables, (next) => go("concept", id, { offset: next })) : null]],
+    [`指标（${metrics.items.length}）`, metrics.items.length ? list(metrics.items, (m) => [link("metric", m.id, m.name), " ",
+      h("span", { class: "muted" }, text(m.definition))]) : h("p", { class: "muted" }, "（无）")],
+    [`待确认（${open}）`, pendingBlock(board, link("questions", null, "这个概念的全部待确认问题", { concept: match.id }))],
+    ["常见问法", commonBox],
+  ];
+  const blocks = sections.map(([title, body]) => h("section", { class: "page-part" }, h("h2", {}, title), body));
+  const common = blocks[blocks.length - 1];
+  common.hidden = true;
+  fillCommon(commonBox, common, { concept: match.id });
   return [
     crumbs(link("domain", match.domain.id, match.domain.name), match.name),
-    h("h1", {}, match.name, badge(word(KIND_TEXT, match.kind)), statusBadge(match.status)),
-    h("p", { class: "muted" }, code(match.id)),
-    ...section("一页纸", kv([
-      ["是什么", overview.what || match.definition || "（目录未写定义）"],
-      ["所属域", link("domain", match.domain.id, match.domain.name)],
-      ["任务负责人", ownersText(conceptOwners(tables.items, owners))],
-      ["同义词", (match.synonyms || []).join("、")],
-      ["怎么认出来", identified.length ? list(identified, (line) => line) : null],
-      ["状态流转", overview.states],
-      ["承担者", overview.player],
-      ["成立条件", overview.condition],
-      ["参与者", participants.join("；")],
-      ["发生时间", overview.occurred_at],
-      ["草拟占比", overview.drafted_percent !== undefined ? `${overview.drafted_percent}%` : null],
-    ])),
-    ...section("关系图", graphBlock(graph)),
-    ...section(`表（${tables.total} 张）`,
-      tables.total ? grid(["表", "种类", "时间形态", "绑定列", "说明", "状态"], tableRows)
-        : h("p", { class: "muted" }, "这个概念没有表现表。"),
-      tables.total > tables.limit ? pager(tables, (next) => go("concept", id, { offset: next })) : null),
-    ...section("指标", list(metrics.items, (m) => [link("metric", m.id, m.name), " ",
-      h("span", { class: "muted" }, text(m.definition))])),
-    ...section("属性", attributeRows.length ? grid(["属性", "id", "类别"], attributeRows)
-      : h("p", { class: "muted" }, "（无）")),
-    ...section("标识符", list(match.identifiers, (i) => [i.name, i.primary ? badge("主") : null, " ", code(i.id)])),
-    match.states && match.states.length ? section("状态", h("p", {}, match.states.join("、"))) : null,
-    h("p", {}, link("questions", null, "这个概念的待确认问题", { concept: match.id })),
+    h("h1", {}, match.name, badge(word(KIND_TEXT, match.kind)), countBadge(match.status, open)),
+    h("p", { class: "muted head-line" }, code(match.id),
+      ownerFound ? [" · 任务负责人：", ownersText(ownerFound)] : null,
+      " · ", link("questions", null, `待确认 ${open}`, { concept: match.id }),
+      (match.synonyms || []).length ? ` · 也叫 ${match.synonyms.join("、")}` : null),
+    overview.what || match.definition ? h("p", {}, overview.what || match.definition) : null,
+    h("div", { class: "key-cards" }, cards.map(([label, body]) => h("div", { class: "card" }, h("h3", {}, label), h("div", {}, body)))),
+    pageToc(blocks),
+    ...blocks,
   ];
+}
+
+// ------------------------------------------------------------------ W6 page pieces
+
+let listing = null;
+
+/** Whether the server lists ``path`` (an endpoint offered only when configured). */
+export async function listed(path) {
+  if (listing === null) {
+    listing = api("/api").then(({ body }) => new Set(((body && body.endpoints) || []).map((e) => e.path)))
+      .catch(() => new Set());
+  }
+  return (await listing).has(path);
+}
+
+let factsCache = null;
+
+/** ``/api/page-facts``: metric and state attribute ids, the featured concepts. */
+export function pageFacts() {
+  if (factsCache === null) {
+    factsCache = answer("/api/page-facts").catch(() => ({ metric_attributes: [], state_attributes: [], featured: null }));
+  }
+  return factsCache;
+}
+
+export function keyAttributeIds(facts) {
+  return new Set([...((facts && facts.metric_attributes) || []), ...((facts && facts.state_attributes) || [])]);
+}
+
+/** A status with its open questions: 「草拟 · 待确认 3」, 「草拟」 when none. */
+export function statusText(status, open) {
+  const base = word(STATUS_TEXT, status);
+  return open ? `${base} · 待确认 ${open}` : base;
+}
+
+function countBadge(status, open) {
+  if (!status) return null;
+  return badge(statusText(status, open), status === "confirmed" && !open ? "ok" : null);
+}
+
+const CATEGORY_ORDER = ["descriptive", "measure", "time", "state", "identifier", "foreign_identifier", "technical"];
+export const FOLD_OVER = 10;
+
+/**
+ * The attributes in two levels: ``key`` (a metric measures or groups by it, or the
+ * concept's 状态 is kept in it) and the rest grouped by category, each group folded past
+ * FOLD_OVER. With no key attribute: ``emptyKey``, every group open and sorted by name, and
+ * ``filter`` (the section offers a filter box).
+ */
+export function attributeTiers(attributes, keyIds) {
+  const keys = keyIds instanceof Set ? keyIds : new Set(keyIds || []);
+  const key = attributes.filter((a) => keys.has(a.id));
+  const rest = attributes.filter((a) => !keys.has(a.id));
+  const emptyKey = key.length === 0;
+  const byCategory = new Map();
+  for (const a of rest) {
+    const category = a.category || "other";
+    if (!byCategory.has(category)) byCategory.set(category, []);
+    byCategory.get(category).push(a);
+  }
+  const order = [...CATEGORY_ORDER, ...[...byCategory.keys()].filter((c) => !CATEGORY_ORDER.includes(c))];
+  const groups = order.filter((c) => byCategory.has(c)).map((category) => {
+    let items = byCategory.get(category);
+    if (emptyKey) items = [...items].sort((a, b) => String(a.name).localeCompare(String(b.name), "zh"));
+    return { category, items, folded: !emptyKey && items.length > FOLD_OVER };
+  });
+  return { key, groups, emptyKey, filter: emptyKey && rest.length > 0 };
+}
+
+function attributeRow(a) {
+  return h("li", {}, a.name, " ", h("span", { class: "muted" }, code(a.id)));
+}
+
+function attributesBlock(tiers) {
+  const out = [];
+  if (tiers.emptyKey) {
+    out.push(h("p", { class: "muted" }, "这个概念的属性没有被指标引用、也没有状态属性。"));
+  } else {
+    out.push(h("h3", {}, `关键（${tiers.key.length}）`), h("ul", { class: "attr-list" }, tiers.key.map(attributeRow)));
+  }
+  const groups = tiers.groups.map((group) => {
+    const title = `${word(CATEGORY_TEXT, group.category)}（${group.items.length}）`;
+    const body = h("ul", { class: "attr-list" }, group.items.map((a) => {
+      const li = attributeRow(a);
+      li.dataset.hay = `${a.name} ${a.id}`.toLowerCase();
+      return li;
+    }));
+    return fold(title, !group.folded, body);
+  });
+  if (tiers.filter) {
+    const input = h("input", { type: "search", placeholder: "按名称或 id 筛属性", "aria-label": "筛选属性",
+      oninput: (event) => {
+        const needle = event.target.value.trim().toLowerCase();
+        for (const li of box.querySelectorAll("li")) li.hidden = Boolean(needle) && !li.dataset.hay.includes(needle);
+      } });
+    out.push(h("p", {}, input));
+  }
+  const box = h("div", {}, groups.length ? groups : h("p", { class: "muted" }, "（无）"));
+  out.push(box);
+  return out;
+}
+
+function pendingBlock(board, more) {
+  if (!board) return h("p", { class: "muted" }, "（取不到待确认问题）");
+  if (!board.total) return h("p", { class: "muted" }, "没有待确认的问题。");
+  return [h("ul", {}, board.items.map((item) => h("li", {}, text(item.text || item.question || item.id),
+    item.table ? [" ", h("span", { class: "muted" }, item.table)] : null))),
+  board.total > board.items.length ? h("p", {}, more, `（共 ${board.total} 条）`) : h("p", {}, more)];
+}
+
+/** 常见问法: marked answers from the ask records; the section stays hidden without --ask or
+ * without one. */
+async function fillCommon(box, sectionNode, params) {
+  if (!(await listed("/api/ask/common"))) return;
+  const found = await answer("/api/ask/common", params).catch(() => null);
+  if (!found || !found.items.length) return;
+  box.replaceChildren(h("ul", {}, found.items.map((item) => h("li", {},
+    h("a", { href: `#/ask/${encodeURIComponent(item.conversation)}` }, item.question || "（无题）"),
+    " ", badge(item.level === "confirmed" ? "已确认" : "有用", item.level === "confirmed" ? "ok" : null)))));
+  sectionNode.hidden = false;
+  if (sectionNode.tocButton) sectionNode.tocButton.hidden = false;
+}
+
+/** The page's own contents: a button per part (the hash is the route, so no #anchors). */
+function pageToc(blocks) {
+  return h("nav", { class: "page-toc", "aria-label": "本页目录" }, "本页：", blocks.map((block) => {
+    const title = block.querySelector("h2").textContent;
+    const button = h("button", { type: "button", class: "linkish", onclick: () => block.scrollIntoView({ behavior: "smooth" }),
+      hidden: block.hidden || null }, title);
+    block.tocButton = button;
+    return button;
+  }));
+}
+
+// ------------------------------------------------------------------ recently seen (this browser)
+
+const RECENT_KEY = "scope-lineage-recent";
+
+export function rememberIn(list, entry, most = 8) {
+  return [entry, ...list.filter((item) => !(item.kind === entry.kind && item.id === entry.id))].slice(0, most);
+}
+
+function remember(kind, id, name) {
+  try {
+    const now = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+    localStorage.setItem(RECENT_KEY, JSON.stringify(rememberIn(Array.isArray(now) ? now : [], { kind, id, name })));
+  } catch (error) {
+    // private mode or storage full: nothing is remembered
+  }
+}
+
+export function recentSeen() {
+  try {
+    const now = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+    return Array.isArray(now) ? now : [];
+  } catch (error) {
+    return [];
+  }
 }
 
 /** The interactive one-hop graph's starting state: only the centre's lines, nothing
@@ -299,24 +539,39 @@ export async function metric(id) {
   const owner = pack.concepts.find((item) => item.via_metric && item.via_metric.id === id) || pack.concepts[0];
   const found = owner && owner.metrics.find((item) => item.id === id);
   if (!found) return [crumbs(), h("p", { class: "error" }, `目录里没有指标 ${id}`)];
+  remember("metric", found.id, found.name);
+  const board = await answer("/api/questions", { concept: owner.id, text: found.name, status: "open", limit: 5 })
+    .catch(() => null);
   const measure = found.measure;
+  const how = [
+    ["一句话", found.definition],
+    ["度量", measure ? [measure.name, " ", code(measure.id)] : "（计数：没有度量属性）"],
+    ["聚合", found.aggregation],
+    ["过滤", found.filter],
+    ["时间窗", found.time_window],
+    ["维度", found.dimensions.length ? joined(found.dimensions.map((d) => d.name)) : null],
+    ["可加性", found.additivity],
+    ["单位", found.unit],
+    ["约束", found.constraints.length ? list(found.constraints, (c) => [code(c.id), " ", text(c.expression)]) : null],
+  ];
+  const landing = measure && measure.columns.length
+    ? list(measure.columns, (column) => columnLink(column))
+    : h("p", { class: "muted" }, measure ? "度量属性没有绑定的列。" : "计数指标：数概念的行，表见概念页「数据在哪」。");
+  const commonBox = h("div", {});
+  const blocks = [
+    ["怎么算", kv(how)],
+    ["落在哪张表哪一列", landing],
+    ["常见问法", commonBox],
+    [`相关待确认（${board ? board.total : 0}）`, pendingBlock(board,
+      link("questions", null, "概念上的全部待确认问题", { concept: owner.id }))],
+  ].map(([title, body]) => h("section", { class: "page-part" }, h("h2", {}, title), body));
+  blocks[2].hidden = true;
+  fillCommon(commonBox, blocks[2], { metric: found.id });
   return [
     crumbs(conceptLink(owner), found.name),
-    h("h1", {}, found.name, badge("指标"), statusBadge(found.status)),
-    h("p", { class: "muted" }, code(found.id)),
-    kv([
-      ["定义", found.definition],
-      ["概念", conceptLink(owner)],
-      ["度量", measure ? [measure.name, " ", code(measure.id), measure.columns.length
-        ? h("div", {}, joined(measure.columns.map((column) => columnLink(column)))) : " （没有绑定的列）"] : null],
-      ["聚合", found.aggregation],
-      ["过滤", found.filter],
-      ["时间窗", found.time_window],
-      ["可加性", found.additivity],
-      ["单位", found.unit],
-      ["维度", found.dimensions.length ? joined(found.dimensions.map((d) => d.name)) : null],
-      ["约束", found.constraints.length ? list(found.constraints, (c) => [code(c.id), " ", text(c.expression)]) : null],
-    ]),
+    h("h1", {}, found.name, badge("指标"), countBadge(found.status, board ? board.total : 0)),
+    h("p", { class: "muted" }, code(found.id), " · 在 ", conceptLink(owner), " 上"),
+    ...blocks,
   ];
 }
 
@@ -344,17 +599,54 @@ export async function table(name) {
     h("h1", {}, title,
       match && match.kind ? badge(word(REP_KIND_TEXT, match.kind)) : null,
       match && match.time ? badge(word(TIME_TEXT, match.time)) : null,
-      match && match.table_status === "deprecated" ? badge("已废弃", "warn") : null,
-      match ? statusBadge(match.status) : null),
+      match && match.table_status === "deprecated" ? badge("已废弃", "warn") : null),
   ];
   if (!match && !doc) return [...out, h("p", { class: "error" }, `目录和表语义里都没有表 ${name}`)];
   if (!match) out.push(h("p", { class: "muted" }, "目录里没有这张表；下面只有它的表语义。"));
   if (match && !entry) out.push(h("p", { class: "muted" }, "这张表是码值表：它存放码值，不承载概念。"));
-  if (match) out.push(...catalogPart(match, entry, units, owners));
-  out.push(...section("表语义", doc ? semanticsDocument(doc, pageMarks(semantics))
-    : h("p", { class: "muted" }, "这张表没有表语义文档：怎么读、注意事项和待确认问题都没有人写下来。")));
-  out.push(h("p", {}, link("questions", null, "这张表的待确认问题", { table: title, status: "all" })));
+  remember("table", title, title);
+  const board = await answer("/api/questions", { table: title, status: "open", limit: 5 }).catch(() => null);
+  const open = board ? board.total : 0;
+  if (match) out[1].append(countBadge(match.status, open));
+  out.push(firstScreen(match, entry, doc));
+  const catalogNodes = match ? catalogPart(match, entry, units, owners) : [];
+  const semanticsNodes = doc ? semanticsDocument(doc, pageMarks(semantics))
+    : h("p", { class: "muted" }, "这张表没有表语义文档：怎么读、注意事项和待确认问题都没有人写下来。");
+  out.push(tabs([
+    ["目录与列", catalogNodes.length ? catalogNodes : h("p", { class: "muted" }, "目录里没有这张表。")],
+    ["表语义与血缘", semanticsNodes],
+    [`待确认（${open}）`, [pendingBlock(board, link("questions", null, "这张表的全部待确认问题", { table: title, status: "all" }))]],
+  ]));
   return out;
+}
+
+/** The table page's first screen: what one row is, how to take it, what it covers. */
+function firstScreen(match, entry, doc) {
+  const summary = (doc && doc.summary) || {};
+  const row = summary.row && typeof summary.row === "object" ? summary.row.text : summary.row;
+  const grain = entry ? entry.grain : null;
+  return h("div", { class: "first-screen" }, kv([
+    ["一行是什么", row || (grain && grain.columns.length ? `粒度 ${grain.columns.join("、")}` : "（表语义没写）")],
+    ["怎么取", match ? [match.usage || null, entry && entry.partition ? h("div", {}, partitionText(entry.partition)) : null]
+      .filter(Boolean) : null],
+    ["范围", match && match.scope && match.scope.length ? list(match.scope, (line) => line) : null],
+    ["承载概念", match && match.concept ? conceptLink(match.concept) : null],
+  ]));
+}
+
+/** Tabs over [label, nodes]: one panel shown at a time; the first to begin with. */
+export function tabs(entries) {
+  const bar = h("div", { class: "tab-bar", role: "tablist" });
+  const panels = entries.map(([, nodes]) => h("div", { class: "tab-panel", role: "tabpanel" }, nodes));
+  const buttons = entries.map(([label], index) => h("button", { type: "button", role: "tab",
+    onclick: () => show(index) }, label));
+  const show = (index) => {
+    panels.forEach((panel, i) => { panel.hidden = i !== index; });
+    buttons.forEach((button, i) => button.setAttribute("aria-selected", String(i === index)));
+  };
+  bar.append(...buttons);
+  show(0);
+  return h("div", { class: "tabs-box" }, bar, ...panels);
 }
 
 function catalogPart(match, entry, units, owners) {
