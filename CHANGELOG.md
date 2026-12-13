@@ -1,6 +1,24 @@
 # Changelog
 
 ## Unreleased
+- **New: source tables get table semantics.** A table that tasks only read and no task in the corpus writes can
+  now be packed (`semantic packet --only <table>`), written, validated, reviewed and rendered like a written table.
+  Its packet (`"kind": "source"`) has its metadata and, per reading task, the columns read, the reader's rules on
+  it and the columns written from it. A table no task reads is packed from its metadata alone when named (an
+  ontology input on the owner's list; the summary says `metadata only`); packing refuses a name neither the corpus
+  nor the metadata knows, a table its card says another batch writes, a source table without metadata, and a
+  table some task's SQL writes while the lineage has no such write. The ontology runbook turns the owner's table
+  list (plain or CSV) into `tables.txt` with `scripts/tables_from_list.py`. A source document says
+  `"kind": "source"` and has no `task` / `tasks` / `steps`; validation keeps its numbered checks and judges a few of
+  them for a source (no rules, upstream or lineage sources, no proven grain, a scope never inferred from readers,
+  code values only from comments and confirmations). `catalog digest` marks it `Source table` and the draft summary
+  counts source tables apart from unwritten ones. `catalog context`, the page, the ask process view and the walk say
+  a source table has no task writing it; a table without a document now lists its readers from lineage under
+  「## 下游」 and says no task in the lineage writes it. Prompts: `table-semantics-prompt@18`, with matching review and
+  fix prompts; the ontology runbook lists source candidates (`source_candidates.tsv`) in S3 and says how a source
+  table is represented in the catalog. Packets of written tables, and the default `semantic packet` run, are
+  unchanged. A tool older than this release refuses a `kind: source` document as a schema error; the service
+  needs a core package that knows source tables.
 - **Fixed (ask page): a conversation reopened from the history shows its answers as a live answer does.** A turn
   read back from the ask store was shown as its raw answer text. A finished turn's record now also keeps its
   answer view (SQL, brief, process view, memory event, placeholders and usage), and the page draws a stored turn

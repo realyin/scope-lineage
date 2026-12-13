@@ -14,7 +14,7 @@ scope-lineage catalog build <catalog-dir> --out <dir> \
   --lineage <artifacts-root> --tables <tables.json>
 ```
 
-`--lineage` 和 `--tables` 可选。给了才有证据：生产任务、调度、上下游一跳、血缘证明的粒度、
+`--lineage` 和 `--tables` 可选。给了才有证据：生产任务、调度、上下游一跳（源表只有下游）、血缘证明的粒度、
 每个绑定列的来源列和表达式、每条关系背后的 JOIN 次数、元数据有但语料没用的列。证据写在
 `ontology.json` 顶层的 `evidence` 里，不改目录对象。
 

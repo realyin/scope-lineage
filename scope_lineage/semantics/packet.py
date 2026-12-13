@@ -13,13 +13,15 @@ Everything leaving this module passes :func:`~.names.scrub`: no owner key, no em
 
 from __future__ import annotations
 
+import re
 from typing import Callable, Iterable, Mapping, Optional
 
 from . import packet_facts as facts
 from .digests import canonical_digest
-from .names import bare_table, scrub
+from .names import _COMMENT_OR_STRING, bare_table, scrub
 from .packet_comments import References, marker_keys
 from .packet_confirmed import Confirmed
+from .packet_context import _named_after
 from .packet_notes import (
     RightSides,
     mark_right_side_filters,
@@ -34,12 +36,20 @@ PACKET_FORMAT = "table-semantics-packet/1"
 MetadataLookup = Callable[[str], Optional[dict]]
 
 
-class UnknownTables(ValueError):
-    """``--only`` named a table the corpus does not write."""
+class PacketRefused(ValueError):
+    """``--only`` named a table no packet can be built for; the message says why."""
+
+
+class UnknownTables(PacketRefused):
+    """``--only`` named a table the corpus neither writes nor reads."""
 
     def __init__(self, names: list[str]):
-        super().__init__(f"no table written by the corpus is named {', '.join(names)}")
+        super().__init__(f"the corpus neither writes nor reads a table named {', '.join(names)}, "
+                         "and the metadata has no such table")
         self.names = names
+
+
+SOURCE_KIND = "source"
 
 
 def build_packets(
@@ -72,10 +82,14 @@ def build_packets(
     it every input's ``name_convention`` is ``unknown`` and none is a ``full_snapshot``.
     """
     documents = list(documents)
+    tasks = list(tasks)  # read twice: the task index, then the unparsed-writer search
     wanted = {bare_table(name) for name in only} if only else None
     producers = [
         pair for pair in documents if wanted is None or document_writes(pair[0]) & wanted
     ]
+    sources = sorted(wanted - set().union(*(document_writes(d) for d, _ in documents))) \
+        if wanted else []
+    readers = [pair for pair in documents if document_reads(pair[0]) & set(sources)]
     profiles, cards = _profiles(producers, documents, cards)
     produced = _produced_statements(profiles)
     statements = _lineage_statements(producers)
@@ -85,7 +99,104 @@ def build_packets(
     )
     corpus.script = _task_statements(profiles)
     corpus.name_convention = name_convention
-    return [_packet(table, produced[table], corpus) for table in _selected(produced, only)]
+    reading = _reading_statements(_profiles(readers, documents, cards)[0], set(sources))
+    _check_sources(sources, corpus, tasks, reading)
+    selected = _selected({**produced, **{table: [] for table in sources}}, only)
+    return [
+        _source_packet(table, reading.get(table, []), corpus) if table in sources
+        else _packet(table, produced[table], corpus)
+        for table in selected
+    ]
+
+
+def _check_sources(sources: list[str], corpus, tasks: list[dict],
+                   reading: dict[str, list]) -> None:
+    """A table only read gets a packet when the corpus reads it and its metadata is known.
+
+    A table no statement reads is still packed when the metadata knows it: the owner's
+    list may name a table as an ontology input of its own. Its packet has no readers,
+    and the summary line says "metadata only", so a misspelt name shows at once.
+
+    Refused, in order: a table a task's SQL writes though the lineage has no such write (a
+    task that did not parse -- calling it a source table would say something false); a
+    table neither the lineage nor the metadata knows; a table whose table card names a
+    producing task (another batch writes it: its packet needs that batch's lineage); a
+    table with no metadata, whose packet would have no columns of its own.
+    """
+    for table in sources:
+        writer = _unparsed_writer(table, tasks)
+        if writer:
+            raise PacketRefused(
+                f"{table} is written by task {writer[0]} but its lineage has no write "
+                f"({writer[1]} ...): re-parse that task, or fix its SQL if it does not parse")
+    unknown = [t for t in sources if not reading.get(t) and not corpus.metadata(t)]
+    if unknown:
+        raise UnknownTables(unknown)
+    for table in sources:
+        producers = sorted({str(item.get("task")) for item in corpus.card(table).get("produced_by") or []})
+        if producers:
+            raise PacketRefused(
+                f"{table} is written by task {', '.join(producers)} according to its table card, "
+                "but the lineage given has no such write: pack it with the lineage of the batch "
+                "that writes it")
+    missing = [t for t in sources if not (corpus.metadata(t) or {}).get("columns")]
+    if missing:
+        raise PacketRefused(
+            f"no metadata for source table {', '.join(missing)}: "
+            "a table only read needs --schema columns")
+
+
+_WRITE = re.compile(
+    r"\b(?:INSERT\s+(?:INTO|OVERWRITE)(?:\s+TABLE)?|CREATE\s+(?:OR\s+REPLACE\s+)?TABLE"
+    r"(?:\s+IF\s+NOT\s+EXISTS)?)\s+([`\w.${}]+)", re.IGNORECASE)
+_CREATE = re.compile(r"\bCREATE\b", re.IGNORECASE)
+_AS_QUERY = re.compile(r"^\s*(?:\([^;]*?\)\s*)?(?:[^;]*?\s)?AS\s*\(?\s*(?:SELECT|WITH)\b",
+                       re.IGNORECASE)
+_STRING = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"")
+
+
+def _unparsed_writer(table: str, tasks: Iterable[dict]) -> tuple[str, str] | None:
+    """``(task, the statement's head)`` of a task whose SQL text writes ``table``.
+
+    Read without parsing: comments and string literals are blanked first, so a commented
+    out INSERT or a quoted one is no write, and a ``CREATE TABLE`` counts only with
+    ``AS SELECT`` -- a bare DDL creates the table, it writes no row. Not found (accepted):
+    a name without its database after ``USE``, ``MERGE INTO``, a database named by a
+    parameter, ``LOAD DATA ... INTO TABLE``, ``CREATE TEMPORARY TABLE ... AS SELECT``; the
+    packet only says no write was *parsed*.
+    """
+    for record in tasks:
+        sql = _code_only(record)
+        for match in _WRITE.finditer(sql):
+            if bare_table(match.group(1).replace("`", "")) != table:
+                continue
+            if _CREATE.match(match.group(0)) and not _AS_QUERY.match(sql[match.end():]):
+                continue
+            head = " ".join(sql[match.start():match.end() + 40].split())
+            return str(record.get("name")), head
+    return None
+
+
+def _code_only(record: Mapping) -> str:
+    """A task's SQL with comments and string literals blanked. The CLI hands the text with
+    its comments blanked over as ``code`` (by the scope package's comment reader); a caller
+    that does not gets them blanked here, comments and strings in one left-to-right pass so
+    an apostrophe inside a comment opens no string."""
+    if record.get("code") is not None:
+        return _STRING.sub(lambda m: " " * len(m.group(0)), str(record["code"]))
+    return _COMMENT_OR_STRING.sub(lambda m: " " * len(m.group(0)), str(record.get("sql") or ""))
+
+
+def _reading_statements(profiles: list[dict], sources: set[str]) -> dict[str, list[tuple]]:
+    """``source table -> [(task, statement profile)]`` of every statement reading it."""
+    found: dict[str, list[tuple]] = {}
+    for profile in profiles:
+        task = str(profile.get("task_id") or (profile.get("task") or {}).get("task_name") or "")
+        for statement in profile.get("statements") or [profile]:
+            read = {bare_table(item.get("table")) for item in statement.get("inputs") or []}
+            for table in read & sources:
+                found.setdefault(table, []).append((task, statement))
+    return found
 
 
 def document_writes(document: dict) -> set[str]:
@@ -309,7 +420,93 @@ class _Corpus:
         return self._reads.get(task)
 
 
-def _packet(table: str, statements: list[tuple[str, dict]], corpus: _Corpus) -> dict:
+def _source_packet(table: str, reading: list[tuple[str, dict]], corpus: _Corpus) -> dict:
+    """A table the corpus only reads: a written table's packet with every producing fact
+    empty, ``kind: "source"`` and ``readers`` -- how each reading task reads it."""
+    packet = _packet(table, [], corpus, extra={
+        "kind": SOURCE_KIND, "readers": source_readers(table, reading, corpus)})
+    return packet
+
+
+_SUBQUERY = re.compile(r"\b(subq|cte|union|udtf):[\w$]+\s*")
+_SCOPE_WORDS = {"subq": "子查询", "cte": "CTE", "union": "合并分支", "udtf": "展开"}
+
+
+def source_readers(table: str, reading: list[tuple[str, dict]], corpus: _Corpus) -> list[dict]:
+    """Per reading task: what it writes, how its table card says it reads ``table``, the
+    rules that name ``table``'s columns and the columns it writes from them.
+
+    Rules and columns are deduplicated by what they say and carry no task-local number,
+    so another reader changing a line elsewhere does not change them.
+    """
+    by_task: dict[str, list[dict]] = {}
+    for task, statement in reading:
+        by_task.setdefault(task, []).append(statement)
+    usage = {str(item.get("task")): item for item in corpus.card(table).get("consumed_by") or []}
+    readers = []
+    for task in sorted(by_task):
+        rules, columns = [], []
+        for statement in by_task[task]:
+            statement_rules = facts.statement_rules(task, statement)
+            # Judged the way a written table's packet judges its inputs: a filter by the
+            # metadata's partition columns, a JOIN by the ON conditions that pick this
+            # table's partitions (``partition_reads``).
+            facts.mark_partition_filters(statement_rules, corpus.metadata)
+            for rule in statement_rules:
+                if table not in {bare_table(name) for name in rule.get("tables") or []}:
+                    continue
+                reads_partition = any(bare_table(read["table"]) == table
+                                      for read in rule.get("partition_reads") or [])
+                entry = {
+                    "kind": rule["kind"], "expression": rule.get("expression"),
+                    "columns": sorted(c for c in rule.get("columns") or []
+                                      if bare_table(c.rsplit(".", 1)[0]) == table),
+                    "partition_filter": bool(rule.get("partition_filter")) or reads_partition,
+                    **({"join_type": rule["join_type"]} if rule.get("join_type") else {}),
+                    # A dedup / window / union step says what it does in words; a DISTINCT
+                    # has no expression, and only the words say a ranking keeps row 1.
+                    # The subquery's task-local name goes: it shifts when the reader changes
+                    # elsewhere, and two rankings alike in all else are one row.
+                    **({"text": _SUBQUERY.sub(lambda m: _SCOPE_WORDS[m.group(1)] + " ", rule["text"])} if rule.get("text") else {}),
+                }
+                if entry not in rules:
+                    rules.append(entry)
+            target = bare_table((statement.get("task") or {}).get("target_table"))
+            for field in statement.get("fields") or []:
+                for source in field.get("sources") or []:
+                    if bare_table(source.get("table")) != table:
+                        continue
+                    # The source's own transform: a field computed from several sources
+                    # is DIRECT of one and an EXPRESSION of another.
+                    entry = {"source": source.get("column"),
+                             "column": f"{target}.{field.get('column')}",
+                             "transform": source.get("transform") or field.get("transform"),
+                             "summary": field.get("summary")}
+                    if entry not in columns:
+                        columns.append(entry)
+        card = usage.get(task) or {}
+        # A task the reader's schedule waits on, named after this table (the usual sign of
+        # the task that lands it), whose SQL the corpus does not have: a lead, not a write.
+        registered = sorted({
+            str(name) for statement in by_task[task]
+            for name in (((statement.get("task") or {}).get("meta") or {}).get("upstream_tasks") or [])
+            if _named_after(str(name).lower(), table)
+        })
+        readers.append({
+            "task": task,
+            "tables": corpus.tables_written_by(task),
+            "role_in_task": card.get("role_in_task"),
+            "read_columns": [{"name": c.get("name"), "usages": c.get("usages") or []}
+                             for c in card.get("columns") or []],
+            "rules": rules,
+            "columns": columns,
+            **({"registered_writers": registered} if registered else {}),
+        })
+    return readers
+
+
+def _packet(table: str, statements: list[tuple[str, dict]], corpus: _Corpus,
+            extra: Mapping | None = None) -> dict:
     # Every rule row first, numbered once, then every note that names a rule by its number;
     # a note never adds or drops a rule (README 裁决 12).
     rules = [rule for task, statement in statements for rule in facts.statement_rules(task, statement)]
@@ -336,6 +533,7 @@ def _packet(table: str, statements: list[tuple[str, dict]], corpus: _Corpus) -> 
     packet = scrub({
         "doc_format": PACKET_FORMAT,
         "table": table,
+        **({"kind": extra["kind"]} if extra else {}),
         "packet_digest": "",
         **({"comment_marker_keys": markers} if markers else {}),
         "target": target,
@@ -343,6 +541,7 @@ def _packet(table: str, statements: list[tuple[str, dict]], corpus: _Corpus) -> 
                                [column["name"] for column in target["columns"]]),
         "inputs": inputs,
         "lineage": lineage,
+        **({"readers": extra["readers"]} if extra else {}),
     })
     packet["packet_digest"] = packet_digest(packet)
     return packet

@@ -35,7 +35,7 @@ def _comment(text) -> str | None:
 
 def target_section(table: str, statements: list, corpus) -> dict:
     meta = corpus.metadata(table) or {}
-    first = statements[0][1].get("task") or {}
+    first = (statements[0][1].get("task") or {}) if statements else {}
     columns, source = _target_columns(meta, first, statements)
     partitions = set(meta.get("partition_columns") or []) | {
         name

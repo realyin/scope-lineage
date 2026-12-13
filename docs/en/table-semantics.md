@@ -100,6 +100,30 @@ are parsed: with `--tables`, just the ones that write it; without, those plus th
 producers of its input tables, from which the cards are built. The packet is the same as a
 full run's; the summary line's task count says how many documents were read.
 
+### Source tables
+
+A table that tasks only read and no task in the corpus writes is a **source table** (its table card has an empty
+`produced_by` and a non-empty `consumed_by`). Source tables are not packed by default; named with `--only`, one gets a
+packet with `"kind": "source"` and `readers` in `packet.json`, and a `packet.md` that says so at the top:
+
+- section 1 is its metadata, sections 2, 3 and 4.1–4.3 are empty, and 4.4 lists the tasks that read it;
+- section 6, "tasks that read it", lists per reader the columns it reads, the reader's filter / join / dedup rules on
+  this table, and the columns the reader writes from it (traced through subqueries and CTEs to the source column).
+  These are the reader's own conditions, not the source table's scope.
+
+A table no task reads may be named too when the metadata knows it (an ontology input on the owner's list): its
+section 6 is empty and the summary line says `metadata only`.
+
+Packing refuses (exit code 1) when neither the corpus nor the metadata knows the name (`the corpus neither writes nor
+reads a table named …, and the metadata has no such table`), when the table card names a producing task the lineage
+given does not have (another batch writes it: pack it with that batch's lineage), when a source table has no metadata (`no metadata for source table …: a table only read
+needs --schema columns`), and when some task's SQL writes the table but its lineage has no such write (`… is written
+by task … but its lineage has no write (…)`; comments and string literals are ignored). The summary line gains
+`source_tables=N`, followed by one `source table: <table>` line each.
+
+A source table's document says `"kind": "source"`, has no `task` / `tasks` / `steps` (the schema refuses them) and
+empty `rules` and `upstream`. See `examples/table-semantics-source/demo_ods.ods_core_customer_df.json`.
+
 ### What a packet holds
 
 `packet.json` (`table-semantics-packet/1`) and `packet.md` hold the same facts; the
@@ -396,6 +420,7 @@ One JSON document per target table. The schema is shipped as
 | `concept` | optional link to the ontology catalog: `concept:<id>` and the table's representation kind |
 | `confirmed[]` | written by `semantic confirm`: every applied confirmation (`target`, `by`, `date`; an `input:` record also `columns`) |
 | `observed_inputs[]` | written by `semantic confirm` only, from `input:<db.table>` confirmations: what a platform query found about an input table this table reads (see Observed facts under `semantic confirm`) |
+| `kind` | optional, only `source`: a source table's document (see Source tables); it then has no `task` / `tasks` / `steps`, while every other document needs `steps` and one of `task` / `tasks` |
 
 ### Sources and confidence
 
@@ -623,6 +648,13 @@ Validated 1 document(s): 0 clean, 1 with failures, 0 with warnings only, 0 with 
 | 1 | at least one document has a schema error or a failed cross check (a stale `packet_digest` and a missing packet included; the report is printed all the same), or the directory holds no JSON |
 | 2 | the documents directory or `--packets` does not exist, or a confirmations file cannot be read or fits no schema |
 
+
+**Source documents**: when the packet is a source table and the document does not say `kind: source` (or the other
+way round), validation fails at `kind` (`reason_code: stale`): rewrite it from the packet. A source document runs the
+same numbered checks, a few of them judged for a source: no `rules`, `summary.upstream`, `observed_inputs` or
+`source_columns`, and no `proven` grain; sources only `comment` / `metadata` / `inferred` / `confirmed`, and a scope
+never `inferred` (a reader's filter is the reader's condition); a code value only from comments and confirmations,
+never from a reader's SQL.
 ## Independent review and revision
 
 `semantic validate` guarantees form: every column is written, sources are in the lineage, rules quote the SQL, time semantics match the partitions, row-multiplying joins are named. It cannot guarantee meaning — when a derived column is NULL, whether a page shows target codes or source codes, whether a backfilled 0 means "zero" or "no value", whether the reading notes contradict the usage notes. A real acceptance run found pages that passed every check and were still wrong on exactly these points.

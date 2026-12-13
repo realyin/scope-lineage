@@ -20,7 +20,7 @@ model is called here; that stays in the agent skill.
 from __future__ import annotations
 
 from .confirm import ConfirmResult, apply_confirmations
-from .packet import PACKET_FORMAT, UnknownTables, build_packets, packet_digest
+from .packet import PACKET_FORMAT, PacketRefused, UnknownTables, build_packets, packet_digest
 from .packet_markdown import render_packet_markdown
 from .page import render_semantic_pages
 from .schema import CONFIRMATIONS_FORMAT, DOC_FORMAT, packaged_schema, schema_errors
@@ -39,6 +39,7 @@ __all__ = [
     "DOC_FORMAT",
     "PACKET_FORMAT",
     "REPORT_FORMAT",
+    "PacketRefused",
     "UnknownTables",
     "apply_confirmations",
     "build_packets",

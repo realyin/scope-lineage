@@ -71,7 +71,7 @@ python3 <SKILL>/scripts/init_run.py \
 5. **表名列表一律用数组**：先 `load_tables`，命令里写 `"${TABLES[@]}"`。`--only` 一律放在命令**最后**（它会吞掉后面所有的词）。
    `TABLES` 和变量一样不跨 Bash 调用：**每个用到 `"${TABLES[@]}"` 的命令块都要先跑 `load_tables`**，它打印
    `tables=N`，N 是 0 时返回非 0。漏了的症状：`status` 打出一行空表名的 `no_packet`；`--only: no document for `
-   或 `no table written by the corpus is named ` 后面什么都没有（退出 1）。处理：补 `load_tables` 重跑。
+   或 `the corpus neither writes nor reads a table named ` 后面的表名是空的（紧跟着 `, and the metadata …`，退出 1）。处理：补 `load_tables` 重跑。
 6. **路径一律绝对路径**，表名一律 `库.表`（不带 catalog 前缀，例如写 `demo_dwd.dwd_lending_loan_df`，
    不写 `spark_catalog.demo_dwd.dwd_lending_loan_df`）。
 7. **遇到手册里没有的情况就停**：把命令、退出码、报错原文写进账本「问题清单」，交 owner；不要自己改工具、

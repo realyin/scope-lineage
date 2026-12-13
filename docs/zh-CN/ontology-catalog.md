@@ -337,6 +337,9 @@ terms:
 | `replaced_by` | 否 | 废弃表的替代表 |
 | `bindings` | 是 | `[{column, to, ref?, via?, relation?, derivation?, time_role?, code_map?, code_sets?, code_sets_by?, holds?, lang?}]` |
 
+源表（只被读、语料里没有任务写它；表语义 `kind: source`，digest 写 `Source table`）也可以有表现：同一概念已有被任务写的核心表时
+它是 `extension` 或别的类型，没有时可以是 `core`；`grain.source` 只能是 `declared` / `inferred`；`evidence` 写表名或读它的任务。
+
 绑定可选的 `time_role` 说明这一列承载哪种时间：`valid_from` / `valid_to`（拉链行的有效期起止）、
 `partition`（分区）、`event_time`（事件发生时间）、`record_time`（行写入时间）、`business_date`（所属业务日）。
 

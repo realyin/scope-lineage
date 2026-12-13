@@ -16,6 +16,10 @@ _SCHEMA_FILES = {
 }
 _loaded: dict[str, dict] = {}
 
+SOURCE_KEYS_MESSAGE = (
+    "源表文档（kind: source）不写 task / tasks / steps：源表没有生产任务与加工步骤；删掉这个键"
+)
+
 
 def packaged_schema(doc_format: str) -> dict:
     """The schema shipped in ``scope_lineage/schemas`` for one document format."""
@@ -54,4 +58,8 @@ def _message(error) -> str:
         return error.message.replace("Additional properties", "unknown key(s)")
     if error.validator == "oneOf":
         return "exactly one of `task` or `tasks` is required"
+    if list(error.schema_path)[:1] == ["then"]:
+        # `then: {task: {not: {}}, ...}` of a `kind: "source"` document; the default
+        # message prints the whole value.
+        return SOURCE_KEYS_MESSAGE
     return error.message

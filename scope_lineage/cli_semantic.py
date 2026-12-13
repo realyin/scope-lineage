@@ -40,11 +40,11 @@ from .metadata.schema_metadata import (
     partition_columns_for_table,
     table_details_for_table,
 )
-from .scope.sql_comments import redact_comments_in_sql
+from .scope.sql_comments import blank_comments, redact_comments_in_sql
 from .semantics import (
     CONFIRMATIONS_FORMAT,
     DOC_FORMAT,
-    UnknownTables,
+    PacketRefused,
     apply_confirmations,
     build_packets,
     render_packet_markdown,
@@ -393,15 +393,23 @@ def _run_packet(args: argparse.Namespace) -> int:
             glossary=glossary, patched=_patched_comments(patch),
             name_convention=profile.name_convention,
         )
-    except UnknownTables as error:
+    except PacketRefused as error:
         print(str(error), file=sys.stderr)
         return 1
     _write_packets(Path(args.out), packets)
     missing = sum(1 for p in packets for task in p["tasks"] if task["sql"] is None)
+    sources = [p["table"] for p in packets if p.get("kind") == "source"]
     print(
         f"Packed {len(packets)} table(s) from {len(loaded.documents)} task(s) "
-        f"(tasks_without_sql={missing}, {loaded.counters()}{_patch_report(patch)})"
+        f"(tasks_without_sql={missing}, {loaded.counters()}{_patch_report(patch)}"
+        f"{f', source_tables={len(sources)}' if sources else ''})"
     )
+    for packet in packets:
+        if packet.get("kind") != "source":
+            continue
+        why = ("no task in this corpus was parsed writing it" if packet["readers"]
+               else "no task in this corpus reads or writes it: metadata only")
+        print(f"  source table: {packet['table']} ({why})")
     return 0
 
 
@@ -420,8 +428,11 @@ def _related_paths(paths: list[Path], only: list[str], *, input_producers: bool)
     wanted = {bare_table(name) for name in only}
     first = _parsed(_mentioning(paths, wanted))
     producers = {path: doc for path, doc in first.items() if document_writes(doc) & wanted}
+    # A table nothing here writes is a source table: its packet is how its readers read it.
+    sources = wanted - set().union(*(document_writes(doc) for doc in first.values()))
+    readers = {path for path, doc in first.items() if document_reads(doc) & sources}
     if not input_producers:
-        return sorted(producers)
+        return sorted({*producers, *readers})
     inputs = set().union(*(document_reads(doc) for doc in producers.values())) - wanted
     rest = [path for path in paths if path not in first]
     second = _parsed(_mentioning(rest, inputs))
@@ -516,13 +527,15 @@ def _task_records(directory: str, templates: dict[str, dict[str, int]] | None = 
             bound = (templates or {}).get(f"file:{source_file}")
         record = {"name": item.task_name, "source_file": source_file}
         if bound is None or item.template_sql is None:
-            records.append({**record, "sql": redact_comments_in_sql(item.sql)})
+            records.append({**record, "sql": redact_comments_in_sql(item.sql),
+                            "code": blank_comments(item.sql)})
             continue
         values = {name: item.parameters[name] for name in bound if name in item.parameters}
         sql, _ = substitute_parameters(item.template_sql, values)
         records.append({
             **record,
             "sql": redact_comments_in_sql(sql),
+            "code": blank_comments(sql),
             "scheduling_parameters": {
                 "definitions": dict(item.parameters),
                 "descriptions": dict(item.parameter_descriptions),

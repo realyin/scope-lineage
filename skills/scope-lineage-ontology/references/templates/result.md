@@ -9,7 +9,7 @@
 
 ## 二、数字
 
-- 表：范围 <n> 张；rendered <n>；blocked <n>。
+- 表：范围 <n> 张（其中源表 <n>）；rendered <n>；blocked <n>。
 - 校验：全量 FAIL <n>、WARN <n>（保留的 WARN <n> 条，见账本）。
 - 审读：首审 高 <n> / 中 <n> / 低 <n>；修订后复审 高 <n> / 中 <n> / 低 <n>；未修的高、中 <n> 条。
 - 目录（做了 S10 时）：概念 <n>、标识符 <n>、关系 <n>、码值集 <n>、表现 <n>、绑定 <n>、unmapped <n>。

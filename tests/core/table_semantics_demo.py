@@ -20,6 +20,8 @@ from .catalog_demo import CORPUS
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = ROOT / "examples" / "table-semantics"
 DEMO_TABLE = "demo_dwd.dwd_party_customer_info_df"
+# A table the demo corpus only reads; DEMO_TABLE's task reads it.
+SOURCE_TABLE = "demo_ods.ods_core_customer_df"
 EXAMPLE = EXAMPLES / f"{DEMO_TABLE}.json"
 CONFIRMATIONS = EXAMPLES / "confirmations.json"
 # The demo corpus names its tables by the `_df` / `_di` convention; the packets are built
@@ -88,3 +90,29 @@ def example(packets: Path | None = None) -> dict:
 def copy_corpus(target: Path) -> Path:
     shutil.copytree(CORPUS, target)
     return target
+
+
+def source_document(packet: dict) -> dict:
+    """A clean ``kind: "source"`` document for SOURCE_TABLE over its source packet."""
+    document = example()
+    for key in ("task", "tasks", "steps", "concept"):
+        document.pop(key, None)
+    document.update(kind="source", table=SOURCE_TABLE, packet_digest=packet["packet_digest"], rules=[])
+    summary = document["summary"]
+    summary.update(
+        what="核心系统导出的客户注册记录。",
+        row={"text": "一条客户注册记录。", "grain_columns": ["cust_no", "dt"],
+             "grain_source": "inferred", "unique": "unknown", "sources": ["inferred"]},
+        refresh={"cycle": "daily", "time": "snapshot", "sources": ["metadata"],
+                 "how_to_read": "按 dt 分区读某一天。"},
+        scope=[], upstream=[],
+        downstream=[{"task": "dwd_party_customer_info_daily", "table": DEMO_TABLE}],
+        watch=[], questions=[],
+    )
+    document["columns"] = [
+        {"column": column["name"], "meaning": column["comment"] or column["name"],
+         "category": "time" if column["name"] == "dt" else "descriptive",
+         "derivation": "", "sources": ["metadata"], "confidence": "medium"}
+        for column in packet["target"]["columns"]
+    ]
+    return document

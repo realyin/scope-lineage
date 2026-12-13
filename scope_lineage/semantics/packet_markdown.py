@@ -39,12 +39,100 @@ def render_packet_markdown(packet: dict) -> str:
         *_marker_note(packet),
         "",
     ]
-    lines += _target(packet["target"])
-    lines += _tasks(packet["tasks"], packet["table"])
-    lines += _inputs(packet["inputs"], packet["lineage"]["rules"])
-    lines += _lineage(packet["lineage"], packet["tasks"])
-    lines += _column_order(packet["target"])
+    if packet.get("kind") == "source":
+        lines += _source_body(packet)
+    else:
+        lines += _target(packet["target"])
+        lines += _tasks(packet["tasks"], packet["table"])
+        lines += _inputs(packet["inputs"], packet["lineage"]["rules"])
+        lines += _lineage(packet["lineage"], packet["tasks"])
+        lines += _column_order(packet["target"])
     return _CONTROL.sub("", "\n".join(lines).rstrip("\n") + "\n")
+
+
+SOURCE_NOTE = "源表：这份语料里没有解析到写入它的任务"
+
+
+def _source_body(packet: dict) -> list[str]:
+    """A source table's packet: the numbered sections keep their numbers (the checks'
+    messages cite them), the producing ones say there is nothing, and 6 is its readers."""
+    none = f"{SOURCE_NOTE}，本节为空。"
+    banner = (f"> {SOURCE_NOTE}：没有加工过程、过滤规则与上游。它的事实只有第 1 节的元数据和第 6 节"
+              "读它的任务怎么读它；读者的过滤是读者自己的口径，不是本表的范围。"
+              if packet.get("readers") else
+              f"> {SOURCE_NOTE}，也没有任务读它（按负责人的清单作本体输入）：没有加工过程、规则、上游和读者。"
+              "它的事实只有第 1 节的元数据。")
+    return [
+        banner,
+        "",
+        *_target(packet["target"]),
+        "## 2. 生产任务", "", none, "",
+        "## 3. 输入表", "", none, "",
+        "## 4. 血缘事实", "", f"4.1–4.3：{none}", "",
+        *_neighbours(packet["lineage"]),
+        *_column_order(packet["target"]),
+        *_readers(packet.get("readers") or []),
+    ]
+
+
+_USAGE_TEXT = {
+    "output": "输出", "filter": "过滤", "join_key": "关联键", "join_condition": "关联条件",
+    "group_by": "分组", "partition_filter": "分区过滤", "window_partition": "窗口分区",
+    "window_order": "窗口排序",
+}
+_ROLE_IN_TASK_TEXT = {
+    "driving": "主表", "enrich": "补充字段", "aggregate_source": "聚合来源",
+    "dedup_source": "去重来源", "filter_partner": "过滤用", "union_branch": "合并分支",
+}
+
+
+def _readers(readers: list[dict]) -> list[str]:
+    lines = ["## 6. 读它的任务", ""]
+    if not readers:
+        return [*lines, "（语料里没有任务读它：这张表按负责人的清单作本体输入，事实只有第 1 节的元数据）", ""]
+    for index, reader in enumerate(readers, start=1):
+        read = "；".join(
+            f"{_code(c['name'])}（{'、'.join(_USAGE_TEXT.get(u, u) for u in c['usages']) or '—'}）"
+            for c in reader["read_columns"]) or "—"
+        lines += [
+            f"### 6.{index} {_code(reader['task'])}",
+            "",
+            f"- 写入的表：{_names(reader['tables'])}；"
+            f"读法：{_text(_ROLE_IN_TASK_TEXT.get(reader['role_in_task'], reader['role_in_task']))}",
+            f"- 读到的列：{read}",
+            *([f"- 登记的上游任务里有按本表命名的：{_names(reader['registered_writers'])}"
+               "（语料里没有它的 SQL；可能是写本表的任务，未证实）"]
+              if reader.get("registered_writers") else []),
+            "",
+            "| 规则 | 表达式 | 本表的列 | 分区过滤 | 说明 |",
+            "| --- | --- | --- | --- | --- |",
+            *[f"| {_text(rule['kind'])} | {_code(rule['expression'])} | "
+              f"{_names(rule['columns']) if rule['columns'] else '（未拆出，见表达式与说明）'} | "
+              f"{'是' if rule['partition_filter'] else '—'} | {_text(rule.get('text') or '—')} |"
+              for rule in reader["rules"]],
+            *(["| — | — | — | — | — |"] if not reader["rules"] else []),
+            "",
+            "| 本表的列 | 读者写出的列 | 加工 | 摘要 |",
+            "| --- | --- | --- | --- |",
+            *_reader_column_rows(reader["columns"]),
+            *(["| — | — | — | — |"] if not reader["columns"] else []),
+            "",
+        ]
+    return lines
+
+
+def _reader_column_rows(columns: list[dict]) -> list[str]:
+    """One row a (source column, reader column); a reader column fed by several source
+    columns has the same summary on each, so it is printed once and the later rows say so."""
+    rows, said = [], set()
+    for item in columns:
+        summary = _text(item["summary"])
+        if item["summary"] and (item["column"], item["summary"]) in said:
+            summary = "（同上：这一列的摘要见它的第一行）"
+        said.add((item["column"], item["summary"]))
+        rows.append(f"| {_code(item['source'])} | {_code(item['column'])} | "
+                    f"{_text(item['transform'])} | {summary} |")
+    return rows
 
 
 # W1: a C0 control character (a NUL in a column comment, most often) makes ``grep`` take
