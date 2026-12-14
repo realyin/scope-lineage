@@ -1,6 +1,26 @@
 # Changelog
 
 ## Unreleased
+- **New (ask): the panel answers in steps it checks.** The model plans first (`plan`: the question's kind and the
+  things to find, each with an id); each search names the item it is for, and the third search for one item says
+  what is left; `search_catalog` takes `tables` to look only at what lives on given tables, and the walk searches
+  each filter twice (whole catalog, and on the measure's tables). Before the first `catalog_context` or
+  `check_sql` the model calls `choose`, which lays the candidate tables against the items already matched to
+  columns. A search hit found by one of the object's registered names (a term or a synonym) says so. The SQL check
+  reads a partition value's format from the partition column's own definition when no literal shows it.
+- **New (ask): batch 4 -- conflicting conditions, a table that cannot answer, a question too vague to start.**
+  - The walk answers conflicting conditions (one column asked to hold two values at once) both ways and asks which.
+  - A table or layer the asker names that cannot hold what is asked for is swapped on the first turn too, and the
+    answer's first sentence says why and what the count now covers.
+  - A question that names neither a number nor a thing to find is answered with one question and 2-3 options from
+    the catalog and no SQL: the `plan` kind `先澄清`, whose items may be empty; the steps view's top line reads
+    「先回答上面这个问题」.
+  - A code value the asker typed that the catalog does not list is kept: `check_sql` in the panel adds that the
+    value is the asker's and asks for it to be confirmed against the listed values (the CLI message is unchanged).
+- **New (catalog pending): a gap can be typed as a term.** `catalog pending add --gap-type term` (and `gap_type` on
+  `POST /api/pending` and MCP `add_pending`) records an asker's word for a catalog object; `list` carries `gap_type`
+  on such an item only. The ask page offers it under an item found only approximately (the asker trims the prefilled words to their word first), and the question board
+  labels such items 「待确认的说法」. The catalog's `terms` stay the owner's to change.
 - **Changed (ask walk): a state the question names is a condition.** When a word in the question is the meaning of a
   code value, the walk puts that value in the main SQL instead of listing it as an alternative under 「假设」. The skill
   copy and the service copy are the same file.

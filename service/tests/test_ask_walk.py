@@ -9,7 +9,7 @@ import pytest
 from service_paths import REPO
 
 from scope_lineage_service.ask import walk
-from scope_lineage_service.ask.tools import CHECK_SQL, CONTEXT, QUERY, RECALL, SEARCH, SEARCH_CASES
+from scope_lineage_service.ask.tools import CHECK_SQL, CONTEXT, PLAN, QUERY, RECALL, SEARCH, SEARCH_CASES
 
 SOURCES = {
     "catalog-answers.md": REPO / "skills" / "scope-lineage-ask" / "references" / "catalog-answers.md",
@@ -42,11 +42,11 @@ def test_the_preamble_maps_commands_and_states_limits_without_restating_steps() 
     steps = re.findall(r"^\*\*\d\. ", walk.walk_text("catalog-answers.md"), flags=re.M)
 
     assert len(text) < len(walk.walk_text("catalog-answers.md")) / 2
-    assert len(steps) == 7 and not re.search(r"^\*\*\d\. ", text, flags=re.M)
+    assert len(steps) == 8 and not re.search(r"^\*\*\d\. ", text, flags=re.M)
     for limit in ("不执行 SQL", "读不到任何文件", "提问者的语言"):
         assert limit in text
     named = set(re.findall(r"`([a-z_]+)\(", text))
-    offered = {tool["name"] for tool in (SEARCH, CONTEXT, QUERY, CHECK_SQL, RECALL, SEARCH_CASES)}
+    offered = {tool["name"] for tool in (PLAN, SEARCH, CONTEXT, QUERY, CHECK_SQL, RECALL, SEARCH_CASES)}
     assert named == offered
 
 
@@ -102,8 +102,8 @@ def test_the_walk_brief_is_the_increment_block_of_both_paths() -> None:
     brief = answers.split("## 多轮问数", 1)[1].split("```text\n", 1)[1].split("```", 1)[0]
     keys = [line.split("：", 1)[0] for line in brief.splitlines()]
 
-    assert keys == ["话题", "问题", "结论", "SQL角色", "SQL", "表", "关联", "条件", "假设", "说法",
-                    "提议缺口", "待确认", "check-sql"]
+    assert keys == ["话题", "问题", "结论", "SQL角色", "SQL", "表", "关联", "思路", "要素", "发现", "选表", "没选",
+                    "取", "算", "条件", "没加", "假设", "说法", "提议缺口", "待确认", "check-sql"]
     for optional in ("撤销说法：", "名字映射：", "偏好：", "未决问题："):
         assert optional in answers
     assert "`未决问题：<这轮反问的那一句>；选项：<做法一>｜<做法二>[｜<做法三>]；不答按：<默认做法>`" in answers
@@ -202,3 +202,40 @@ def test_a_state_the_question_names_is_a_condition() -> None:
     assert "写进主写法" in named and "不放进「假设」当可选项" in named
     assert "依据写「提问者第 N 轮」和码值的出处" in named
     assert "换读同一概念里有这一列的表" in named and "说为什么不能换" in named
+
+
+def test_an_askers_restriction_lands_in_the_main_sql() -> None:
+    text = walk.walk_text("catalog-answers.md")
+    rule = text.split("4. **提问者给的限定不落空。**", 1)[1].split("\n5. ", 1)[0]
+
+    # the order: catalog, then the nearest column with a placeholder, then a placeholder alone
+    assert rule.index("目录定了的照目录写") < rule.index("只有近似的") < rule.index("什么都对不上才留占位")
+    assert "「不加这个条件」只能放在 SQL 角色为「备选」的那段里" in rule
+    assert "主写法按提问者的限定" in rule and "另给一段按指标原样的「备选」" in rule
+    # counting: distinct only when the counted thing is coarser than a row; unknown grain does not
+    assert "COUNT(DISTINCT <该标识>)" in rule and "粒度未知）时不去重" in rule
+    # an item met by the table's choice still takes the table's own status of that thing
+    assert "一项靠选表就满足了" in rule and "按「办成了」的那个值写进主写法" in rule
+
+
+def test_counting_questions_plan_what_is_counted_and_dates_follow_the_partition_format() -> None:
+    text = walk.walk_text("catalog-answers.md")
+    assert "要计数的题必须有一项「数什么」" in text
+    assert "`<目标日>` 也按该表分区列的格式写" in text
+
+
+def test_the_other_items_are_searched_both_everywhere_and_on_the_measures_tables() -> None:
+    text = walk.walk_text("catalog-answers.md")
+    rule = text.split("- 先找要计数或要算的东西", 1)[1].split("\n- ", 1)[0]
+    assert "一次全目录，一次用\n  `--table`" in rule and "度量那一项**全部候选**所在的表" in rule
+    assert "`--kind code_set`" in rule
+    assert "不说明表上没有这一列" in rule
+
+
+def test_choose_comes_before_the_first_context_only_where_the_tool_exists() -> None:
+    text = walk.walk_text("catalog-answers.md")
+    rule = text.split("有 `choose` 工具时", 1)[1].split("**2. ", 1)[0]
+    assert "（问数面板里有，命令行没有）" in rule and "第一次取数包之前调一次 `choose`" in rule
+    assert "线索点到的表放进同一次取数包里一起比较" in rule
+    assert "近似 / 不在所选表上 / 含义不对 / 其他" in rule
+    assert "换或不换，都在「选表」「没选」里写为什么" in rule

@@ -111,7 +111,7 @@ DEFAULT_MAX_BODY = 1024 * 1024
 LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 PENDING_FIELDS = {
     "question": str, "missing": str, "sql": str, "sql_name": str, "term": str,
-    "tables": list, "columns": list, "proposed": str, "date": str,
+    "tables": list, "columns": list, "proposed": str, "date": str, "gap_type": str,
 }
 
 # The page's files: request path -> (packaged file under static/, content type). Nothing
@@ -212,9 +212,10 @@ ENDPOINTS = [
             "text": "required: a word, a column name or a question",
             "kind": f"repeatable: only these kinds ({', '.join(SEARCH_KINDS)})",
             "limit": "how many hits, an integer >= 1 (default 10)",
+            "table": "repeatable: only what lives on these tables (db.table)",
             **FORMAT_PARAM,
         },
-        "cli": "catalog search ONTOLOGY TEXT [--semantics DIR] [--kind K]... [--limit N] --json",
+        "cli": "catalog search ONTOLOGY TEXT [--semantics DIR] [--kind K]... [--limit N] [--table T]... --json",
     },
     {
         "method": "GET", "path": "/api/context",
@@ -909,7 +910,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
         self._send_json(200, health)
 
     def _search(self, query: str) -> None:
-        params = _Params(query, {"text", "kind", "limit"})
+        params = _Params(query, {"text", "kind", "limit", "table"})
         text = params.one("text", required=True)
         kinds = params.many("kind")
         for kind in kinds:
@@ -923,7 +924,8 @@ class CatalogHandler(BaseHTTPRequestHandler):
         if number < 1:
             raise _bad("limit takes an integer >= 1")
         fmt = params.format()
-        self._answer(lambda: self.server.state.search(text, kinds or None, number), fmt,
+        tables = params.many("table") or None
+        self._answer(lambda: self.server.state.search(text, kinds or None, number, tables), fmt,
                      nothing_found=404)
 
     def _context(self, query: str) -> None:

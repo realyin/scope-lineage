@@ -63,6 +63,22 @@ def test_a_term_finds_what_it_refers_to(document: dict) -> None:
     assert "term" in top["matched_in"]
 
 
+def test_a_hit_names_the_registered_names_the_text_contains(document: dict) -> None:
+    term = search_catalog(document, "罚息合计", kinds=["attribute"])["hits"][0]
+    assert term["id"] == "attr:loan.overdue_penalty"
+    assert term["named_as"] == ["罚息"]
+    synonym = search_catalog(document, "对客借据")["hits"][0]
+    assert synonym["named_as"] == ["对客借据"]
+    text = render_search_text(search_catalog(document, "罚息合计", kinds=["attribute"], limit=1))
+    assert "   目录把「罚息」登记为它的叫法\n" in text
+
+
+def test_a_hit_by_its_own_name_or_definition_names_no_registered_name(document: dict) -> None:
+    for hit in search_catalog(document, "借款人")["hits"]:
+        assert "named_as" not in hit
+    assert "叫法" not in render_search_text(search_catalog(document, "借款人"))
+
+
 def test_a_whole_question_finds_every_thing_it_names(document: dict) -> None:
     found = _ids(search_catalog(document, "每个渠道上个月的还款金额是多少", limit=5))
     assert "concept:channel" in found
@@ -249,6 +265,14 @@ def test_the_command_prints_hits_and_exits_0(capsys) -> None:
     assert result["hits"][0]["id"] == "concept:borrower" and len(result["hits"]) <= 2
 
 
+def test_the_command_scopes_to_tables(capsys) -> None:
+    code = main(["catalog", "search", str(ONTOLOGY), "loan status gender", "--json", "--limit", "30",
+                 "--table", "demo_dwd.dwd_party_customer_info_df"])
+    result = json.loads(capsys.readouterr().out)
+    assert code == 0 and result["query"]["tables"] == ["demo_dwd.dwd_party_customer_info_df"]
+    assert "attr:customer.gender" in _ids(result) and "attr:loan.loan_status" not in _ids(result)
+
+
 def test_the_command_reads_semantics_documents(capsys) -> None:
     code = main([
         "catalog", "search", str(ONTOLOGY), "核心系统", "--semantics", str(EXAMPLES),
@@ -261,3 +285,52 @@ def test_the_command_reads_semantics_documents(capsys) -> None:
 def test_the_command_exits_1_when_nothing_was_found(capsys) -> None:
     assert main(["catalog", "search", str(ONTOLOGY), "火星殖民"]) == 1
     assert "没有找到" in capsys.readouterr().out
+
+
+# ------------------------------------------------- where a hit lives, scoped search
+
+
+LOAN_TABLE = "demo_dwd.dwd_lending_loan_df"
+
+
+def test_a_code_set_and_an_identifier_hit_say_which_tables_and_columns_hold_them(document: dict) -> None:
+    (code,) = [h for h in search_catalog(document, "overdue", kinds=["code_set"])["hits"]]
+    assert code["id"] == "code:loan_status"
+    assert "demo_dwd.dwd_lending_loan_df.loan_status" in code["where"]
+    assert "demo_dwd.dwd_lending_loan_status_his.loan_status" in code["where"]
+    ident = next(h for h in search_catalog(document, "loan_no", kinds=["identifier"])["hits"]
+                 if h["id"] == "id:loan_no")
+    for column in ("demo_dwd.dwd_lending_loan_df.loan_no", "demo_dwd.dwd_lending_repayment_di.loan_no"):
+        assert column in ident["where"]
+
+
+def test_a_metric_hit_says_which_tables_hold_its_measure(document: dict) -> None:
+    changed = copy.deepcopy(document)
+    changed["metrics"] = [{"id": "metric:overdue_count", "name": "逾期笔数", "on": "concept:loan",
+                           "measure": "attr:loan.loan_status", "aggregation": "count",
+                           "evidence": ["demo_dwd.dwd_lending_loan_df.loan_status"]}]
+    (hit,) = [h for h in search_catalog(changed, "逾期笔数")["hits"] if h["kind"] == "metric"]
+    assert "度量在：" in hit["where"] and LOAN_TABLE in hit["where"]
+
+
+def test_an_attribute_is_found_by_the_meanings_of_its_code_set(document: dict) -> None:
+    # "settled" is only a meaning of code:loan_status, never in the attribute's own words
+    hits = search_catalog(document, "settled", kinds=["attribute"])["hits"]
+    assert [h["id"] for h in hits][:1] == ["attr:loan.loan_status"]
+    assert "values" in hits[0]["matched_in"]
+
+
+def test_a_scoped_search_keeps_what_lives_on_the_given_tables(document: dict) -> None:
+    everywhere = search_catalog(document, "loan status gender", limit=30)
+    scoped = search_catalog(document, "loan status gender", tables=["demo_dwd.dwd_party_customer_info_df"], limit=30)
+    assert scoped["query"]["tables"] == ["demo_dwd.dwd_party_customer_info_df"]
+    assert set(_ids(scoped)) < set(_ids(everywhere))
+    assert "attr:customer.gender" in _ids(scoped) and "code:gender" in _ids(scoped)
+    assert "attr:loan.loan_status" in _ids(everywhere) and "attr:loan.loan_status" not in _ids(scoped)
+    # a table name is matched without case or schema noise; nothing there finds nothing
+    assert _ids(search_catalog(document, "loan status gender", tables=["DEMO_DWD.DWD_PARTY_CUSTOMER_INFO_DF"],
+                               limit=30)) == _ids(scoped)
+    empty = search_catalog(document, "gender", tables=["demo_dwd.dwd_collection_fee_waiver_di"])
+    assert empty["hits"] == []
+    assert "限定的表里没有" in render_search_text(empty)
+    assert "目录只登记码值集里的值" in render_search_text(empty)

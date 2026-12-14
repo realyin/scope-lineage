@@ -72,17 +72,28 @@ def search_catalog(
     *,
     kinds: Optional[Iterable[str]] = None,
     limit: int = 10,
+    tables: Optional[Iterable[str]] = None,
 ) -> dict:
-    """``{"query": {text, kinds, limit}, "hits": [...]}``, best first."""
+    """``{"query": {text, kinds, limit[, tables]}, "hits": [...]}``, best first.
+
+    ``tables`` scopes the search to what lives on those tables (a concept represented there,
+    an attribute, identifier or code set bound to one of their columns, a metric whose measure
+    is there, the tables themselves); how rare a word is is then counted inside that scope."""
     wanted = list(kinds) if kinds else list(SEARCH_KINDS)
     unknown = [kind for kind in wanted if kind not in SEARCH_KINDS]
     if unknown:
         raise ValueError(f"unknown search kind {unknown[0]!r}; one of {', '.join(SEARCH_KINDS)}")
     result = {"query": {"text": text, "kinds": wanted, "limit": limit}, "hits": []}
+    scope = None
+    if tables is not None:
+        scope = {_table_key(t) for t in tables if str(t or "").strip()}
+        result["query"]["tables"] = list(tables)
     query = _query_tokens(text)
     if not query:
         return result
     items = _items(CatalogView(document), semantics or {})
+    if scope is not None:
+        items = [item for item in items if scope & {_table_key(t) for t in item.get("tables") or ()}]
     indexed = [
         (item, {label: [_tokens(value) for value in values] for label, values in item["fields"].items()})
         for item in items
@@ -109,6 +120,9 @@ def search_catalog(
                 "score": round(score, 3),
                 "matched_in": matched,
             }
+            named_as = _registered_names_in(item, phrase)
+            if named_as:
+                hit["named_as"] = named_as
             if item.get("where"):
                 hit["where"] = item["where"]
             hits.append((hit, _family(item), named))
@@ -154,6 +168,10 @@ def named_finder(document: Mapping) -> Callable[[Iterable[str]], list[dict]]:
         return found
 
     return find
+
+
+def _table_key(name) -> str:
+    return _fold(name).replace(" ", "")
 
 
 def _same_text(text) -> str:
@@ -216,6 +234,18 @@ def _score(item, fields, query: set, weight: Mapping, phrase: str) -> tuple[floa
     return sum(best.values()), named, matched
 
 
+def _registered_names_in(item: Mapping, phrase: str) -> list[str]:
+    """The item's registered other names (terms, synonyms) written whole in the text.
+
+    The hit shows its own name; a reader also needs to know the catalog records the asker's
+    word as a name of this object, or it will judge the object by its own name alone."""
+    own = _fold(item["name"])
+    names = [*item["fields"].get("term", ()), *item["fields"].get("synonym", ())]
+    found = _unique([name for name in names if _fold(name) and _fold(name) != own and _fold(name) in phrase])
+    # A name written inside a longer one found here is that longer name, not a second one.
+    return [name for name in found if not any(_fold(name) in _fold(other) and other != name for other in found)]
+
+
 def _fold(text) -> str:
     return unicodedata.normalize("NFKC", str(text or "")).casefold().strip()
 
@@ -256,49 +286,81 @@ def _items(view: CatalogView, semantics: Mapping) -> list[dict]:
     items = []
     for concept in view.concepts.values():
         tables = [rep["table"] for rep in view.representations_of(concept["id"])]
-        items.append(_item(
+        concept_item = _item(
             "concept", concept, terms,
             synonym=concept.get("synonyms"),
             definition=[concept.get("definition")],
             where="、".join(tables) or "没有自己的表",
-        ))
+        )
+        concept_item["tables"] = tables
+        items.append(concept_item)
         for attribute in concept.get("attributes") or []:
             columns = [
                 f"{rep['table']}.{binding['column']}"
                 for rep, binding in view.bindings_of(attribute["id"])
             ]
             place = f"{concept['name']}（{concept['id']}）"
-            items.append(_item(
+            # the meanings of the code sets its columns hold: a value's meaning finds the column
+            meanings = [str(v.get("meaning") or "") for code in view.attribute_code_sets(attribute)
+                        for v in code.get("values") or []]
+            attribute_item = _item(
                 "attribute", attribute, terms,
                 definition=[attribute.get("definition")],
                 column=[column.rsplit(".", 1)[-1] for column in columns],
+                values=meanings,
                 where="；".join([place] + (["、".join(columns)] if columns else [])),
                 family=concept["id"],
-            ))
+            )
+            attribute_item["tables"] = [column.rsplit(".", 1)[0] for column in columns]
+            items.append(attribute_item)
     for metric in view.metrics:
         on = metric.get("on")
-        items.append(_item(
+        # where the measure is: the metric's own column evidence, else the measure's bindings
+        held = [e for e in metric.get("evidence") or [] if isinstance(e, str) and e.count(".") >= 2]
+        if not held and metric.get("measure"):
+            held = [f"{rep['table']}.{binding['column']}" for rep, binding in view.bindings_of(metric["measure"])]
+        place = [f"{view.name(on)}（{on}）"] if on else []
+        metric_item = _item(
             "metric", metric, terms,
             definition=[metric.get("definition"), metric.get("filter")],
-            where=f"{view.name(on)}（{on}）" if on else None,
-        ))
+            where="；".join(place + (["度量在：" + "、".join(held)] if held else [])) or None,
+        )
+        metric_item["tables"] = [column.rsplit(".", 1)[0] for column in held]
+        items.append(metric_item)
     for identifier in view.identifiers.values():
         owner = identifier.get("identifies")
-        items.append(_item(
+        columns = _unique([f"{rep['table']}.{binding['column']}" for rep, binding in view.bindings_of(identifier["id"])]
+                          + [f"{s['table']}.{s['column']}" for s in identifier.get("spellings") or []
+                             if s.get("table") and s.get("column")])
+        place = [f"{view.name(owner)}（{owner}）"] if owner else []
+        identifier_item = _item(
             "identifier", identifier, terms,
             column=[s.get("column") for s in identifier.get("spellings") or []],
             definition=[identifier.get("notes")],
-            where=f"{view.name(owner)}（{owner}）" if owner else None,
+            where="；".join(place + (["、".join(columns)] if columns else [])) or None,
             family=owner,
-        ))
+        )
+        identifier_item["tables"] = [column.rsplit(".", 1)[0] for column in columns]
+        items.append(identifier_item)
+    def code_columns(code_id: str) -> list[str]:
+        """The columns a code set's values are stored in: columns translated by it, and the
+        columns of the attributes it codes (rule R1)."""
+        return [f"{rep['table']}.{binding['column']}" for rep, binding in view.columns_translated_by(code_id)] + [
+            f"{rep['table']}.{binding['column']}"
+            for attribute in view.attributes_coded_by(code_id) for rep, binding in view.bindings_of(attribute["id"])]
     for code_set in view.code_sets.values():
         values = code_set.get("values") or []
         meanings = [str(v.get("meaning") or "") for v in values]
         # the summary pairs each stored value with its meaning: what to write in SQL
         pairs = [f"{v.get('value')}={v.get('meaning') or ''}" for v in values]
-        items.append(_item(
+        columns = _unique(code_columns(code_set["id"]) + [
+            e for e in code_set.get("evidence") or [] if isinstance(e, str) and e.count(".") >= 2])
+        code_item = _item(
             "code_set", code_set, terms, values=meanings, summary="、".join(pairs[:6]),
-        ))
+            where="、".join(columns) or None,
+        )
+        code_item["tables"] = [column.rsplit(".", 1)[0] for column in columns]
+        items.append(code_item)
     for table, rep in sorted(view.representations.items()):
         document = documents.get(table.lower()) or {}
         summary = document.get("summary") or {}
@@ -306,6 +368,7 @@ def _items(view: CatalogView, semantics: Mapping) -> list[dict]:
         concept_id = rep["concept"]
         items.append({
             "kind": "table",
+            "tables": [table],
             "id": table,
             "name": table,
             "summary": summary.get("what") or comment or "",
@@ -341,6 +404,10 @@ def _item(
     }
 
 
+def _unique(values: list) -> list:
+    return list(dict.fromkeys(values))
+
+
 def _clean(fields: Mapping) -> dict:
     return {
         label: [str(value) for value in values if value]
@@ -355,12 +422,18 @@ def _clean(fields: Mapping) -> dict:
 def render_search_text(result: Mapping) -> str:
     """One line a hit (kind, name, id, summary), and one line saying where it lives."""
     if not result["hits"]:
+        if result["query"].get("tables") is not None:
+            return (f"限定的表里没有与「{result['query']['text']}」相近的目录对象。"
+                    "目录只登记码值集里的值，不存数据取值；搜不到不等于这些表上没有这一列。\n")
         return f"没有找到与「{result['query']['text']}」相近的目录对象。\n"
     lines = []
     for number, hit in enumerate(result["hits"], 1):
         summary = f" — {hit['summary']}" if hit["summary"] else ""
         name = "" if hit["name"] == hit["id"] else f"{hit['name']} "
         lines.append(f"{number}. [{KIND_TEXT[hit['kind']]}] {name}{hit['id']}{summary}")
+        if hit.get("named_as"):
+            said = "、".join(f"「{word}」" for word in hit["named_as"])
+            lines.append(f"   目录把{said}登记为它的叫法")
         if hit.get("where"):
             lines.append(f"   在：{hit['where']}")
     return "\n".join(lines) + "\n"

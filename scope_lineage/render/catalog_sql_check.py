@@ -47,10 +47,10 @@ what the two together settle; where they cannot tell, it says nothing or says ``
   answer has to say what the query does until the value is filled. It never blocks, and the
   filler is not judged again as a code value.
 - ``partition_value_format`` (warning): a partition column (``time_role: partition``) compared
-  to a date literal whose shape (``yyyyMMdd`` or ``yyyy-MM-dd``) differs from the shape of every
-  literal compared with that column in the table's semantics document. Only when semantics are
-  given, the document has such literals, and they all share one shape; otherwise it says
-  nothing.
+  to a date literal whose shape (``yyyyMMdd`` or ``yyyy-MM-dd``) differs
+  from the column's shape in the table's semantics document: the shape every literal compared
+  with that column there shares, or, with no such literal, the one date pattern the column's own
+  entry writes. Only when semantics are given and one shape is found; otherwise it says nothing.
 
 - ``pending_definition`` (info): a ``/* 待确认：… */`` placeholder the agent left for a
   definition the catalog does not give, also listed in the result's ``placeholders`` with the
@@ -94,6 +94,7 @@ RULES = {
 SEVERITY_TEXT = {"error": "错误", "warning": "警告", "info": "提示"}
 _PREDICATE_CLAUSES = ("where", "join")
 PLACEHOLDER_FILLER = "待确认"
+_EQUALITY_OPS = ("=", "in")
 
 
 def check_sql(document: Mapping, statements: Iterable[Mapping],
@@ -552,6 +553,8 @@ def _code_values(view: CatalogView, statement: Mapping) -> list[dict]:
     found: dict[tuple, dict] = {}
     for scope in statement["scopes"]:
         for comparison in scope["comparisons"]:
+            if comparison["op"] not in _EQUALITY_OPS:
+                continue  # a range bound is not a code value
             for target in comparison["ref"]["targets"]:
                 rep = view.representation(target["table"])
                 binding = _bound(rep).get(target["column"].casefold()) if rep else None
@@ -585,7 +588,7 @@ def _fillers(view: CatalogView, statement: Mapping) -> list[dict]:
     found: dict[tuple, dict] = {}
     for scope in statement["scopes"]:
         for comparison in scope["comparisons"]:
-            if PLACEHOLDER_FILLER not in comparison["values"]:
+            if comparison["op"] not in _EQUALITY_OPS or PLACEHOLDER_FILLER not in comparison["values"]:
                 continue
             ref = comparison["ref"]
             target = _single_target(ref)
@@ -647,7 +650,10 @@ def _partition_formats(view: CatalogView, statement: Mapping, semantics: Optiona
                     "value": literal,
                     "message": (
                         f"{rep['table']}.{binding['column']} 是分区列，写的是 '{literal}'（{shape}），"
-                        f"表语义里这一列的值是 {expected[0]} 格式（如 '{expected[1]}'）：格式不同会一个分区也取不到。"
+                        + (f"表语义里这一列的值是 {expected[0]} 格式（如 '{expected[1]}'）：格式不同会一个分区也取不到。"
+                           if expected[1] != expected[0] else
+                           f"表语义的文字说这一列是 {expected[0]} 格式（文字说明，不是取值样例；文字和实际不符时以实际为准）："
+                           "格式不同会一个分区也取不到。")
                     ),
                     "catalog": {"format": expected[0], "example": expected[1]},
                 })

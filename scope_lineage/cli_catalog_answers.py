@@ -102,11 +102,13 @@ def search(
     *,
     kinds: Iterable[str] | None = None,
     limit: int = 10,
+    tables: Iterable[str] | None = None,
 ) -> CatalogAnswer:
     from .render.catalog_search import render_search_text, search_catalog
 
     kinds = list(kinds) if kinds else None
-    result = search_catalog(document, text, semantics, kinds=kinds, limit=limit)
+    tables = list(tables) if tables else None
+    result = search_catalog(document, text, semantics, kinds=kinds, limit=limit, tables=tables)
     return CatalogAnswer(result, 0 if result["hits"] else 1, render_search_text)
 
 
@@ -242,6 +244,7 @@ def pending_add(
     columns: Iterable[str] = (),
     proposed: str | None = None,
     date: str | None = None,
+    gap_type: str | None = None,
 ) -> list[dict]:
     """Append to the pending file what ``catalog pending add`` appends; the lines written.
 
@@ -254,7 +257,7 @@ def pending_add(
     tables, columns = list(tables), list(columns)
     options = SimpleNamespace(
         question=question, missing=missing, from_sql=sql, term=term, proposed=proposed,
-        table=tables, column=columns, date=date,
+        table=tables, column=columns, date=date, gap_type=gap_type,
     )
     problem = _add_options_problem(options)
     if problem:
@@ -267,7 +270,7 @@ def pending_add(
     else:
         lines = [pending_line(
             missing=missing, question=question, date=date, tables=tables, columns=columns,
-            term=term, proposed=proposed,
+            term=term, proposed=proposed, gap_type=gap_type,
         )]
     try:
         _append(Path(path), lines)

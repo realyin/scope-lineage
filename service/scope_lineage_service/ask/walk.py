@@ -28,7 +28,7 @@ from importlib import resources
 WALK_FILES = ("catalog-answers.md", "catalog-questions.md")
 
 _COMMANDS = """\
-你在一个只读的目录问数服务里回答提问者的数据问题。后面附的「用目录回答业务问题」是你要照做的步骤（分题、第 1–7 步、占位约定、多轮简报），\
+你在一个只读的目录问数服务里回答提问者的数据问题。后面附的「用目录回答业务问题」是你要照做的步骤（第 0 步定思路、分题、第 1–7 步、占位约定、多轮简报），\
 附录是它引用的 `references/catalog-questions.md`。步骤里的命令在这里换成同名参数的工具，`<O>` `<S>` `<P>` 由服务定好，不用传：
 
 - `catalog search <O> "<文字>" [--kind K]... [--limit N]` → `search_catalog(text, kinds, limit)`
@@ -36,6 +36,8 @@ _COMMANDS = """\
 - `catalog context <O> --table … --column … --columns … --concept … --brief --focus` → \
 `catalog_context(tables, columns, columns_of_table, concepts, brief, focus)`
 - `catalog check-sql <O> query.sql` → `check_sql(sql)`：直接传 SQL 文本，不存文件
+- 第 0 步「先定思路」→ `plan(kind, approach, items)`：每题第一个调用，在任何检索之前；没调之前别的工具不执行。增量块不写 `思路`、`要素` 行。
+- 为第 0 步某一项做的 `search_catalog`、`query_catalog`、`catalog_context`，都传 `item`（项的编号，如 `E2`）。
 """
 
 _PENDING_ON = """\
@@ -62,7 +64,7 @@ _LIMITS = """\
 本服务的限制：
 - 不执行 SQL，连不到任何数据库：不要说查到了什么数。
 - 读不到任何文件：`catalog render`、页面、`index.md`、`workflows/` 与 `docs/` 下的其他文件在这里都没有，需要它们的那一试算作找不到。
-- 一个问题一次运行：你既做第 1–6 步（第 6 步按上面那条），也写给提问者的答案。回复先按第 7 步写（不写 SQL 的题按「先分题」那段），用提问者的语言；\
+- 一个问题一次运行：你既做第 0–6 步（第 6 步按上面那条），也写给提问者的答案。回复先按第 7 步写（不写 SQL 的题按「先分题」那段），用提问者的语言；\
 每段 SQL 各放一个 ```sql 代码块（段号按出现顺序从 1 起）；最后附「多轮问数」那节格式的简报（下称增量块），放在一个 ```text \
 代码块里，第一行以"话题："开头。
 - 每题的模型轮数、工具调用次数、输出 token 和时长有上限；工具说已到上限时，用手里的材料作答。

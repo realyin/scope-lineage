@@ -22,6 +22,7 @@ with.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from scope_lineage.cli_catalog_answers import CatalogAnswer, CatalogAnswerError
@@ -59,6 +60,8 @@ SEARCH = {
                   "description": "Only these kinds of catalog object; every kind when omitted"},
         "limit": {"type": "integer", "minimum": 1,
                   "description": "How many hits to return (default 10)"},
+        "tables": {"type": "array", "items": {"type": "string"},
+                   "description": "Only what lives on these tables (db.table): an attribute, identifier or code set bound to one of their columns, a metric whose measure is there, a concept represented there, the tables themselves. Use it to look for the other parts of a question on the tables that hold the measure; every table when omitted"},
     }, ("text",)),
 }
 CONTEXT = {
@@ -152,6 +155,100 @@ SEARCH_CASES = {
 }
 
 
+# Panel only (not an MCP tool): the question's approach, written before any catalog lookup.
+# The loop runs no other tool until it has been called once in the question.
+PLAN_KINDS = ("写取数 SQL", "解释表或口径", "审查给的 SQL", "修改上一版 SQL", "先澄清", "其他")
+# The one kind answered with a question and no SQL: nothing to measure and nothing named to
+# look up, so its items may be empty.
+CLARIFY_FIRST = "先澄清"
+PLAN_CATEGORIES = ("度量", "数什么", "筛选", "时间", "分组", "排序与条数", "输出", "口径偏好", "对象")
+PLAN = {
+    "name": "plan",
+    "description": (
+        "Write down, before any catalog lookup, how this question will be answered: what kind "
+        "of question it is, the approach in one sentence, and the things to find in the "
+        "catalog -- each with an id (E1, E2, ...), its category, the asker's words it comes "
+        "from, what to find and the search words to try (synonyms included). Call it first in "
+        "every question; call it again only if the approach changes. Then pass the item id as "
+        "`item` to each search_catalog, query_catalog and catalog_context call made for it."
+    ),
+    "input_schema": _schema({
+        "kind": {"type": "string", "enum": list(PLAN_KINDS),
+                 "description": "写取数 SQL (write SQL for a number or rows), 解释表或口径 (what a "
+                                "table, column or definition is), 审查给的 SQL (check the asker's SQL), "
+                                "修改上一版 SQL (change the previous answer's SQL), 先澄清 (only when "
+                                "the question names neither a number nor a specific thing to find -- "
+                                "answered with one question and 2-3 options, no SQL), 其他"},
+        "approach": {"type": "string", "description": "The approach, in one sentence"},
+        "items": {"type": "array", "description": "The things to find, in order", "items": {
+            "type": "object", "required": ["id", "category", "phrase", "find"],
+            "properties": {
+                "id": {"type": "string", "description": "E1, E2, ..."},
+                "category": {"type": "string", "enum": list(PLAN_CATEGORIES),
+                             "description": "度量 (what number), 数什么 (what thing is counted and its "
+                                            "identifier; required when counting), 筛选 (which rows), 时间, 分组, "
+                                            "排序与条数, 输出 (rows or a total; which columns), "
+                                            "口径偏好, 对象 (a thing asked about, for 解释表或口径 / 审查给的 SQL)"},
+                "phrase": {"type": "string", "description": "The asker's words this item comes from"},
+                "find": {"type": "string", "description": "What to find in the catalog"},
+                "terms": {**_STRINGS, "description": "Search words to try, synonyms included"},
+                "carry": {"type": "string", "enum": ["沿用", "新", "改"],
+                          "description": "On a follow-up: kept from the last answer, new, or changed"},
+            }}},
+    }, ("kind", "approach", "items")),
+}
+# Panel only (not an MCP tool): before the first check_sql, what each plan item uses and which
+# candidates were looked at; the service answers with leads from the catalog (choose.py).
+CHOOSE = {
+    "name": "choose",
+    "description": (
+        "After searching and before the first catalog_context, say for every plan item what you "
+        "mean to use and which candidates you looked at and set aside, and which tables you mean "
+        "to read. The service places each "
+        "candidate on the catalog's tables and answers with leads the choice may have missed "
+        "(for example a candidate set aside because it is not on the chosen table, on a table "
+        "that also holds the measure). A table a lead names can go into the same catalog_context "
+        "call to be compared. Call it once before the first catalog_context; again only if the "
+        "choice changes."
+    ),
+    "input_schema": _schema({
+        "items": {"type": "array", "description": "One entry per plan item", "items": {
+            "type": "object", "required": ["item", "verdict", "use"],
+            "properties": {
+                "item": {"type": "string", "description": "The plan item id (E1, E2, ...)"},
+                "verdict": {"type": "string", "enum": ["找到", "近似", "没找到"]},
+                "use": {**_STRINGS, "description": "What you mean to use for it: object ids or db.table.column; "
+                                                   "沿用 for an item kept from the last answer"},
+                "candidates": {"type": "array", "description": "Looked at but not used", "items": {
+                    "type": "object", "required": ["ref", "status"],
+                    "properties": {
+                        "ref": {"type": "string", "description": "Object id or db.table.column"},
+                        "status": {"type": "string", "enum": ["近似", "不在所选表上", "含义不对", "其他"],
+                                   "description": "Why it was set aside: close in meaning (近似), not on the "
+                                                  "chosen table, wrong meaning, or other"},
+                        "why": {"type": "string"},
+                    }}},
+            }}},
+        "tables": {"type": "array", "description": "The tables you mean to read", "items": {
+            "type": "object", "required": ["table"],
+            "properties": {"table": {"type": "string"}, "why": {"type": "string"}}}},
+    }, ("items", "tables")),
+}
+# The walk's own count (step 1: each fallback tried once): on the third search for one item,
+# say what is left instead of a fourth rewording.
+SEARCH_NOTE_AT = 3
+SEARCH_NOTE = ("\n（{item} 这一项已搜 {n} 次：改用限定表的检索（tables=度量那一项全部候选所在的表；状态、类型的说法加 "
+               "kinds=[\"code_set\"]），或者按近似列加占位、只留占位处理，不再换说法重搜。）\n")
+ITEM_ARG = {"type": "string", "description": "The plan item (E1, E2, ...) this call is for"}
+ITEM_TOOLS = ("search_catalog", "query_catalog", "catalog_context")
+
+
+def with_item(tool: dict) -> dict:
+    """A catalog tool's definition with the panel-only ``item`` argument added."""
+    schema = tool["input_schema"]
+    return {**tool, "input_schema": {**schema, "properties": {**schema["properties"], "item": ITEM_ARG}}}
+
+
 @dataclass
 class ToolOutcome:
     """One tool call's result: ``text`` goes to the model, ``data`` to the page."""
@@ -204,6 +301,22 @@ def _check_value(name: str, spec: dict, value) -> str | None:
             return f"{name} takes an integer"
         if value < spec.get("minimum", value):
             return f"{name} takes an integer >= {spec['minimum']}"
+    elif kind == "object":
+        if not isinstance(value, dict):
+            return f"{name} takes an object"
+        properties = spec.get("properties") or {}
+        unknown = sorted(set(value) - set(properties))
+        if unknown:
+            return f"{name}: unknown field(s): {', '.join(unknown)}"
+        for field_name in spec.get("required") or []:
+            if field_name not in value or value[field_name] is None:
+                return f"{name}: {field_name} is required"
+        for field_name, item in value.items():
+            if item is None:
+                continue
+            problem = _check_value(f"{name}.{field_name}", properties[field_name], item)
+            if problem:
+                return problem
     elif kind == "array":
         if not isinstance(value, list):
             return f"{name} takes a list"
@@ -262,13 +375,16 @@ class ToolBox:
 
     # ------------------------------------------------------------------ tools
 
-    def _search_catalog(self, text: str, kinds=None, limit: int = 10) -> ToolOutcome:
-        answer = self.state.search(text, kinds or None, limit)
+    def _search_catalog(self, text: str, kinds=None, limit: int = 10, tables=None) -> ToolOutcome:
+        answer = self.state.search(text, kinds or None, limit, tables or None)
         hits = [
             {key: hit.get(key) for key in ("kind", "id", "name", "where")}
             for hit in answer.result["hits"][:SUMMARY_ITEMS]
         ]
-        return self._outcome(answer, {"text": text, "kinds": kinds or [], "hits": hits})
+        # every hit's id in rank order, for the record (what the model was shown, not just the
+        # page's summary)
+        hit_ids = [hit.get("id") for hit in answer.result["hits"]]
+        return self._outcome(answer, {"text": text, "kinds": kinds or [], "hits": hits, "hit_ids": hit_ids})
 
     def _catalog_context(self, tables=(), columns=(), columns_of_table=(), concepts=(),
                          brief: bool = False, focus: bool = False) -> ToolOutcome:
@@ -394,18 +510,59 @@ class ConversationTools:
     The tool list is the catalog tools in their fixed order, then ``recall``: the same on every
     request, so it stays in the cached prefix."""
 
-    def __init__(self, toolbox: ToolBox, recall, cases=None) -> None:
+    def __init__(self, toolbox: ToolBox, recall, cases=None, asker=None) -> None:
         self.toolbox = toolbox
+        self.asker = asker  # what the asker wrote in this conversation, read when SQL is checked
         self.recall = recall
         self.cases = cases
         self.state = toolbox.state
         self.pending = toolbox.pending
         self.max_sql = toolbox.max_sql
+        self.searches: dict[str, int] = {}  # search_catalog calls per plan item since the last plan
+        self.plan_items: list[dict] = []
+        self.chosen = False
 
     def definitions(self) -> list[dict]:
-        return self.toolbox.definitions() + [dict(RECALL)] + ([dict(SEARCH_CASES)] if self.cases else [])
+        catalog = [with_item(tool) if tool["name"] in ITEM_TOOLS else tool
+                   for tool in self.toolbox.definitions()]
+        return ([dict(PLAN)] + catalog + [dict(CHOOSE), dict(RECALL)]
+                + ([dict(SEARCH_CASES)] if self.cases else []))
+
+    def _choose(self, args) -> ToolOutcome:
+        args = without_nulls(CHOOSE["input_schema"], args)
+        problem = _choose_problem(args, self.plan_items)
+        if problem:
+            return ToolOutcome(False, f"choose: {problem}")
+        self.chosen = True
+        return _choose_text(self, args)
 
     def call(self, name: str, args) -> ToolOutcome:
+        if name == "plan":
+            args = without_nulls(PLAN["input_schema"], args)
+            problem = check_input(PLAN["input_schema"], args)
+            if problem is None and not args.get("items") and args.get("kind") != CLARIFY_FIRST:
+                problem = "items is empty: list at least one thing to find"
+            if problem:
+                return ToolOutcome(False, f"plan: {problem}")
+            ids = [item["id"] for item in args.get("items") or []]
+            self.searches = {}
+            self.plan_items = list(args.get("items") or [])
+            return ToolOutcome(True, "已记下思路和要找的东西：" + ("、".join(ids) or "（无）")
+                               + "。为某一项检索时，把它的编号作为 item 传给 search_catalog、"
+                               "query_catalog、catalog_context。", {"items": ids}, 0)
+        if name == "choose":
+            return self._choose(args)
+        item = None
+        if name in ITEM_TOOLS and isinstance(args, dict) and "item" in args:
+            item = args.get("item")
+            args = {key: value for key, value in args.items() if key != "item"}
+        if name == "search_catalog" and isinstance(item, str) and item:
+            self.searches[item] = self.searches.get(item, 0) + 1
+            outcome = self.toolbox.call(name, args)
+            if self.searches[item] == SEARCH_NOTE_AT:
+                outcome = ToolOutcome(outcome.ok, outcome.text + SEARCH_NOTE.format(item=item, n=SEARCH_NOTE_AT),
+                                      {**(outcome.data or {}), "search_note": True}, outcome.exit_code)
+            return outcome
         if name == "search_cases" and self.cases is not None:
             args = without_nulls(SEARCH_CASES["input_schema"], args)
             problem = check_input(SEARCH_CASES["input_schema"], args)
@@ -415,6 +572,8 @@ class ConversationTools:
                 return ToolOutcome(False, f"search_cases: {problem}")
             ok, text, data = self.cases(args["text"])
             return ToolOutcome(ok, text, data, 0 if data.get("cases") else 1)
+        if name == "check_sql" and self.asker is not None:
+            return _asker_values_kept(self.toolbox.call(name, args), self.asker())
         if name != "recall":
             return self.toolbox.call(name, args)
         args = without_nulls(RECALL["input_schema"], args)
@@ -425,3 +584,54 @@ class ConversationTools:
             return ToolOutcome(False, f"recall: {problem}")
         ok, text, data = self.recall(**args)
         return ToolOutcome(ok, text, data, 0 if ok else 1)
+
+
+ASKER_VALUE_NOTE = "这个值是提问者给的、目录没登记：保留它，答案里说明并列出已登记的值请提问者确认。"
+
+
+def _asker_values_kept(outcome: ToolOutcome, asker: str) -> ToolOutcome:
+    """``check_sql`` with each ``code_value_unknown`` whose value the asker wrote said so: that
+    value is the asker's condition, kept and confirmed, not replaced by a listed one."""
+    from .memory import asker_values
+
+    data = outcome.data or {}
+    unknown = [f for f in data.get("findings") or [] if f.get("rule") == "code_value_unknown"]
+    if not unknown or not asker:
+        return outcome
+    given = set(asker_values(asker, [data.get("sql") or ""]))
+    text, findings = outcome.text, []
+    for finding in data["findings"]:
+        message = finding.get("message") or ""
+        value = _COMPARED.search(message) if finding.get("rule") == "code_value_unknown" else None
+        if value and value.group(1) in given:
+            text = text.replace(message, message + ASKER_VALUE_NOTE)
+            finding = {**finding, "message": message + ASKER_VALUE_NOTE, "asker_value": True}
+        findings.append(finding)
+    return ToolOutcome(outcome.ok, text, {**data, "findings": findings}, outcome.exit_code)
+
+
+_COMPARED = re.compile(r"与 '((?:[^']|'')*)' 比较")
+
+
+def _choose_problem(args, plan_items: list[dict]) -> str | None:
+    problem = check_input(CHOOSE["input_schema"], args)
+    if problem:
+        return problem
+    given = [entry["item"] for entry in args["items"]]
+    missing = [item["id"] for item in plan_items if item["id"] not in given]
+    if missing:
+        return "plan 里的这些项没有写：" + "、".join(missing) + "（每一项都要有一条）"
+    return None
+
+
+def _choose_text(tools: "ConversationTools", args) -> ToolOutcome:
+    from scope_lineage.render.catalog_view import CatalogView
+
+    from .choose import check_choice
+
+    current = tools.state.inputs()
+    text, data = check_choice(
+        CatalogView(current.document),
+        lambda words, kinds, limit, tables: tools.state.search(words, kinds, limit, tables).result,
+        tools.plan_items, args)
+    return ToolOutcome(True, text, data, 0)

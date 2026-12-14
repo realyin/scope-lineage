@@ -487,7 +487,7 @@ a.button {
 .search input:focus + .search-key { display: none; }
 .top .btn.primary { margin-left: auto; }
 .top .nav-toggle { display: none; }
-.main { width: 100%; max-width: 1320px; padding: 24px 32px 48px; outline: none; }
+.main { width: 100%; min-width: 0; padding: 24px 32px 48px; outline: none; }  /* fills the window at any resolution */
 .scrim { position: fixed; inset: 0; z-index: 30; background: rgba(15, 20, 30, 0.38); }
 
 /* buttons */
@@ -1058,3 +1058,25 @@ dialog.v2.dialog .steps .copy { display: flex; margin-top: 6px; }
   .v2 .q-filters .input { min-width: 0; max-width: 100%; }
   .v2 .page-head .who .input { width: 120px; }
 }
+
+/* the four steps */
+.st-top { padding: 8px 12px; border-radius: 6px; margin: 6px 0 10px; }
+.st-top ul { margin: 4px 0 0 18px; padding: 0; }
+.st-top.stop { background: var(--danger-soft); }
+.st-top.confirm { background: var(--warn-soft); }
+.st-top.ok { background: var(--ok-soft); }
+.st-step { margin: 10px 0 14px; }
+.st-step h4 { border-left: 3px solid var(--line); padding-left: 8px; }
+.st-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.st-table td, .st-table th { border: 1px solid var(--line); padding: 4px 6px; text-align: left; vertical-align: top; }
+.st-choice .on { background: var(--ok-soft); font-weight: 600; }
+.st-choice td.no { color: var(--danger); }
+.st-fact td { font-size: 12px; }
+.st-grp { font-weight: 600; margin-top: 6px; }
+.st-missed { font-size: 12px; color: var(--warn); }
+.st-e { display: inline-block; border-radius: 4px; padding: 0 5px; margin-right: 4px; font-size: 12px; font-weight: 600; }
+.st-e0 { background: #dbeafe; } .st-e1 { background: #fde68a; } .st-e2 { background: #e9d5ff; }
+.st-e3 { background: #bbf7d0; } .st-e4 { background: #fecaca; } .st-e5 { background: #e5e7eb; }
+/* the model manager sits in the narrow side column: its table scrolls instead of widening it */
+.ask-side .ask-manage { margin-top: 0.75rem; }
+.ask-side .ask-manage-box { overflow-x: auto; }

@@ -49,6 +49,7 @@ from .models import ModelEntry, ModelSet
 from .store import MAX_TURNS, Store, not_saved, summary
 from .store import SCHEMA as STORE_SCHEMA
 from .tools import ConversationTools, ToolBox
+from . import steps
 from .walk import system_blocks
 
 LOG = logging.getLogger(__name__)
@@ -233,7 +234,8 @@ class AskService:
             self._save(conversation)
             if self.store is not None:
                 self.store.mark_running(conversation.id, run.id)
-        tools = ConversationTools(self.tools, self._recall_for(conversation), self.cases_for(conversation.id))
+        tools = ConversationTools(self.tools, self._recall_for(conversation), self.cases_for(conversation.id),
+                                  asker=lambda: "\n".join(str(t.get("question") or "") for t in conversation.turns))
         thread = threading.Thread(target=self._answer, args=(conversation, run, entry, tools, record),
                                   daemon=True, name=f"ask-{run.id}")
         thread.start()
@@ -469,7 +471,7 @@ class AskService:
                 state = conversation.state
             outcome = memory.apply_turn(state, turn=number, question=record["question"], answer=text,
                                         segments=segments, user_messages=messages, check=self._check,
-                                        catalog=catalog)
+                                        catalog=catalog, plan=steps.plan_of(run.events))
             state, archived, card_next = memory.compact(outcome["state"], turn=number + 1,
                                                         budget=self.card_budget)
             notices = list(outcome["guard"])
@@ -524,7 +526,10 @@ class AskService:
         status = status or run.status
         record["status"] = status
         record["finished"] = self.now().isoformat()
-        record["tools"] = [{"name": e.get("name"), "input": e.get("input")}
+        hits = {e.get("id"): (e.get("data") or {}).get("hit_ids") for e in run.events
+                if e.get("type") == "tool_result"}
+        record["tools"] = [{"name": e.get("name"), "input": e.get("input"),
+                            **({"hits": hits[e.get("id")]} if hits.get(e.get("id")) is not None else {})}
                            for e in run.events if e.get("type") == "tool_call"]
         if status == "done" and run.answer is not None:
             record["answer"] = run.answer["text"]
@@ -542,7 +547,22 @@ class AskService:
                                         for i, sql in enumerate(memory.sql_segments(run.answer["text"]), 1)],
                               block_status="unread")
             record["reasoning"] = self._reasoning(conversation, record)
+            record["steps"] = self._steps(run, record)
         return self._save(conversation)
+
+    def _steps(self, run: Run, record: dict) -> dict | None:
+        """The turn's four-step view (``steps.build``) from this run's events, the parsed
+        block and the catalog loaded now. None when it cannot be drawn; the answer stands."""
+        try:
+            sql = (run.answer or {}).get("sql")
+            check = (run.memory or {}).get("check")
+            if check is None and sql:
+                check, _ = self._check(sql)
+            return steps.build(run.events, record.get("block"), record.get("answer") or "", sql, check,
+                               self.tools.state)
+        except Exception:  # noqa: BLE001 -- a view the rules cannot draw is left out, logged
+            logging.getLogger(__name__).exception("steps view failed for turn %s", record.get("turn"))
+            return None
 
     def _reasoning(self, conversation: Conversation, record: dict) -> dict | None:
         """The turn's reasoning view, computed once from the catalog loaded now (never
@@ -571,8 +591,10 @@ class AskService:
                 raise AskError(404, "run_gone", "no such answer in this conversation")
             turns = list(conversation.turns)
             return {"conversation": conversation.id, "turn": record.get("turn"), "run": run_id,
+                    "question": record.get("question"),
                     "pending": record.get("status") == "running",
-                    "reasoning": record.get("reasoning"), "verdicts": record.get("verdicts") or {},
+                    "reasoning": record.get("reasoning"), "steps": record.get("steps"),
+                    "verdicts": record.get("verdicts") or {},
                     "compare": compare_turns.compare(turns, record),
                     "topic_label": compare_turns.topic_label(turns, record),
                     "latest": record is turns[-1],

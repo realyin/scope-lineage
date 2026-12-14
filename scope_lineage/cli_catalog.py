@@ -121,6 +121,13 @@ def _add_search_parser(actions) -> None:
     )
     search_cmd.add_argument("--limit", type=int, default=10, help="How many hits (default 10)")
     search_cmd.add_argument(
+        "--table", action="append", default=None, metavar="DB.TABLE",
+        help=(
+            "Only what lives on this table (repeatable): attributes, identifiers and code sets "
+            "bound to its columns, metrics measured there, its concept and the table itself"
+        ),
+    )
+    search_cmd.add_argument(
         "--json", action="store_true", help="Print {query, hits[]} instead of text"
     )
 
@@ -409,7 +416,7 @@ def _run_search(args: argparse.Namespace) -> int:
     semantics = _semantics_option(args.semantics)
     if isinstance(semantics, int):
         return semantics
-    answer = search(document, args.text, semantics, kinds=args.kind, limit=args.limit)
+    answer = search(document, args.text, semantics, kinds=args.kind, limit=args.limit, tables=args.table)
     return _print_answer(answer, args.json)
 
 

@@ -136,6 +136,14 @@ def test_pending_add_then_list(state, inputs, capsys) -> None:
     assert _text(_call(server, "list_pending", {"format": "json"})) + "\n" == out
 
 
+def test_pending_add_takes_a_term_gap_type(state, inputs) -> None:
+    _call(build_server(state), "add_pending", {
+        "question": "q", "missing": "「客户号」是不是 ident:customer", "term": "客户号",
+        "proposed": "客户号 = ident:customer", "gap_type": "term"})
+    (line,) = [json.loads(text) for text in inputs["pending"].read_text("utf-8").splitlines()]
+    assert line["gap_type"] == "term"
+
+
 # ------------------------------------------------------------------ tool shapes
 
 

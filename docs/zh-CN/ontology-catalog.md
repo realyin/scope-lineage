@@ -955,6 +955,10 @@ scope-lineage catalog search out/ontology.json loan_no --kind identifier --limit
 
 它把概念、指标、属性、标识符、码值集和表各当作一个条目，按与这段文字的相近程度排序，返回前 `--limit`
 个（默认 10）。每个条目给出类型、id、名称、一行摘要（`summary`）、在哪里（`where`）和命中的字段（`matched_in`）。
+文字里整个写出了条目登记的另一个叫法（指向它的术语、同义词，不是它自己的名称）时，条目多一项 `named_as` 列出这些叫法，
+文字输出多一行「目录把「…」登记为它的叫法」：按这个叫法找到的列，不要再按列自己的名称去判断含义对不对。
+`--table`（`库.表`，可重复）只看落在这些表上的条目：绑定在它的列上的属性、标识符、码值集，度量在那里的指标，它承载的概念
+和表本身。用来在度量所在的表上找问题的其他部分；限定后什么也没有，只说明这些表上没有登记相近的对象，不说明表上没有这一列。
 
 | 条目 | 参与匹配的文字 | `where` |
 | --- | --- | --- |
@@ -1149,6 +1153,7 @@ echo "SELECT l.loan_no FROM demo_dwd.dwd_lending_loan_df l" | scope-lineage cata
 | `missing_partition_filter` | warning | 读一张带 `time_role: partition` 列的 `snapshot` 表（每个分区一份全量），或拉链表的 `valid_from` / `valid_to` 列，而整条语句里没有任何能追到这次读取的 WHERE 或 JOIN ON 谓词用到这一组的任一列 | 这一组的任一列出现在能追到这次读取的谓词里（经过 CTE 也算）；表没有这类时间角色；`incremental` 表的分区（写入批次：读一段时间要跨分区）、拉链表的分区、`time` 为 `unknown` 的表的分区 |
 | `fan_out_unaggregated` | warning | 对直接读的表 A 的列做 SUM 或 COUNT（非 DISTINCT、非窗口），而同一个 SELECT 里直接读、与 A 关联的表 B 有记录的粒度，关联列加上 B 被谓词钉住的列覆盖不了它；只看 B，A 自己的粒度无关 | B 的粒度被关联列和钉住的列（拉链的有效期钉住开始日）或 GROUP BY 覆盖；B 先在子查询里聚合过；SEMI / ANTI JOIN；`COUNT(*)`；B 没有记录粒度 |
 | `code_value_unknown` | warning | 绑定或属性列出了码值的列，用 `=` 或 `IN` 与不在其中的字面量比较；列出可用的值 | 值在列表里（`1` 与 `'1'` 相等）；码值集的值在查找表里；列存的是含义或代理键（`holds`） |
+| `partition_value_format` | warning | 分区列（`time_role: partition`）与日期字面量比较，字面量的格式（`yyyyMMdd` 或 `yyyy-MM-dd`）和表语义里这一列的格式不同：先看表语义里和这一列比较过的字面量（都是同一种格式时取它），没有字面量时看这一列自己那一条写的日期模式（只出现一种时取它） | 没给 `--semantics`；读不出格式或读出几种；字面量不像日期 |
 | `pending_definition` | info | 查询里有一个 `待确认` 占位（见下文）；写在 `<列> <比较符>` 或 `<列> IN (` 之后时带上这一列落到的物理表和列 | 注释不以 `待确认` 加冒号开头；标记写在字符串里 |
 
 完整的列清单在哪里：构建出的文档只以绑定的形式记录表的列，而目录可以只绑定一张表的部分列。说明一张表
@@ -1203,6 +1208,9 @@ scope-lineage catalog pending list pending.jsonl --ontology out/ontology.json --
 `add` 每个缺失的定义追加一行 `catalog-pending/1`：`--missing`（可带 `--term` 业务词本身、`--table`、`--column`、`--proposed`
 提议的定义）记一行；`--from-sql` 给 SQL 文件里的每个占位记一行（归到列的占位记那一列和它的表，没归到列的记这条语句读的
 所有表）。两种都要 `--question`（问题原文）；日期取 `--date`，不给时取当天（只在命令行这一处取）。已有的行从不改写。
+`--gap-type term`（只和 `--missing` 一起用）把这一行标成「说法」：提问者的叫法对应目录里的哪个对象，`--proposed` 写
+`叫法 = 对象 id`。它写进行里的 `gap_type`，`list` 的那一项也带 `gap_type`（没标的项不带这个键，输出和以前一样），文字输出多一行
+「类型：说法」。确认后由负责人把它加进目录的 `terms`，工具不写目录。
 退出码：`0` 已追加；`1` SQL 里没有占位，或有占位没写缺什么（什么都不写）；`2` 选项不对、输入读不了或 SQL 解析不通过。
 
 ```json

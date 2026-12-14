@@ -72,7 +72,8 @@ STATEMENT_RESERVE = 1_500
 GUARD_QUOTE_CHARS = 60
 
 BLOCK_KEYS = ("话题", "问题", "结论", "SQL角色", "SQL", "表", "关联", "条件", "假设", "说法",
-              "提议缺口", "待确认", "check-sql", "撤销说法", "名字映射", "偏好", "未决问题", "提醒答复")
+              "提议缺口", "待确认", "check-sql", "撤销说法", "名字映射", "偏好", "未决问题", "提醒答复",
+              "思路", "要素", "发现", "选表", "没选", "取", "算", "没加")
 _KEY_PATTERN = "|".join(re.escape(key) for key in sorted(BLOCK_KEYS, key=len, reverse=True))
 _BLOCK_LINE = re.compile(rf"^({_KEY_PATTERN})\s*[：:](.*)$")
 _SQL_BLOCK = re.compile(r"```sql[^\n]*\n(.*?)```", re.IGNORECASE | re.DOTALL)
@@ -197,6 +198,15 @@ def parse_block(text: str | None) -> dict | None:
             block["withdraw"].append({"turn": int(match.group(1)), "quote": match.group(2)})
         elif _present(value):
             block["problems"].append(f"撤销说法看不懂：{value}")
+    # the four steps (思路 / 要素 only where the plan tool is not offered)
+    block["approach"] = one("思路")
+    block["elements"] = [v for v in values("要素") if _present(v)]
+    block["findings"] = [v for v in values("发现") if _present(v)]
+    block["choices"] = [v for v in values("选表") if _present(v)]
+    block["unchosen"] = [v for v in values("没选") if _present(v)]
+    block["takes"] = [v for v in values("取") if _present(v)]
+    block["calcs"] = [v for v in values("算") if _present(v)]
+    block["without"] = [v for v in values("没加") if _present(v)]
     block["mappings"] = [v for v in values("名字映射") if _present(v)]
     block["preferences"] = [v for v in values("偏好") if _present(v)]
     question = one("未决问题")
@@ -451,6 +461,21 @@ def _corrected(answer: str, block: dict | None, turn: int) -> bool:
     return any(word in (answer or "") for word in _CORRECTION_WORDS)
 
 
+def _elements(plan: dict | None, block: dict | None) -> list[dict]:
+    """The question's things to find, from the plan tool, else from the block's 要素 lines
+    (``E1｜<类别>｜<原话>｜<要找什么>｜…``)."""
+    items = []
+    for item in (plan or {}).get("items") or []:
+        if isinstance(item, dict) and item.get("id"):
+            items.append({key: str(item.get(key) or "") for key in ("id", "category", "phrase", "find")})
+    if not items and block:
+        for line in block.get("elements") or []:
+            parts = [part.strip() for part in line.split("｜")]
+            if len(parts) >= 4 and parts[0]:
+                items.append(dict(zip(("id", "category", "phrase", "find"), parts[:4])))
+    return items
+
+
 def statement_chars(state: dict, real_only: bool = False) -> int:
     """Characters the statements take on the card (``real_only``: not the 待定 ones)."""
     return sum(len(_statement_line(item)) for item in state["statements"]
@@ -459,7 +484,7 @@ def statement_chars(state: dict, real_only: bool = False) -> int:
 
 def apply_turn(
     state: dict, *, turn: int, question: str, answer: str, segments: list[str],
-    user_messages: dict, check: Callable[[str], tuple], catalog: str,
+    user_messages: dict, check: Callable[[str], tuple], catalog: str, plan: dict | None = None,
 ) -> dict:
     """The state after a finished question, and what this question showed: a dict with
     ``state`` (a new dict; ``state`` is not changed), ``block`` (parsed or None),
@@ -468,6 +493,9 @@ def apply_turn(
     当前版, else the first), ``check`` and ``check_error`` (of that SQL), ``guard`` (the lines
     the guard adds), ``statements_over`` (a line when the statements passed their reserve),
     ``new_statements``.
+
+    ``plan`` is the question's last ``plan`` tool input, if any: its items become the topic's
+    elements, which the next card shows so a follow-up can mark each kept, new or changed.
 
     ``check(sql)`` returns ``(check-sql result or None, error text or None)``;
     ``user_messages`` maps each turn number to the asker's message of that turn."""
@@ -492,6 +520,9 @@ def apply_turn(
     state["current_topic"] = topic["id"]
     if valid:
         _keep_gaps(topic, block["gaps"], turn)
+    elements = _elements(plan, block if valid else None)
+    if elements:
+        topic["elements"] = elements
 
     # the SQL: only the segment marked 当前版 becomes the current SQL
     roles = {role["segment"]: role for role in (block or {}).get("roles") or []} if valid else {}
@@ -830,6 +861,9 @@ def render_card(state: dict, *, turn: int, catalog: str | None = None,
                       f"check-sql（服务对 #{current['id']} v{sql['v']} 重跑）：{sql.get('check', '没跑')}"]
             if sql.get("placeholders"):
                 lines.append("待确认占位：" + "；".join(sql["placeholders"]))
+        if current.get("elements"):
+            lines.append("要素（上一版答案拆出的要找的东西；追问时 plan 里每项标沿用 / 新 / 改，编号沿用）：")
+            lines.extend(f"- {e['id']} {e['category']}「{e['phrase']}」→ {e['find']}" for e in current["elements"])
         lines.extend(f"表：{value}" for value in current["tables"])
         seen_turn = (current.get("sql_tables") or {}).get("turn")
         lines.extend(f"表：{table}（服务从第 {seen_turn} 轮的 SQL 读出；增量块没写这张表）"

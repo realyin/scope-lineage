@@ -46,6 +46,15 @@ class FakeModel:
         plan = self._plan(question)
         plan["topic"] = _topic_line(messages[0], question)
         content = self._step(step, question, plan)
+        if step == 0 and any(tool.get("name") == "plan" for tool in request.get("tools") or []):
+            content.insert(1, _call("fake-0", "plan", kind="写取数 SQL", approach=f"按问题「{question}」在目录里找表和列，写 SQL",
+                                    items=[{"id": "E1", "category": "度量", "phrase": question,
+                                            "find": "问题要的数在哪张表哪一列", "terms": [question]}]))
+        if any(block.get("name") == "catalog_context" for block in content if block["type"] == "tool_use") \
+                and any(tool.get("name") == "choose" for tool in request.get("tools") or []):
+            at = next(i for i, block in enumerate(content) if block.get("name") == "catalog_context")
+            content.insert(at, _call("fake-c", "choose", tables=[{"table": plan["table"] or ""}],
+                                     items=[{"item": "E1", "verdict": "找到", "use": [plan["table"] or ""]}]))
         stop = "tool_use" if any(block["type"] == "tool_use" for block in content) else "end_turn"
         prefix = len(json.dumps([request["system"], request["tools"]], ensure_ascii=False)) // 3
         tail = len(json.dumps(messages, ensure_ascii=False)) // 3

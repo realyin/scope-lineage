@@ -29,7 +29,7 @@ import re
 import sys
 from pathlib import Path
 
-from .render.catalog_pending import LIST_STATUSES, REPLY_STATUSES
+from .render.catalog_pending import GAP_TYPES, LIST_STATUSES, REPLY_STATUSES
 
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -73,6 +73,10 @@ def add_pending_parser(actions) -> None:
         help="A column it concerns (repeatable); its table is listed too",
     )
     add.add_argument("--proposed", help="A definition the asker proposes, for the owner to judge")
+    add.add_argument(
+        "--gap-type", choices=GAP_TYPES,
+        help="What kind of gap: term (an asker's word for a catalog object; --proposed says which)",
+    )
     add.add_argument("--date", help="YYYY-MM-DD to record (default: today)")
     listing = steps.add_parser(
         "list",
@@ -160,7 +164,7 @@ def _run_add(args: argparse.Namespace) -> int:
     else:
         lines = [pending_line(
             missing=args.missing, question=args.question, date=date, tables=args.table,
-            columns=args.column, term=args.term, proposed=args.proposed,
+            columns=args.column, term=args.term, proposed=args.proposed, gap_type=args.gap_type,
         )]
     try:
         _append(Path(args.pending), lines)
@@ -174,7 +178,7 @@ def _run_add(args: argparse.Namespace) -> int:
 def _add_options_problem(args: argparse.Namespace):
     if bool(args.missing) == bool(args.from_sql):
         return "give exactly one of --missing and --from-sql"
-    if args.from_sql and (args.term or args.proposed or args.table or args.column):
+    if args.from_sql and (args.term or args.proposed or args.table or args.column or args.gap_type):
         return (
             "--term, --proposed, --table and --column describe one missing definition; with "
             "--from-sql each placeholder gives its own"
@@ -185,6 +189,8 @@ def _add_options_problem(args: argparse.Namespace):
         return "--column takes db.table.column"
     if args.date is not None and not _is_date(args.date):
         return f"--date takes YYYY-MM-DD, not {args.date!r}"
+    if getattr(args, "gap_type", None) is not None and args.gap_type not in GAP_TYPES:
+        return f"--gap-type takes one of {', '.join(GAP_TYPES)}, not {args.gap_type!r}"
     return None
 
 
