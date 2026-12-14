@@ -1006,3 +1006,74 @@ def test_the_new_checks_are_listed_where_the_runbook_lists_the_findings():
     for name, keyword in ((KIND, "kind skip"), (SHARE, "shared skip"), (SPELL, "spelling skip")):
         assert name in script.split('"""')[1], name      # the module docstring's list
         assert f"`{name}`" in s10g and keyword in s10g, name
+
+
+# ---- a metric's evidence column against the columns bound to its measure ----
+
+
+def _metric_over_amount(*evidence: str, **fields) -> dict:
+    """``_complete()`` with ``attr:task.amount`` a measure and one sum metric over it."""
+    ontology = _complete()
+    _measure(ontology, unit="元", additivity="additive")
+    metric = {"id": "metric:task_amount", "on": "concept:task", "aggregation": "sum",
+              "measure": "attr:task.amount", "unit": "元", "additivity": "additive",
+              "evidence": list(evidence)}
+    metric.update(fields)
+    ontology["metrics"] = [metric]
+    return ontology
+
+
+def test_a_metric_whose_evidence_column_carries_its_measure_passes(tmp_path):
+    result = _check(_save(tmp_path, _metric_over_amount("demo_dwd.task_det.amount")))
+    assert result.returncode == 0, result.stdout
+    assert _lines(result, "metric_evidence_unbound") == []
+
+
+def test_a_metric_whose_evidence_column_is_bound_to_another_attribute_is_reported(tmp_path):
+    ontology = _metric_over_amount("demo_dwd.task_det.fee")
+    _concept(ontology, "concept:task")["attributes"].append(_attr("task", "fee"))
+    _bindings(ontology, "demo_dwd.task_det").append({"column": "fee", "to": "attribute", "ref": "attr:task.fee"})
+    result = _check(_save(tmp_path, ontology))
+    assert result.returncode == 1
+    assert _lines(result, "metric_evidence_unbound") == [
+        "metric_evidence_unbound  metric:task_amount：evidence demo_dwd.task_det.fee 绑的是 attr:task.fee，"
+        "不是度量 attr:task.amount（度量的承载列：demo_dwd.task_det.amount）"
+    ]
+
+
+def test_a_metric_whose_evidence_column_carries_no_attribute_is_reported(tmp_path):
+    result = _check(_save(tmp_path, _metric_over_amount("demo_dwd.task_det.no_such_col")))
+    assert result.returncode == 1
+    assert _lines(result, "metric_evidence_unbound") == [
+        "metric_evidence_unbound  metric:task_amount：evidence demo_dwd.task_det.no_such_col "
+        "不是任何属性的承载列（可能不在表里），不是度量 attr:task.amount（度量的承载列：demo_dwd.task_det.amount）"
+    ]
+
+
+def test_a_measure_carried_by_a_foreign_attribute_binding_is_not_reported(tmp_path):
+    ontology = _metric_over_amount("demo_dwd.record_det.task_amount")
+    _bindings(ontology, "demo_dwd.record_det").append(
+        {"column": "task_amount", "to": "foreign_attribute", "ref": "attr:task.amount", "via": "id:task_id"})
+    result = _check(_save(tmp_path, ontology))
+    assert _lines(result, "metric_evidence_unbound") == [], result.stdout
+
+
+def test_a_count_metric_and_evidence_that_is_not_a_column_are_not_compared(tmp_path):
+    ontology = _metric_over_amount("demo_dwd.task_det", "demo_dwd.task_det.amount")
+    ontology["metrics"].append({"id": "metric:task_count", "on": "concept:task", "aggregation": "count",
+                                "unit": "个", "additivity": "additive",
+                                "evidence": ["demo_dwd.record_det.rec_id"]})
+    result = _check(_save(tmp_path, ontology))
+    assert result.returncode == 0, result.stdout
+    assert _lines(result, "metric_evidence_unbound") == []
+
+
+def test_a_column_matched_in_another_case_counts_as_the_same_column(tmp_path):
+    result = _check(_save(tmp_path, _metric_over_amount("DEMO_DWD.Task_Det.AMOUNT")))
+    assert _lines(result, "metric_evidence_unbound") == [], result.stdout
+
+
+def test_evidence_on_a_table_the_catalog_does_not_hold_is_not_judged(tmp_path):
+    # a catalog built from part of the tables keeps the metrics written for all of them
+    result = _check(_save(tmp_path, _metric_over_amount("demo_dwd.other_det.amount")))
+    assert _lines(result, "metric_evidence_unbound") == [], result.stdout

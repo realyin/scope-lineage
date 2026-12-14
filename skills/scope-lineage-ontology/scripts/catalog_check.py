@@ -31,6 +31,12 @@ these kinds of omission:
   metric_incomplete                  a metric with no ``unit`` or ``additivity``, or a sum,
                                      avg, min or max with no ``measure``; no unit is not reported
                                      when the measure has none and its notes carry that sentence;
+  metric_evidence_unbound            a metric with a ``measure`` whose ``evidence`` names a column
+                                     (``db.table.column``) that is not bound to that measure (as
+                                     an attribute or a foreign attribute): it is bound to another
+                                     attribute, or to none -- the reader is led to the measure's
+                                     columns and never to the one the metric was written from
+                                     (a table the catalog does not hold is not compared);
   code_attribute_without_relation    (cleared by ``<db.table.column> code skip: …`` in
                                      ``catalog_changes.md``) a column named like a code or a key (``*_cd``, ``*_id``,
                                      ``*_no``, ``*_code``) bound as a plain attribute, not as an
@@ -155,6 +161,7 @@ def check(
     findings += _shared_attribute_findings(ontology, changes, reported)
     findings += _spelling_findings(ontology, changes)
     findings += _metric_findings(ontology)
+    findings += _metric_evidence_findings(ontology)
     if digest is not None:
         findings += _rule_findings(ontology, digest, changes)
         findings += _repeat_findings(ontology, digest, changes)
@@ -204,6 +211,48 @@ def _metric_findings(ontology: dict) -> list[str]:
         ]
         if missing:
             findings.append(f"metric_incomplete  {metric['id']}：缺 {'、'.join(missing)}")
+    return findings
+
+
+def _metric_evidence_findings(ontology: dict) -> list[str]:
+    """``metric_evidence_unbound``: a metric with a ``measure`` whose ``evidence`` names a
+    column (``db.table.column``) that does not carry that measure -- bound as an attribute or
+    a foreign attribute with the measure as its ref. The metric and its evidence are written in
+    one step, the columns are bound to attributes in another; a reader is led to the columns
+    that carry the measure and never sees the one the metric was written from. Evidence that
+    is not three dotted parts (a table, a task), evidence on a table the catalog does not hold
+    (one built from part of the tables) and metrics with no measure are not compared."""
+    carriers: dict[str, list[str]] = {}
+    bound_to: dict[str, str] = {}
+    tables: set[str] = set()
+    for representation in ontology.get("representations") or []:
+        table = str(representation.get("table") or "")
+        tables.add(table.lower())
+        for binding in representation.get("bindings") or []:
+            if not binding.get("column") or not binding.get("ref"):
+                continue
+            column = f"{table}.{binding['column']}"
+            if binding.get("to") in ("attribute", "foreign_attribute"):
+                carriers.setdefault(binding["ref"], []).append(column)
+                bound_to.setdefault(column.lower(), binding["ref"])
+    findings = []
+    for metric in ontology.get("metrics") or []:
+        measure = metric.get("measure")
+        if not measure:
+            continue
+        carried = carriers.get(measure, [])
+        own = {column.lower() for column in carried}
+        for evidence in metric.get("evidence") or []:
+            if not isinstance(evidence, str) or evidence.count(".") != 2 or evidence.lower() in own:
+                continue
+            if evidence.lower().rsplit(".", 1)[0] not in tables:
+                continue  # a table this catalog does not hold: nothing to compare against
+            other = bound_to.get(evidence.lower())
+            said = f"绑的是 {other}" if other else "不是任何属性的承载列（可能不在表里）"
+            findings.append(
+                f"metric_evidence_unbound  {metric['id']}：evidence {evidence} {said}，不是度量 {measure}"
+                f"（度量的承载列：{'、'.join(carried) or '无'}）"
+            )
     return findings
 
 
