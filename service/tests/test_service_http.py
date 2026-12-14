@@ -81,6 +81,17 @@ def test_search_is_the_cli_json(server, inputs, capsys) -> None:
     assert headers["Content-Type"] == "application/json; charset=utf-8"
 
 
+def test_a_scoped_search_is_the_cli_json(server, inputs, capsys) -> None:
+    from service_paths import LOAN
+    code, out = _cli(
+        capsys, "catalog", "search", str(inputs["ontology"]), "状态", "--semantics",
+        str(inputs["semantics"]), "--table", LOAN, "--limit", "20", "--json",
+    )
+    status, _, body = _get(server, "/api/search", text="状态", table=[LOAN], limit=20)
+    assert (status, body) == (200 if code == 0 else 404, out)
+    assert json.loads(body)["query"]["tables"] == [LOAN]
+
+
 def test_nothing_found_is_404_with_the_cli_json(server, inputs, capsys) -> None:
     code, out = _cli(capsys, "catalog", "query", str(inputs["ontology"]), "table", "x.none", "--json")
     status, headers, body = _get(server, "/api/query", kind="table", term="x.none")

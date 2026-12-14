@@ -97,13 +97,17 @@ def _add_catalog_tools(server: MCPServer, state: CatalogState) -> None:
             Field(description="Only these kinds of catalog object; every kind when omitted"),
         ] = None,
         limit: Annotated[int, Field(ge=1, description="How many hits to return (default 10)")] = 10,
+        tables: Annotated[
+            list[str] | None,
+            Field(description="Only what lives on these tables (db.table): an attribute, identifier or code set bound to one of their columns, a metric whose measure is there, a concept represented there, the tables themselves. Use it to look for the other parts of a question on the tables that hold the measure; every table when omitted"),
+        ] = None,
         format: Format = "text",
     ) -> str:
         """Find the catalog's own names for the asker's words: rank concepts, metrics,
         attributes, identifiers, code sets and tables against the text (also matching what
         each table's semantics document says it is) and return the best few to choose from.
         Use it first, before naming any table or column. Same as `scope-lineage catalog search`."""
-        return _answer(lambda: state.search(text, kinds, limit), format)
+        return _answer(lambda: state.search(text, kinds, limit, tables), format)
 
     @server.tool(annotations=READ_ONLY, structured_output=False)
     def catalog_context(

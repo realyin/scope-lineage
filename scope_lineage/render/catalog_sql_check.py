@@ -94,6 +94,7 @@ RULES = {
 SEVERITY_TEXT = {"error": "错误", "warning": "警告", "info": "提示"}
 _PREDICATE_CLAUSES = ("where", "join")
 PLACEHOLDER_FILLER = "待确认"
+_EQUALITY_OPS = ("=", "in")
 
 
 def check_sql(document: Mapping, statements: Iterable[Mapping],
@@ -552,6 +553,8 @@ def _code_values(view: CatalogView, statement: Mapping) -> list[dict]:
     found: dict[tuple, dict] = {}
     for scope in statement["scopes"]:
         for comparison in scope["comparisons"]:
+            if comparison["op"] not in _EQUALITY_OPS:
+                continue  # a range bound is not a code value
             for target in comparison["ref"]["targets"]:
                 rep = view.representation(target["table"])
                 binding = _bound(rep).get(target["column"].casefold()) if rep else None
@@ -585,7 +588,7 @@ def _fillers(view: CatalogView, statement: Mapping) -> list[dict]:
     found: dict[tuple, dict] = {}
     for scope in statement["scopes"]:
         for comparison in scope["comparisons"]:
-            if PLACEHOLDER_FILLER not in comparison["values"]:
+            if comparison["op"] not in _EQUALITY_OPS or PLACEHOLDER_FILLER not in comparison["values"]:
                 continue
             ref = comparison["ref"]
             target = _single_target(ref)
@@ -647,7 +650,10 @@ def _partition_formats(view: CatalogView, statement: Mapping, semantics: Optiona
                     "value": literal,
                     "message": (
                         f"{rep['table']}.{binding['column']} 是分区列，写的是 '{literal}'（{shape}），"
-                        f"表语义里这一列的值是 {expected[0]} 格式（如 '{expected[1]}'）：格式不同会一个分区也取不到。"
+                        + (f"表语义里这一列的值是 {expected[0]} 格式（如 '{expected[1]}'）：格式不同会一个分区也取不到。"
+                           if expected[1] != expected[0] else
+                           f"表语义的文字说这一列是 {expected[0]} 格式（文字说明，不是取值样例；文字和实际不符时以实际为准）："
+                           "格式不同会一个分区也取不到。")
                     ),
                     "catalog": {"format": expected[0], "example": expected[1]},
                 })

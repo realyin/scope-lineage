@@ -1772,7 +1772,9 @@ def _partition_line(item: Mapping) -> str:
     columns = "、".join(item["columns"])
     shape = item.get("format")
     if shape:
-        columns += f"（值的格式 {shape['shape']}（如 '{shape['example']}'，取自表语义））"
+        columns += (f"（值的格式 {shape['shape']}（如 '{shape['example']}'，取自表语义））"
+                    if shape["example"] != shape["shape"] else
+                    f"（值的格式 {shape['shape']}（表语义的文字说明，不是取值样例））")
     if item["reading"] == PARTITION_FULL:
         return f"- 分区 {columns}：每个分区一份全量，只取一个分区（跨分区相加会重复计数）"
     if item["reading"] == PARTITION_BATCH:

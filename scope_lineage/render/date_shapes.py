@@ -1,7 +1,8 @@
 """The date shape (``yyyyMMdd`` / ``yyyy-MM-dd``) of a column's values as a table-semantics
 document writes them: ``check-sql`` warns when a query writes another shape, and ``context``
 says the shape on the partition line. Read from the literals the document compares the
-column with; only when they all share one shape."""
+column with, when they all share one shape; with no such literal (the value is a scheduler
+parameter), from the one date pattern the column's own entry names."""
 
 from __future__ import annotations
 
@@ -32,4 +33,34 @@ def semantic_date_shape(document: Optional[Mapping], column: str) -> Optional[tu
         shape = date_shape(match.group(1))
         if shape:
             shapes.setdefault(shape, match.group(1))
-    return next(iter(shapes.items())) if len(shapes) == 1 else None
+    if shapes:
+        return next(iter(shapes.items())) if len(shapes) == 1 else None
+    return _named_shape(document, column)
+
+
+# a date pattern written out in words; one followed by a time of day is a timestamp, not a date
+_NAMED = re.compile(r"yyyy(-?)MM\1dd(?!\s*HH)")
+
+
+def _names(text: str) -> set:
+    return {("yyyy-MM-dd" if m.group(1) else "yyyyMMdd") for m in _NAMED.finditer(text)}
+
+
+def _named_shape(document: Mapping, column: str) -> Optional[tuple[str, str]]:
+    """The one date pattern (``yyyyMMdd`` / ``yyyy-MM-dd``) the document names for the column,
+    when no literal shows the shape (the value is written as a parameter): from the column's
+    own entry, else from the sentences that name the column. None when they name none, or
+    more than one."""
+    entries = [c for c in document.get("columns") or []
+               if isinstance(c, Mapping) and str(c.get("column") or "").casefold() == column.casefold()]
+    names = _names(json.dumps(entries, ensure_ascii=False))
+    if not names:
+        # the format is often said where the document explains the partition: a sentence that
+        # names the column and the parameter it is set to
+        mention = re.compile(rf"(?<![\w.]){re.escape(column)}(?![\w])", re.IGNORECASE)
+        sentences = re.split(r"[。；;\n]", json.dumps(document, ensure_ascii=False))
+        names = _names(" ".join(s for s in sentences if mention.search(s)))
+    if len(names) != 1:
+        return None
+    name = names.pop()
+    return name, name  # no value is written, so the example is the pattern itself

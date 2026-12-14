@@ -102,11 +102,13 @@ def search(
     *,
     kinds: Iterable[str] | None = None,
     limit: int = 10,
+    tables: Iterable[str] | None = None,
 ) -> CatalogAnswer:
     from .render.catalog_search import render_search_text, search_catalog
 
     kinds = list(kinds) if kinds else None
-    result = search_catalog(document, text, semantics, kinds=kinds, limit=limit)
+    tables = list(tables) if tables else None
+    result = search_catalog(document, text, semantics, kinds=kinds, limit=limit, tables=tables)
     return CatalogAnswer(result, 0 if result["hits"] else 1, render_search_text)
 
 

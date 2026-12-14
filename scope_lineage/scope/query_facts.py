@@ -397,6 +397,9 @@ def _literal(node: exp.Expression) -> Optional[str]:
     return None
 
 
+_RANGE_OPS = {exp.GT: ">", exp.GTE: ">=", exp.LT: "<", exp.LTE: "<="}
+
+
 def _comparisons(select: exp.Select, refs: dict) -> list[dict]:
     found = []
     for node in walk_in_scope(select):
@@ -405,6 +408,17 @@ def _comparisons(select: exp.Select, refs: dict) -> list[dict]:
                 value = _literal(other)
                 if isinstance(column, exp.Column) and id(column) in refs and value is not None:
                     found.append({"ref": refs[id(column)], "op": "=", "values": [value]})
+        elif isinstance(node, (exp.GT, exp.GTE, exp.LT, exp.LTE)):
+            # a range bound; only the partition format rule reads these (op is not = / in)
+            for column, other in ((node.this, node.expression), (node.expression, node.this)):
+                value = _literal(other)
+                if isinstance(column, exp.Column) and id(column) in refs and value is not None:
+                    found.append({"ref": refs[id(column)], "op": _RANGE_OPS[type(node)], "values": [value]})
+        elif isinstance(node, exp.Between):
+            column = node.this
+            values = [_literal(node.args.get("low")), _literal(node.args.get("high"))]
+            if isinstance(column, exp.Column) and id(column) in refs and None not in values:
+                found.append({"ref": refs[id(column)], "op": "between", "values": values})
         elif isinstance(node, exp.In) and not node.args.get("query"):
             column = node.this
             values = [_literal(item) for item in node.expressions]

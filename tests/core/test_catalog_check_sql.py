@@ -625,6 +625,44 @@ def test_no_semantics_or_mixed_shapes_say_nothing_about_the_format(partitioned: 
     assert _rule(check_sql(partitioned, facts, semantics=mixed), "partition_value_format") == []
 
 
+def _column_doc(text: str) -> dict:
+    """A document that writes the partition value only as a parameter, with the format
+    named in the partition column's own entry."""
+    return {LOAN: {"table": LOAN, "rules": [{"id": "r1", "text": "只读 dt='${dt8_1}' 的分区"}],
+                   "columns": [{"column": "dt", "meaning": "数据日期", "derivation": text}]}}
+
+
+def test_the_format_named_on_the_partition_column_is_used_when_no_literal_says_it(
+    partitioned: dict,
+) -> None:
+    semantics = _column_doc("常量 '${dt8_1}'，即调度参数 [yyyyMMdd-1D] 的批次日")
+    for where in ("l.dt = '2024-01-01'", "l.dt <= '2024-01-01'", "l.dt >= '2024-01-01'",
+                  "l.dt BETWEEN '2024-01-01' AND '2024-01-31'",
+                  f"l.dt = (SELECT MAX(x.dt) FROM {LOAN} x WHERE x.dt <= '2024-01-01')"):
+        result = check_sql(partitioned, query_facts(f"SELECT l.loan_no FROM {LOAN} l WHERE {where}"),
+                           semantics=semantics)
+        found = _rule(result, "partition_value_format")
+        assert [f["value"] for f in found][:1] == ["2024-01-01"], where
+        assert "文字说明" in found[0]["message"]
+    right = check_sql(partitioned, query_facts(f"SELECT l.loan_no FROM {LOAN} l WHERE l.dt <= '20240101'"),
+                      semantics=semantics)
+    assert _rule(right, "partition_value_format") == []
+
+
+def test_a_column_entry_naming_two_formats_or_a_timestamp_says_nothing(partitioned: dict) -> None:
+    facts = query_facts(f"SELECT l.loan_no FROM {LOAN} l WHERE l.dt = '2024-01-01'")
+    for text in ("yyyyMMdd 或 yyyy-MM-dd", "格式 yyyyMMdd HH:mm:ss", "数据日期"):
+        assert _rule(check_sql(partitioned, facts, semantics=_column_doc(text)),
+                     "partition_value_format") == [], text
+
+
+def test_range_comparisons_are_not_judged_as_code_values_or_placeholders(document: dict) -> None:
+    result = _check(document, f"SELECT l.loan_no FROM {LOAN} l WHERE l.loan_status >= '5'")
+    assert _rule(result, "code_value_unknown") == []
+    result = _check(document, f"SELECT l.loan_no FROM {LOAN} l WHERE l.loan_status > '待确认'")
+    assert _rule(result, "placeholder_value_compared") == []
+
+
 def test_a_column_that_is_not_the_partition_is_not_judged_for_format(document: dict) -> None:
     result = check_sql(
         document, query_facts(f"SELECT l.loan_no FROM {LOAN} l WHERE l.dt = '2024-01-01'"),
@@ -837,3 +875,12 @@ def test_the_command_exits_0_when_the_only_findings_are_placeholders(
     assert main(["catalog", "check-sql", str(ONTOLOGY), str(sql), "--json"]) == 0
     result = json.loads(capsys.readouterr().out)
     assert [p["text"] for p in result["placeholders"]] == ["结清的判定"]
+
+
+def test_the_format_said_where_the_document_explains_the_partition_is_used(partitioned: dict) -> None:
+    semantics = {LOAN: {"table": LOAN, "rules": [{"id": "r1", "text": (
+        "dt 的等值条件是调度参数 ${dt8_1}（参数表定义 [yyyyMMdd-1D]）。create_time 是 yyyy-MM-dd HH:mm:ss；"
+        "open_date 是 yyyy-MM-dd")}]}}
+    result = check_sql(partitioned, query_facts(f"SELECT l.loan_no FROM {LOAN} l WHERE l.dt = '2024-01-01'"),
+                       semantics=semantics)
+    assert [f["value"] for f in _rule(result, "partition_value_format")] == ["2024-01-01"]

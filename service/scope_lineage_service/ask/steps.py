@@ -20,7 +20,7 @@ import re
 from .memory import _split_basis
 from .reasoning import table_label
 
-MISSED_PER_ITEM = 3
+MISSED_PER_ITEM = 2  # trial: 27 of 106 judged relevant, falling with rank (35%, 24%, 16%)
 MAX_CANDIDATES = 4
 SHORT = 80
 MISSED_KINDS = ("attribute", "metric", "identifier", "code_set")
@@ -61,6 +61,17 @@ def plan_of(events) -> dict | None:
 
 # ------------------------------------------------------------------ the catalog
 
+def _columns(evidence) -> list[str]:
+    """The db.table.column entries of an evidence list; an entry that names a table (db.table)
+    or anything else is not a column."""
+    return [e.lower() for e in evidence or [] if isinstance(e, str) and _TABLE_COL.fullmatch(e.strip())]
+
+
+def _object_id(text: str) -> str:
+    match = _OBJECT.search(text or "")
+    return match.group(0) if match else ""
+
+
 class _Catalog:
     def __init__(self, state) -> None:
         inputs = state.inputs()
@@ -70,16 +81,18 @@ class _Catalog:
             self.objects[concept["id"]] = {"name": concept.get("name"), "columns": []}
             for attr in concept.get("attributes") or []:
                 self.objects[attr["id"]] = {"name": attr.get("name"), "additivity": attr.get("additivity"),
-                                            "columns": [c.lower() for c in attr.get("evidence") or []]}
+                                            "columns": _columns(attr.get("evidence"))}
         for metric in document.get("metrics") or []:
             measure = self.objects.get(metric.get("measure") or "", {})
             self.objects[metric["id"]] = {
                 "name": metric.get("name"), "additivity": metric.get("additivity"),
-                "columns": sorted({c.lower() for c in (metric.get("evidence") or [])} | set(measure.get("columns") or []))}
+                "columns": sorted(set(_columns(metric.get("evidence"))) | set(measure.get("columns") or []))}
         for ident in document.get("identifiers") or []:
-            self.objects[ident["id"]] = {"name": ident.get("name"), "columns": []}
-        for code in document.get("code_sets") or []:
-            self.objects[code["id"]] = {"name": code.get("name"), "columns": []}
+            self.objects[ident["id"]] = {"name": ident.get("name"),
+                                         "columns": _columns(ident.get("evidence"))}
+        for code in document.get("code_sets") or []:  # a code set's evidence is the columns it is read from
+            self.objects[code["id"]] = {"name": code.get("name"),
+                                        "columns": _columns(code.get("evidence"))}
         self.reps = {r["table"].lower(): r for r in document.get("representations") or []}
         for table, rep in self.reps.items():
             for binding in rep.get("bindings") or []:
@@ -220,32 +233,46 @@ def build(events, block: dict | None, answer: str, sql: str | None, check: dict 
     for item in items:
         found = findings.get(item["id"]) or {"verdict": None, "related": [], "unrelated": [],
                                              "searched": [], "note": []}
-        related = []
+        related, shown = [], set()
         for ref in found["related"]:
             obj = _OBJECT.search(ref) or _TABLE_COL.search(ref)
             name, columns = catalog.resolve(obj.group(0)) if obj else (None, [])
+            key = (name or ref, tuple(columns))
+            if key in shown or (name is None and columns and any(columns[0] in r["columns"] for r in related)):
+                continue  # the same object, or a column an object above already names
+            shown.add(key)
             related.append({"text": ref, "name": name, "columns": columns[:6], "more": max(0, len(columns) - 6)})
+        unrelated = []
+        for ref in found["unrelated"]:
+            obj = _OBJECT.search(ref)
+            name = catalog.resolve(obj.group(0))[0] if obj else None
+            why = re.search(r"[（(](.*)[）)]\s*$", ref)
+            unrelated.append({"text": ref, "name": name, "why": why.group(1) if why else None})
         mine = [c for c in searches if c["item"] == item["id"]] or \
                [c for c in searches if c["item"] is None and _about(c["input"].get("text"), item)]
         known = [catalog.resolve(m.group(0))[0] or "" for ref in found["related"] + found["unrelated"]
                  for m in [_OBJECT.search(ref)] if m]
         known = [k for k in known if k]
-        missed, seen = [], set()
+        missed: dict = {}
         for call in mine:
-            for hit in call["data"].get("hits") or []:
+            for rank, hit in enumerate(call["data"].get("hits") or []):
                 ident = str(hit.get("id") or "")
-                if hit.get("kind") not in MISSED_KINDS or ident in seen:
+                if hit.get("kind") not in MISSED_KINDS or not ident:
                     continue
-                seen.add(ident)
                 name = str(hit.get("name") or "")
                 if ident in block_text or (name and name in block_text):
                     continue
                 if name and any(name.startswith(k) or k.startswith(name) for k in known):
                     continue  # another record of something already named
-                missed.append({"id": ident, "name": name, "where": hit.get("where"), "call": call["n"]})
+                entry = missed.setdefault(ident, {"id": ident, "name": name, "where": hit.get("where"),
+                                                  "call": call["n"], "times": 0, "rank": rank})
+                entry["times"] += 1
+                entry["rank"] = min(entry["rank"], rank)
+        # what came back most often, then highest, across this item's searches
+        ranked = sorted(missed.values(), key=lambda e: (-e["times"], e["rank"], e["call"]))
         found_view.append({"item": item["id"], "verdict": found["verdict"], "related": related,
-                           "unrelated": found["unrelated"], "searched": found["searched"] or item.get("terms") or [],
-                           "note": found["note"], "missed": missed[:MISSED_PER_ITEM],
+                           "unrelated": unrelated, "searched": found["searched"] or item.get("terms") or [],
+                           "note": found["note"], "missed": ranked[:MISSED_PER_ITEM],
                            "calls": len(mine)})
 
     # step 3: requirements x candidate tables, filled from the catalog
@@ -273,10 +300,11 @@ def build(events, block: dict | None, answer: str, sql: str | None, check: dict 
         for view in found_view:
             columns = [c.rsplit(".", 1)[1] for rel in view["related"] for c in rel["columns"]
                        if c.rsplit(".", 1)[0] == table]
-            cells[view["item"]] = sorted(set(columns))
+            anywhere = any(rel["columns"] for rel in view["related"])
+            cells[view["item"]] = sorted(set(columns)) if anywhere else None
         measure = [rel for view, item in zip(found_view, items) if item["category"] == "度量"
                    for rel in view["related"]]
-        additivity = next((catalog.objects.get((_OBJECT.search(r["text"]) or _ZERO).group(0), {}).get("additivity")
+        additivity = next((catalog.objects.get(_object_id(r["text"]), {}).get("additivity")
                            for r in measure if any(c.rsplit(".", 1)[0] == table for c in r["columns"])), None)
         tables.append({"table": table, "label": catalog.label(table), "chosen": table in chosen,
                        "known": bool(own) or table in catalog.reps, "cells": cells,
@@ -309,7 +337,6 @@ def build(events, block: dict | None, answer: str, sql: str | None, check: dict 
     return view
 
 
-_ZERO = re.compile(r"(?!)")
 
 
 def _items(plan: dict | None, block: dict) -> list[dict]:
@@ -363,10 +390,11 @@ def _verdict(view: dict, items: list, check: dict | None, sql: str | None, block
             if item["category"] in ("口径偏好",):
                 continue
             if found["verdict"] == "近似":
-                name = next((r["name"] or r["text"] for r in found["related"]), "")
-                confirm.append({"item": item["id"], "text": f"「{item['phrase']}」目录里没有，按最接近的{('「' + name + '」') if name else ''}算",
+                # which object the answer used is in step 2; the first related one is not always it
+                confirm.append({"item": item["id"], "text": f"「{item['phrase']}」目录里没有完全对得上的，答案用了近似的做法（见第 2 步 {item['id']}）",
                                 "effect": "对应错了，数就不对"})
-            elif found["verdict"] == "没找到":
+            elif found["verdict"] == "没找到" and not (check.get("placeholders") or []):
+                # with a placeholder in the SQL, the placeholder line above already says it
                 confirm.append({"item": item["id"], "text": f"「{item['phrase']}」目录里没找到",
                                 "effect": "查询没有按它处理"})
         if _SUM.search(sql):
@@ -377,17 +405,19 @@ def _verdict(view: dict, items: list, check: dict | None, sql: str | None, block
                                                 facts.get("unique") if facts.get("unique") == "唯一性未证明" else None,
                                                 "度量是半可加的" if facts.get("additivity") == "semi_additive" else None) if x)
                     confirm.append({"text": f"对「{table['label']}」直接求和：{why}", "effect": "同一笔重复时合计偏大"})
-    if block.get("open_question"):
-        confirm.append({"text": "在等你选：" + _short(block["open_question"].split("；")[0], 60),
-                        "effect": "不选就按默认做法算"})
+    waiting = bool(block.get("open_question"))  # the question card above the steps asks it
     if stop:
         level, head = "stop", "不能直接跑"
     elif confirm:
         level, head = "confirm", f"能跑，先确认 {len(confirm)} 处"
+    elif waiting:
+        level, head = "confirm", "能跑，先回答上面那个问题"
     else:
         level, head = "ok", "能跑，没有留空的地方"
     if not sql:
         level, head = "none", "这次没有写 SQL"
+    if waiting and level != "none":
+        head += "（上面还有一个问题等你回答）" if level != "confirm" or confirm else ""
     return {"level": level, "head": head, "stop": stop, "confirm": confirm}
 
 

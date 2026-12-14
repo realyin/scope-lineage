@@ -10,7 +10,7 @@ from scope_lineage_service.ask import memory, steps
 from scope_lineage_service.ask.tools import PLAN, ConversationTools, ToolBox, check_input
 from scope_lineage_service.state import CatalogState
 
-PLAN_INPUT = {"kind": "要数", "approach": "对借据求本金合计", "items": [
+PLAN_INPUT = {"kind": "写取数 SQL", "approach": "对借据求本金合计", "items": [
     {"id": "E1", "category": "度量", "phrase": "本金合计", "find": "本金在哪一列", "terms": ["本金"]},
     {"id": "E2", "category": "筛选", "phrase": "逾期的", "find": "状态列", "terms": ["逾期", "状态"]}]}
 
@@ -96,7 +96,7 @@ def test_the_steps_view_fills_the_table_from_the_catalog_and_says_what_is_open(t
 
     assert view["plan"]["approach"] == "对借据求本金合计" and [i["id"] for i in view["plan"]["items"]] == ["E1", "E2"]
     table = next(t for t in view["choice"]["tables"] if t["table"] == LOAN)
-    assert table["chosen"] and table["cells"]["E1"] == ["principal_amt"] and table["cells"]["E2"] == []
+    assert table["chosen"] and table["cells"]["E1"] == ["principal_amt"] and table["cells"]["E2"] is None
     assert view["method"]["conditions"][0]["group"] == "取数需要的"
     assert view["verdict"]["level"] == "confirm"
     assert any("「逾期的」目录里没找到" in c["text"] for c in view["verdict"]["confirm"])
@@ -147,6 +147,14 @@ def test_the_loop_runs_no_lookup_before_the_plan_and_does_not_count_the_plan(too
     assert results[0]["data"] == {"plan_first": True}
     finished = run.events[-1]
     assert finished["type"] == "finished" and finished["usage"]["tool_calls"] == 1
+    # the search's every hit id, in rank order, rides on its result for the record
+    expected = [h["id"] for h in tools.state.search("本金", None, 10).result["hits"]]
+    assert results[2]["data"]["hit_ids"] == expected and expected
+
+
+def test_the_plan_offers_what_is_counted_as_a_category() -> None:
+    from scope_lineage_service.ask.tools import PLAN_CATEGORIES
+    assert "数什么" in PLAN_CATEGORIES
 
 
 def test_a_model_that_never_plans_is_let_through_after_two_refused_turns(tools) -> None:
@@ -154,3 +162,67 @@ def test_a_model_that_never_plans_is_let_through_after_two_refused_turns(tools) 
     run = _run(tools, Script(lookup, lookup, lookup, "答案"))
     oks = [e["ok"] for e in run.events if e["type"] == "tool_result"]
     assert oks == [False, False, True] and run.events[-1]["status"] == "done"
+
+
+def test_a_measure_named_by_its_column_alone_still_gets_a_view(tools, state) -> None:
+    events = _events(tools, [("plan", PLAN_INPUT)])
+    sql = f"SELECT SUM(l.principal_amt) FROM {LOAN} l WHERE l.dt = '2024-01-31'"
+    block = memory.parse_block("\n".join([
+        "话题：新：本金", "问题：q", "结论：c", "SQL角色：段1=当前版（首版）",
+        f"发现：E1 — 找到；相关：{LOAN}.principal_amt", f"选表：{LOAN} — 本金在这张表"]))
+    view = steps.build(events, block, "", sql, state.check_sql(sql).result, state)
+    table = next(t for t in view["choice"]["tables"] if t["table"] == LOAN)
+    assert table["cells"]["E1"] == ["principal_amt"]
+
+
+def test_evidence_that_names_a_table_is_not_a_column() -> None:
+    assert steps._columns(["db.t.c", "db.t", "x", None, "DB.T.C2"]) == ["db.t.c", "db.t.c2"]
+
+
+def test_the_third_search_for_one_item_says_what_is_left_once(tools) -> None:
+    tools.call("plan", PLAN_INPUT)
+    texts = [tools.call("search_catalog", {"text": word, "item": "E2"}).text for word in ("逾期", "状态", "逾期状态", "到期")]
+    assert ["已搜 3 次" in text for text in texts] == [False, False, True, False]
+    assert "tables=" in texts[2] and "code_set" in texts[2]
+    # another item counts on its own, and a new plan starts the count again
+    assert "已搜" not in tools.call("search_catalog", {"text": "本金", "item": "E1"}).text
+    tools.call("plan", PLAN_INPUT)
+    assert ["已搜" in tools.call("search_catalog", {"text": "逾期", "item": "E2"}).text for _ in range(3)] \
+        == [False, False, True]
+
+
+def test_a_search_can_be_scoped_to_tables(tools) -> None:
+    tools.call("plan", PLAN_INPUT)
+    scoped = tools.call("search_catalog", {"text": "状态", "item": "E2", "tables": [LOAN], "limit": 50})
+    assert scoped.ok and scoped.data["hit_ids"]
+    # every hit lives on the table: its own id, or the table in where it lives
+    for hit in tools.state.search("状态", None, 50, [LOAN]).result["hits"]:
+        assert hit["id"] == LOAN or LOAN in (hit.get("where") or ""), hit
+    assert set(scoped.data["hit_ids"]) <= {h["id"] for h in tools.state.search("状态", None, 500).result["hits"]}
+
+
+def test_choose_needs_every_plan_item_and_comes_before_the_first_context_or_check(tools) -> None:
+    tools.call("plan", PLAN_INPUT)
+    missing = tools.call("choose", {"items": [{"item": "E1", "verdict": "找到", "use": [LOAN + ".loan_amount"]}],
+                                    "tables": [{"table": LOAN}]})
+    assert not missing.ok and "E2" in missing.text
+    run = _run(tools, Script([("plan", PLAN_INPUT), ("check_sql", {"sql": f"SELECT 1 FROM {LOAN}"})],
+                             [("choose", {"items": [{"item": "E1", "verdict": "找到", "use": ["沿用"]},
+                                                    {"item": "E2", "verdict": "找到", "use": ["沿用"]}],
+                                          "tables": [{"table": LOAN}]}),
+                              ("check_sql", {"sql": f"SELECT 1 FROM {LOAN}"})], "答案"))
+    results = [(e["name"], e["ok"]) for e in run.events if e["type"] == "tool_result"]
+    assert results == [("plan", True), ("check_sql", False), ("choose", True), ("check_sql", True)]
+    assert run.events[-1]["usage"]["tool_calls"] == 1  # neither plan nor choose counts
+
+
+def test_the_first_context_waits_for_choose_too(tools) -> None:
+    run = _run(tools, Script([("plan", PLAN_INPUT), ("catalog_context", {"tables": [LOAN]})],
+                             [("choose", {"items": [{"item": "E1", "verdict": "找到", "use": ["沿用"]},
+                                                    {"item": "E2", "verdict": "找到", "use": ["沿用"]}],
+                                          "tables": [{"table": LOAN}]}),
+                              ("catalog_context", {"tables": [LOAN]})], "答案"))
+    results = [(e["name"], e["ok"]) for e in run.events if e["type"] == "tool_result"]
+    assert results == [("plan", True), ("catalog_context", False), ("choose", True), ("catalog_context", True)]
+    refused = next(e for e in run.events if e["type"] == "tool_result" and e["ok"] is False)
+    assert refused["data"] == {"choose_first": True} and "catalog_context 没有执行" in refused["error"]

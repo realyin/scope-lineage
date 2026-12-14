@@ -182,8 +182,8 @@ def test_a_question_runs_and_its_events_are_polled_to_the_answer(server) -> None
     assert kinds[0] == "started" and kinds[-1] == "finished"
     assert events[-1]["status"] == "done"
     names = [event["name"] for event in events if event["type"] == "tool_call"]
-    assert names == ["plan", "search_catalog", "query_catalog", "search_catalog", "catalog_context",
-                     "check_sql"]
+    assert names == ["plan", "search_catalog", "query_catalog", "search_catalog", "choose",
+                     "catalog_context", "check_sql"]
     answer = next(event for event in events if event["type"] == "answer")
     assert answer["sql"] and answer["placeholders"]
     assert "开发用假模型" in answer["text"]

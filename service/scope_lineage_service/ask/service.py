@@ -525,7 +525,10 @@ class AskService:
         status = status or run.status
         record["status"] = status
         record["finished"] = self.now().isoformat()
-        record["tools"] = [{"name": e.get("name"), "input": e.get("input")}
+        hits = {e.get("id"): (e.get("data") or {}).get("hit_ids") for e in run.events
+                if e.get("type") == "tool_result"}
+        record["tools"] = [{"name": e.get("name"), "input": e.get("input"),
+                            **({"hits": hits[e.get("id")]} if hits.get(e.get("id")) is not None else {})}
                            for e in run.events if e.get("type") == "tool_call"]
         if status == "done" and run.answer is not None:
             record["answer"] = run.answer["text"]

@@ -476,7 +476,7 @@ class Replay:
                 "stop_details": None, "usage": {}, "model": "replay"}
 
 
-PLAN_CALL = {"name": "plan", "input": {"kind": "要数", "approach": "按目录写 SQL", "items": [
+PLAN_CALL = {"name": "plan", "input": {"kind": "写取数 SQL", "approach": "按目录写 SQL", "items": [
     {"id": "E1", "category": "度量", "phrase": "客户数", "find": "客户数在哪张表"}]}}
 
 
@@ -639,8 +639,10 @@ def test_the_store_round_trips_and_survives_a_restart(toolbox, tmp_path) -> None
     document = json.loads(path.read_text(encoding="utf-8"))
     assert document["schema"] == SCHEMA and [t["status"] for t in document["turns"]] == ["done", "done"]
     first = document["turns"][0]
-    assert first["question"] == "客户数，只算有效客户" and first["tools"] == [
-        {"name": "search_catalog", "input": {"text": "客户"}}]
+    assert first["question"] == "客户数，只算有效客户"
+    (call,) = first["tools"]
+    assert (call["name"], call["input"]) == ("search_catalog", {"text": "客户"})
+    assert "hits" not in call  # refused (no plan yet): it searched nothing
     assert [(s["role"], s["version"]) for s in first["segments"]] == [("当前版", 1), ("备选", None)]
     assert first["block"]["topic"] == {"new": True, "name": "客户数"} and first["card_after"]
     hits = toolbox.state.search("客户").text()

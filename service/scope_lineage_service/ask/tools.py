@@ -59,6 +59,8 @@ SEARCH = {
                   "description": "Only these kinds of catalog object; every kind when omitted"},
         "limit": {"type": "integer", "minimum": 1,
                   "description": "How many hits to return (default 10)"},
+        "tables": {"type": "array", "items": {"type": "string"},
+                   "description": "Only what lives on these tables (db.table): an attribute, identifier or code set bound to one of their columns, a metric whose measure is there, a concept represented there, the tables themselves. Use it to look for the other parts of a question on the tables that hold the measure; every table when omitted"},
     }, ("text",)),
 }
 CONTEXT = {
@@ -154,8 +156,8 @@ SEARCH_CASES = {
 
 # Panel only (not an MCP tool): the question's approach, written before any catalog lookup.
 # The loop runs no other tool until it has been called once in the question.
-PLAN_KINDS = ("要数", "要解释", "要核对", "改上一题", "其他")
-PLAN_CATEGORIES = ("度量", "筛选", "时间", "分组", "排序与条数", "输出", "口径偏好", "对象")
+PLAN_KINDS = ("写取数 SQL", "解释表或口径", "审查给的 SQL", "修改上一版 SQL", "其他")
+PLAN_CATEGORIES = ("度量", "数什么", "筛选", "时间", "分组", "排序与条数", "输出", "口径偏好", "对象")
 PLAN = {
     "name": "plan",
     "description": (
@@ -168,18 +170,19 @@ PLAN = {
     ),
     "input_schema": _schema({
         "kind": {"type": "string", "enum": list(PLAN_KINDS),
-                 "description": "要数 (write SQL for a number or rows), 要解释 (what a table, column "
-                                "or definition is), 要核对 (check given SQL), 改上一题 (change the "
-                                "previous answer), 其他"},
+                 "description": "写取数 SQL (write SQL for a number or rows), 解释表或口径 (what a "
+                                "table, column or definition is), 审查给的 SQL (check the asker's SQL), "
+                                "修改上一版 SQL (change the previous answer's SQL), 其他"},
         "approach": {"type": "string", "description": "The approach, in one sentence"},
         "items": {"type": "array", "description": "The things to find, in order", "items": {
             "type": "object", "required": ["id", "category", "phrase", "find"],
             "properties": {
                 "id": {"type": "string", "description": "E1, E2, ..."},
                 "category": {"type": "string", "enum": list(PLAN_CATEGORIES),
-                             "description": "度量 (what number), 筛选 (which rows), 时间, 分组, "
+                             "description": "度量 (what number), 数什么 (what thing is counted and its "
+                                            "identifier; required when counting), 筛选 (which rows), 时间, 分组, "
                                             "排序与条数, 输出 (rows or a total; which columns), "
-                                            "口径偏好, 对象 (a thing asked about, for 要解释 / 要核对)"},
+                                            "口径偏好, 对象 (a thing asked about, for 解释表或口径 / 审查给的 SQL)"},
                 "phrase": {"type": "string", "description": "The asker's words this item comes from"},
                 "find": {"type": "string", "description": "What to find in the catalog"},
                 "terms": {**_STRINGS, "description": "Search words to try, synonyms included"},
@@ -188,6 +191,48 @@ PLAN = {
             }}},
     }, ("kind", "approach", "items")),
 }
+# Panel only (not an MCP tool): before the first check_sql, what each plan item uses and which
+# candidates were looked at; the service answers with leads from the catalog (choose.py).
+CHOOSE = {
+    "name": "choose",
+    "description": (
+        "After searching and before the first catalog_context, say for every plan item what you "
+        "mean to use and which candidates you looked at and set aside, and which tables you mean "
+        "to read. The service places each "
+        "candidate on the catalog's tables and answers with leads the choice may have missed "
+        "(for example a candidate set aside because it is not on the chosen table, on a table "
+        "that also holds the measure). A table a lead names can go into the same catalog_context "
+        "call to be compared. Call it once before the first catalog_context; again only if the "
+        "choice changes."
+    ),
+    "input_schema": _schema({
+        "items": {"type": "array", "description": "One entry per plan item", "items": {
+            "type": "object", "required": ["item", "verdict", "use"],
+            "properties": {
+                "item": {"type": "string", "description": "The plan item id (E1, E2, ...)"},
+                "verdict": {"type": "string", "enum": ["找到", "近似", "没找到"]},
+                "use": {**_STRINGS, "description": "What you mean to use for it: object ids or db.table.column; "
+                                                   "沿用 for an item kept from the last answer"},
+                "candidates": {"type": "array", "description": "Looked at but not used", "items": {
+                    "type": "object", "required": ["ref", "status"],
+                    "properties": {
+                        "ref": {"type": "string", "description": "Object id or db.table.column"},
+                        "status": {"type": "string", "enum": ["近似", "不在所选表上", "含义不对", "其他"],
+                                   "description": "Why it was set aside: close in meaning (近似), not on the "
+                                                  "chosen table, wrong meaning, or other"},
+                        "why": {"type": "string"},
+                    }}},
+            }}},
+        "tables": {"type": "array", "description": "The tables you mean to read", "items": {
+            "type": "object", "required": ["table"],
+            "properties": {"table": {"type": "string"}, "why": {"type": "string"}}}},
+    }, ("items", "tables")),
+}
+# The walk's own count (step 1: each fallback tried once): on the third search for one item,
+# say what is left instead of a fourth rewording.
+SEARCH_NOTE_AT = 3
+SEARCH_NOTE = ("\n（{item} 这一项已搜 {n} 次：改用限定表的检索（tables=度量那一项全部候选所在的表；状态、类型的说法加 "
+               "kinds=[\"code_set\"]），或者按近似列加占位、只留占位处理，不再换说法重搜。）\n")
 ITEM_ARG = {"type": "string", "description": "The plan item (E1, E2, ...) this call is for"}
 ITEM_TOOLS = ("search_catalog", "query_catalog", "catalog_context")
 
@@ -324,13 +369,16 @@ class ToolBox:
 
     # ------------------------------------------------------------------ tools
 
-    def _search_catalog(self, text: str, kinds=None, limit: int = 10) -> ToolOutcome:
-        answer = self.state.search(text, kinds or None, limit)
+    def _search_catalog(self, text: str, kinds=None, limit: int = 10, tables=None) -> ToolOutcome:
+        answer = self.state.search(text, kinds or None, limit, tables or None)
         hits = [
             {key: hit.get(key) for key in ("kind", "id", "name", "where")}
             for hit in answer.result["hits"][:SUMMARY_ITEMS]
         ]
-        return self._outcome(answer, {"text": text, "kinds": kinds or [], "hits": hits})
+        # every hit's id in rank order, for the record (what the model was shown, not just the
+        # page's summary)
+        hit_ids = [hit.get("id") for hit in answer.result["hits"]]
+        return self._outcome(answer, {"text": text, "kinds": kinds or [], "hits": hits, "hit_ids": hit_ids})
 
     def _catalog_context(self, tables=(), columns=(), columns_of_table=(), concepts=(),
                          brief: bool = False, focus: bool = False) -> ToolOutcome:
@@ -463,12 +511,23 @@ class ConversationTools:
         self.state = toolbox.state
         self.pending = toolbox.pending
         self.max_sql = toolbox.max_sql
+        self.searches: dict[str, int] = {}  # search_catalog calls per plan item since the last plan
+        self.plan_items: list[dict] = []
+        self.chosen = False
 
     def definitions(self) -> list[dict]:
         catalog = [with_item(tool) if tool["name"] in ITEM_TOOLS else tool
                    for tool in self.toolbox.definitions()]
-        return ([dict(PLAN)] + catalog + [dict(RECALL)]
+        return ([dict(PLAN)] + catalog + [dict(CHOOSE), dict(RECALL)]
                 + ([dict(SEARCH_CASES)] if self.cases else []))
+
+    def _choose(self, args) -> ToolOutcome:
+        args = without_nulls(CHOOSE["input_schema"], args)
+        problem = _choose_problem(args, self.plan_items)
+        if problem:
+            return ToolOutcome(False, f"choose: {problem}")
+        self.chosen = True
+        return _choose_text(self, args)
 
     def call(self, name: str, args) -> ToolOutcome:
         if name == "plan":
@@ -479,11 +538,24 @@ class ConversationTools:
             if problem:
                 return ToolOutcome(False, f"plan: {problem}")
             ids = [item["id"] for item in args["items"]]
+            self.searches = {}
+            self.plan_items = list(args["items"])
             return ToolOutcome(True, "已记下思路和要找的东西：" + "、".join(ids)
                                + "。为某一项检索时，把它的编号作为 item 传给 search_catalog、"
                                "query_catalog、catalog_context。", {"items": ids}, 0)
+        if name == "choose":
+            return self._choose(args)
+        item = None
         if name in ITEM_TOOLS and isinstance(args, dict) and "item" in args:
+            item = args.get("item")
             args = {key: value for key, value in args.items() if key != "item"}
+        if name == "search_catalog" and isinstance(item, str) and item:
+            self.searches[item] = self.searches.get(item, 0) + 1
+            outcome = self.toolbox.call(name, args)
+            if self.searches[item] == SEARCH_NOTE_AT:
+                outcome = ToolOutcome(outcome.ok, outcome.text + SEARCH_NOTE.format(item=item, n=SEARCH_NOTE_AT),
+                                      {**(outcome.data or {}), "search_note": True}, outcome.exit_code)
+            return outcome
         if name == "search_cases" and self.cases is not None:
             args = without_nulls(SEARCH_CASES["input_schema"], args)
             problem = check_input(SEARCH_CASES["input_schema"], args)
@@ -503,3 +575,27 @@ class ConversationTools:
             return ToolOutcome(False, f"recall: {problem}")
         ok, text, data = self.recall(**args)
         return ToolOutcome(ok, text, data, 0 if ok else 1)
+
+
+def _choose_problem(args, plan_items: list[dict]) -> str | None:
+    problem = check_input(CHOOSE["input_schema"], args)
+    if problem:
+        return problem
+    given = [entry["item"] for entry in args["items"]]
+    missing = [item["id"] for item in plan_items if item["id"] not in given]
+    if missing:
+        return "plan 里的这些项没有写：" + "、".join(missing) + "（每一项都要有一条）"
+    return None
+
+
+def _choose_text(tools: "ConversationTools", args) -> ToolOutcome:
+    from scope_lineage.render.catalog_view import CatalogView
+
+    from .choose import check_choice
+
+    current = tools.state.inputs()
+    text, data = check_choice(
+        CatalogView(current.document),
+        lambda words, kinds, limit, tables: tools.state.search(words, kinds, limit, tables).result,
+        tools.plan_items, args)
+    return ToolOutcome(True, text, data, 0)

@@ -165,7 +165,9 @@ class Panel {
           : `对话只存在服务内存里：服务重启或闲置超过 ${Math.round(info.conversations.max_idle_seconds / 60)} 分钟就没了。`,
         `每题上限：${info.limits.max_turns} 轮、${info.limits.max_tool_calls} 次工具调用、`,
         `${info.limits.max_output_tokens} 个输出 token、${info.limits.max_seconds} 秒。`),
-      form, this.manage = h("div", { class: "ask-manage" }), this.runs);
+      form, this.runs);
+    // a setting, not part of asking: it sits under the history in the side column
+    this.manage = h("div", { class: "ask-manage" });
     drawModelManager(this.manage, (view) => this.modelsChanged(view));
     this.historyList = h("ul", { class: "ask-history-list" });
     this.historyNote = h("p", { class: "muted ask-history-note" });
@@ -185,7 +187,7 @@ class Panel {
     this.history = h("details", { class: "ask-history", open: wide },
       h("summary", {}, "历史对话"), searchForm, this.historyNote, this.historyList);
     // 新对话 sits above the history (outside its fold, so it shows on a narrow screen too).
-    this.side = h("div", { class: "ask-side" }, this.fresh, this.history);
+    this.side = h("div", { class: "ask-side" }, this.fresh, this.history, this.manage);
     this.layout = h("div", { class: "ask-layout" }, this.side, this.root);
   }
 
@@ -519,6 +521,9 @@ export function managerRows(view) {
   }));
 }
 
+/** Question kinds as answers stored before the rename call them. */
+const OLD_KINDS = { 要数: "写取数 SQL", 要解释: "解释表或口径", 要核对: "审查给的 SQL", 改上一题: "修改上一版 SQL" };
+
 /** 管理模型: shown only when the server lists /api/ask/models and answers it (started with
  * --ask-models, reachable from this machine only). Add on a connection, change or delete a
  * page model, make any model the default; the connection's address never shows. */
@@ -652,7 +657,7 @@ export function drawSteps(box, view, options = {}) {
   const plan = view.plan || {};
   const step1 = h("section", { class: "st-step" }, h("h4", {}, "第 1 步 理解问题，定思路"),
     plan.kind || plan.approach
-      ? h("p", {}, plan.kind ? [h("strong", {}, `你要的是：${plan.kind}。`), " "] : null, plan.approach ? `思路：${plan.approach}` : null)
+      ? h("p", {}, plan.kind ? [h("strong", {}, `需求：${OLD_KINDS[plan.kind] || plan.kind}。`), " "] : null, plan.approach ? `思路：${plan.approach}` : null)
       : h("p", { class: "muted" }, "这次模型没有先写思路。"),
     items.length ? h("table", { class: "st-table" }, h("thead", {}, h("tr", {}, ["", "你说的", "要找什么", "准备怎么搜"].map((t) => h("th", {}, t)))),
       h("tbody", {}, items.map((it) => h("tr", {}, h("td", {}, itemTag(it.id, items), ` ${text(it.category)}`, it.carry ? h("span", { class: "muted" }, `（${it.carry}）`) : null),
@@ -663,9 +668,10 @@ export function drawSteps(box, view, options = {}) {
       h("p", {}, itemTag(f.item, items), h("strong", {}, FOUND_TEXT[f.verdict] || "模型没写结论"), f.related.length ? "：" : null,
         joined(f.related.map((r) => [r.name ? `「${r.name}」` : text(r.text),
           r.columns.length ? h("span", { class: "muted" }, `（${r.columns.slice(0, 3).map((c) => c.split(".").slice(1).join(".")).join("、")}${r.columns.length > 3 ? ` 等 ${r.columns.length + r.more} 处` : ""}）`) : null]), "；")),
-      f.unrelated.length ? h("p", { class: "muted" }, "看过但不相关：", f.unrelated.join("；")) : null,
+      f.unrelated.length ? h("p", { class: "muted" }, "看过但不相关：",
+        joined(f.unrelated.map((u) => u.name ? `「${u.name}」${u.why ? `（${u.why}）` : ""}` : u.text), "；")) : null,
       f.verdict === "没找到" && f.searched.length ? h("p", { class: "muted" }, "搜过：", f.searched.join("、")) : null,
-      f.missed.length ? h("p", { class: "st-missed" }, "搜到过、答案没提到：",
+      f.missed.length ? h("details", { class: "st-missed" }, h("summary", null, `搜到过、答案没提到的（${f.missed.length} 个，不一定相关，核对时再看）`),
         joined(f.missed.map((m) => `「${m.name}」${m.where ? `（${m.where.split("；").slice(1).join("；").split("、").slice(0, 2).join("、")}）` : ""}`), "；")) : null)),
     view.untagged ? h("p", { class: "muted" }, `另有 ${view.untagged} 次查询没标明是为哪一项。`) : null);
   // step 3
@@ -676,7 +682,11 @@ export function drawSteps(box, view, options = {}) {
       h("thead", {}, h("tr", {}, h("th", {}, "要求 / 目录写的"), choice.tables.map((t) => h("th", { class: t.chosen ? "on" : null }, `${t.label}${t.chosen ? " ✓" : ""}`, h("div", { class: "muted" }, t.table))))),
       h("tbody", {},
         items.map((it) => h("tr", {}, h("td", {}, itemTag(it.id, items), ` ${text(it.phrase)}`),
-          choice.tables.map((t) => { const cols = t.cells[it.id] || []; return h("td", { class: `${t.chosen ? "on" : ""}${cols.length ? "" : " no"}` }, cols.length ? cols.join("、") : "没有"); }))),
+          choice.tables.map((t) => {
+            const cols = t.cells[it.id];
+            if (cols === null || cols === undefined) return h("td", { class: t.chosen ? "on" : null }, "—");
+            return h("td", { class: `${t.chosen ? "on" : ""}${cols.length ? "" : " no"}` }, cols.length ? cols.join("、") : "没有");
+          }))),
         facts.map(([key, label]) => h("tr", { class: "st-fact" }, h("td", {}, label),
           choice.tables.map((t) => h("td", { class: t.chosen ? "on" : null }, text(t.facts[key] === "semi_additive" ? "半可加（不能直接跨行求和）" : t.facts[key] === "additive" ? "可加" : t.facts[key]))))))) : null,
     (choice.reasons || []).map((r) => h("p", {}, h("strong", {}, "选它："), `${r.what} —— ${text(r.why)}`)),

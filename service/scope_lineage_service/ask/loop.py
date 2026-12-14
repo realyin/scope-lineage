@@ -56,6 +56,7 @@ MIN_TURN_TOKENS = 1024
 MAX_BRIEF_CHARS = 16_000
 JSON_RETRIES = 2
 PLAN_REFUSALS = 2
+CHOOSE_REFUSALS = 2
 EMPTY_RETRIES = 1
 # the stop reasons a reply without tool calls may end with and still be the answer; None is a
 # gateway that reports none (its text is taken as given)
@@ -275,6 +276,11 @@ class _Question:
         self.planning = any(tool.get("name") == "plan" for tool in self.definitions)
         self.planned = False
         self.plan_refusals = 0
+        # choose, when offered, comes before the first catalog_context or check_sql (the tables are
+        # chosen there); either is refused at most CHOOSE_REFUSALS times
+        self.choosing = any(tool.get("name") == "choose" for tool in self.definitions)
+        self.chose = False
+        self.choose_refusals = 0
 
     def expired(self) -> bool:
         return self.run.clock() > self.deadline
@@ -402,11 +408,25 @@ class _Question:
                 results.append({"type": "tool_result", "tool_use_id": block["id"],
                                 "content": message, "is_error": True})
                 continue
-            if block["name"] == "plan":
-                outcome = self.tools.call("plan", block.get("input"))
-                self.planned = self.planned or outcome.ok
+            if self.choosing and not self.chose and block["name"] in ("catalog_context", "check_sql") \
+                    and self.choose_refusals < CHOOSE_REFUSALS:
+                self.choose_refusals += 1
+                message = ("取数包和检查 SQL 之前先调用 choose：每一项打算用什么、看过没用的候选（各带状态）、"
+                           f"打算读哪些表。这次 {block['name']} 没有执行。")
+                self.run.note("tool_output", id=block["id"], chars=len(message))
+                self.run.emit("tool_result", id=block["id"], name=block["name"], ok=False,
+                              exit_code=None, data={"choose_first": True}, error=message)
+                results.append({"type": "tool_result", "tool_use_id": block["id"],
+                                "content": message, "is_error": True})
+                continue
+            if block["name"] in ("plan", "choose"):
+                outcome = self.tools.call(block["name"], block.get("input"))
+                if block["name"] == "plan":
+                    self.planned = self.planned or outcome.ok
+                else:
+                    self.chose = self.chose or outcome.ok
                 self.run.note("tool_output", id=block["id"], chars=len(outcome.text))
-                self.run.emit("tool_result", id=block["id"], name="plan", ok=outcome.ok,
+                self.run.emit("tool_result", id=block["id"], name=block["name"], ok=outcome.ok,
                               exit_code=outcome.exit_code, data=outcome.data,
                               error=None if outcome.ok else outcome.text)
                 item = {"type": "tool_result", "tool_use_id": block["id"], "content": outcome.text}
