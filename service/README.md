@@ -761,14 +761,14 @@ Off unless given, and there is no default place: `--ask-trace DIR` (with `--ask`
 event of interest to `DIR/<conversation id>.jsonl` (DIR is created if missing; each file is created with mode
 0600, and each line is one append, so a crash leaves whole lines). It only records: the questions, the
 events, the answers and every response are the same with or without it. **It stores the asker's question
-text and the answer text** (needed to score a run later), so keep DIR out of a repository or shared drive;
+text, the answer text and what the model said before each tool call** (needed to score a run later), so keep DIR out of a repository or shared drive;
 it never stores the catalog text the tools return, the system prompt, a key or a header. The conversation id
 in the file name is the one in the page's address. Every line has `schema: "ask-trace/1"`, `kind`, `at`
 (UTC), `conversation` and `run`; a failed write is logged as a warning and the question goes on.
 
 | `kind` | When | Fields |
 | --- | --- | --- |
-| `turn` | each model turn | `turn`, `model_id` (the server's id), `model` (what the provider reported), `elapsed` (seconds of that request), `stop_reason`, `usage` (input, output, cache write and cache read tokens), `usage_estimated`, `request_chars` (characters of the message list sent, as JSON), `largest_tool_result_chars`, `tool_results` (tool results in that list) |
+| `turn` | each model turn | `turn`, `model_id` (the server's id), `model` (what the provider reported), `elapsed` (seconds of that request), `stop_reason`, `says` (the model's text in a turn that ends calling tools, `""` when it said nothing; null on other turns, whose text is the answer on the `run` line), `usage` (input, output, cache write and cache read tokens), `usage_estimated`, `request_chars` (characters of the message list sent, as JSON), `largest_tool_result_chars`, `tool_results` (tool results in that list) |
 | `tool` | each tool call | `turn`, `id`, `name`, `input` (the arguments), `ok`, `result_chars` (the size of the text sent back, not the text) |
 | `run` | the run finished | `model_id`, `question`, `follow_up`, `status`, `reason`, `error_kind` and `error_message` (first 300 characters of the provider's message; errors only, so a context overflow can be recognised), `answer` (the text, or null), `has_sql`, `has_brief`, `brief_missing`, `elapsed`, `turns`, `tool_calls`, `usage`, `usage_estimated`, `memory` (null without an answer: `turn`, `block` -- the increment block `ok` / `missing` / `invalid` --, `problems`, `sql_missing`, `card_chars` (the card this question carried), `card_chars_next`, `archived` (topics archived now), `guard` (the guard's lines), `statements_over`, `notices`) |
 

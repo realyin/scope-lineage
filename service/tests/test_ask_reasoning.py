@@ -106,7 +106,7 @@ def test_union_branches_are_labelled(catalog) -> None:
 
 
 def test_what_no_template_takes_falls_back_on_its_own_row(catalog) -> None:
-    view = reasoning.build([_turn(f"SELECT SUM(IF(l.loan_status = '9', l.principal_amt, 0)) AS p FROM {LOAN} l")], 1, catalog)
+    view = reasoning.build([_turn(f"SELECT SUM(l.principal_amt * l.penalty_amt) AS p FROM {LOAN} l")], 1, catalog)
     assert [row["s"] for row in _rows(view)] == [FALLBACK] and view["counts"]["fallback"] == 1
 
 
@@ -278,3 +278,109 @@ def test_the_askers_dont_care_is_not_quoted_as_asking_for_it(catalog) -> None:
     view = reasoning.build([_turn(f"SELECT COUNT(*) AS n FROM {INFO} c WHERE {DT} AND c.verify_status = '1'",
                                   "认证状态不用管，看客户数")], 1, catalog)
     assert next(r for r in _rows(view) if "认证状态" in r["s"])["quote"] is None
+
+
+def test_a_row_number_inside_a_case_falls_back_and_is_not_counted_twice(catalog) -> None:
+    sql = (f"WITH x AS (SELECT l.loan_no, CASE WHEN l.loan_no IS NULL THEN 1 ELSE ROW_NUMBER() OVER "
+           f"(PARTITION BY l.loan_no ORDER BY l.dt DESC) END AS rn FROM {LOAN} l) SELECT COUNT(*) AS n FROM x WHERE x.rn = 1")
+    view = reasoning.build([_turn(sql)], 1, catalog)
+    assert FALLBACK in [row["s"] for row in _rows(view)]
+    assert view["counts"]["lost"] == 0
+
+
+def test_a_where_column_named_like_its_select_alias_stays_the_source_column(catalog) -> None:
+    # sqlglot's qualify expands a WHERE column into a same-named SELECT alias; Spark never does
+    sql = (f"WITH s AS (SELECT MAX(dt) AS dt FROM {INFO} WHERE dt <= '20261130') "
+           f"SELECT COUNT(*) AS n FROM {INFO} c JOIN s ON c.dt = s.dt")
+    view = reasoning.build([_turn(sql)], 1, catalog)
+    rows = _rows(view)
+    assert FALLBACK not in [row["s"] for row in rows]
+    assert not any(piece.startswith("MAX(") and "<=" in piece for row in rows for piece in row["sql"])
+    assert any(piece.endswith("dt <= '20261130'") for row in rows for piece in row["sql"])
+    assert view["counts"]["lost"] == 0
+
+
+# Shapes real answers fell back on before these templates existed; each shape below
+# is written on the demo catalog
+L_DT = f"l.dt = (SELECT MAX(dt) FROM {LOAN} WHERE dt <= '20261130')"
+SHAPES = {
+    "case_sum": (f"SELECT SUM(CASE WHEN l.loan_status = '2' THEN l.principal_amt ELSE 0 END) AS p FROM {LOAN} l WHERE {L_DT}",
+                 "算「本金」合计，只加「借据状态」等于「overdue」（2）的"),
+    "if_sum": (f"SELECT SUM(IF(l.loan_status = '2', l.principal_amt, 0)) AS p FROM {LOAN} l WHERE {L_DT}",
+               "算「本金」合计，只加「借据状态」等于「overdue」（2）的"),
+    "case_count_rows": (f"SELECT SUM(CASE WHEN l.loan_status = '2' THEN 1 ELSE 0 END) AS n FROM {LOAN} l WHERE {L_DT}",
+                        "算行数，只数「借据状态」等于「overdue」（2）的"),
+    "count_case": (f"SELECT COUNT(CASE WHEN l.loan_status IN ('2', '3') AND l.principal_amt > 0 THEN 1 END) AS n FROM {LOAN} l WHERE {L_DT}",
+                   "算行数，只数「借据状态」是「overdue」（2）、「settled」（3）之一且「本金」大于 0 的"),
+    "count_distinct_case": (f"SELECT COUNT(DISTINCT CASE WHEN l.loan_status = '2' THEN l.loan_no END) AS n FROM {LOAN} l WHERE {L_DT}",
+                            "算不重复的「借据号」个数，只数「借据状态」等于「overdue」（2）的"),
+    "count_one": (f"SELECT COUNT(1) AS n FROM {LOAN} l WHERE {L_DT}", "算「行数」"),
+    "or": (f"SELECT COUNT(*) AS n FROM {LOAN} l WHERE {L_DT} AND (l.loan_status <> '3' OR l.loan_status IS NULL)",
+           "只算满足下面任一种的：「借据状态」不等于「settled」（3）；或「借据状态」为空"),
+    "or_of_ands": (f"SELECT COUNT(*) AS n FROM {LOAN} l WHERE {L_DT} AND ((l.loan_status = '2' AND l.principal_amt > 0) "
+                   f"OR (NOT l.loan_status IN ('1', '3')))",
+                   "只算满足下面任一种的：「借据状态」等于「overdue」（2）且「本金」大于 0；或「借据状态」不是「normal」（1）、「settled」（3）"),
+    "latest_in": (f"SELECT COUNT(*) AS n FROM {LOAN} l WHERE l.dt IN (SELECT MAX(dt) FROM {LOAN} WHERE dt <= '20261130')",
+                  "用截至 2026 年 11 月 30 日最新的一份数据"),
+    "latest_more": (f"SELECT COUNT(*) AS n FROM {LOAN} l WHERE l.dt = (SELECT MAX(dt) FROM {LOAN} WHERE dt <= '20261130' AND loan_status = '1')",
+                    "用截至 2026 年 11 月 30 日、有「借据状态」等于「normal」（1）的行的最新一天的数据"),
+    "latest_per_group": (f"SELECT COUNT(*) AS n FROM {LOAN} l WHERE l.dt IN (SELECT MAX(dt) FROM {LOAN} WHERE dt <= '20261130' GROUP BY loan_status)",
+                         "只算「dt」是各「借据状态」截至 2026 年 11 月 30 日的最新一天之一的"),
+    "substring_compare": (f"SELECT COUNT(*) AS n FROM {INFO} c WHERE {DT} AND SUBSTRING(c.register_time, 1, 10) <= '2026-10-31'",
+                          "只算「注册时间」的前 10 位不晚于 2026 年 10 月 31 日 的"),
+    "negate": (f"SELECT -SUM(l.penalty_amt) AS p FROM {LOAN} l WHERE {L_DT}", "算「逾期罚息合计」，取负数"),
+    "group_coalesce": (f"SELECT COALESCE(c.gender_cd, '未知') AS g, COUNT(*) AS n FROM {INFO} c WHERE {DT} GROUP BY COALESCE(c.gender_cd, '未知')",
+                       "按「性别」分组（空值记作「未知」）"),
+    "paren_literal": (f"SELECT COUNT(*) AS n FROM {LOAN} l WHERE {L_DT} AND l.loan_status <> ('2')",
+                      "只算「借据状态」不等于「overdue」（2）的"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(SHAPES))
+def test_the_shapes_w0_fell_back_on_read_as_sentences(catalog, name) -> None:
+    sql, sentence = SHAPES[name]
+    view = reasoning.build([_turn(sql)], 1, catalog)
+    rows = [row["s"] for row in _rows(view)]
+    assert sentence in rows, rows
+    assert FALLBACK not in rows and view["counts"]["fallback"] == 0 and view["counts"]["lost"] == 0
+
+
+@pytest.mark.parametrize("sql", [
+    # a condition inside the aggregate that no template takes, and a value the aggregate cannot name
+    f"SELECT SUM(CASE WHEN l.loan_status LIKE '%2%' OR UPPER(l.loan_no) = 'X' THEN 1 ELSE 0 END) AS n FROM {LOAN} l",
+    f"SELECT SUM(CASE WHEN l.loan_status = '2' THEN l.principal_amt * 2 ELSE 0 END) AS n FROM {LOAN} l",
+    f"SELECT SUM(CASE WHEN l.loan_status = '2' THEN l.principal_amt ELSE l.penalty_amt END) AS n FROM {LOAN} l",
+    f"SELECT SUM(CASE WHEN l.loan_status = '2' THEN 1 WHEN l.loan_status = '3' THEN 2 ELSE 0 END) AS n FROM {LOAN} l",
+    # an OR with one side no template takes
+    f"SELECT COUNT(*) AS n FROM {LOAN} l WHERE l.loan_status = '2' OR UPPER(l.loan_no) = 'X'",
+    # a latest-day subquery on another table, or over another column
+    f"SELECT COUNT(*) AS n FROM {LOAN} l WHERE l.dt IN (SELECT MAX(dt) FROM {INFO})",
+    f"SELECT COUNT(*) AS n FROM {LOAN} l WHERE l.dt IN (SELECT MAX(loan_no) FROM {LOAN})",
+])
+def test_a_shape_a_template_cannot_take_whole_still_falls_back(catalog, sql) -> None:
+    view = reasoning.build([_turn(sql)], 1, catalog)
+    assert view["counts"]["fallback"] >= 1 and view["counts"]["lost"] == 0
+
+
+def test_a_coalesce_says_the_value_it_fills_in(catalog) -> None:
+    sql = f"SELECT COALESCE(c.gender_cd, '未知') AS g, COALESCE(c.verify_status, 0) AS v FROM {INFO} c WHERE {DT}"
+    rows = [row["s"] for row in _rows(reasoning.build([_turn(sql)], 1, catalog))]
+    assert "「性别」，空值记作「未知」" in rows and "「认证状态」，空值当 0" in rows, rows
+
+
+def test_a_comment_after_a_condition_is_not_read_as_a_placeholder(catalog) -> None:
+    sql = f"SELECT COUNT(*) AS n FROM {LOAN} l WHERE l.loan_status = '2' /* 待确认：还要不要算 3 */ AND l.dt = '20261130'"
+    rows = [row["s"] for row in _rows(reasoning.build([_turn(sql)], 1, catalog))]
+    assert any("「借据状态」等于「overdue」（2）" in r for r in rows) and not any("占位" in r for r in rows), rows
+
+
+def test_max_of_a_column_says_it_takes_the_largest(catalog) -> None:
+    sql = f"SELECT MAX(l.dt) AS dt FROM {LOAN} l"
+    rows = [row["s"] for row in _rows(reasoning.build([_turn(sql)], 1, catalog))]
+    assert "取「dt」的最大值" in rows, rows
+
+
+def test_a_comment_after_a_constant_is_not_read_into_the_value(catalog) -> None:
+    sql = f"SELECT COUNT(*) AS n FROM {LOAN} l WHERE l.dt >= '20261010' /* 分区放宽 30 天 */"
+    rows = [row["s"] for row in _rows(reasoning.build([_turn(sql)], 1, catalog))]
+    assert not any("/*" in r or "放宽" in r for r in rows), rows

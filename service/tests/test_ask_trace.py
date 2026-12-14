@@ -23,7 +23,7 @@ from scope_lineage_service.state import CatalogState
 
 QUESTION = "客户数"
 TURN_KEYS = {"schema", "kind", "at", "conversation", "run", "turn", "model_id", "model", "elapsed",
-             "stop_reason", "usage", "usage_estimated", "request_chars",
+             "stop_reason", "says", "usage", "usage_estimated", "request_chars",
              "largest_tool_result_chars", "tool_results"}
 TOOL_KEYS = {"schema", "kind", "at", "conversation", "run", "turn", "id", "name", "input", "ok",
              "result_chars"}
@@ -257,3 +257,32 @@ def test_a_concise_retry_after_the_output_cap_is_a_retry_line(inputs, tmp_path) 
     kinds = [(line["kind"], line.get("reason")) for line in _lines(tmp_path / "c.jsonl")]
     assert kinds == [("turn", None), ("retry", "max_tokens"), ("turn", None), ("run", "max_tokens")]
     assert job.status == "max_tokens"
+
+
+def test_what_the_model_said_before_its_tool_calls_is_kept_and_the_answer_is_not_repeated(
+        inputs, tmp_path) -> None:
+    class Says:
+        name = "says"
+
+        def __init__(self):
+            self.turns = 0
+
+        def turn(self, request, should_stop):
+            self.turns += 1
+            usage = {"output_tokens": 5}
+            if self.turns == 1:
+                return {"content": [{"type": "text", "text": "先搜「客户」"},
+                                    {"type": "tool_use", "id": "t1", "name": "search_catalog",
+                                     "input": {"text": QUESTION}}],
+                        "stop_reason": "tool_use", "usage": usage, "model": "says"}
+            if self.turns == 2:  # a tool call with no words before it
+                return {"content": [{"type": "tool_use", "id": "t2", "name": "search_catalog",
+                                     "input": {"text": "客户"}}],
+                        "stop_reason": "tool_use", "usage": usage, "model": "says"}
+            return {"content": [{"type": "text", "text": "答案"}], "stop_reason": "end_turn",
+                    "usage": usage, "model": "says"}
+
+    _run(_state(inputs), Says(), Tracer(tmp_path))
+
+    turns = [line for line in _lines(tmp_path / "c.jsonl") if line["kind"] == "turn"]
+    assert [line["says"] for line in turns] == ["先搜「客户」", "", None]
