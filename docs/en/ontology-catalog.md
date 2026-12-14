@@ -1096,6 +1096,13 @@ scope-lineage catalog search out/ontology.json loan_no --kind identifier --limit
 Every concept, metric, attribute, identifier, code set and table is one entry; the entries are ranked by how
 close they are to the text and the best `--limit` (10 by default) are returned. Each carries its kind, id,
 name, a one-line `summary`, where it lives (`where`) and the fields that matched (`matched_in`).
+When the text writes out whole one of the entry's registered other names (a term or synonym pointing at it,
+not its own name), the entry gains `named_as` listing them, and the text output adds a line saying the
+catalog registers that word as its name: a column found by that name is not to be judged again by its own
+name. `--table` (`db.table`, repeatable) keeps only entries that live on those tables: attributes,
+identifiers and code sets bound to their columns, metrics measured there, the concepts they carry and the
+tables themselves. Use it to look for the other parts of a question on the tables that hold the measure;
+nothing found there only says those tables register nothing close, not that a table lacks the column.
 
 | Entry | Text that takes part | `where` |
 | --- | --- | --- |
@@ -1335,6 +1342,7 @@ nothing or says `info`:
 | `missing_partition_filter` | warning | a read of a `snapshot` table with a `time_role: partition` column (each partition a full copy), or a zipper's `valid_from` / `valid_to` columns, has no WHERE or JOIN ON predicate on any column of that group anywhere in the statement that reaches this read | any column of the group is used in a predicate that reaches the read (through a CTE too); the table has no such time role; the partition of an `incremental` table (the write batch: a period is read across partitions), of a zipper, or of a table whose `time` is `unknown` |
 | `fan_out_unaggregated` | warning | a SUM or COUNT (not DISTINCT, not windowed) over columns of one directly read table A, while a table B read directly in the same SELECT and joined to A has a recorded grain that the join columns plus B's predicate-pinned columns do not cover; only B decides, A's own grain does not matter | B's grain is covered by the join columns and pinned columns (a zipper's window pins its start) or by the GROUP BY; B is reduced in a subquery first; a SEMI / ANTI join; `COUNT(*)`; B has no recorded grain |
 | `code_value_unknown` | warning | a column whose binding or attribute lists code values is compared with `=` or `IN` to a literal not among them; lists the values | the value is listed (`1` matches `'1'`); the code set's values live in a lookup table; the column stores meanings or keys (`holds`) |
+| `partition_value_format` | warning | a partition column (`time_role: partition`) compared with a date literal whose shape (`yyyyMMdd` or `yyyy-MM-dd`) differs from the column's shape in the table semantics: the one shape every literal compared with that column there shares, or, with no such literal, the one date pattern the column's own entry writes | no `--semantics`; no shape or several shapes found; the literal is not a date |
 | `pending_definition` | info | the query holds a `待确认` placeholder (below); written right after `<column> <op>` or `<column> IN (`, it carries the physical table and column that column reaches | the comment does not start with `待确认` and a colon; the marker is inside a string |
 
 Where the full column list lives: the built document records a table's columns only as its bindings, and a
@@ -1403,7 +1411,12 @@ business word itself, `--table`, `--column`, `--proposed` for a proposed definit
 `--from-sql` writes one per placeholder of the SQL file (a placeholder tied to a column records that column
 and its table, one tied to nothing every table its statement reads). Both need `--question` (the question
 as asked); the date is `--date`, or today when it is not given (taken in that one place, the command line).
-Existing lines are never rewritten. Exit codes: `0` appended; `1` the SQL has no placeholder, or a
+Existing lines are never rewritten.
+`--gap-type term` (with `--missing` only) marks the line as a word: the asker's name for a catalog object,
+with `--proposed` written as `word = object id`. It is written as the line's `gap_type`; the `list` item
+carries `gap_type` too (an untyped item has no such key, so the output is as before), and the text output
+adds a 「类型：说法」 line. The owner adds a confirmed word to the catalog's `terms`; the tool never writes
+the catalog. Exit codes: `0` appended; `1` the SQL has no placeholder, or a
 placeholder says nothing (nothing written); `2` bad options, an input cannot be read, or the SQL does not
 parse.
 
