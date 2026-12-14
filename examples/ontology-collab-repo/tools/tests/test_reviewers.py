@@ -2,8 +2,6 @@
 
 域名用 alpha、beta，人名用 u_*，表名用 db.t_*，数据都是模拟的。
 """
-import contextlib
-import io
 import json
 import os
 import pathlib
