@@ -45,6 +45,11 @@ $RUN/
   confirmations/<日期>.json   owner 的回答（S12）
   RESULT.md                  交付报告（S13）
   RUN_MAP.md                 运行目录地图（S13，scripts/run_map.py 生成；这一节的说明就是它的那张表）
+  inputs.json  inputs/  tasks/   分批加表的运行才有（build_run.sh 写；附录 E）：用了哪些输入与运行身份、输入的拷贝、任务的拷贝
+  doc_runs.json              每份文档在哪次运行里写、审过（doc_runs.py mark / adopt 写；附录 E）
+  carried_from.json          从哪次运行搬来哪些文档、搬时的正文摘要（carry_over.py 写）
+  classify_docs.json  classify/   分类的记录与清单（classify_docs.py 写；不要手删、手改）
+  upstream/                  复核的准备与状态（recheck_prepare.py、recheck_finish.py 写）
 $SCRATCH/<表>/               该表子代理的私有临时目录（目录名含表名）
 $SCRATCH/<组名>/、check-<组名>/  片段子代理的临时目录与自检目录
 ```

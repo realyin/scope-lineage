@@ -616,3 +616,53 @@ def test_s10f_after_the_rebuild_is_done_once_catalog_changes_is_newer_than_the_d
     for name in ("onto/ontology.json", "catalog_check.txt"):
         _later(run / name, 5)
     assert _current(_drive(run).stdout) == "完成"
+
+
+# A run built for later batches (appendix E: build_run.sh writes inputs.json) records, before S9, which run each
+# document was written and reviewed in (doc_runs.py mark). A run that skips it has every table rewritten next batch.
+
+
+def _batch_run_at_s9(run: Path) -> None:
+    _through_s3(run)
+    _write(run / "inputs.json", "{}")
+    _status(run, [{"table": T1, "stage": "fixed"}, {"table": T2, "stage": "fixed"}])
+
+
+def _marked(run: Path, tables: dict[str, Path]) -> None:
+    _write(run / "doc_runs.json", json.dumps({t: {"run": os.path.realpath(r)} for t, r in tables.items()}))
+
+
+def test_a_batch_run_reaching_s9_is_told_to_mark_first(run):
+    _batch_run_at_s9(run)
+    out = _drive(run).stdout
+    assert _current(out) == "S9"
+    assert "doc_runs.py\" mark \"$RUN\" --all" in out
+    assert "appendix-E.md" in out and f"{T1}、{T2}" in out
+
+
+def test_a_batch_run_whose_tables_are_all_marked_here_gets_no_mark_line(run):
+    _batch_run_at_s9(run)
+    _marked(run, {T1: run, T2: run})
+    assert "doc_runs.py" not in _drive(run).stdout
+
+
+def test_a_table_recorded_in_another_run_still_needs_its_mark(run, tmp_path):
+    _batch_run_at_s9(run)
+    _marked(run, {T1: run, T2: tmp_path / "older-run"})
+    out = _drive(run).stdout
+    line = next(line for line in out.splitlines() if "还没记在这次运行上" in line)
+    assert T2 in line and T1 not in line
+
+
+def test_a_run_without_inputs_json_gets_no_mark_line(run):
+    _through_s3(run)
+    _status(run, [{"table": T1, "stage": "fixed"}, {"table": T2, "stage": "fixed"}])
+    assert "doc_runs.py" not in _drive(run).stdout
+
+
+def test_a_batch_run_still_writing_documents_gets_no_mark_line_yet(run):
+    _through_s3(run)
+    _write(run / "inputs.json", "{}")
+    _status(run, [{"table": T1, "stage": "fixed"}, {"table": T2, "stage": "valid"}])
+    out = _drive(run).stdout
+    assert _current(out) != "S9" and "doc_runs.py" not in out

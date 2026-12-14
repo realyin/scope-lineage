@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+- **New (ontology runbook): add a batch of tables after delivery.** Appendix E of the `scope-lineage-ontology`
+  runbook and the scripts under `scripts/batch/` take a later batch of tasks (new tables, edited tasks, a re-export)
+  into a new run without redoing the tables nothing touched. `merge.py` merges the batch onto the previous run's
+  tasks and stops on a likely re-export artefact (`suspect_export`, `--confirm-export`); `build_run.sh` builds a run
+  that records its inputs and identity (`inputs.json`); `carry_over.py` moves the documents (recording each body
+  before copying, so a rerun after a stop still treats them as carried); `classify_docs.py` gives each table one piece
+  of work (`move_record`, `restamp`, `rewrite`, `recheck`, `retire`) from the run its document was written in;
+  `restamp.py`, `recheck_prepare.py` / `recheck_finish.py` do the mechanical parts; `doc_runs.py mark` records a table
+  only when its review in this run covers the current document and packet and the work asked for was done.
+  Appendix F lists the stops and refusals. A run built by the current steps (no `inputs.json`) is told to be rebuilt
+  this way, with its documents rewritten. The review templates T2/T3/T9 write `reviewed_run_id` in such a run
+  (`runlib.sh` gains `slpy` and `batch_run_id`), `next_step.py` asks for `mark` before S9 in a run with `inputs.json`,
+  and `run_map.py` knows the new files. Runs without `inputs.json` behave as before.
+
 ## 0.26.0
 - **Changed (service): requires `scope-lineage>=0.26`.** The redesigned catalog page filters lists in the core
   package, and the ask views read source-table documents.

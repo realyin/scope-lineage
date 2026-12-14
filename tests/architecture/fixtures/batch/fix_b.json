@@ -1,0 +1,11 @@
+{
+ "meta": {
+  "task_id": "demo-task-9001",
+  "task_name": "dwd_lending_loan_fix",
+  "task_type": "Spark SQL",
+  "schedule": "0 50 2 * * ?",
+  "schedule_cycle": "day",
+  "description": "cleanup",
+  "sql": "DELETE FROM demo_dwd.dwd_lending_loan_df WHERE loan_status IN ('X', 'Y')"
+ }
+}

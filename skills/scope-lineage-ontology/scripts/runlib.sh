@@ -16,6 +16,19 @@ if [ -n "${DOMAIN_PROFILE:-}" ]; then export SCOPE_LINEAGE_DOMAIN_PROFILE="$DOMA
 # The tool: a checkout when TOOL is set, the installed package when it is empty.
 sl() { if [ -n "$TOOL" ]; then uv run --project "$TOOL" --extra catalog scope-lineage "$@"; else scope-lineage "$@"; fi; }
 
+# A Python that imports the tool, for the scripts that need it (scripts/batch/): the checkout's when TOOL is set,
+# otherwise the interpreter the installed scope-lineage launcher names, else python3.
+slpy() {
+  if [ -n "$TOOL" ]; then uv run --project "$TOOL" --extra catalog python "$@"; return; fi
+  local launcher interp; launcher=$(command -v scope-lineage 2>/dev/null)
+  [ -n "$launcher" ] && interp=$(head -1 "$launcher" 2>/dev/null | sed -n 's/^#![[:space:]]*\([^[:space:]]*\).*/\1/p')
+  if [ -n "$interp" ] && [ -x "$interp" ]; then "$interp" "$@"; else python3 "$@"; fi
+}
+
+# The run's identity, for a review's reviewed_run_id (appendix E): printed only in a run built by build_run.sh
+# (it has inputs.json); nothing otherwise.
+batch_run_id() { [ -f "$RUN/inputs.json" ] && slpy "$SKILL/scripts/batch/doc_runs.py" run-id "$RUN"; return 0; }
+
 # The tool's JSON Schemas: in the checkout, or found in the installed package.
 export SCHEMAS="${SCHEMAS:-${TOOL:+$TOOL/scope_lineage/schemas}}"
 [ -n "$SCHEMAS" ] || SCHEMAS="$(python3 -c 'import importlib.util as u, os; print(os.path.join(u.find_spec("scope_lineage").submodule_search_locations[0], "schemas"))' 2>/dev/null)"
