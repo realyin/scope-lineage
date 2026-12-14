@@ -5,6 +5,7 @@
   只给本轮做过的表（运行目录 docs/ 里那些）的仓库副本算指纹，写进
   semantics/<本域>/reports/<轮次>/manifest.txt，同时记下起点提交号和 VERSIONS.json 的指纹。
   首次导入已有本体时，总负责人用 make-import <本域名>：给该域全部文档算指纹，标「导入，未重新校验」。
+  该域 semantics/<本域名>/docs/ 下一个文档都没有时报错退出（多半是域名写错了）。
 
 核对（CI 里拦合并的那一步）：
   python3 tools/reports.py check <对比的提交>
@@ -17,7 +18,8 @@
   1. 每个改过的文档，当前内容都要在某个有效报告的指纹里；
   2. 本 MR 新增或改过的报告必须有效，而且它列的每个文档都在仓库里、当前内容的指纹和它记的一致；
      不合格就报出来（以前只是不算数，要到 stale 才看得出没生效）；
-  3. 改动里不能出现 reports/import/（导入只在建仓库时做一次）。
+  3. 改动里不能出现 reports/import/（导入只在建仓库时做一次）。对比的提交上还没有任何表语义文档时（建仓库：
+     先推了模板、或 GitLab 建项目时带了初始提交，再提交导入）放行。
   既没改文档也没交报告的 MR（例如只改 VERSIONS.json 的升级 MR）这一步直接通过。
 
 过期清单（CI 里只打印、不拦合并；发布前由总负责人确认为空）：
@@ -60,7 +62,10 @@ def make(domain: str, round_name: str, run: str, base: str) -> None:
 
 
 def make_import(domain: str) -> None:
-    docs = sorted((ROOT / "semantics" / domain / "docs").glob("*.json"))
+    folder = ROOT / "semantics" / domain / "docs"
+    docs = sorted(folder.glob("*.json"))
+    if not docs:
+        sys.exit(f"{folder.as_posix()} 下没有文档：先把这个域已有的表语义文档放进去（域名写错了？）")
     write(domain, "import", docs, ["imported 导入，未重新校验"])
 
 
@@ -144,6 +149,14 @@ def changed_since(commit: str):
     return [line for line in done.stdout.splitlines() if line]
 
 
+def has_docs(commit: str) -> bool:
+    """那个提交上有没有表语义文档（semantics/<域>/docs/*.json）。"""
+    done = subprocess.run(["git", "-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", commit, "--", "semantics"],
+                          capture_output=True, text=True, encoding="utf-8")
+    return any(len(parts) == 4 and parts[2] == "docs" and parts[3].endswith(".json")
+               for parts in (pathlib.PurePosixPath(line).parts for line in done.stdout.splitlines()))
+
+
 def touched_reports(changed: list) -> list:
     """本 MR 新增或改过（且还在）的报告目录，不含 import。"""
     folders = set()
@@ -188,7 +201,10 @@ def check(commit: str) -> int:
     if first:
         print(f"取不到 {commit}（仓库的第一个提交？）：改为检查全部文档，不拦导入报告")
         changed = [p.as_posix() for p in ROOT.glob("semantics/*/docs/*.json")]
-    for path in [] if first else changed:
+    setup = not first and not has_docs(commit)
+    if setup:
+        print(f"{commit} 上还没有表语义文档（建仓库），导入报告放行")
+    for path in [] if first or setup else changed:
         parts = pathlib.PurePosixPath(path).parts
         if len(parts) >= 4 and parts[0] == "semantics" and parts[2] == "reports" and parts[3] == "import":
             problems.append(f"{path}：导入报告只能在建仓库时生成")

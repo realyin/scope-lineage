@@ -204,5 +204,94 @@ class ReportsTest(unittest.TestCase):
         self.assertEqual(code, 1, out)  # 升级后还没有当前版本的报告
 
 
+class MakeImportTest(unittest.TestCase):
+    """建仓库那天导入已有本体（规范第 8 节第 2 步）：make-import 生成导入指纹，之后 check / stale 怎么看它。"""
+
+    def setUp(self):
+        r = self.r = Repo()
+        r.write("VERSIONS.json", '{"tool": "1"}\n')
+        r.write("semantics/.gitkeep", "")
+        for n in ("a1", "a2"):
+            r.doc("alpha", n, "v1")
+        r.doc("beta", "b1", "v1")
+
+    def import_all(self):
+        for domain in ("alpha", "beta"):
+            code, out = self.r.run("make-import", domain)
+            self.assertEqual(code, 0, out)
+
+    def test_make_import_lists_every_doc_of_the_domain_only(self):
+        code, out = self.r.run("make-import", "alpha")
+        self.assertEqual(code, 0, out)
+        self.assertIn("（2 个文档）", out)
+        lines = self.r.read("semantics/alpha/reports/import/manifest.txt").splitlines()
+        self.assertEqual(lines[0], "imported 导入，未重新校验")
+        self.assertEqual(lines[1], f"versions {digest(self.r.read('VERSIONS.json'))}")
+        self.assertEqual([line.split()[1] for line in lines[2:]],
+                         ["semantics/alpha/docs/a1.json", "semantics/alpha/docs/a2.json"])
+        self.assertEqual(lines[2].split()[0], digest(self.r.read("semantics/alpha/docs/a1.json")))
+
+    def test_make_import_without_docs_fails(self):
+        code, out = self.r.run("make-import", "gamma")
+        self.assertNotEqual(code, 0)
+        self.assertIn("semantics/gamma/docs", out)
+        self.assertFalse((self.r.dir / "semantics/gamma").exists())
+
+    def test_import_as_first_commit_passes_and_nothing_stale(self):
+        self.import_all()
+        self.r.commit("import")
+        code, out = self.r.run("check", "HEAD~1")
+        self.assertEqual(code, 0, out)
+        self.assertIn("通过：3 个改过的文档", out)
+        code, out = self.r.run("stale")
+        self.assertEqual(code, 0, out)
+        self.assertIn("alpha：待重验 0 / 共 2", out)
+        self.assertIn("全部文档都有当前版本的报告，可以发布", out)
+
+    def test_import_after_template_commit_passes(self):
+        # 先推了模板（或者 GitLab 建项目时带了一个初始提交），再提交导入：起点上还没有任何表语义文档
+        docs = sorted((self.r.dir / "semantics").glob("*/docs"))
+        for folder in docs:
+            for doc in folder.glob("*.json"):
+                doc.rename(doc.with_suffix(".keep"))
+        self.r.commit("template")
+        for folder in docs:
+            for doc in folder.glob("*.keep"):
+                doc.rename(doc.with_suffix(".json"))
+        self.import_all()
+        self.r.commit("import")
+        code, out = self.r.run("check", "HEAD~1")
+        self.assertEqual(code, 0, out)
+        self.assertIn("还没有表语义文档（建仓库），导入报告放行", out)
+
+    def test_import_after_docs_exist_rejected(self):
+        self.import_all()
+        self.r.commit("import")
+        self.r.doc("alpha", "a3", "v1")
+        self.r.run("make-import", "alpha")
+        self.r.commit("second import")
+        code, out = self.r.run("check", "HEAD~1")
+        self.assertEqual(code, 1, out)
+        self.assertIn("导入报告只能在建仓库时生成", out)
+
+    def test_imported_doc_edited_later_needs_a_round_report(self):
+        self.import_all()
+        start = self.r.commit("import")
+        self.r.doc("alpha", "a1", "v2")
+        self.r.commit("edit")
+        code, out = self.r.run("check", start)
+        self.assertEqual(code, 1, out)
+        self.assertIn("a1.json：改过的文档没有当前版本下的有效本地报告", out)
+
+    def test_import_goes_stale_after_upgrade(self):
+        self.import_all()
+        self.r.commit("import")
+        self.r.write("VERSIONS.json", '{"tool": "2"}\n')
+        self.r.commit("upgrade")
+        code, out = self.r.run("stale")
+        self.assertEqual(code, 1, out)
+        self.assertIn("合计：待重验 3 / 共 3", out)
+
+
 if __name__ == "__main__":
     unittest.main()
