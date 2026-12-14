@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- **New (ontology runbook): `catalog_check` reports `metric_evidence_unbound`.** A metric with a `measure` whose
+  `evidence` names a column (`db.table.column`) that is not bound to that measure -- bound to another attribute, or
+  to none -- is reported, with the attribute it is bound to and the columns that do carry the measure. The metric
+  and the column bindings are written in different steps; a reader answering from the catalog is led to the
+  measure's columns and never to the one the metric was written from. Evidence on a table the catalog does not
+  hold, evidence that is not a column, and metrics with no measure are not compared. S10g lists the rework.
 - **New (ontology runbook): add a batch of tables after delivery.** Appendix E of the `scope-lineage-ontology`
   runbook and the scripts under `scripts/batch/` take a later batch of tasks (new tables, edited tasks, a re-export)
   into a new run without redoing the tables nothing touched. `merge.py` merges the batch onto the previous run's
