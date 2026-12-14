@@ -244,6 +244,7 @@ def pending_add(
     columns: Iterable[str] = (),
     proposed: str | None = None,
     date: str | None = None,
+    gap_type: str | None = None,
 ) -> list[dict]:
     """Append to the pending file what ``catalog pending add`` appends; the lines written.
 
@@ -256,7 +257,7 @@ def pending_add(
     tables, columns = list(tables), list(columns)
     options = SimpleNamespace(
         question=question, missing=missing, from_sql=sql, term=term, proposed=proposed,
-        table=tables, column=columns, date=date,
+        table=tables, column=columns, date=date, gap_type=gap_type,
     )
     problem = _add_options_problem(options)
     if problem:
@@ -269,7 +270,7 @@ def pending_add(
     else:
         lines = [pending_line(
             missing=missing, question=question, date=date, tables=tables, columns=columns,
-            term=term, proposed=proposed,
+            term=term, proposed=proposed, gap_type=gap_type,
         )]
     try:
         _append(Path(path), lines)

@@ -517,3 +517,34 @@ def test_pending_recorded_finds_the_item_naming_the_same_missing_thing(tmp_path:
     # a group a reply closed is still recorded: the asker is told, nothing is appended again
     assert _reply(pending, "豁免的范围", "--reply", "不定义", "--status", "rejected") == 0
     assert pending_recorded(str(pending), "豁免的范围")["status"] == "rejected"
+
+
+# ------------------------------------------------------------------ gap type
+
+
+def test_a_gap_can_be_typed_as_a_term_and_the_list_keeps_the_type(tmp_path: Path, capsys) -> None:
+    pending = tmp_path / "pending.jsonl"
+    assert _add(pending, "--missing", "「银行标识」是不是 attr:loan.partner_cd", "--question", "q",
+                "--term", "银行标识", "--proposed", "银行标识 = attr:loan.partner_cd",
+                "--gap-type", "term") == 0
+    assert _add(pending, "--missing", "哪些状态算结清", "--question", "q") == 0
+    first, second = _lines(pending)
+    assert first["gap_type"] == "term" and "gap_type" not in second
+    code, report = _list(pending, capsys)
+    assert code == 0
+    by_text = {item["missing"]: item for item in report["items"]}
+    assert by_text["「银行标识」是不是 attr:loan.partner_cd"]["gap_type"] == "term"
+    assert "gap_type" not in by_text["哪些状态算结清"]
+    main(["catalog", "pending", "list", str(pending)])
+    assert "- 类型：说法" in capsys.readouterr().out
+
+
+def test_an_unknown_gap_type_is_refused_on_add_and_reported_on_read(tmp_path: Path, capsys) -> None:
+    pending = tmp_path / "pending.jsonl"
+    with pytest.raises(SystemExit):
+        _add(pending, "--missing", "x", "--question", "q", "--gap-type", "other")
+    line = pending_line(missing="x", question="q", date=DATE, gap_type="term")
+    assert line["gap_type"] == "term"
+    pending.write_text(json.dumps({**line, "gap_type": "other"}, ensure_ascii=False) + "\n", encoding="utf-8")
+    entries, problems = read_pending(pending.read_text(encoding="utf-8").splitlines())
+    assert entries == [] and "gap_type" in problems[0]["message"]

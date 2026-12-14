@@ -56,6 +56,16 @@ export function pendingPayload(hole, question, proposed) {
 }
 
 /**
+ * The POST /api/pending body that records an asker's word as another name of a catalog
+ * object (gap_type term): the owner decides whether it goes into the catalog's terms.
+ */
+export function termPayload(phrase, object, question) {
+  const name = object.name ? `「${object.name}」（${object.id}）` : object.id;
+  return { question: String(question || ""), missing: `「${phrase}」是不是${name}`, term: String(phrase),
+    proposed: `${phrase} = ${object.id}`, gap_type: "term", unless_recorded: true };
+}
+
+/**
  * What the page says after POST /api/pending: {done, text}; done false means the button
  * stays usable (text is null: show the server's error message).
  */

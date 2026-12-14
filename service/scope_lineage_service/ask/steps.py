@@ -19,6 +19,7 @@ import re
 
 from .memory import _split_basis
 from .reasoning import table_label
+from .tools import CLARIFY_FIRST
 
 MISSED_PER_ITEM = 2  # trial: 27 of 106 judged relevant, falling with rank (35%, 24%, 16%)
 MAX_CANDIDATES = 4
@@ -241,7 +242,8 @@ def build(events, block: dict | None, answer: str, sql: str | None, check: dict 
             if key in shown or (name is None and columns and any(columns[0] in r["columns"] for r in related)):
                 continue  # the same object, or a column an object above already names
             shown.add(key)
-            related.append({"text": ref, "name": name, "columns": columns[:6], "more": max(0, len(columns) - 6)})
+            related.append({"text": ref, "name": name, "columns": columns[:6], "more": max(0, len(columns) - 6),
+                            "id": obj.group(0) if obj and name else None})
         unrelated = []
         for ref in found["unrelated"]:
             obj = _OBJECT.search(ref)
@@ -416,6 +418,8 @@ def _verdict(view: dict, items: list, check: dict | None, sql: str | None, block
         level, head = "ok", "能跑，没有留空的地方"
     if not sql:
         level, head = "none", "这次没有写 SQL"
+        if view["plan"].get("kind") == CLARIFY_FIRST and waiting:
+            level, head = "confirm", "先回答上面这个问题"
     if waiting and level != "none":
         head += "（上面还有一个问题等你回答）" if level != "confirm" or confirm else ""
     return {"level": level, "head": head, "stop": stop, "confirm": confirm}

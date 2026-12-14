@@ -151,6 +151,13 @@ def test_a_click_records_the_gap_with_or_without_a_definition() -> None:
     assert loose == {"question": "q", "missing": "（占位没写缺什么）", "unless_recorded": True}
 
 
+def test_a_word_found_only_approximately_is_recorded_as_a_term_gap() -> None:
+    payload = _call("termPayload", "银行标识", {"id": "attr:loan.partner_cd", "name": "合作方代码"}, "q")
+    assert payload == {"question": "q", "missing": "「银行标识」是不是「合作方代码」（attr:loan.partner_cd）",
+                       "term": "银行标识", "proposed": "银行标识 = attr:loan.partner_cd", "gap_type": "term",
+                       "unless_recorded": True}
+
+
 def test_the_page_says_when_someone_already_recorded_the_gap() -> None:
     assert _call("pendingResult", 201, {"appended": 1}) == {"done": True, "text": "已记入待确认文件。"}
     recorded = {"appended": 0, "lines": [], "recorded": {

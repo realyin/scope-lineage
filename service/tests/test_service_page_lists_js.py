@@ -189,3 +189,11 @@ def test_a_request_that_nothing_answered_is_said_in_the_pages_words() -> None:
     assert out[:3] == [gone, gone, gone]
     # the server's own message, and a page bug, are shown as they are
     assert out[3] == "no concept concept:x" and out[4] == "x is not a function"
+
+
+def test_a_pending_item_says_whether_it_is_a_word_or_a_definition() -> None:
+    words = _run(
+        "import { pendingWord } from 'STATIC/views/questions.js';\n"
+        "console.log(JSON.stringify([pendingWord({ source: 'pending', gap_type: 'term' }),"
+        " pendingWord({ source: 'pending' })]));")
+    assert words == ["待确认的说法", "待确认的定义"]

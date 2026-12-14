@@ -16,7 +16,7 @@ import { api, append, badge, code, failureText, fold, grid, h, joined, text } fr
 import {
   REASON_TEXT, REASONING_TEXT, SEVERITY_TEXT, STATUS_TEXT, TOOL_TEXT, groupLine, modelOptionText, pendingPayload,
   changeChoices, changeText, compareModel, pendingResult, questionCard, reasoningModel,
-  historyMeta, markText, pickModel, questionLength, SEND_KEYS, storedViewModel, usageText, viewModel,
+  historyMeta, markText, pickModel, questionLength, SEND_KEYS, storedViewModel, termPayload, usageText, viewModel,
 } from "./askview.js";
 
 const MODEL_KEY = "scope-lineage-service.ask.model";
@@ -288,6 +288,9 @@ class Panel {
             body.latest && !(readOnly || body.read_only), body.answered_by),
           ask: readOnly || body.read_only || !body.latest ? null
             : (question) => { this.question.value = question; this.showLength(); this.send(); },
+          // an item found only approximately: the asker may record their word for the object
+          recordTerm: readOnly || body.read_only || !this.info.pending ? null
+            : (phrase, object) => postJson("/api/pending", termPayload(phrase, object, body.question)),
         });
         return;
       }
@@ -642,6 +645,31 @@ function itemTag(id, items) {
   return h("span", { class: `st-e st-e${index % 6}` }, id || "?");
 }
 
+/** Under an item found only approximately, one button that records the asker's word as a
+ * name of the first catalog object the answer used for it (a pending line, gap_type term). */
+function termButton(found, items, record) {
+  const object = found.verdict === "近似" ? found.related.find((r) => r.id) : null;
+  const item = items.find((it) => it.id === found.item);
+  if (!record || !object || !item || !item.phrase) return null;
+  // the item's words may carry more than the word (a value, a condition): the asker trims it first
+  const word = h("input", { type: "text", maxlength: "200", value: item.phrase,
+    "aria-label": `${object.name || object.id} 的叫法（改成你说的那个词再记）` });
+  const note = h("span", { class: "muted", role: "status" });
+  const button = h("button", { type: "submit", class: "btn" }, "记为待确认的叫法");
+  const form = h("form", { class: "ask-fill st-term", onsubmit: async (event) => {
+    event.preventDefault();
+    const said = word.value.trim();
+    if (!said) { note.textContent = "先写上你说的那个词。"; return; }
+    button.disabled = true;
+    const { status, body } = await record(said, object);
+    const result = pendingResult(status, body);
+    note.textContent = result.text || message(body, status);
+    if (result.done) word.disabled = true;
+    else button.disabled = false;
+  } }, h("span", { class: "muted" }, `「${object.name || object.id}」在你的问题里叫：`), word, button, note);
+  return form;
+}
+
 /** The answer's four steps (steps.py): understood as, found, table chosen, method; the
  * closing line on top. Everything shown is what the model wrote while answering or what the
  * catalog says; nothing is read back from prose. */
@@ -668,6 +696,7 @@ export function drawSteps(box, view, options = {}) {
       h("p", {}, itemTag(f.item, items), h("strong", {}, FOUND_TEXT[f.verdict] || "模型没写结论"), f.related.length ? "：" : null,
         joined(f.related.map((r) => [r.name ? `「${r.name}」` : text(r.text),
           r.columns.length ? h("span", { class: "muted" }, `（${r.columns.slice(0, 3).map((c) => c.split(".").slice(1).join(".")).join("、")}${r.columns.length > 3 ? ` 等 ${r.columns.length + r.more} 处` : ""}）`) : null]), "；")),
+      termButton(f, items, options.recordTerm),
       f.unrelated.length ? h("p", { class: "muted" }, "看过但不相关：",
         joined(f.unrelated.map((u) => u.name ? `「${u.name}」${u.why ? `（${u.why}）` : ""}` : u.text), "；")) : null,
       f.verdict === "没找到" && f.searched.length ? h("p", { class: "muted" }, "搜过：", f.searched.join("、")) : null,

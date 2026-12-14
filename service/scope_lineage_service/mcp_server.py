@@ -234,6 +234,10 @@ def _add_pending_tools(server: MCPServer, state: CatalogState, run_record=None) 
         date: Annotated[
             str | None, Field(description="YYYY-MM-DD to record (default today)")
         ] = None,
+        gap_type: Annotated[
+            Literal["term"] | None,
+            Field(description="With missing: term when the gap is an asker's word for a catalog object (proposed says which: word = object id)"),
+        ] = None,
         format: Format = "text",
     ) -> str:
         """Record a definition the catalog lacks in this server's pending file for the
@@ -252,7 +256,7 @@ def _add_pending_tools(server: MCPServer, state: CatalogState, run_record=None) 
             raise ToolError("question is required (or conversation and run of an ask answer)")
         request = dict(
             question=question, missing=missing, sql=sql, sql_name=sql_name, term=term,
-            tables=tables, columns=columns, proposed=proposed, date=date,
+            tables=tables, columns=columns, proposed=proposed, date=date, gap_type=gap_type,
         )
         try:
             lines = state.pending_add(**request)

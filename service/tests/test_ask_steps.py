@@ -226,3 +226,39 @@ def test_the_first_context_waits_for_choose_too(tools) -> None:
     assert results == [("plan", True), ("catalog_context", False), ("choose", True), ("catalog_context", True)]
     refused = next(e for e in run.events if e["type"] == "tool_result" and e["ok"] is False)
     assert refused["data"] == {"choose_first": True} and "catalog_context 没有执行" in refused["error"]
+
+
+CLARIFY_INPUT = {"kind": "先澄清", "approach": "问得太泛，先问要看哪一项",
+                 "items": [{"id": "E1", "category": "对象", "phrase": "借据", "find": "借据上的指标和状态"}]}
+
+
+def test_a_clarify_first_plan_may_list_no_items_and_other_plans_still_must(tools) -> None:
+    assert tools.call("plan", {**CLARIFY_INPUT, "items": []}).ok
+    assert tools.call("plan", CLARIFY_INPUT).ok
+    assert not tools.call("plan", {**PLAN_INPUT, "items": []}).ok
+
+
+def test_a_clarify_first_answer_without_sql_says_answer_the_question_first(tools, state) -> None:
+    events = _events(tools, [("plan", CLARIFY_INPUT)])
+    block = memory.parse_block("\n".join([
+        "话题：新：借据", "问题：q", "结论：c",
+        "未决问题：要看借据的哪一项？；选项：剩余欠款合计｜按状态计数；不答按：剩余欠款合计"]))
+    view = steps.build(events, block, "", None, None, state)
+    assert view["plan"]["kind"] == "先澄清"
+    assert view["verdict"]["level"] == "confirm" and view["verdict"]["head"] == "先回答上面这个问题"
+    other = steps.build(_events(tools, [("plan", PLAN_INPUT)]), block, "", None, None, state)
+    assert other["verdict"]["head"] == "这次没有写 SQL"  # only the clarify-first kind reads this way
+
+
+def test_a_code_value_the_asker_gave_is_kept_and_said_so(state) -> None:
+    sql = f"SELECT COUNT(*) FROM {LOAN} l WHERE l.dt = '2024-01-31' AND l.loan_status = 'ZZZ'"
+    plain = ConversationTools(ToolBox(state, max_sql=8192), lambda **_: (True, "", {}))
+    assert "提问者给的" not in plain.call("check_sql", {"sql": sql}).text
+    asked = ConversationTools(ToolBox(state, max_sql=8192), lambda **_: (True, "", {}),
+                              asker=lambda: "loan_status 为 ZZZ 的借据有多少笔")
+    outcome = asked.call("check_sql", {"sql": sql})
+    assert "这个值是提问者给的、目录没登记" in outcome.text
+    finding = next(f for f in outcome.data["findings"] if f["rule"] == "code_value_unknown")
+    assert finding["asker_value"] is True and "提问者给的" in finding["message"]
+    other = f"SELECT COUNT(*) FROM {LOAN} l WHERE l.dt = '2024-01-31' AND l.loan_status = 'YYY'"
+    assert "提问者给的" not in asked.call("check_sql", {"sql": other}).text  # a value the asker never wrote

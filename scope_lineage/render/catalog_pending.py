@@ -63,6 +63,9 @@ REPLY = "reply"
 REPLY_STATUSES = ("answered", "resolved", "rejected")
 CLOSED_STATUSES = ("resolved", "rejected")
 OPEN = "open"  # a group no reply answers
+# what kind of gap an entry is, when it says: ``term`` -- an asker's word for a catalog object
+# (``proposed`` says which), for the owner to add to the catalog's terms
+GAP_TYPES = ("term",)
 # what ``list --status`` takes: a group's status, ``active`` (not closed: the default) or all
 ACTIVE = "active"
 LIST_STATUSES = (ACTIVE, OPEN, *REPLY_STATUSES, "all")
@@ -81,6 +84,7 @@ def pending_line(
     term: Optional[str] = None,
     proposed: Optional[str] = None,
     source: Optional[Mapping] = None,
+    gap_type: Optional[str] = None,
 ) -> dict:
     """One ``catalog-pending/1`` entry. A column's table is listed among the tables; an
     empty optional field is left out."""
@@ -105,6 +109,8 @@ def pending_line(
         line["proposed"] = proposed.strip()
     if source:
         line["source"] = dict(source)
+    if gap_type:
+        line["gap_type"] = gap_type
     return line
 
 
@@ -223,6 +229,8 @@ def _problem(entry) -> Optional[str]:
     for key in ("term", "proposed"):
         if key in entry and not isinstance(entry[key], str):
             return f"{key} 不是文字"
+    if "gap_type" in entry and entry["gap_type"] not in GAP_TYPES:
+        return f"gap_type 不是 {'、'.join(GAP_TYPES)} 之一"
     return None
 
 
@@ -348,6 +356,9 @@ def _item(group: list[Mapping], find, documents) -> dict:
         "recorded_questions": None,
         "in_catalog": None,
     }
+    gap_type = next((entry["gap_type"] for entry in group if entry.get("gap_type")), None)
+    if gap_type:
+        item["gap_type"] = gap_type  # an untyped group keeps the shape it always had
     if documents is not None:
         item["recorded_questions"] = _recorded_questions(columns, documents)
     if find is not None:
@@ -412,6 +423,8 @@ def render_pending_text(report: Mapping) -> str:
     for number, item in enumerate(items, 1):
         lines.append(f"## {number}. {item['missing']}（{item['hits']} 次）")
         lines.append(f"- 问到它的问题：{'；'.join(item['questions'])}")
+        if item.get("gap_type") == "term":
+            lines.append("- 类型：说法（提问者的叫法对应目录里的哪个对象；确认后由负责人加进目录的 terms）")
         if item["terms"]:
             lines.append(f"- 业务词：{'、'.join(item['terms'])}")
         concerns = item["columns"] or item["tables"]

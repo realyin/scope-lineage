@@ -234,7 +234,8 @@ class AskService:
             self._save(conversation)
             if self.store is not None:
                 self.store.mark_running(conversation.id, run.id)
-        tools = ConversationTools(self.tools, self._recall_for(conversation), self.cases_for(conversation.id))
+        tools = ConversationTools(self.tools, self._recall_for(conversation), self.cases_for(conversation.id),
+                                  asker=lambda: "\n".join(str(t.get("question") or "") for t in conversation.turns))
         thread = threading.Thread(target=self._answer, args=(conversation, run, entry, tools, record),
                                   daemon=True, name=f"ask-{run.id}")
         thread.start()
@@ -590,6 +591,7 @@ class AskService:
                 raise AskError(404, "run_gone", "no such answer in this conversation")
             turns = list(conversation.turns)
             return {"conversation": conversation.id, "turn": record.get("turn"), "run": run_id,
+                    "question": record.get("question"),
                     "pending": record.get("status") == "running",
                     "reasoning": record.get("reasoning"), "steps": record.get("steps"),
                     "verdicts": record.get("verdicts") or {},

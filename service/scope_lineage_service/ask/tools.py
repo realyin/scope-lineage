@@ -22,6 +22,7 @@ with.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from scope_lineage.cli_catalog_answers import CatalogAnswer, CatalogAnswerError
@@ -156,7 +157,10 @@ SEARCH_CASES = {
 
 # Panel only (not an MCP tool): the question's approach, written before any catalog lookup.
 # The loop runs no other tool until it has been called once in the question.
-PLAN_KINDS = ("写取数 SQL", "解释表或口径", "审查给的 SQL", "修改上一版 SQL", "其他")
+PLAN_KINDS = ("写取数 SQL", "解释表或口径", "审查给的 SQL", "修改上一版 SQL", "先澄清", "其他")
+# The one kind answered with a question and no SQL: nothing to measure and nothing named to
+# look up, so its items may be empty.
+CLARIFY_FIRST = "先澄清"
 PLAN_CATEGORIES = ("度量", "数什么", "筛选", "时间", "分组", "排序与条数", "输出", "口径偏好", "对象")
 PLAN = {
     "name": "plan",
@@ -172,7 +176,9 @@ PLAN = {
         "kind": {"type": "string", "enum": list(PLAN_KINDS),
                  "description": "写取数 SQL (write SQL for a number or rows), 解释表或口径 (what a "
                                 "table, column or definition is), 审查给的 SQL (check the asker's SQL), "
-                                "修改上一版 SQL (change the previous answer's SQL), 其他"},
+                                "修改上一版 SQL (change the previous answer's SQL), 先澄清 (only when "
+                                "the question names neither a number nor a specific thing to find -- "
+                                "answered with one question and 2-3 options, no SQL), 其他"},
         "approach": {"type": "string", "description": "The approach, in one sentence"},
         "items": {"type": "array", "description": "The things to find, in order", "items": {
             "type": "object", "required": ["id", "category", "phrase", "find"],
@@ -504,8 +510,9 @@ class ConversationTools:
     The tool list is the catalog tools in their fixed order, then ``recall``: the same on every
     request, so it stays in the cached prefix."""
 
-    def __init__(self, toolbox: ToolBox, recall, cases=None) -> None:
+    def __init__(self, toolbox: ToolBox, recall, cases=None, asker=None) -> None:
         self.toolbox = toolbox
+        self.asker = asker  # what the asker wrote in this conversation, read when SQL is checked
         self.recall = recall
         self.cases = cases
         self.state = toolbox.state
@@ -533,14 +540,14 @@ class ConversationTools:
         if name == "plan":
             args = without_nulls(PLAN["input_schema"], args)
             problem = check_input(PLAN["input_schema"], args)
-            if problem is None and not args.get("items"):
+            if problem is None and not args.get("items") and args.get("kind") != CLARIFY_FIRST:
                 problem = "items is empty: list at least one thing to find"
             if problem:
                 return ToolOutcome(False, f"plan: {problem}")
-            ids = [item["id"] for item in args["items"]]
+            ids = [item["id"] for item in args.get("items") or []]
             self.searches = {}
-            self.plan_items = list(args["items"])
-            return ToolOutcome(True, "已记下思路和要找的东西：" + "、".join(ids)
+            self.plan_items = list(args.get("items") or [])
+            return ToolOutcome(True, "已记下思路和要找的东西：" + ("、".join(ids) or "（无）")
                                + "。为某一项检索时，把它的编号作为 item 传给 search_catalog、"
                                "query_catalog、catalog_context。", {"items": ids}, 0)
         if name == "choose":
@@ -565,6 +572,8 @@ class ConversationTools:
                 return ToolOutcome(False, f"search_cases: {problem}")
             ok, text, data = self.cases(args["text"])
             return ToolOutcome(ok, text, data, 0 if data.get("cases") else 1)
+        if name == "check_sql" and self.asker is not None:
+            return _asker_values_kept(self.toolbox.call(name, args), self.asker())
         if name != "recall":
             return self.toolbox.call(name, args)
         args = without_nulls(RECALL["input_schema"], args)
@@ -575,6 +584,33 @@ class ConversationTools:
             return ToolOutcome(False, f"recall: {problem}")
         ok, text, data = self.recall(**args)
         return ToolOutcome(ok, text, data, 0 if ok else 1)
+
+
+ASKER_VALUE_NOTE = "这个值是提问者给的、目录没登记：保留它，答案里说明并列出已登记的值请提问者确认。"
+
+
+def _asker_values_kept(outcome: ToolOutcome, asker: str) -> ToolOutcome:
+    """``check_sql`` with each ``code_value_unknown`` whose value the asker wrote said so: that
+    value is the asker's condition, kept and confirmed, not replaced by a listed one."""
+    from .memory import asker_values
+
+    data = outcome.data or {}
+    unknown = [f for f in data.get("findings") or [] if f.get("rule") == "code_value_unknown"]
+    if not unknown or not asker:
+        return outcome
+    given = set(asker_values(asker, [data.get("sql") or ""]))
+    text, findings = outcome.text, []
+    for finding in data["findings"]:
+        message = finding.get("message") or ""
+        value = _COMPARED.search(message) if finding.get("rule") == "code_value_unknown" else None
+        if value and value.group(1) in given:
+            text = text.replace(message, message + ASKER_VALUE_NOTE)
+            finding = {**finding, "message": message + ASKER_VALUE_NOTE, "asker_value": True}
+        findings.append(finding)
+    return ToolOutcome(outcome.ok, text, {**data, "findings": findings}, outcome.exit_code)
+
+
+_COMPARED = re.compile(r"与 '((?:[^']|'')*)' 比较")
 
 
 def _choose_problem(args, plan_items: list[dict]) -> str | None:

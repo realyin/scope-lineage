@@ -47,10 +47,10 @@ what the two together settle; where they cannot tell, it says nothing or says ``
   answer has to say what the query does until the value is filled. It never blocks, and the
   filler is not judged again as a code value.
 - ``partition_value_format`` (warning): a partition column (``time_role: partition``) compared
-  to a date literal whose shape (``yyyyMMdd`` or ``yyyy-MM-dd``) differs from the shape of every
-  literal compared with that column in the table's semantics document. Only when semantics are
-  given, the document has such literals, and they all share one shape; otherwise it says
-  nothing.
+  to a date literal whose shape (``yyyyMMdd`` or ``yyyy-MM-dd``) differs
+  from the column's shape in the table's semantics document: the shape every literal compared
+  with that column there shares, or, with no such literal, the one date pattern the column's own
+  entry writes. Only when semantics are given and one shape is found; otherwise it says nothing.
 
 - ``pending_definition`` (info): a ``/* 待确认：… */`` placeholder the agent left for a
   definition the catalog does not give, also listed in the result's ``placeholders`` with the

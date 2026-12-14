@@ -408,3 +408,16 @@ def test_an_unwritable_pending_path_is_named_without_its_directory(server, input
     assert status >= 400
     assert "pending.jsonl" in body.decode("utf-8")
     assert not _leaks(body, inputs)
+
+
+def test_pending_add_takes_a_term_gap_type_and_refuses_another(server, inputs) -> None:
+    def post(request):
+        return _request(server, "POST", "/api/pending", body=json.dumps(request).encode("utf-8"),
+                        headers={"Content-Type": "application/json"})[:2]
+    status, _ = post({"question": "q", "missing": "m", "gap_type": "other"})
+    assert status >= 400 and not inputs["pending"].exists()
+    status, _ = post({"question": "q", "missing": "「客户号」是不是 ident:customer", "term": "客户号",
+                      "proposed": "客户号 = ident:customer", "gap_type": "term"})
+    assert status == 201
+    (line,) = [json.loads(text) for text in inputs["pending"].read_text("utf-8").splitlines()]
+    assert line["gap_type"] == "term" and line["term"] == "客户号"

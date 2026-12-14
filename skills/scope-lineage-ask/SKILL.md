@@ -64,6 +64,7 @@ scope-lineage --version
 | `catalog search` / `context` / `check-sql` / `pending`（走法本身） | >= 0.14.0 |
 | `catalog query readers`、`context` 的「上游」「同源」、`check-sql --semantics` | >= 0.19.0（0.18.0 不认 `check-sql --semantics`：去掉这个参数） |
 | `catalog query` 认不带前缀的 id 和列名、`context` 显示列的同源用法 | >= 0.20.0 |
+| `catalog search --table`（限定检索）、检索结果的「登记为它的叫法」、`pending add --gap-type` | >= 0.27.0（更早的版本：限定检索改为只搜全目录，不带 `--gap-type`） |
 
 没装：`pipx install 'scope-lineage[catalog]'`。
 

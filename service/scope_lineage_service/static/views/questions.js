@@ -69,6 +69,12 @@ export function boardRequest(state, limit = BOARD_PAGE) {
   };
 }
 
+/** What a pending item is: a word the asker uses for a catalog object (``gap_type: term``,
+ * for the owner to add to the catalog's terms) or a missing definition. */
+export function pendingWord(item) {
+  return item.gap_type === "term" ? "待确认的说法" : "待确认的定义";
+}
+
 /** One key per question across both sources (it goes into the address as ``focus``). */
 export function itemKey(item) {
   return item.source === "pending" ? `pending:${item.missing}` : `${item.table}#${item.id}`;
@@ -422,7 +428,7 @@ function rowFor(item, index, context) {
   const concepts = (item.concepts || []).slice(0, 2).map((c) => h("span",
     { class: `chip ${context.conceptCls.get(c.id) || "dx"}` }, h("span", { class: "dot", "aria-hidden": "true" }), c.name || c.id));
   const marks = [];
-  if (item.source === "pending") marks.push(h("span", { class: "badge plain" }, "待确认的定义"));
+  if (item.source === "pending") marks.push(h("span", { class: "badge plain" }, pendingWord(item)));
   if (!item.in_catalog) marks.push(h("span", { class: "badge warn" }, "目录里没有"));
   if (item.page && NOTE_KINDS.has(item.page.kind) && now === "open") {
     marks.push(h("span", { class: "badge warn" }, word({ partial: "部分回答", deferred: "暂时确认不了", redirect: "已转问" }, item.page.kind)));

@@ -111,7 +111,7 @@ DEFAULT_MAX_BODY = 1024 * 1024
 LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 PENDING_FIELDS = {
     "question": str, "missing": str, "sql": str, "sql_name": str, "term": str,
-    "tables": list, "columns": list, "proposed": str, "date": str,
+    "tables": list, "columns": list, "proposed": str, "date": str, "gap_type": str,
 }
 
 # The page's files: request path -> (packaged file under static/, content type). Nothing
