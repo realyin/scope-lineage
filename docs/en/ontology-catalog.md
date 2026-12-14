@@ -1103,6 +1103,10 @@ name. `--table` (`db.table`, repeatable) keeps only entries that live on those t
 identifiers and code sets bound to their columns, metrics measured there, the concepts they carry and the
 tables themselves. Use it to look for the other parts of a question on the tables that hold the measure;
 nothing found there only says those tables register nothing close, not that a table lacks the column.
+`--concept` (a concept id, repeatable) keeps only entries that belong to those concepts: the concept, its
+attributes and identifiers, metrics on it, code sets coding its attributes and the tables representing it. An
+attribute of another concept does not count even when it is bound on one of its tables. With `--table`, only
+entries both keep are left.
 
 | Entry | Text that takes part | `where` |
 | --- | --- | --- |

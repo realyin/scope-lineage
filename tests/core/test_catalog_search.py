@@ -334,3 +334,29 @@ def test_a_scoped_search_keeps_what_lives_on_the_given_tables(document: dict) ->
     assert empty["hits"] == []
     assert "限定的表里没有" in render_search_text(empty)
     assert "目录只登记码值集里的值" in render_search_text(empty)
+
+
+def test_a_search_scoped_to_concepts_keeps_what_belongs_to_them(document: dict) -> None:
+    everywhere = search_catalog(document, "loan status gender", limit=30)
+    scoped = search_catalog(document, "loan status gender", concepts=["concept:loan"], limit=30)
+    assert scoped["query"]["concepts"] == ["concept:loan"]
+    assert set(_ids(scoped)) < set(_ids(everywhere))
+    assert {"attr:loan.loan_status", "code:loan_status", "concept:loan", LOAN_TABLE} <= set(_ids(scoped))
+    # an attribute of another concept bound on a loan table is not the loan's
+    assert "attr:customer.gender" in _ids(everywhere) and "attr:customer.gender" not in _ids(scoped)
+    by_table = search_catalog(document, "loan status gender", tables=[LOAN_TABLE], limit=30)
+    assert "attr:customer.gender" in _ids(by_table)
+    # both scopes: what is on those tables and belongs to those concepts
+    both = search_catalog(document, "loan status gender", tables=[LOAN_TABLE], concepts=["concept:loan"], limit=30)
+    assert set(_ids(both)) == set(_ids(by_table)) & set(_ids(scoped))
+    empty = search_catalog(document, "gender", concepts=["concept:fee_waiver"])
+    assert empty["hits"] == [] and "限定的概念里没有" in render_search_text(empty)
+    assert "目录只登记码值集里的值" in render_search_text(empty)
+
+
+def test_the_command_scopes_to_concepts(capsys) -> None:
+    code = main(["catalog", "search", str(ONTOLOGY), "loan status gender", "--json", "--limit", "30",
+                 "--concept", "concept:loan"])
+    result = json.loads(capsys.readouterr().out)
+    assert code == 0 and result["query"]["concepts"] == ["concept:loan"]
+    assert "attr:loan.loan_status" in _ids(result) and "attr:customer.gender" not in _ids(result)

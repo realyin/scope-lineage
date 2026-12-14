@@ -62,6 +62,8 @@ SEARCH = {
                   "description": "How many hits to return (default 10)"},
         "tables": {"type": "array", "items": {"type": "string"},
                    "description": "Only what lives on these tables (db.table): an attribute, identifier or code set bound to one of their columns, a metric whose measure is there, a concept represented there, the tables themselves. Use it to look for the other parts of a question on the tables that hold the measure; every table when omitted"},
+        "concepts": {"type": "array", "items": {"type": "string"},
+                     "description": "Only what belongs to these concepts (concept ids): the concept, its attributes and identifiers, metrics on it, code sets coding its attributes, tables representing it. With tables, what both keep; every concept when omitted"},
     }, ("text",)),
 }
 CONTEXT = {
@@ -375,8 +377,8 @@ class ToolBox:
 
     # ------------------------------------------------------------------ tools
 
-    def _search_catalog(self, text: str, kinds=None, limit: int = 10, tables=None) -> ToolOutcome:
-        answer = self.state.search(text, kinds or None, limit, tables or None)
+    def _search_catalog(self, text: str, kinds=None, limit: int = 10, tables=None, concepts=None) -> ToolOutcome:
+        answer = self.state.search(text, kinds or None, limit, tables or None, concepts or None)
         hits = [
             {key: hit.get(key) for key in ("kind", "id", "name", "where")}
             for hit in answer.result["hits"][:SUMMARY_ITEMS]
@@ -521,6 +523,7 @@ class ConversationTools:
         self.searches: dict[str, int] = {}  # search_catalog calls per plan item since the last plan
         self.plan_items: list[dict] = []
         self.chosen = False
+        self.choice: dict = {}  # the last choose that was accepted
 
     def definitions(self) -> list[dict]:
         catalog = [with_item(tool) if tool["name"] in ITEM_TOOLS else tool
@@ -534,6 +537,7 @@ class ConversationTools:
         if problem:
             return ToolOutcome(False, f"choose: {problem}")
         self.chosen = True
+        self.choice = args
         return _choose_text(self, args)
 
     def call(self, name: str, args) -> ToolOutcome:
@@ -547,6 +551,7 @@ class ConversationTools:
             ids = [item["id"] for item in args.get("items") or []]
             self.searches = {}
             self.plan_items = list(args.get("items") or [])
+            self.choice = {}  # a new plan's items are checked against a new choose only
             return ToolOutcome(True, "已记下思路和要找的东西：" + ("、".join(ids) or "（无）")
                                + "。为某一项检索时，把它的编号作为 item 传给 search_catalog、"
                                "query_catalog、catalog_context。", {"items": ids}, 0)
@@ -572,8 +577,11 @@ class ConversationTools:
                 return ToolOutcome(False, f"search_cases: {problem}")
             ok, text, data = self.cases(args["text"])
             return ToolOutcome(ok, text, data, 0 if data.get("cases") else 1)
-        if name == "check_sql" and self.asker is not None:
-            return _asker_values_kept(self.toolbox.call(name, args), self.asker())
+        if name == "check_sql":
+            outcome = self.toolbox.call(name, args)
+            if self.asker is not None:
+                outcome = _asker_values_kept(outcome, self.asker())
+            return _items_checked(self, outcome)
         if name != "recall":
             return self.toolbox.call(name, args)
         args = without_nulls(RECALL["input_schema"], args)
@@ -608,6 +616,22 @@ def _asker_values_kept(outcome: ToolOutcome, asker: str) -> ToolOutcome:
             finding = {**finding, "message": message + ASKER_VALUE_NOTE, "asker_value": True}
         findings.append(finding)
     return ToolOutcome(outcome.ok, text, {**data, "findings": findings}, outcome.exit_code)
+
+
+def _items_checked(tools: "ConversationTools", outcome: ToolOutcome) -> ToolOutcome:
+    """``check_sql`` with 问题的各项 added once choose has run: the plan items the SQL left out."""
+    from scope_lineage.render.catalog_view import CatalogView
+
+    from .items_check import items_not_in_sql, render_items
+
+    sql = (outcome.data or {}).get("sql")
+    if not tools.choice or not outcome.ok or not sql:
+        return outcome
+    missing = items_not_in_sql(CatalogView(tools.state.inputs().document), tools.plan_items, tools.choice, sql)
+    if not missing:
+        return outcome
+    return ToolOutcome(outcome.ok, outcome.text + render_items(missing),
+                       {**outcome.data, "items_missing": missing}, outcome.exit_code)
 
 
 _COMPARED = re.compile(r"与 '((?:[^']|'')*)' 比较")

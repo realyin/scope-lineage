@@ -604,10 +604,11 @@ class CatalogState:
 
     # ------------------------------------------------------------------ answers
 
-    def search(self, text: str, kinds=None, limit: int = 10, tables=None) -> answers.CatalogAnswer:
+    def search(self, text: str, kinds=None, limit: int = 10, tables=None,
+               concepts=None) -> answers.CatalogAnswer:
         current = self.inputs()
         return answers.search(current.document, text, current.semantics, kinds=kinds, limit=limit,
-                              tables=tables)
+                              tables=tables, concepts=concepts)
 
     def query(self, kind: str, term: str) -> answers.CatalogAnswer:
         return answers.query(self.inputs().document, kind, term)

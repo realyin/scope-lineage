@@ -59,7 +59,7 @@ command line keeps full paths.
 | --- | --- | --- | --- |
 | GET | `/health` | none | none |
 | GET | `/api` | none | none |
-| GET | `/api/search` | `text` (required), `kind` (repeatable), `limit` | `catalog search --json` |
+| GET | `/api/search` | `text` (required), `kind` (repeatable), `limit`, `table` (repeatable), `concept` (repeatable) | `catalog search --json` |
 | GET | `/api/context` | `table`, `column`, `columns`, `concept` (each repeatable), `brief`, `focus` | `catalog context --json` |
 | GET | `/api/query` | `kind`, `term` (both required) | `catalog query --json` |
 | POST | `/api/check-sql` | body: the SQL as `text/plain`, or `application/json` `{"sql": "..."}` | `catalog check-sql --json` |

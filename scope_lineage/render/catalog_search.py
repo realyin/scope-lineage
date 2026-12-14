@@ -73,12 +73,16 @@ def search_catalog(
     kinds: Optional[Iterable[str]] = None,
     limit: int = 10,
     tables: Optional[Iterable[str]] = None,
+    concepts: Optional[Iterable[str]] = None,
 ) -> dict:
-    """``{"query": {text, kinds, limit[, tables]}, "hits": [...]}``, best first.
+    """``{"query": {text, kinds, limit[, tables][, concepts]}, "hits": [...]}``, best first.
 
     ``tables`` scopes the search to what lives on those tables (a concept represented there,
     an attribute, identifier or code set bound to one of their columns, a metric whose measure
-    is there, the tables themselves); how rare a word is is then counted inside that scope."""
+    is there, the tables themselves); ``concepts`` to what belongs to those concepts (the
+    concept, its attributes, its identifiers, metrics on it, code sets coding its attributes,
+    tables representing it). Both together keep what both keep. How rare a word is is then
+    counted inside that scope."""
     wanted = list(kinds) if kinds else list(SEARCH_KINDS)
     unknown = [kind for kind in wanted if kind not in SEARCH_KINDS]
     if unknown:
@@ -88,12 +92,18 @@ def search_catalog(
     if tables is not None:
         scope = {_table_key(t) for t in tables if str(t or "").strip()}
         result["query"]["tables"] = list(tables)
+    owners = None
+    if concepts is not None:
+        owners = {str(c or "").strip() for c in concepts if str(c or "").strip()}
+        result["query"]["concepts"] = list(concepts)
     query = _query_tokens(text)
     if not query:
         return result
     items = _items(CatalogView(document), semantics or {})
     if scope is not None:
         items = [item for item in items if scope & {_table_key(t) for t in item.get("tables") or ()}]
+    if owners is not None:
+        items = [item for item in items if owners & set(item.get("concepts") or ())]
     indexed = [
         (item, {label: [_tokens(value) for value in values] for label, values in item["fields"].items()})
         for item in items
@@ -284,6 +294,8 @@ def _items(view: CatalogView, semantics: Mapping) -> list[dict]:
         terms.setdefault(term.get("refers_to"), []).append(term.get("term"))
     documents = {catalog_table_name(name).lower(): doc for name, doc in semantics.items()}
     items = []
+    owner_of = {attribute["id"]: concept["id"] for concept in view.concepts.values()
+                for attribute in concept.get("attributes") or []}
     for concept in view.concepts.values():
         tables = [rep["table"] for rep in view.representations_of(concept["id"])]
         concept_item = _item(
@@ -293,6 +305,7 @@ def _items(view: CatalogView, semantics: Mapping) -> list[dict]:
             where="、".join(tables) or "没有自己的表",
         )
         concept_item["tables"] = tables
+        concept_item["concepts"] = [concept["id"]]
         items.append(concept_item)
         for attribute in concept.get("attributes") or []:
             columns = [
@@ -312,6 +325,7 @@ def _items(view: CatalogView, semantics: Mapping) -> list[dict]:
                 family=concept["id"],
             )
             attribute_item["tables"] = [column.rsplit(".", 1)[0] for column in columns]
+            attribute_item["concepts"] = [concept["id"]]
             items.append(attribute_item)
     for metric in view.metrics:
         on = metric.get("on")
@@ -326,6 +340,7 @@ def _items(view: CatalogView, semantics: Mapping) -> list[dict]:
             where="；".join(place + (["度量在：" + "、".join(held)] if held else [])) or None,
         )
         metric_item["tables"] = [column.rsplit(".", 1)[0] for column in held]
+        metric_item["concepts"] = [on] if on else []
         items.append(metric_item)
     for identifier in view.identifiers.values():
         owner = identifier.get("identifies")
@@ -341,6 +356,7 @@ def _items(view: CatalogView, semantics: Mapping) -> list[dict]:
             family=owner,
         )
         identifier_item["tables"] = [column.rsplit(".", 1)[0] for column in columns]
+        identifier_item["concepts"] = [owner] if owner else []
         items.append(identifier_item)
     def code_columns(code_id: str) -> list[str]:
         """The columns a code set's values are stored in: columns translated by it, and the
@@ -360,6 +376,8 @@ def _items(view: CatalogView, semantics: Mapping) -> list[dict]:
             where="、".join(columns) or None,
         )
         code_item["tables"] = [column.rsplit(".", 1)[0] for column in columns]
+        code_item["concepts"] = _unique([owner_of.get(a["id"]) for a in view.attributes_coded_by(code_set["id"])
+                                         if owner_of.get(a["id"])])
         items.append(code_item)
     for table, rep in sorted(view.representations.items()):
         document = documents.get(table.lower()) or {}
@@ -369,6 +387,7 @@ def _items(view: CatalogView, semantics: Mapping) -> list[dict]:
         items.append({
             "kind": "table",
             "tables": [table],
+            "concepts": [concept_id],
             "id": table,
             "name": table,
             "summary": summary.get("what") or comment or "",
@@ -422,8 +441,10 @@ def _clean(fields: Mapping) -> dict:
 def render_search_text(result: Mapping) -> str:
     """One line a hit (kind, name, id, summary), and one line saying where it lives."""
     if not result["hits"]:
-        if result["query"].get("tables") is not None:
-            return (f"限定的表里没有与「{result['query']['text']}」相近的目录对象。"
+        if result["query"].get("tables") is not None or result["query"].get("concepts") is not None:
+            where = "表" if result["query"].get("concepts") is None else (
+                "概念" if result["query"].get("tables") is None else "表和概念")
+            return (f"限定的{where}里没有与「{result['query']['text']}」相近的目录对象。"
                     "目录只登记码值集里的值，不存数据取值；搜不到不等于这些表上没有这一列。\n")
         return f"没有找到与「{result['query']['text']}」相近的目录对象。\n"
     lines = []

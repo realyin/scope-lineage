@@ -213,9 +213,11 @@ ENDPOINTS = [
             "kind": f"repeatable: only these kinds ({', '.join(SEARCH_KINDS)})",
             "limit": "how many hits, an integer >= 1 (default 10)",
             "table": "repeatable: only what lives on these tables (db.table)",
+            "concept": "repeatable: only what belongs to these concepts (concept id)",
             **FORMAT_PARAM,
         },
-        "cli": "catalog search ONTOLOGY TEXT [--semantics DIR] [--kind K]... [--limit N] [--table T]... --json",
+        "cli": ("catalog search ONTOLOGY TEXT [--semantics DIR] [--kind K]... [--limit N] [--table T]... "
+                "[--concept C]... --json"),
     },
     {
         "method": "GET", "path": "/api/context",
@@ -910,7 +912,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
         self._send_json(200, health)
 
     def _search(self, query: str) -> None:
-        params = _Params(query, {"text", "kind", "limit", "table"})
+        params = _Params(query, {"text", "kind", "limit", "table", "concept"})
         text = params.one("text", required=True)
         kinds = params.many("kind")
         for kind in kinds:
@@ -925,7 +927,8 @@ class CatalogHandler(BaseHTTPRequestHandler):
             raise _bad("limit takes an integer >= 1")
         fmt = params.format()
         tables = params.many("table") or None
-        self._answer(lambda: self.server.state.search(text, kinds or None, number, tables), fmt,
+        concepts = params.many("concept") or None
+        self._answer(lambda: self.server.state.search(text, kinds or None, number, tables, concepts), fmt,
                      nothing_found=404)
 
     def _context(self, query: str) -> None:

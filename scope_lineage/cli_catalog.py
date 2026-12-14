@@ -128,6 +128,14 @@ def _add_search_parser(actions) -> None:
         ),
     )
     search_cmd.add_argument(
+        "--concept", action="append", default=None, metavar="CONCEPT_ID",
+        help=(
+            "Only what belongs to this concept (repeatable): the concept, its attributes and "
+            "identifiers, metrics on it, code sets coding its attributes, tables representing it; "
+            "with --table, what both keep"
+        ),
+    )
+    search_cmd.add_argument(
         "--json", action="store_true", help="Print {query, hits[]} instead of text"
     )
 
@@ -416,7 +424,8 @@ def _run_search(args: argparse.Namespace) -> int:
     semantics = _semantics_option(args.semantics)
     if isinstance(semantics, int):
         return semantics
-    answer = search(document, args.text, semantics, kinds=args.kind, limit=args.limit, tables=args.table)
+    answer = search(document, args.text, semantics, kinds=args.kind, limit=args.limit, tables=args.table,
+                    concepts=args.concept)
     return _print_answer(answer, args.json)
 
 
