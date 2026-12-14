@@ -476,6 +476,10 @@ class Replay:
                 "stop_details": None, "usage": {}, "model": "replay"}
 
 
+PLAN_CALL = {"name": "plan", "input": {"kind": "要数", "approach": "按目录写 SQL", "items": [
+    {"id": "E1", "category": "度量", "phrase": "客户数", "find": "客户数在哪张表"}]}}
+
+
 class Wall:
     """A wall clock the test sets."""
 
@@ -584,13 +588,13 @@ def test_recall_is_bound_to_its_conversation(toolbox) -> None:
     ask(service, "别的对话的第二个问题", first.id)
     ask(service, "别的对话的第三个问题", first.id)
 
-    model = Replay([{"name": "recall", "input": {"turn": 2}},
+    model = Replay([PLAN_CALL, {"name": "recall", "input": {"turn": 2}},
                     {"name": "recall", "input": {"turn": 1, "conversation": first.id}},
                     answer(block("新：x", "SQL角色：无"))])
     service.models.default.model = model
     _, run = ask(service, "我的第一个问题")
 
-    results = [e for e in run.events if e["type"] == "tool_result"]
+    results = [e for e in run.events if e["type"] == "tool_result" and e["name"] != "plan"]
     assert [r["ok"] for r in results] == [False, False]
     assert "本对话没有第 2 轮" in results[0]["error"]
     assert "unknown argument(s): conversation" in results[1]["error"]
@@ -601,14 +605,14 @@ def test_recall_is_bound_to_its_conversation(toolbox) -> None:
 def test_recall_returns_an_earlier_turn_from_memory(toolbox) -> None:
     model = Replay(answer(block("新：客户数", "SQL角色：段1=当前版"), SQL1),
                    answer(block("#1", "SQL角色：段1=当前版"), SQL2),
-                   [{"name": "recall", "input": {"topic": 1, "version": 1}},
+                   [PLAN_CALL, {"name": "recall", "input": {"topic": 1, "version": 1}},
                     answer(block("#1", "SQL角色：段1=当前版（回到第一版）"), SQL1)])
     service = AskService(toolbox, model)
     conv, _ = ask(service, "客户数")
     ask(service, "按性别分", conv.id)
     _, run = ask(service, "回到第一版", conv.id)
 
-    result = next(e for e in run.events if e["type"] == "tool_result")
+    result = next(e for e in run.events if e["type"] == "tool_result" and e["name"] != "plan")
     assert result["ok"] and result["data"]["turn"] == 1
     tool_message = model.requests[-1]["messages"][-1]["content"][0]["content"]
     assert SQL1 in tool_message and "问题：客户数" in tool_message

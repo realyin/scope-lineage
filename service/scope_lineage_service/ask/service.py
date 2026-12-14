@@ -49,6 +49,7 @@ from .models import ModelEntry, ModelSet
 from .store import MAX_TURNS, Store, not_saved, summary
 from .store import SCHEMA as STORE_SCHEMA
 from .tools import ConversationTools, ToolBox
+from . import steps
 from .walk import system_blocks
 
 LOG = logging.getLogger(__name__)
@@ -469,7 +470,7 @@ class AskService:
                 state = conversation.state
             outcome = memory.apply_turn(state, turn=number, question=record["question"], answer=text,
                                         segments=segments, user_messages=messages, check=self._check,
-                                        catalog=catalog)
+                                        catalog=catalog, plan=steps.plan_of(run.events))
             state, archived, card_next = memory.compact(outcome["state"], turn=number + 1,
                                                         budget=self.card_budget)
             notices = list(outcome["guard"])
@@ -542,7 +543,22 @@ class AskService:
                                         for i, sql in enumerate(memory.sql_segments(run.answer["text"]), 1)],
                               block_status="unread")
             record["reasoning"] = self._reasoning(conversation, record)
+            record["steps"] = self._steps(run, record)
         return self._save(conversation)
+
+    def _steps(self, run: Run, record: dict) -> dict | None:
+        """The turn's four-step view (``steps.build``) from this run's events, the parsed
+        block and the catalog loaded now. None when it cannot be drawn; the answer stands."""
+        try:
+            sql = (run.answer or {}).get("sql")
+            check = (run.memory or {}).get("check")
+            if check is None and sql:
+                check, _ = self._check(sql)
+            return steps.build(run.events, record.get("block"), record.get("answer") or "", sql, check,
+                               self.tools.state)
+        except Exception:  # noqa: BLE001 -- a view the rules cannot draw is left out, logged
+            logging.getLogger(__name__).exception("steps view failed for turn %s", record.get("turn"))
+            return None
 
     def _reasoning(self, conversation: Conversation, record: dict) -> dict | None:
         """The turn's reasoning view, computed once from the catalog loaded now (never
@@ -572,7 +588,8 @@ class AskService:
             turns = list(conversation.turns)
             return {"conversation": conversation.id, "turn": record.get("turn"), "run": run_id,
                     "pending": record.get("status") == "running",
-                    "reasoning": record.get("reasoning"), "verdicts": record.get("verdicts") or {},
+                    "reasoning": record.get("reasoning"), "steps": record.get("steps"),
+                    "verdicts": record.get("verdicts") or {},
                     "compare": compare_turns.compare(turns, record),
                     "topic_label": compare_turns.topic_label(turns, record),
                     "latest": record is turns[-1],

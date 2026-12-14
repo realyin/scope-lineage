@@ -279,6 +279,16 @@ class Panel {
         readOnly: readOnly || body.read_only,
         ask: (question) => { this.question.value = question; this.showLength(); this.send(); },
       }) : null;
+      if (body.steps) {
+        drawSteps(box, body.steps, {
+          compare,
+          card: questionCard((body.reasoning || {}).open_card, body.turn,
+            body.latest && !(readOnly || body.read_only), body.answered_by),
+          ask: readOnly || body.read_only || !body.latest ? null
+            : (question) => { this.question.value = question; this.showLength(); this.send(); },
+        });
+        return;
+      }
       if (!body.reasoning) {
         if (compare) { box.replaceChildren(compare); box.hidden = false; }
         return;
@@ -615,6 +625,84 @@ function drawRun(box, vm, panel, runId, options = {}) {
   if (reasoned) parts.push(...processParts);
   if (vm.status !== "running") parts.push(drawEnd(vm));
   box.replaceChildren(...parts);
+}
+
+// ------------------------------------------------------------------ the four steps
+
+const VERDICT_CLASS = { stop: "stop", confirm: "confirm", ok: "ok", none: "none" };
+const FOUND_TEXT = { "找到": "找到", "近似": "找到近似的", "没找到": "没找到" };
+
+function itemTag(id, items) {
+  const index = Math.max(0, items.findIndex((it) => it.id === id));
+  return h("span", { class: `st-e st-e${index % 6}` }, id || "?");
+}
+
+/** The answer's four steps (steps.py): understood as, found, table chosen, method; the
+ * closing line on top. Everything shown is what the model wrote while answering or what the
+ * catalog says; nothing is read back from prose. */
+export function drawSteps(box, view, options = {}) {
+  const items = (view.plan && view.plan.items) || [];
+  const v = view.verdict || {};
+  const top = h("div", { class: `st-top ${VERDICT_CLASS[v.level] || ""}` },
+    h("strong", {}, text(v.head)), (v.stop || []).length || (v.confirm || []).length
+      ? h("ul", {}, [...(v.stop || []), ...(v.confirm || [])].map((c) => h("li", {},
+        c.item ? itemTag(c.item, items) : null, text(c.text), c.effect ? h("span", { class: "muted" }, ` —— ${c.effect}`) : null)))
+      : null);
+  // step 1
+  const plan = view.plan || {};
+  const step1 = h("section", { class: "st-step" }, h("h4", {}, "第 1 步 理解问题，定思路"),
+    plan.kind || plan.approach
+      ? h("p", {}, plan.kind ? [h("strong", {}, `你要的是：${plan.kind}。`), " "] : null, plan.approach ? `思路：${plan.approach}` : null)
+      : h("p", { class: "muted" }, "这次模型没有先写思路。"),
+    items.length ? h("table", { class: "st-table" }, h("thead", {}, h("tr", {}, ["", "你说的", "要找什么", "准备怎么搜"].map((t) => h("th", {}, t)))),
+      h("tbody", {}, items.map((it) => h("tr", {}, h("td", {}, itemTag(it.id, items), ` ${text(it.category)}`, it.carry ? h("span", { class: "muted" }, `（${it.carry}）`) : null),
+        h("td", {}, text(it.phrase)), h("td", {}, text(it.find)), h("td", {}, (it.terms || []).join("、") || "—"))))) : null);
+  // step 2
+  const step2 = h("section", { class: "st-step" }, h("h4", {}, "第 2 步 在目录里找到了什么"),
+    (view.found || []).map((f) => h("div", { class: "st-found" },
+      h("p", {}, itemTag(f.item, items), h("strong", {}, FOUND_TEXT[f.verdict] || "模型没写结论"), f.related.length ? "：" : null,
+        joined(f.related.map((r) => [r.name ? `「${r.name}」` : text(r.text),
+          r.columns.length ? h("span", { class: "muted" }, `（${r.columns.slice(0, 3).map((c) => c.split(".").slice(1).join(".")).join("、")}${r.columns.length > 3 ? ` 等 ${r.columns.length + r.more} 处` : ""}）`) : null]), "；")),
+      f.unrelated.length ? h("p", { class: "muted" }, "看过但不相关：", f.unrelated.join("；")) : null,
+      f.verdict === "没找到" && f.searched.length ? h("p", { class: "muted" }, "搜过：", f.searched.join("、")) : null,
+      f.missed.length ? h("p", { class: "st-missed" }, "搜到过、答案没提到：",
+        joined(f.missed.map((m) => `「${m.name}」${m.where ? `（${m.where.split("；").slice(1).join("；").split("、").slice(0, 2).join("、")}）` : ""}`), "；")) : null)),
+    view.untagged ? h("p", { class: "muted" }, `另有 ${view.untagged} 次查询没标明是为哪一项。`) : null);
+  // step 3
+  const choice = view.choice || { tables: [] };
+  const facts = [["row", "一行是"], ["unique", "唯一性"], ["time", "取数"], ["additivity", "度量可加性"]];
+  const step3 = h("section", { class: "st-step" }, h("h4", {}, "第 3 步 选表"),
+    choice.tables.length ? h("table", { class: "st-table st-choice" },
+      h("thead", {}, h("tr", {}, h("th", {}, "要求 / 目录写的"), choice.tables.map((t) => h("th", { class: t.chosen ? "on" : null }, `${t.label}${t.chosen ? " ✓" : ""}`, h("div", { class: "muted" }, t.table))))),
+      h("tbody", {},
+        items.map((it) => h("tr", {}, h("td", {}, itemTag(it.id, items), ` ${text(it.phrase)}`),
+          choice.tables.map((t) => { const cols = t.cells[it.id] || []; return h("td", { class: `${t.chosen ? "on" : ""}${cols.length ? "" : " no"}` }, cols.length ? cols.join("、") : "没有"); }))),
+        facts.map(([key, label]) => h("tr", { class: "st-fact" }, h("td", {}, label),
+          choice.tables.map((t) => h("td", { class: t.chosen ? "on" : null }, text(t.facts[key] === "semi_additive" ? "半可加（不能直接跨行求和）" : t.facts[key] === "additive" ? "可加" : t.facts[key]))))))) : null,
+    (choice.reasons || []).map((r) => h("p", {}, h("strong", {}, "选它："), `${r.what} —— ${text(r.why)}`)),
+    (choice.unchosen || []).map((r) => h("p", { class: "muted" }, "没选：", `${r.what} —— ${text(r.why)}`)),
+    h("p", { class: "muted" }, "表里的列、一行是、取数、可加性由服务按目录填；选哪张、为什么是模型写的。"));
+  // step 4
+  const m = view.method || {};
+  const pairs = (list) => h("ul", {}, list.map((p) => h("li", {}, h("code", {}, p.what), p.why ? ` —— ${p.why}` : null)));
+  const step4 = h("section", { class: "st-step" }, h("h4", {}, "第 4 步 定做法"),
+    h("div", { class: "st-grp" }, "用哪张表"), pairs(m.tables || []),
+    (m.joins || []).length ? [h("div", { class: "st-grp" }, "怎么接"), h("ul", {}, m.joins.map((j) => h("li", {}, j)))] : null,
+    h("div", { class: "st-grp" }, "取哪个字段"), (m.takes || []).length ? pairs(m.takes) : h("p", { class: "muted" }, "模型没写。"),
+    h("div", { class: "st-grp" }, "怎么算"), (m.calcs || []).length ? pairs(m.calcs) : h("p", { class: "muted" }, "模型没写。"),
+    h("div", { class: "st-grp" }, "按哪些条件"),
+    (m.conditions || []).length ? h("table", { class: "st-table" }, h("tbody", {}, m.conditions.map((g) => g.lines.map((c, i) =>
+      h("tr", {}, i === 0 ? h("td", { rowspan: String(g.lines.length) }, g.group) : null,
+        h("td", {}, c.item ? itemTag(c.item, items) : null, h("code", {}, c.what)), h("td", {}, text(c.why))))))) : h("p", { class: "muted" }, "没有条件。"),
+    (m.without || []).length ? [h("div", { class: "st-grp" }, "没加的条件"), pairs(m.without)] : null,
+    (m.assumptions || []).length ? [h("div", { class: "st-grp" }, "模型自己定的"), h("ul", {}, m.assumptions.map((a) => h("li", {}, a)))] : null);
+  box.replaceChildren(h("div", { class: "rz-body st-body" },
+    h("h3", {}, REASONING_TEXT.heading),
+    options.card ? drawCard(options.card, options.ask) : null,
+    top, step1, step2, step3, step4,
+    (view.format || []).length ? h("p", { class: "muted" }, "回答格式不全：", view.format.join("；")) : null,
+    options.compare || null));
+  box.hidden = false;
 }
 
 // ------------------------------------------------------------------ the reasoning view (W3)

@@ -9,7 +9,7 @@ import pytest
 from service_paths import REPO
 
 from scope_lineage_service.ask import walk
-from scope_lineage_service.ask.tools import CHECK_SQL, CONTEXT, QUERY, RECALL, SEARCH, SEARCH_CASES
+from scope_lineage_service.ask.tools import CHECK_SQL, CONTEXT, PLAN, QUERY, RECALL, SEARCH, SEARCH_CASES
 
 SOURCES = {
     "catalog-answers.md": REPO / "skills" / "scope-lineage-ask" / "references" / "catalog-answers.md",
@@ -42,11 +42,11 @@ def test_the_preamble_maps_commands_and_states_limits_without_restating_steps() 
     steps = re.findall(r"^\*\*\d\. ", walk.walk_text("catalog-answers.md"), flags=re.M)
 
     assert len(text) < len(walk.walk_text("catalog-answers.md")) / 2
-    assert len(steps) == 7 and not re.search(r"^\*\*\d\. ", text, flags=re.M)
+    assert len(steps) == 8 and not re.search(r"^\*\*\d\. ", text, flags=re.M)
     for limit in ("不执行 SQL", "读不到任何文件", "提问者的语言"):
         assert limit in text
     named = set(re.findall(r"`([a-z_]+)\(", text))
-    offered = {tool["name"] for tool in (SEARCH, CONTEXT, QUERY, CHECK_SQL, RECALL, SEARCH_CASES)}
+    offered = {tool["name"] for tool in (PLAN, SEARCH, CONTEXT, QUERY, CHECK_SQL, RECALL, SEARCH_CASES)}
     assert named == offered
 
 
@@ -102,8 +102,8 @@ def test_the_walk_brief_is_the_increment_block_of_both_paths() -> None:
     brief = answers.split("## 多轮问数", 1)[1].split("```text\n", 1)[1].split("```", 1)[0]
     keys = [line.split("：", 1)[0] for line in brief.splitlines()]
 
-    assert keys == ["话题", "问题", "结论", "SQL角色", "SQL", "表", "关联", "条件", "假设", "说法",
-                    "提议缺口", "待确认", "check-sql"]
+    assert keys == ["话题", "问题", "结论", "SQL角色", "SQL", "表", "关联", "思路", "要素", "发现", "选表", "没选",
+                    "取", "算", "条件", "没加", "假设", "说法", "提议缺口", "待确认", "check-sql"]
     for optional in ("撤销说法：", "名字映射：", "偏好：", "未决问题："):
         assert optional in answers
     assert "`未决问题：<这轮反问的那一句>；选项：<做法一>｜<做法二>[｜<做法三>]；不答按：<默认做法>`" in answers

@@ -152,6 +152,52 @@ SEARCH_CASES = {
 }
 
 
+# Panel only (not an MCP tool): the question's approach, written before any catalog lookup.
+# The loop runs no other tool until it has been called once in the question.
+PLAN_KINDS = ("要数", "要解释", "要核对", "改上一题", "其他")
+PLAN_CATEGORIES = ("度量", "筛选", "时间", "分组", "排序与条数", "输出", "口径偏好", "对象")
+PLAN = {
+    "name": "plan",
+    "description": (
+        "Write down, before any catalog lookup, how this question will be answered: what kind "
+        "of question it is, the approach in one sentence, and the things to find in the "
+        "catalog -- each with an id (E1, E2, ...), its category, the asker's words it comes "
+        "from, what to find and the search words to try (synonyms included). Call it first in "
+        "every question; call it again only if the approach changes. Then pass the item id as "
+        "`item` to each search_catalog, query_catalog and catalog_context call made for it."
+    ),
+    "input_schema": _schema({
+        "kind": {"type": "string", "enum": list(PLAN_KINDS),
+                 "description": "要数 (write SQL for a number or rows), 要解释 (what a table, column "
+                                "or definition is), 要核对 (check given SQL), 改上一题 (change the "
+                                "previous answer), 其他"},
+        "approach": {"type": "string", "description": "The approach, in one sentence"},
+        "items": {"type": "array", "description": "The things to find, in order", "items": {
+            "type": "object", "required": ["id", "category", "phrase", "find"],
+            "properties": {
+                "id": {"type": "string", "description": "E1, E2, ..."},
+                "category": {"type": "string", "enum": list(PLAN_CATEGORIES),
+                             "description": "度量 (what number), 筛选 (which rows), 时间, 分组, "
+                                            "排序与条数, 输出 (rows or a total; which columns), "
+                                            "口径偏好, 对象 (a thing asked about, for 要解释 / 要核对)"},
+                "phrase": {"type": "string", "description": "The asker's words this item comes from"},
+                "find": {"type": "string", "description": "What to find in the catalog"},
+                "terms": {**_STRINGS, "description": "Search words to try, synonyms included"},
+                "carry": {"type": "string", "enum": ["沿用", "新", "改"],
+                          "description": "On a follow-up: kept from the last answer, new, or changed"},
+            }}},
+    }, ("kind", "approach", "items")),
+}
+ITEM_ARG = {"type": "string", "description": "The plan item (E1, E2, ...) this call is for"}
+ITEM_TOOLS = ("search_catalog", "query_catalog", "catalog_context")
+
+
+def with_item(tool: dict) -> dict:
+    """A catalog tool's definition with the panel-only ``item`` argument added."""
+    schema = tool["input_schema"]
+    return {**tool, "input_schema": {**schema, "properties": {**schema["properties"], "item": ITEM_ARG}}}
+
+
 @dataclass
 class ToolOutcome:
     """One tool call's result: ``text`` goes to the model, ``data`` to the page."""
@@ -204,6 +250,22 @@ def _check_value(name: str, spec: dict, value) -> str | None:
             return f"{name} takes an integer"
         if value < spec.get("minimum", value):
             return f"{name} takes an integer >= {spec['minimum']}"
+    elif kind == "object":
+        if not isinstance(value, dict):
+            return f"{name} takes an object"
+        properties = spec.get("properties") or {}
+        unknown = sorted(set(value) - set(properties))
+        if unknown:
+            return f"{name}: unknown field(s): {', '.join(unknown)}"
+        for field_name in spec.get("required") or []:
+            if field_name not in value or value[field_name] is None:
+                return f"{name}: {field_name} is required"
+        for field_name, item in value.items():
+            if item is None:
+                continue
+            problem = _check_value(f"{name}.{field_name}", properties[field_name], item)
+            if problem:
+                return problem
     elif kind == "array":
         if not isinstance(value, list):
             return f"{name} takes a list"
@@ -403,9 +465,25 @@ class ConversationTools:
         self.max_sql = toolbox.max_sql
 
     def definitions(self) -> list[dict]:
-        return self.toolbox.definitions() + [dict(RECALL)] + ([dict(SEARCH_CASES)] if self.cases else [])
+        catalog = [with_item(tool) if tool["name"] in ITEM_TOOLS else tool
+                   for tool in self.toolbox.definitions()]
+        return ([dict(PLAN)] + catalog + [dict(RECALL)]
+                + ([dict(SEARCH_CASES)] if self.cases else []))
 
     def call(self, name: str, args) -> ToolOutcome:
+        if name == "plan":
+            args = without_nulls(PLAN["input_schema"], args)
+            problem = check_input(PLAN["input_schema"], args)
+            if problem is None and not args.get("items"):
+                problem = "items is empty: list at least one thing to find"
+            if problem:
+                return ToolOutcome(False, f"plan: {problem}")
+            ids = [item["id"] for item in args["items"]]
+            return ToolOutcome(True, "已记下思路和要找的东西：" + "、".join(ids)
+                               + "。为某一项检索时，把它的编号作为 item 传给 search_catalog、"
+                               "query_catalog、catalog_context。", {"items": ids}, 0)
+        if name in ITEM_TOOLS and isinstance(args, dict) and "item" in args:
+            args = {key: value for key, value in args.items() if key != "item"}
         if name == "search_cases" and self.cases is not None:
             args = without_nulls(SEARCH_CASES["input_schema"], args)
             problem = check_input(SEARCH_CASES["input_schema"], args)

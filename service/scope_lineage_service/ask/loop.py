@@ -55,6 +55,7 @@ LOG = logging.getLogger(__name__)
 MIN_TURN_TOKENS = 1024
 MAX_BRIEF_CHARS = 16_000
 JSON_RETRIES = 2
+PLAN_REFUSALS = 2
 EMPTY_RETRIES = 1
 # the stop reasons a reply without tool calls may end with and still be the answer; None is a
 # gateway that reports none (its text is taken as given)
@@ -269,6 +270,11 @@ class _Question:
         self.nameless = self.empties = 0
         self.concise = False
         self.deadline = run.started + limits.max_seconds
+        # the plan tool, when offered, comes first; after PLAN_REFUSALS refused turns the
+        # question goes on without one (a model that never calls it must still answer)
+        self.planning = any(tool.get("name") == "plan" for tool in self.definitions)
+        self.planned = False
+        self.plan_refusals = 0
 
     def expired(self) -> bool:
         return self.run.clock() > self.deadline
@@ -385,6 +391,29 @@ class _Question:
             if self.run.cancelled:
                 break
             self.run.emit("tool_call", id=block["id"], name=block["name"], input=block.get("input"))
+            if self.planning and not self.planned and block["name"] != "plan" \
+                    and self.plan_refusals < PLAN_REFUSALS:
+                # the approach comes first: refused without running, not counted against the cap
+                message = ("先调用 plan 写下这题的类型、思路和要找的东西（每项的编号、类别、提问者原话、"
+                           "要找什么、检索词），再检索。这次调用没有执行。")
+                self.run.note("tool_output", id=block["id"], chars=len(message))
+                self.run.emit("tool_result", id=block["id"], name=block["name"], ok=False,
+                              exit_code=None, data={"plan_first": True}, error=message)
+                results.append({"type": "tool_result", "tool_use_id": block["id"],
+                                "content": message, "is_error": True})
+                continue
+            if block["name"] == "plan":
+                outcome = self.tools.call("plan", block.get("input"))
+                self.planned = self.planned or outcome.ok
+                self.run.note("tool_output", id=block["id"], chars=len(outcome.text))
+                self.run.emit("tool_result", id=block["id"], name="plan", ok=outcome.ok,
+                              exit_code=outcome.exit_code, data=outcome.data,
+                              error=None if outcome.ok else outcome.text)
+                item = {"type": "tool_result", "tool_use_id": block["id"], "content": outcome.text}
+                if not outcome.ok:
+                    item["is_error"] = True
+                results.append(item)
+                continue
             if self.tool_calls >= self.limits.max_tool_calls:
                 refused = True
                 message = (f"本题的工具调用已到上限（{self.limits.max_tool_calls} 次），这次没有执行；"
@@ -406,6 +435,9 @@ class _Question:
                 item["is_error"] = True
             results.append(item)
         self.strikes = self.strikes + 1 if refused else 0
+        if self.planning and not self.planned and any(
+                (r.get("content") or "").startswith("先调用 plan") for r in results):
+            self.plan_refusals += 1
         return results
 
     def answer(self, text: str) -> None:
