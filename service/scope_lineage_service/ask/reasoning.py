@@ -24,6 +24,8 @@ from sqlglot import exp
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import traverse_scope
 
+from scope_lineage.scope.scope_builder import _restore_shielded_columns, _shield_where_alias_collisions
+
 from .memory import parse_open_question as _parse_open_question
 
 FORMAT = 1
@@ -144,10 +146,15 @@ def pieces_for(sql: str, block: dict, question: str | None, today: str | None) -
         nm = ".".join(p for p in [tb.db, tb.name] if p).lower()
         if tb.alias:
             aliases.setdefault(nm, set()).add(tb.alias.lower())
+    # sqlglot expands a WHERE column into a same-named SELECT alias (``SELECT MAX(dt) AS dt ...
+    # WHERE dt <= X`` became ``MAX(dt) <= X``); Spark reads WHERE before the projection, so the
+    # core package's shield keeps the source column (QUALIFY-002)
+    shielded = _shield_where_alias_collisions(tree)
     try:
         tree = qualify(tree, dialect="spark", validate_qualify_columns=False, identify=False)
     except Exception:  # noqa: BLE001 -- the prototype goes on unqualified
         pass
+    _restore_shielded_columns(tree, shielded, qualify_sole_source=True)
     base = {}
 
     def resolve(scope, tname, cname, depth=0):
@@ -547,7 +554,9 @@ def sentence0(x, ctx):
     if isinstance(unwrap(p), exp.Case):
         return "other", None
     if isinstance(unwrap(p), exp.Column) and p.find(exp.Coalesce):
-        return "calc", f"「{ctx.name(unwrap(p))[0]}」，空值当 0"
+        fill = p.find(exp.Coalesce).expressions
+        v = fill[0].this if fill and isinstance(fill[0], exp.Literal) else "0"
+        return "calc", f"「{ctx.name(unwrap(p))[0]}」，" + ("空值当 0" if v in ("0", "0.0") else f"空值记作「{v}」")
     s = short(p.sql(dialect="spark"), ctx)
     res = f"（结果列「{alias}」）" if alias and is_cjk(alias) else ""
     zero = "，空值当 0" if p.find(exp.Coalesce) else ""
@@ -644,6 +653,7 @@ def val(v, a):
 
 
 NOTE = "（这个值的含义目录没登记）"
+GROUP_NOTE = "\u0001"  # a group key's note rides on its name and is written after 「按…分组」
 # per-call working tables (set under _LOCK)
 PARTNO: dict = {}
 AMAP: dict = {}
@@ -731,6 +741,8 @@ def _val(e):
         return _val(e.this) and all(_lit(z) for z in e.expressions)
     if isinstance(e, exp.Column):
         return True
+    if isinstance(e, exp.Neg) or (isinstance(e, exp.Mul) and _minus_one(e.this)):
+        return _val(e.this if isinstance(e, exp.Neg) else e.expression)
     if isinstance(e, (exp.Sum, exp.Max, exp.Min, exp.Avg)):
         return _colish(e.this)
     if isinstance(e, exp.Count):
@@ -743,6 +755,102 @@ def _val(e):
     if isinstance(e, exp.Case):
         return guarded(e) is not None
     return False
+
+
+def _minus_one(e):
+    return (isinstance(e, exp.Neg) and isinstance(e.this, exp.Literal) and e.this.this == "1") or \
+        (isinstance(e, exp.Literal) and e.this == "-1")
+
+
+def cond_agg(e):
+    """SUM / COUNT over ``CASE WHEN c THEN v [ELSE 0] END`` or ``IF(c, v, 0)`` -> (how, c, v):
+    ``rows`` (v is 1, or COUNT of a constant), ``sum`` (SUM of a column), ``distinct`` (COUNT
+    DISTINCT of a column), ``present`` (COUNT of a column); None for any other shape -- another
+    branch, an ELSE that is not 0 or empty, COUNT with an ELSE (it counts every row)."""
+    while isinstance(e, (exp.Paren, exp.Round, exp.Cast)):
+        e = e.this
+    if isinstance(e, exp.Coalesce) and all(_lit(z) for z in e.expressions):
+        e = e.this
+    distinct = isinstance(e, exp.Count) and isinstance(e.this, exp.Distinct)
+    if distinct:
+        if len(e.this.expressions) != 1:
+            return None
+        inner = e.this.expressions[0]
+    elif isinstance(e, (exp.Sum, exp.Count)):
+        inner = e.this
+    else:
+        return None
+    if isinstance(inner, exp.Case):
+        ifs = inner.args.get("ifs") or []
+        if len(ifs) != 1:
+            return None
+        c, v, other = ifs[0].this, ifs[0].args.get("true"), inner.args.get("default")
+    elif isinstance(inner, exp.If):
+        c, v, other = inner.this, inner.args.get("true"), inner.args.get("false")
+    else:
+        return None
+    empty = other is None or isinstance(other, exp.Null)
+    if not (empty or (isinstance(other, exp.Literal) and other.this in ("0", "0.0"))):
+        return None
+    if isinstance(e, exp.Sum):
+        if isinstance(v, exp.Literal) and v.this == "1":
+            return ("rows", c, None)
+        return ("sum", c, v) if _colish(v) else None
+    if not empty:
+        return None
+    if distinct:
+        return ("distinct", c, v) if isinstance(v, exp.Column) else None
+    if _lit(v):
+        return ("rows", c, None)
+    return ("present", c, v) if isinstance(v, exp.Column) else None
+
+
+def _conjuncts(c):
+    c = c.this if isinstance(c, exp.Paren) else c
+    return [z.this if isinstance(z, exp.Paren) else z for z in (c.flatten() if isinstance(c, exp.And) else [c])]
+
+
+def cond_ok(c):
+    """A condition every one of whose AND parts a WHERE template takes whole (no OR inside)."""
+    return all(not isinstance(z, exp.Or) and covered(dict(kind="WHERE"), z) for z in _conjuncts(c))
+
+
+def latest_more(q):
+    """The latest-day forms past ``latest_shape``: ``col IN (SELECT MAX(col) ...)``, other
+    conditions next to ``col <= const`` in the subquery, and (IN only) ``GROUP BY`` one column
+    -> dict(col, const, extra, group); None otherwise. One table, the same column, no join."""
+    if isinstance(q, exp.EQ) and isinstance(q.this, exp.Column) and isinstance(q.expression, exp.Subquery):
+        sub, is_in = q.expression.this, False
+    elif isinstance(q, exp.In) and isinstance(q.this, exp.Column) and q.args.get("query") is not None:
+        sub, is_in = q.args["query"], True
+        sub = sub.this if isinstance(sub, exp.Subquery) else sub
+    else:
+        return None
+    if not isinstance(sub, exp.Select) or len(sub.expressions) != 1 or sub.args.get("joins"):
+        return None
+    m = unwrap(sub.expressions[0])
+    name = q.this.name.lower()
+    if not (isinstance(m, exp.Max) and isinstance(m.this, exp.Column) and m.this.name.lower() == name):
+        return None
+    if len(list(sub.find_all(exp.Table))) != 1:
+        return None
+    g = None
+    if sub.args.get("group"):
+        keys = sub.args["group"].expressions
+        if not is_in or len(keys) != 1 or not isinstance(keys[0], exp.Column):
+            return None
+        g = keys[0]
+    const, extra = None, []
+    w = sub.args.get("where")
+    for c in (_conjuncts(w.this) if w else []):
+        if const is None and isinstance(c, (exp.LTE, exp.LT)) and isinstance(c.this, exp.Column) \
+                and c.this.name.lower() == name and isinstance(c.expression, exp.Literal):
+            const = c.expression.this
+        elif not isinstance(c, exp.Or) and covered(dict(kind="WHERE"), c):
+            extra.append(c)
+        else:
+            return None
+    return dict(col=name, const=const, extra=extra, group=g, table=next(sub.find_all(exp.Table)))
 
 
 def latest_shape(q):
@@ -772,6 +880,24 @@ def _order_of(sql):
                              dialect="spark").args["order"]
 
 
+def _where_more(x, p):
+    """The WHERE shapes added after the first whitelist: OR whose every side a template takes, and
+    ``col IN (SELECT MAX(col) ...)`` on the outer column's table. None when ``p`` is neither."""
+    if isinstance(p, exp.Or):
+        return all(cond_ok(d) for d in p.flatten())
+    if isinstance(p, exp.In) and latest_more(p) is not None:
+        return _latest_in_same_table(x, p)
+    return None
+
+
+def _latest_in_same_table(x, q):
+    """``col IN (SELECT MAX(col) ...)``: the subquery reads the table the outer column comes from."""
+    t = latest_more(q)["table"]
+    stn = ".".join(z for z in [t.db, t.name] if z).lower()
+    outer = {t for c in (x.get("cols") or [])[:1] if c[0] == q.this.name.lower() for t, _ in c[1]}
+    return not outer or stn in outer
+
+
 def covered(x, p):
     """A template must take the piece's whole tree; what it cannot is a fallback row."""
     k = x["kind"]
@@ -783,12 +909,16 @@ def covered(x, p):
     if isinstance(p, exp.Alias):
         p = p.this
     if k == "GROUP BY":
-        return isinstance(p, exp.Column)
+        return isinstance(p, exp.Column) or (isinstance(p, exp.Coalesce) and isinstance(p.this, exp.Column)
+                                             and len(p.expressions) == 1 and _lit(p.expressions[0]))
     if k == "JOIN":
         return isinstance(p, exp.EQ) and isinstance(p.this, exp.Column) and isinstance(p.expression, exp.Column)
     if k == "SELECT":
         if isinstance(p, exp.Window):
             return isinstance(p.this, exp.RowNumber)
+        if cond_agg(p) is not None:
+            how, c, _v = cond_agg(p)
+            return cond_ok(c)
         return _lit(p) or _val(p)
     if k == "HAVING":
         return type(p) in OPS and _val(p.this) and (_lit(p.expression) or _val(p.expression))
@@ -796,10 +926,13 @@ def covered(x, p):
         if isinstance(p, exp.Not) and not isinstance(p.this, (exp.In, exp.Is, exp.Between)):
             return False
         q = p.this if isinstance(p, exp.Not) else p
+        more = _where_more(x, p)
+        if more is not None:
+            return more
         if type(q) in OPS and isinstance(q.this, exp.Column) and _lit(q.expression):
             return True
         if type(q) in OPS and isinstance(q.this, exp.Column) and isinstance(q.expression, exp.Subquery):
-            if not (q is p and latest_shape(q) is not None):
+            if not (q is p and (latest_shape(q) is not None or latest_more(q) is not None)):
                 return False
             st = next(q.expression.find_all(exp.Table))
             stn = ".".join(z for z in [st.db, st.name] if z).lower()
@@ -822,6 +955,8 @@ def covered(x, p):
         if isinstance(q, exp.Like):
             return isinstance(q.this, exp.Column) and _lit(q.expression)
         if isinstance(q, exp.EQ) and isinstance(q.this, exp.Substring) and isinstance(q.this.this, exp.Column) and _lit(q.expression):
+            return True
+        if q is p and type(q) in OPS and substring_head(q.this) is not None and _lit(q.expression):
             return True
         return False
     return False
@@ -869,9 +1004,15 @@ def sentence13(x, ctx, today):  # noqa: C901 -- ported as is from the prototype;
             parts.append(f'「{nm}」{"从大到小" if it.args.get("desc") else "从小到大"}')
         return "order", "、".join(parts)
     p = sqlglot.parse_one(x["sql"], dialect="spark")
+    if any(node.comments for node in p.walk()):  # a comment is the answer's note, not part of a value
+        x = dict(x, sql=p.sql(dialect="spark", comments=False))
+        p = sqlglot.parse_one(x["sql"], dialect="spark")
     if not covered(x, p):
         return "fallback", None
     p = p.unalias() if isinstance(p, exp.Alias) else p
+    more = sentence_more(x, p, ctx, today)
+    if more is not None:
+        return more
     if isinstance(p, exp.Like):
         v = p.expression.this
         n = ctx.name(p.this)[0]
@@ -996,15 +1137,117 @@ def sentence13(x, ctx, today):  # noqa: C901 -- ported as is from the prototype;
 
             s = f"算比例：分子「{nm(num)}」，分母「{nm(den)}」" + ("（分母为 0 时为空）" if p.find(exp.Nullif) else "")
         elif isinstance(u, exp.Max) and isinstance(unwrap(u.this), exp.Column) and attr_kind(ctx.attr(unwrap(u.this))) not in ("measure", "time"):
-            s = f"取「{ctx.name(unwrap(u.this))[0]}」（同一组里取一个）"
+            s = f"取「{ctx.name(unwrap(u.this))[0]}」的最大值"
     if s:
         s = re.sub(r"（([^（）]+)）（\1）", r"（\1）", s)
     return kind, s
 
 
+def substring_head(e):
+    """SUBSTRING(col, 1, n) -> (col, n); None for any other cut."""
+    if isinstance(e, exp.Substring) and isinstance(e.this, exp.Column):
+        start, length = e.args.get("start"), e.args.get("length")
+        if isinstance(start, exp.Literal) and start.this == "1" and isinstance(length, exp.Literal) and length.this.isdigit():
+            return e.this, int(length.this)
+    return None
+
+
+def _gap(text):
+    """A space before 的 / 且 after a value written in Latin letters or digits, as the other templates do."""
+    return text + " " if re.search(r"[0-9A-Za-z]$", text) else text
+
+
+def cond_phrase(c, x, ctx, today):
+    """A condition as words without 「只算…的」: the AND parts joined by 且, each the WHERE
+    template's sentence. None when a part reads as a placeholder or no template takes it."""
+    out, note = [], False
+    for z in _conjuncts(c):
+        try:
+            k2, s2 = sentence13(dict(x, kind="WHERE", sql=z.sql(dialect="spark"), alias=None), ctx, today)
+        except Exception:  # noqa: BLE001
+            return None
+        if not s2 or k2 in ("fallback", "other", "placeholder"):
+            return None
+        if s2.endswith(NOTE):
+            s2, note = s2[: -len(NOTE)], True
+        m = re.fullmatch(r"只算(.+?)的(：.*)?", s2)
+        n = re.fullmatch(r"排除(「[^」]+」)(.+?)的(：.*)?", s2)
+        if m:
+            out.append(m[1].strip() + (m[2] or ""))
+        elif n:
+            out.append(f"{n[1]}不{n[2].strip()}{n[3] or ''}")
+        else:
+            return None
+    text = ""
+    for part in out:
+        text = (_gap(text) + "且" + part) if text else part
+    # the IN template pads its value list with spaces; inside a longer sentence they read as gaps
+    return re.sub(r"(?<=[\u4e00-\u9fff」）]) (?=「)|(?<=）) (?=[\u4e00-\u9fff])", "", text), note
+
+
+def sentence_more(x, p, ctx, today):
+    """Shapes real answers often use that the older templates fell back on:
+    conditional aggregates, OR, the wider latest-day forms, a compared SUBSTRING head, a negated
+    value, GROUP BY COALESCE. None when the piece is none of them."""
+    k = x["kind"]
+    if k == "SELECT" and cond_agg(p) is not None:
+        how, c, v = cond_agg(p)
+        said = cond_phrase(c, x, ctx, today)
+        if said is None:
+            return None
+        cond, note = said
+        tail = _gap(cond) + "的" + (NOTE if note else "")
+        if how == "sum":
+            return "calc", f"算「{ctx.name(unwrap(v))[0]}」合计，只加{tail}"
+        if how == "distinct":
+            return "calc", f"算不重复的「{ctx.name(v)[0]}」个数，只数{tail}"
+        if how == "present":
+            return "calc", f"算「{ctx.name(v)[0]}」有值的行数，只数{tail}"
+        return "calc", f"算行数，只数{tail}"
+    if k == "SELECT" and (isinstance(unwrap(p), exp.Neg) or (isinstance(unwrap(p), exp.Mul) and _minus_one(unwrap(p).this))):
+        u = unwrap(p)
+        inner = u.this if isinstance(u, exp.Neg) else u.expression
+        k2, s2 = sentence13(dict(x, sql=inner.sql(dialect="spark"), alias=None), ctx, today)
+        return (k2, f"{s2}，取负数") if s2 and k2 not in ("fallback", "other") else None
+    if k == "GROUP BY" and isinstance(p, exp.Coalesce):
+        return "group", f"{ctx.name(p.this)[0]}{GROUP_NOTE}（空值记作「{p.expressions[0].this}」）"
+    if k != "WHERE":
+        return None
+    if isinstance(p, exp.Or):
+        parts = [cond_phrase(d, x, ctx, today) for d in p.flatten()]
+        if any(z is None for z in parts):
+            return None
+        note = NOTE if any(z[1] for z in parts) else ""
+        return "or", "只算满足下面任一种的：" + "；或".join(z[0] for z in parts) + note
+    if type(p) in OPS and substring_head(p.this) is not None:
+        col, n = substring_head(p.this)
+        v = lit0(p.expression.sql())
+        if v is None:
+            return "placeholder", f"「{ctx.name(col)[0]}」的取值还没定（查询里是占位）"
+        op = OPS[type(p)][0 if isdate(ctx.attr(col), p.expression.sql()) else 1]
+        return "compare", f"只算「{ctx.name(col)[0]}」的前 {n} 位{op} {v} 的"
+    if latest_shape(p) is None and latest_more(p) is not None:
+        lm = latest_more(p)
+        d = lit0("'" + lm["const"] + "'") if lm["const"] else None
+        if lm["group"] is not None:
+            by = f"截至 {d}的" if d else ""
+            return "latest2", f"只算「{ctx.name(p.this)[0]}」是各「{ctx.name(lm['group'])[0]}」{by}最新一天之一的"
+        if not lm["extra"]:
+            return "latest", f"用截至 {d}最新的一份数据" if d else "用最新的一份数据"
+        said = cond_phrase(exp.and_(*lm["extra"]), x, ctx, today)
+        if said is None:
+            return None
+        where = (f"截至 {d}、" if d else "") + f"有{_gap(said[0])}的行"
+        return "latest2", f"用{where}的最新一天的数据" + (NOTE if said[1] else "")
+    return None
+
+
 def normlit(t):
-    """DATE '…' / CAST('…' AS DATE|TIMESTAMP|STRING) read as a string constant."""
+    """DATE '…' / CAST('…' AS DATE|TIMESTAMP|STRING) read as a string constant; COUNT(1) as
+    COUNT(*); a compared constant in brackets (``<> ('x')``) as the constant."""
     t = re.sub(r"(?i)\b(?:DATE|TIMESTAMP)\s*('[^']*')", r"\1", t)
+    t = re.sub(r"(?i)\bCOUNT\(\s*1\s*\)", "COUNT(*)", t)
+    t = re.sub(r"(<>|!=|<=|>=|=|<|>)\s*\(\s*('[^']*'|-?\d+(?:\.\d+)?)\s*\)", r"\1 \2", t)
     return re.sub(r"(?i)CAST\(\s*('[^']*')\s+AS\s+(?:DATE|TIMESTAMP|STRING)\s*\)", r"\1", t)
 
 
@@ -1318,6 +1561,7 @@ def build13(turns, turn, pieces, counts):  # noqa: C901 -- ported as is from the
         PARTNO[c] = i + 1
     blocks = collections.OrderedDict()
     listed = collections.OrderedDict()
+    nrn = 0  # row numbers read as part of the dedup sentence: shown there, not on a row of their own
     for x in vis:
         ctx = Ctx(x, tabs)
         try:
@@ -1325,6 +1569,7 @@ def build13(turns, turn, pieces, counts):  # noqa: C901 -- ported as is from the
         except Exception:  # noqa: BLE001
             kind, s = "fallback", None
         if kind == "rownum":
+            nrn += 1
             continue
         if kind in ("fallback", "other") or (not s and kind != "list"):
             counts["fallback"] += 1
@@ -1353,7 +1598,6 @@ def build13(turns, turn, pieces, counts):  # noqa: C901 -- ported as is from the
         blocks.setdefault(key, []).append(dict(x=[x], kind=kind, s=s, branch=x.get("branch"), tables=rt))
     landed = sum(len(r["x"]) for rs in blocks.values() for r in rs)
     nlist = sum(len(v) for v in listed.values())
-    nrn = sum(1 for x in vis if x["kind"] == "SELECT" and "ROW_NUMBER" in x["sql"].upper())
     counts["lost"] += len(vis) - landed - nlist - nrn
     out_blocks = []
     for key, rows in blocks.items():
@@ -1387,7 +1631,8 @@ def build13(turns, turn, pieces, counts):  # noqa: C901 -- ported as is from the
             out.append(r)
         for r in out:
             if r["kind"] == "group":
-                r["s"] = f'按「{r["s"]}」分组'.replace("、", "」「")
+                keys = [part.partition(GROUP_NOTE) for part in r["s"].split("、")]
+                r["s"] = f'按「{"」「".join(k[0] for k in keys)}」分组' + "".join(k[2] for k in keys)
             if r["kind"] == "order":
                 r["s"] = "按" + r["s"] + "排"
             if r["kind"] in ("limit", "offset"):

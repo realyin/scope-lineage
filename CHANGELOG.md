@@ -1,6 +1,22 @@
 # Changelog
 
 ## Unreleased
+- **Changed (ask walk): a state the question names is a condition.** When a word in the question is the meaning of a
+  code value, the walk puts that value in the main SQL instead of listing it as an alternative under 「假设」. The skill
+  copy and the service copy are the same file.
+- **New (service): more SQL shapes read as sentences in the reasoning view.** These shapes now have sentences:
+  conditional aggregates (SUM / COUNT / COUNT DISTINCT over a one-branch CASE or IF), OR, more latest-partition forms,
+  comparing the first N characters of a column, a negated value, GROUP BY COALESCE, `COUNT(1)` and a constant in
+  brackets. A shape no template takes whole still falls back to its own row.
+- **Fixed (service): reasoning view.** Three fixes:
+  - a WHERE column named like a SELECT alias stays the source column;
+  - a ROW_NUMBER inside a CASE is no longer counted twice;
+  - a SQL comment is no longer read into a value or taken as a placeholder.
+
+  `MAX` of a non-measure column now reads as the largest value.
+- **New (service): the ask trace keeps what the model said before its tool calls.** A `turn` line has `says`: the
+  model's text in a turn that ends calling tools (`""` when it said nothing); null on other turns, whose text is the
+  answer already on the `run` line.
 - **New (ontology runbook): `catalog_check` reports `metric_evidence_unbound`.** A metric with a `measure` whose
   `evidence` names a column (`db.table.column`) that is not bound to that measure -- bound to another attribute, or
   to none -- is reported, with the attribute it is bound to and the columns that do carry the measure. The metric

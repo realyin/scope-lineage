@@ -191,3 +191,14 @@ def test_comparing_two_points_in_time_leads_with_two_snapshots_even_when_good_fo
     assert "现成列只放进\n     一段核对用的写法，写明口径未定义（引问题编号）" in rule
     assert "表语义的「适用」把这些列写成用法时也一样" in rule
     assert "两种写法都给" not in rule
+
+
+def test_a_state_the_question_names_is_a_condition() -> None:
+    text = walk.walk_text("catalog-answers.md")
+    named = text.split("- 问题里的词就是某个状态列一个码值的含义", 1)[1].split("\n- ", 1)[0]
+
+    # the code's meaning comes from the catalog (code set or the column's text), never from the walk
+    assert "码值集或那一列的说明里写的含义" in named
+    assert "写进主写法" in named and "不放进「假设」当可选项" in named
+    assert "依据写「提问者第 N 轮」和码值的出处" in named
+    assert "换读同一概念里有这一列的表" in named and "说为什么不能换" in named

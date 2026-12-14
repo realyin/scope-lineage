@@ -11,7 +11,9 @@ tool result's text). Four kinds of line, each with ``schema: "ask-trace/1"``, ``
 ``at`` (UTC), ``conversation`` and ``run``:
 
 - ``turn``: ``turn``, ``model_id`` (the server's id), ``model`` (what the provider said),
-  ``elapsed`` (seconds of that request), ``stop_reason``, ``usage`` (the four token counts)
+  ``elapsed`` (seconds of that request), ``stop_reason``, ``says`` (the model's text in a turn
+  that ends calling tools -- what it said before them, ``""`` when nothing; null on any other
+  turn, whose text is the answer, kept once on the ``run`` line), ``usage`` (the four token counts)
   and ``usage_estimated``, ``request_chars`` (characters of the message list sent, as JSON),
   ``largest_tool_result_chars`` and ``tool_results`` (the tool_result blocks in that list).
 - ``tool``: ``turn``, ``id``, ``name``, ``input`` (the arguments), ``ok``, ``result_chars``
@@ -30,7 +32,8 @@ tool result's text). Four kinds of line, each with ``schema: "ask-trace/1"``, ``
   against the topic's previous version, that version, whether the answer already named the
   removed ones, and the line shown) and ``notices`` (every line added to the answer).
 
-No key, header, system prompt or tool result text is written. Writing never raises into
+No key, header, system prompt or tool result text is written (the model's own words may quote the
+catalog, as its answer may). Writing never raises into
 the run: a failure is logged as a warning and the question goes on.
 """
 
@@ -140,7 +143,9 @@ class RunTrace:
         self._write(
             "turn", turn=self.turn, model_id=self.run.model_id, model=event.get("model"),
             elapsed=None if started is None else round(self.run.clock() - started, 3),
-            stop_reason=event.get("stop_reason"), usage=event.get("usage"),
+            stop_reason=event.get("stop_reason"),
+            says=(event.get("text") or "") if event.get("stop_reason") == "tool_use" else None,
+            usage=event.get("usage"),
             usage_estimated=bool(event.get("usage_estimated")),
             request_chars=request.get("request_chars"),
             largest_tool_result_chars=request.get("largest_tool_result_chars"),
