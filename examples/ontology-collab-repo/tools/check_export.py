@@ -3,7 +3,8 @@
 用法（在仓库根目录、git add 之后跑）：
   python3 tools/check_export.py <起点提交号> <本域名> [--changes <本轮 changes 文件>] [--head <提交号>]
 
-  --changes  本轮的 semantics/<本域>/changes/<轮次>.md；本域「不见了」的声明从这里读（run_checks.py 按分支名自动传）。
+  --changes  本轮的 semantics/<本域>/changes/<轮次>.md；本域「不见了」（removed:）和改了已确认条目（reconfirm:）的声明
+             从这里读（run_checks.py 按分支名自动传）。
   --head     和某个提交比，而不是和工作区比（重放、审 MR 时用）。
 
 条目 = 每个文件顶层列表里的一个元素（概念、约束、标识符、表的对应关系……），按 id / table / term / column / role_name / value 配对，
@@ -19,6 +20,10 @@
 本域的文件（catalog/concepts/<本域>.json、catalog/mapping/<本域>.json、catalog/mapping/<本域>-<n>.json）：
   「改了」只列出、给合计，不拦；起点有的条目、表的对应关系或整个文件「不见了」，要在 --changes 文件里有一行
   `<id 或文件路径> removed: <理由>`，没有就算问题、退出 1。条目里面去掉的子项（属性、绑定、列表元素）算改了，不用声明。
+  例外是已确认的条目：起点上带 `status: confirmed` 或 `source: owner` 的条目（或条目里按键配对上的子项，例如概念的一个属性），
+  它里面「改了」或去掉了子项，要在 --changes 文件里有一行 `<那个已确认条目或子项的 id> reconfirm: <出处>`
+  （出处是 confirmations/ 里的一份确认或 decisions/ 里的一行），没有就退出 1。往已确认的条目里追加（加属性、加拼写）不用声明；
+  把还没确认的条目标成已确认也不用。
 域名里不要带「-」。
 
 别的脚本可以 import：compare_catalog() 返回逐条结果（Finding 列表），evaluate() 按上面的规则判通过与否。
@@ -53,6 +58,7 @@ class Finding:
     level: str = "inside"  # file（整个文件）/ entry（整条）/ inside（条目里面）
     before: Any = None   # 这条在起点上的内容（新条目为 None）
     after: Any = None    # 这条现在的内容（不见了为 None）
+    confirmed: list = dataclasses.field(default_factory=list)  # 包含这一处、起点上已确认的条目或子项的 id（外层在前）
 
     def line(self) -> str:
         head = f"{self.kind}：{self.path}"
@@ -132,35 +138,49 @@ def _item_where(where: str, k) -> str:
     return f"{where}[{key[0]}={_label(key)}{suffix}]"
 
 
-def compare_inside(old, new, where: str, emit) -> None:
-    """比较一条已有条目的内部；emit(kind, where, detail)。"""
+def is_confirmed(item) -> bool:
+    """条目或子项本身标着已确认：status: confirmed 或 source: owner。"""
+    return isinstance(item, dict) and (item.get("status") == "confirmed" or item.get("source") == "owner")
+
+
+def _with_confirmed(chain: tuple, item) -> tuple:
+    if not is_confirmed(item):
+        return chain
+    key = element_key(item)
+    return chain + (_label(key) if key is not None else _short(item, 60),)
+
+
+def compare_inside(old, new, where: str, emit, chain: tuple = ()) -> None:
+    """比较一条已有条目的内部；emit(kind, where, detail, confirmed)。
+    confirmed 是包含这一处、起点上已确认的条目或子项的 id（外层在前），chain 是外层已经算好的部分。"""
     if isinstance(old, dict) and isinstance(new, dict):
+        chain = _with_confirmed(chain, old)
         for name, value in old.items():
             if name not in new:
-                emit(MISSING, _sub(where, name), "")
+                emit(MISSING, _sub(where, name), "", chain)
             else:
-                compare_inside(value, new[name], _sub(where, name), emit)
+                compare_inside(value, new[name], _sub(where, name), emit, chain)
         for name, value in new.items():
             if name in old:
                 continue
             if isinstance(value, list):
                 for item in value:
-                    emit(APPENDED, _sub(where, name), f"加了 {_describe(item)}")
+                    emit(APPENDED, _sub(where, name), f"加了 {_describe(item)}", chain)
             else:
-                emit(CHANGED, _sub(where, name), f"新写了 {_short(value)}（起点没有这个字段）")
+                emit(CHANGED, _sub(where, name), f"新写了 {_short(value)}（起点没有这个字段）", chain)
     elif isinstance(old, list) and isinstance(new, list):
         pairs, gone, added = _pair(old, new)
         for k, before, after in pairs:
-            compare_inside(before, after, _item_where(where, k), emit)
+            compare_inside(before, after, _item_where(where, k), emit, chain)
         for k, before in gone:
             if k is None:
-                emit(MISSING, where, _short(before, 100))
+                emit(MISSING, where, _short(before, 100), _with_confirmed(chain, before))
             else:
-                emit(MISSING, _item_where(where, k), "")
+                emit(MISSING, _item_where(where, k), "", _with_confirmed(chain, before))
         for k, after in added:
-            emit(APPENDED, where, f"加了 {_describe(after)}")
+            emit(APPENDED, where, f"加了 {_describe(after)}", chain)
     elif old != new:
-        emit(CHANGED, where, f"{_short(old, 60)} -> {_short(new, 60)}")
+        emit(CHANGED, where, f"{_short(old, 60)} -> {_short(new, 60)}", chain)
 
 
 def _describe(item) -> str:
@@ -217,8 +237,8 @@ def compare_file(path: str, before, after, own: bool = False) -> list[Finding]:
                                        own, "inside", content, current))
                 continue
 
-        def emit(kind, where, detail, entry=entry, content=content, current=current):
-            out.append(Finding(path, entry, kind, where, detail, own, "inside", content, current))
+        def emit(kind, where, detail, confirmed=(), entry=entry, content=content, current=current):
+            out.append(Finding(path, entry, kind, where, detail, own, "inside", content, current, list(confirmed)))
 
         compare_inside(content, current, "", emit)
     for k, (entry, content) in new.items():
@@ -275,16 +295,17 @@ def compare_catalog(base: str, domain: str | None = None, head: str | None = Non
     return findings
 
 
-DECLARE = re.compile(r"^\s*(?:[-*+]\s+)?`?([^`\s]+)`?\s+removed\s*[:：]\s*(\S.*)$")
+DECLARE = re.compile(r"^\s*(?:[-*+]\s+)?`?([^`\s]+)`?\s+(removed|reconfirm)\s*[:：]\s*(\S.*)$")
 
 
-def read_declarations(text: str) -> dict[str, str]:
-    """changes 文件里的 `<id 或文件路径> removed: <理由>` 行 → {id 或路径: 理由}。没写理由的不算。"""
+def read_declarations(text: str, verb: str = "removed") -> dict[str, str]:
+    """changes 文件里的 `<id 或文件路径> removed: <理由>` 行 → {id 或路径: 理由}。没写理由的不算。
+    verb="reconfirm" 时读 `<id> reconfirm: <出处>` 行 → {id: 出处}。"""
     out = {}
     for line in text.splitlines():
         m = DECLARE.match(line)
-        if m:
-            out[m.group(1)] = m.group(2).strip()
+        if m and m.group(2) == verb:
+            out[m.group(1)] = m.group(3).strip()
     return out
 
 
@@ -296,23 +317,40 @@ def is_declared(f: Finding, declared: dict[str, str]) -> bool:
     return (f.entry in declared) if f.level == "entry" else (f.path in declared)
 
 
-def evaluate(findings: list[Finding], declared: dict[str, str] | None = None) -> list[Finding]:
-    """返回拦住的那些：别的域 / 共用文件的「改了」「不见了」，本域没声明的整条或整个文件「不见了」。空列表 = 通过。"""
+def needs_reconfirm(f: Finding) -> bool:
+    """本域文件里，起点上已确认的条目（或子项）里面改了或去掉了东西。"""
+    return f.own and f.level == "inside" and f.kind in (CHANGED, MISSING) and bool(f.confirmed)
+
+
+def reconfirmed_by(f: Finding, reconfirmed: dict[str, str]) -> str | None:
+    """包含这一处的已确认条目里，有 reconfirm 声明的那个 id（从里往外找）；都没有返回 None。"""
+    return next((cid for cid in reversed(f.confirmed) if cid in reconfirmed), None)
+
+
+def evaluate(findings: list[Finding], declared: dict[str, str] | None = None,
+             reconfirmed: dict[str, str] | None = None) -> list[Finding]:
+    """返回拦住的那些：别的域 / 共用文件的「改了」「不见了」，本域没声明的整条或整个文件「不见了」，
+    本域已确认的条目里没有 reconfirm 声明的「改了」。空列表 = 通过。"""
     declared = declared or {}
+    reconfirmed = reconfirmed or {}
     bad = []
     for f in findings:
         if f.own:
             if needs_declaration(f) and not is_declared(f, declared):
+                bad.append(f)
+            elif needs_reconfirm(f) and reconfirmed_by(f, reconfirmed) is None:
                 bad.append(f)
         elif f.kind in (CHANGED, MISSING):
             bad.append(f)
     return bad
 
 
-def report(findings: list[Finding], declared: dict[str, str], domain: str, out=None) -> int:
+def report(findings: list[Finding], declared: dict[str, str], domain: str, out=None,
+           reconfirmed: dict[str, str] | None = None) -> int:
     """命令行输出；返回退出码。"""
     out = out or sys.stdout
-    blocked = evaluate(findings, declared)
+    reconfirmed = reconfirmed or {}
+    blocked = evaluate(findings, declared, reconfirmed)
     blocked_ids = {id(f) for f in blocked}
     others = [f for f in findings if not f.own]
     mine = [f for f in findings if f.own]
@@ -328,6 +366,7 @@ def report(findings: list[Finding], declared: dict[str, str], domain: str, out=N
         print("（没有变化）", file=out)
     n_changed = n_removed_inside = 0
     n_declared = n_undeclared = 0
+    n_reconfirmed = n_unconfirmed = 0
     for f in mine:
         if needs_declaration(f):
             if id(f) in blocked_ids:
@@ -342,8 +381,19 @@ def report(findings: list[Finding], declared: dict[str, str], domain: str, out=N
                 n_removed_inside += 1
             if f.kind in (CHANGED, MISSING):
                 n_changed += 1
-            print(f.line(), file=out)
+            note = ""
+            if needs_reconfirm(f):
+                cid = reconfirmed_by(f, reconfirmed)
+                if cid is None:
+                    n_unconfirmed += 1
+                    note = (f"（已确认的条目：在 changes 文件里加一行「{f.confirmed[-1]} reconfirm: <出处>」，"
+                            f"出处是确认文件或 decisions/ 里的一行）")
+                else:
+                    n_reconfirmed += 1
+                    note = f"（已重新确认：{reconfirmed[cid]}）"
+            print(f.line() + note, file=out)
     print(f"本域：改了 {n_changed} 处（含条目里去掉的 {n_removed_inside} 处），"
+          f"改了已确认的条目 {n_reconfirmed + n_unconfirmed} 处（已声明 {n_reconfirmed}，没声明 {n_unconfirmed}），"
           f"不见了 {n_declared + n_undeclared} 处（已声明 {n_declared}，没声明 {n_undeclared}）", file=out)
 
     n_other_bad = sum(1 for f in blocked if not f.own)
@@ -355,9 +405,11 @@ def report(findings: list[Finding], declared: dict[str, str], domain: str, out=N
             parts.append(f"别的域和共用文件 {n_other_bad} 处改了或不见了")
         if n_undeclared:
             parts.append(f"本域 {n_undeclared} 处不见了没有声明")
+        if n_unconfirmed:
+            parts.append(f"本域 {n_unconfirmed} 处改了已确认的条目没有 reconfirm 声明")
         print("不通过：" + "；".join(parts), file=out)
         return 1
-    print("通过：别的域和共用文件只有新增，本域没有未声明的删除", file=out)
+    print("通过：别的域和共用文件只有新增，本域没有未声明的删除，也没有未声明就改的已确认条目", file=out)
     return 0
 
 
@@ -375,14 +427,17 @@ def main(argv: list[str] | None = None) -> int:
         sys.exit(__doc__)
     base, domain = args
     declared: dict[str, str] = {}
+    reconfirmed: dict[str, str] = {}
     if opts["--changes"]:
         changes = pathlib.Path(opts["--changes"])
         if changes.exists():
-            declared = read_declarations(changes.read_text(encoding="utf-8"))
+            text = changes.read_text(encoding="utf-8")
+            declared = read_declarations(text)
+            reconfirmed = read_declarations(text, "reconfirm")
         else:
-            print(f"（没有 changes 文件 {changes}，按没有任何 removed 声明处理）")
+            print(f"（没有 changes 文件 {changes}，按没有任何 removed、reconfirm 声明处理）")
     findings = compare_catalog(base, domain, opts["--head"])
-    return report(findings, declared, domain)
+    return report(findings, declared, domain, reconfirmed=reconfirmed)
 
 
 if __name__ == "__main__":

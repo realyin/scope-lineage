@@ -251,6 +251,128 @@ class CheckExportTest(unittest.TestCase):
                 "concept:z 已删除 removed 没冒号\n")
         self.assertEqual(ce.read_declarations(text), {"concept:x": "理由一", "db.t": "理由二"})
 
+    # ---- 本域里已确认的条目 ----
+
+    def confirm_alpha(self):
+        """起点上把 alpha_thing 标成已确认、alpha_extra 的属性标成 owner 给的，再提交成新的起点。"""
+        def mark(d):
+            d["concepts"][0].update(status="confirmed", source="owner")
+            d["concepts"][1]["attributes"][0]["source"] = "owner"
+        self.edit("catalog/concepts/alpha.json", mark)
+        self.edit("catalog/mapping/alpha.json", lambda d: d["representations"][1].__setitem__("status", "confirmed"))
+        self.base = self.r.commit("confirm")
+
+    def write_changes(self, text):
+        changes = self.r.dir / "semantics/alpha/changes/r9.md"
+        changes.parent.mkdir(parents=True, exist_ok=True)
+        changes.write_text(text, encoding="utf-8")
+        return "semantics/alpha/changes/r9.md"
+
+    def test_confirmed_entry_changed_without_reconfirm_blocked(self):
+        self.confirm_alpha()
+        self.edit("catalog/concepts/alpha.json", lambda d: d["concepts"][0].__setitem__("definition", "新定义"))
+        fs = self.findings()
+        self.assertEqual(self.kinds(fs), [("catalog/concepts/alpha.json", "concept:alpha_thing", ce.CHANGED, "definition")])
+        self.assertEqual(fs[0].confirmed, ["concept:alpha_thing"])
+        self.assertEqual(ce.evaluate(fs), fs)
+        code, out = self.run_main(self.base, "alpha")
+        self.assertEqual(code, 1)
+        self.assertIn("在 changes 文件里加一行「concept:alpha_thing reconfirm: <出处>」", out)
+        self.assertIn("本域 1 处改了已确认的条目没有 reconfirm 声明", out)
+
+    def test_confirmed_entry_changed_with_reconfirm_passes(self):
+        self.confirm_alpha()
+        self.edit("catalog/concepts/alpha.json", lambda d: d["concepts"][0].__setitem__("definition", "新定义"))
+        changes = self.write_changes("- concept:alpha_thing reconfirm: confirmations/r9-review.json\n")
+        code, out = self.run_main(self.base, "alpha", "--changes", changes)
+        self.assertEqual(code, 0, out)
+        self.assertIn("（已重新确认：confirmations/r9-review.json）", out)
+        self.assertIn("改了已确认的条目 1 处（已声明 1，没声明 0）", out)
+
+    def test_removed_line_does_not_count_as_reconfirm(self):
+        self.confirm_alpha()
+        self.edit("catalog/concepts/alpha.json", lambda d: d["concepts"][0].__setitem__("definition", "新定义"))
+        fs = self.findings()
+        self.assertEqual(ce.evaluate(fs, {"concept:alpha_thing": "x"}), fs)
+        self.assertEqual(ce.evaluate(fs, {}, {"concept:alpha_thing": "decisions/alpha.md"}), [])
+
+    def test_confirmed_concept_gaining_attribute_is_append(self):
+        self.confirm_alpha()
+        self.edit("catalog/concepts/alpha.json",
+                  lambda d: d["concepts"][0]["attributes"].append({"id": "attr:alpha_thing.b", "name": "b"}))
+        fs = self.findings()
+        self.assertEqual(self.kinds(fs), [("catalog/concepts/alpha.json", "concept:alpha_thing", ce.APPENDED, "attributes")])
+        self.assertEqual(fs[0].confirmed, ["concept:alpha_thing"])  # 在已确认的条目里，但追加不用声明
+        self.assertEqual(ce.evaluate(fs, {}, {}), [])
+
+    def test_confirmed_attribute_changed_needs_its_id(self):
+        self.confirm_alpha()
+        self.edit("catalog/concepts/alpha.json",
+                  lambda d: d["concepts"][1]["attributes"][0].__setitem__("type", "integer"))
+        fs = self.findings()
+        self.assertEqual(self.kinds(fs), [("catalog/concepts/alpha.json", "concept:alpha_extra", ce.CHANGED,
+                                           "attributes[id=attr:alpha_extra.a].type")])
+        self.assertEqual(fs[0].confirmed, ["attr:alpha_extra.a"])
+        self.assertEqual(ce.evaluate(fs), fs)
+        self.assertEqual(ce.evaluate(fs, {}, {"concept:alpha_extra": "x"}), fs)  # 概念本身没确认，写概念 id 不算
+        self.assertEqual(ce.evaluate(fs, {}, {"attr:alpha_extra.a": "x"}), [])
+
+    def test_confirmed_attribute_removed_blocked(self):
+        self.confirm_alpha()
+        self.edit("catalog/concepts/alpha.json", lambda d: d["concepts"][1]["attributes"].pop())
+        fs = self.findings()
+        self.assertEqual(self.kinds(fs), [("catalog/concepts/alpha.json", "concept:alpha_extra", ce.MISSING,
+                                           "attributes[id=attr:alpha_extra.a]")])
+        self.assertEqual(ce.evaluate(fs), fs)
+        self.assertEqual(ce.evaluate(fs, {}, {"attr:alpha_extra.a": "x"}), [])
+
+    def test_confirmed_mapping_binding_changed_blocked(self):
+        self.confirm_alpha()
+        self.edit("catalog/mapping/alpha.json",
+                  lambda d: d["representations"][1]["bindings"][0].__setitem__("ref", "attr:alpha_thing.z"))
+        fs = self.findings()
+        self.assertEqual([f.confirmed for f in fs], [["db.t_a2"]])
+        self.assertEqual(ce.evaluate(fs), fs)
+        self.assertEqual(ce.evaluate(fs, {}, {"db.t_a2": "x"}), [])
+
+    def test_confirmed_entry_removed_needs_removed_line_only(self):
+        self.confirm_alpha()
+        self.edit("catalog/concepts/alpha.json", lambda d: d["concepts"].pop(0))
+        fs = self.findings()
+        self.assertEqual(ce.evaluate(fs, {}, {"concept:alpha_thing": "x"}), fs)  # 整条删掉照旧要 removed:
+        self.assertEqual(ce.evaluate(fs, {"concept:alpha_thing": "并掉"}, {}), [])
+
+    def test_unconfirmed_own_change_still_only_listed(self):
+        self.confirm_alpha()
+        self.edit("catalog/mapping/alpha.json",
+                  lambda d: d["representations"][0]["bindings"][0].__setitem__("ref", "attr:alpha_thing.z"))
+        fs = self.findings()
+        self.assertEqual(len(fs), 1)
+        self.assertEqual(fs[0].confirmed, [])
+        self.assertEqual(ce.evaluate(fs), [])
+
+    def test_marking_confirmed_is_not_blocked(self):
+        self.edit("catalog/concepts/alpha.json", lambda d: d["concepts"][0].__setitem__("status", "confirmed"))
+        fs = self.findings()
+        self.assertEqual([f.confirmed for f in fs], [[]])  # 起点上还没确认
+        self.assertEqual(ce.evaluate(fs, {}, {}), [])
+
+    def test_reconfirm_does_not_open_other_domain(self):
+        self.edit("catalog/concepts/beta.json", lambda d: d["concepts"][0].__setitem__("status", "confirmed"))
+        self.base = self.r.commit("confirm beta")
+        self.edit("catalog/concepts/beta.json", lambda d: d["concepts"][0].__setitem__("definition", "x"))
+        fs = self.findings()
+        self.assertEqual(ce.evaluate(fs, {}, {"concept:beta_thing": "x"}), fs)
+
+    def test_read_reconfirm_lines(self):
+        text = ("- concept:x reconfirm: confirmations/r1-a.json\n"
+                "* `attr:x.y` reconfirm：decisions/alpha.md 2026-12-01\n"
+                "concept:y reconfirm:\n"
+                "concept:z removed: 理由\n")
+        self.assertEqual(ce.read_declarations(text, "reconfirm"),
+                         {"concept:x": "confirmations/r1-a.json", "attr:x.y": "decisions/alpha.md 2026-12-01"})
+        self.assertEqual(ce.read_declarations(text), {"concept:z": "理由"})
+
     # ---- 命令行 ----
 
     def test_head_option_compares_commit_not_worktree(self):
