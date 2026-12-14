@@ -79,7 +79,7 @@ def test_case_when_having_join_and_a_subquery_count_as_conditions() -> None:
 
 
 def test_the_same_column_name_on_another_table_counts() -> None:
-    other = (f"SELECT o.org, SUM(o.amt) FROM d.other_df o WHERE o.st = 'OVD' AND o.day >= '2024-01-01' "
+    other = ("SELECT o.org, SUM(o.amt) FROM d.other_df o WHERE o.st = 'OVD' AND o.day >= '2024-01-01' "
              "GROUP BY o.org")
     assert _missing(other) == []
 
