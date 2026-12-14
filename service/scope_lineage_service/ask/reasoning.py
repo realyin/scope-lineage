@@ -880,6 +880,24 @@ def _order_of(sql):
                              dialect="spark").args["order"]
 
 
+def _where_more(x, p):
+    """The WHERE shapes added after the first whitelist: OR whose every side a template takes, and
+    ``col IN (SELECT MAX(col) ...)`` on the outer column's table. None when ``p`` is neither."""
+    if isinstance(p, exp.Or):
+        return all(cond_ok(d) for d in p.flatten())
+    if isinstance(p, exp.In) and latest_more(p) is not None:
+        return _latest_in_same_table(x, p)
+    return None
+
+
+def _latest_in_same_table(x, q):
+    """``col IN (SELECT MAX(col) ...)``: the subquery reads the table the outer column comes from."""
+    t = latest_more(q)["table"]
+    stn = ".".join(z for z in [t.db, t.name] if z).lower()
+    outer = {t for c in (x.get("cols") or [])[:1] if c[0] == q.this.name.lower() for t, _ in c[1]}
+    return not outer or stn in outer
+
+
 def covered(x, p):
     """A template must take the piece's whole tree; what it cannot is a fallback row."""
     k = x["kind"]
@@ -907,15 +925,12 @@ def covered(x, p):
     if k == "WHERE":
         if isinstance(p, exp.Not) and not isinstance(p.this, (exp.In, exp.Is, exp.Between)):
             return False
-        if isinstance(p, exp.Or):
-            return all(cond_ok(d) for d in p.flatten())
         q = p.this if isinstance(p, exp.Not) else p
+        more = _where_more(x, p)
+        if more is not None:
+            return more
         if type(q) in OPS and isinstance(q.this, exp.Column) and _lit(q.expression):
             return True
-        if q is p and isinstance(q, exp.In) and latest_more(q) is not None:
-            stn = ".".join(z for z in [latest_more(q)["table"].db, latest_more(q)["table"].name] if z).lower()
-            outer = {t for c in (x.get("cols") or [])[:1] if c[0] == q.this.name.lower() for t, _ in c[1]}
-            return not outer or stn in outer
         if type(q) in OPS and isinstance(q.this, exp.Column) and isinstance(q.expression, exp.Subquery):
             if not (q is p and (latest_shape(q) is not None or latest_more(q) is not None)):
                 return False
