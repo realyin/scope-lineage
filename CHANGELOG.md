@@ -1,6 +1,15 @@
 # Changelog
 
 ## Unreleased
+- **New (ask): the SQL check names the question's items the SQL left out.** Once `choose` has run, `check_sql` in
+  the panel adds 「问题的各项」: each 筛选 or 时间 item whose chosen column is not in a condition of the SQL (WHERE,
+  JOIN ON, HAVING, or a CASE WHEN / IF condition), and each 分组 item whose column is not in GROUP BY. Items with
+  nothing found, items kept from the last answer, and references that name no column are not judged. A new
+  `plan` needs a new `choose` before this check runs again. `query_facts` marks a reference inside a CASE WHEN / IF
+  condition with `condition: true`.
+- **New (catalog search): scope to concepts.** `catalog search --concept <id>` (repeatable), `concept` on
+  `GET /api/search`, and `concepts` on MCP and the ask tool keep what belongs to those concepts; with `--table`, what
+  both keep.
 - **New (ask): the panel answers in steps it checks.** The model plans first (`plan`: the question's kind and the
   things to find, each with an id); each search names the item it is for, and the third search for one item says
   what is left; `search_catalog` takes `tables` to look only at what lives on given tables, and the walk searches

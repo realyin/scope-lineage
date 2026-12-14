@@ -884,3 +884,10 @@ def test_the_format_said_where_the_document_explains_the_partition_is_used(parti
     result = check_sql(partitioned, query_facts(f"SELECT l.loan_no FROM {LOAN} l WHERE l.dt = '2024-01-01'"),
                        semantics=semantics)
     assert [f["value"] for f in _rule(result, "partition_value_format")] == ["2024-01-01"]
+
+
+def test_a_reference_in_a_case_when_condition_says_so_and_others_do_not() -> None:
+    [statement] = query_facts(
+        "SELECT SUM(CASE WHEN t.st = 'A' THEN t.amt ELSE 0 END), IF(t.org = 'x', 1, 0) FROM d.t t")
+    refs = {(ref["column"], ref.get("condition", False)) for ref in statement["scopes"][0]["refs"]}
+    assert refs == {("st", True), ("amt", False), ("org", True)}

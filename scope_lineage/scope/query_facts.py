@@ -16,6 +16,8 @@ the same position of every UNION branch. Anything else -- an expression, an aggr
 UDTF output -- reaches nothing, and a reader must treat an empty ``targets`` as "cannot
 tell", not as "no table". A bare column in a scope with more than one source is not
 attributed to any of them (``ambiguous``): without a schema, picking one would be a guess.
+Each reference says the clause it sits in (``clause``); one in the condition of a CASE WHEN
+or IF also carries ``condition: True`` -- a filter written inside an aggregate.
 
 Each statement also lists its ``待确认`` placeholders (``placeholders``: text, the column as
 written before the comparison it follows, and the one physical column that spelling reaches
@@ -221,9 +223,12 @@ def _ref(scope: Scope, column: exp.Column, ids: dict) -> Optional[dict]:
     if owner is None:
         return None
     clause = _clause(column, scope.expression)
+    # only on a reference in the condition of a CASE WHEN / IF: a filter written inside the
+    # aggregate, which reads like a WHERE to whoever asks what the rows are limited by
+    condition = {"condition": True} if _in_case_condition(column, scope.expression) else {}
     if owner == _AMBIGUOUS:
         return {"alias": None, "column": column.name, "clause": clause, "targets": [],
-                "ambiguous": True}
+                "ambiguous": True, **condition}
     owner_scope, alias = owner
     return {
         "alias": alias,
@@ -231,6 +236,7 @@ def _ref(scope: Scope, column: exp.Column, ids: dict) -> Optional[dict]:
         "clause": clause,
         "targets": _resolve(owner_scope, alias, column.name, ids, 0),
         "ambiguous": False,
+        **condition,
     }
 
 
@@ -252,6 +258,15 @@ def _owner(scope: Scope, column: exp.Column):
             return current, name
         current = current.parent
     return None
+
+
+def _in_case_condition(column: exp.Column, select: exp.Expression) -> bool:
+    child, node = column, column.parent
+    while node is not None and node is not select:
+        if isinstance(node, exp.If) and node.args.get("this") is child:
+            return True
+        child, node = node, node.parent
+    return False
 
 
 def _clause(column: exp.Column, select: exp.Expression) -> str:

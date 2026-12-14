@@ -74,6 +74,16 @@ def test_search_json_is_the_cli_json(state, inputs, capsys) -> None:
     assert _text(result) + "\n" == out
 
 
+def test_search_scopes_to_concepts_like_the_cli(state, inputs, capsys) -> None:
+    out = _cli(
+        capsys, "catalog", "search", str(inputs["ontology"]), "状态", "--semantics",
+        str(inputs["semantics"]), "--concept", "concept:loan", "--limit", "20", "--json",
+    )
+    result = _call(build_server(state), "search_catalog",
+                   {"text": "状态", "concepts": ["concept:loan"], "limit": 20, "format": "json"})
+    assert not result.is_error and _text(result) + "\n" == out
+
+
 def test_search_text_is_the_default(state, inputs, capsys) -> None:
     out = _cli(
         capsys, "catalog", "search", str(inputs["ontology"]), "客户", "--semantics",
