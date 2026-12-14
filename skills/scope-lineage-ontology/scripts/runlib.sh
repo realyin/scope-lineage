@@ -34,8 +34,8 @@ export SCHEMAS="${SCHEMAS:-${TOOL:+$TOOL/scope_lineage/schemas}}"
 [ -n "$SCHEMAS" ] || SCHEMAS="$(python3 -c 'import importlib.util as u, os; print(os.path.join(u.find_spec("scope_lineage").submodule_search_locations[0], "schemas"))' 2>/dev/null)"
 
 # tables.txt into the array TABLES; fails when it holds no table.
-load_tables() {
-  TABLES=(); while IFS= read -r t; do [ -n "$t" ] && TABLES+=("$t"); done < "$RUN/tables.txt"
+load_tables() {   # load_tables [FILE]: tables.txt, or the list a step names (appendix E2.8: classify/tables.redraft.txt)
+  TABLES=(); while IFS= read -r t; do [ -n "$t" ] && TABLES+=("$t"); done < "${1:-$RUN/tables.txt}"
   echo "tables=${#TABLES[@]}"; [ "${#TABLES[@]}" -gt 0 ]
 }
 
