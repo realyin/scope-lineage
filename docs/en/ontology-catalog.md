@@ -266,6 +266,7 @@ the `attribute` that holds the state (one of the entity's own), the `values`, an
 A business link between two concepts. `id: rel:<slug>`, `kind`, `from`, `to`, `name` (a
 verb), `inverse_name?`, `cardinality: {from, to}` with each end one of `"1"`, `"0..1"`,
 `"0..*"`, `"1..*"` (quote `"1"` in YAML; a bare `1` is accepted too), `definition?`.
+Each end counts *that* end per one instance of the other end: `customer holds app_account {from: "1", to: "0..*"}` reads one customer per account, any number of accounts per customer. The account table carries the customer id as a foreign identifier, so each account has one customer; written the other way round, `catalog validate` warns `relation_cardinality_reversed`.
 
 | Kind | Meaning | Example |
 | --- | --- | --- |
@@ -631,6 +632,7 @@ identifier (the demo's installment loan lists `id:loan_no`).
 | `unmapped_binding` | a column is bound `to: unmapped` |
 | `grain_identifier_unbound` | a representation's grain names an identifier that no column of the table binds (`identifier` or `foreign_identifier`); whose identifier it is is not checked, a summary table's grain may be another concept's |
 | `self_reference_relation_unnamed` | a self-referencing column names no `relation` while its concept has two or more self relations — which one it realises cannot be told, so it is attributed to each |
+| `relation_cardinality_reversed` | a relation's cardinality (association or composition, not a self relation) is exactly the reverse of the foreign identifiers that carry it: A's tables bind B's identifier and B's bind none of A's, so each A has one B, yet A's end says `1` / `0..1` and B's `0..*` / `1..*`. Bindings that name the relation with `relation` decide alone. A foreign identifier held only on the "one" side (a wide table's "latest such-and-such") warns too; read the definition |
 | `unknown_file` | a file the layout does not name; it was ignored |
 
 Semantic completeness — places where the catalog says less than its own shape asks for:

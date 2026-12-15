@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+- **New (catalog): `relation_cardinality_reversed` warning.** `catalog validate` warns when an association or
+  composition relation's cardinality is exactly the reverse of the foreign identifiers that carry it: concept A's
+  tables bind B's identifier, B's bind none of A's, so each A has one B, yet A's end says `1` / `0..1` and B's
+  `0..*` / `1..*`. Bindings that name the relation with `relation` decide alone. A foreign identifier held only on
+  the "one" side (a wide table's "latest such-and-such") warns too; the message says to read the definition. T5
+  and the catalog docs now spell out how to read each end, with an example.
+- **Changed (ontology runbook): drafting is judgement, not generated content.** T1, T5 and T6 say not to write
+  programs that generate document columns, catalog entries or fragment bindings, nor to fill many columns with one
+  sentence pattern. S10e says a merge conflict goes back to T6, never to a script that picks one side.
+- **Fix (ontology runbook): T3 is self-contained.** The re-review template sent the reviewer to T2 for its start
+  commands, front matter and self-check, but T2 is not on the list T3 lets it read. They are written out in T3.
+
 ## 0.27.0
 - **Changed (service): requires `scope-lineage>=0.27`.** The ask panel scopes its search to concepts and records a
   gap as a term; both arguments are new in the core package.

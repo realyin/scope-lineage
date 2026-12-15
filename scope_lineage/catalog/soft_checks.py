@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
+
 from .index import build_index
 from .model import Catalog, Finding
 
@@ -52,6 +54,7 @@ def soft_checks(catalog: Catalog) -> list[Finding]:
         *_unmapped_bindings(catalog),
         *_grain_identifiers_unbound(catalog),
         *_self_references_without_relation_named(catalog),
+        *_relation_cardinalities_reversed(catalog),
         *semantic_checks(catalog),
     ]
 
@@ -328,6 +331,68 @@ def _self_references_without_relation_named(catalog: Catalog) -> list[Finding]:
                     f"relations to itself ({', '.join(candidates)}); say which one this "
                     "column realises with relation",
                 ))
+    return findings
+
+
+_MANY = {"0..*", "1..*"}
+_ONE = {"1", "0..1"}
+
+
+def _relation_cardinalities_reversed(catalog: Catalog) -> list[Finding]:
+    """A relation whose cardinality runs against the foreign identifiers that carry it.
+
+    A column binding another concept's identifier as ``foreign_identifier`` names one
+    instance of that concept per row: per one instance of the holder, at most one of the
+    other. So when concept A's tables hold B's identifier and B's tables hold none of A's,
+    a relation between A and B has A's end "many" and B's end "one" (each end counts
+    *this* end per one instance of the other). Warned only when the cardinality says
+    exactly the reverse. A binding that names the relation with ``relation`` decides
+    alone; otherwise every binding between the two concepts counts. Foreign identifiers
+    on both sides, or on neither, decide nothing.
+
+    Known false alarm: a foreign identifier held only on the "one" side (a wide table's
+    "latest such-and-such" column) while the "many" side binds none. The structure cannot
+    tell this apart, so the message says to read the definition.
+    """
+    index = build_index(catalog)
+    identifies = {key: entry.obj.get("identifies") for key, entry in index.of_type("identifier")}
+    held: dict[tuple[str, str], str] = {}
+    named: dict[str, dict[tuple[str, str], str]] = defaultdict(dict)
+    for _file, representation in catalog.records("mapping"):
+        for binding in representation.get("bindings") or []:
+            target = identifies.get(binding.get("ref"))
+            if binding.get("to") != "foreign_identifier" or not target:
+                continue
+            pair = (representation["concept"], target)
+            column = f"{representation['table']}.{binding['column']}"
+            held.setdefault(pair, column)
+            if binding.get("relation"):
+                named[binding["relation"]].setdefault(pair, column)
+    findings = []
+    for file, relation in catalog.records("relations"):
+        ends = relation.get("from"), relation.get("to")
+        if relation.get("kind") not in ("association", "composition") or ends[0] == ends[1]:
+            continue
+        carriers = named.get(relation.get("id")) or held
+        forward, backward = carriers.get(ends), carriers.get(ends[::-1])
+        if bool(forward) == bool(backward):
+            continue
+        cardinality = relation.get("cardinality") or {}
+        said = str(cardinality.get("from")), str(cardinality.get("to"))
+        holder, other = (ends if forward else ends[::-1])
+        holder_said, other_said = (said if forward else said[::-1])
+        if not (holder_said in _ONE and other_said in _MANY):
+            continue
+        how = "names the relation" if relation.get("id") in named else "inferred from the bindings"
+        findings.append(Finding(
+            "relation_cardinality_reversed", file, relation.get("id"),
+            f"{forward or backward} holds {other}'s identifier ({how}): one {other} per "
+            f"{holder}, so {holder}'s end reads 0..* / 1..* and {other}'s 1 / 0..1; the "
+            f"cardinality says {holder}: {holder_said}, {other}: {other_said}, the reverse "
+            "(each end counts that end per one instance of the other). Read the definition: "
+            f"a foreign identifier held only on the one side ({holder} keeping a single "
+            f"{other} such as the latest) looks the same",
+        ))
     return findings
 
 

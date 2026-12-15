@@ -188,6 +188,7 @@ concepts:
 
 每端的基数表示"对另一端的一个实例，这一端有多少个"：
 `customer holds app_account {from: "1", to: "0..*"}` 即一个账户属于一个客户，一个客户可有任意多个账户。
+读法：先问「对一个 to，有几个 from」写进 `from`，再问「对一个 from，有几个 to」写进 `to`。账户表带着客户号（外部标识），每个账户只有一个客户，所以客户端是 `"1"`、账户端是 `"0..*"`；写反时 `catalog validate` 警告 `relation_cardinality_reversed`。
 
 `name` 与 `inverse_name` 只写动词短语，不带另一端的概念：页面把关系读成「<name> <另一端概念名>」（概念页概览的
 「拥有的 / 关联的」），附录里读成「<起点> <name> <终点>」；从终点一侧读时用 `inverse_name` 和起点的名称。

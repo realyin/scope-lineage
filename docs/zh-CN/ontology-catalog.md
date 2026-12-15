@@ -251,6 +251,7 @@ concepts:
 
 每端的基数表示"对另一端的一个实例，这一端有多少个"：
 `customer holds app_account {from: "1", to: "0..*"}` 即一个账户属于一个客户，一个客户可有任意多个账户。
+读法：先问「对一个 to，有几个 from」写进 `from`，再问「对一个 from，有几个 to」写进 `to`。账户表带着客户号（外部标识），每个账户只有一个客户，所以客户端是 `"1"`、账户端是 `"0..*"`；写反时 `catalog validate` 警告 `relation_cardinality_reversed`。
 
 `name` 与 `inverse_name` 只写动词短语，不带另一端的概念：页面把关系读成「<name> <另一端概念名>」（概念页概览的
 「拥有的 / 关联的」），附录里读成「<起点> <name> <终点>」；从终点一侧读时用 `inverse_name` 和起点的名称。
@@ -556,6 +557,7 @@ scope-lineage catalog validate examples/catalog-demo --json
 | `unmapped_binding` | 某列绑定为 `to: unmapped` |
 | `grain_identifier_unbound` | 表现表的 grain 写了一个本表没有任何列绑定的标识（`identifier` 或 `foreign_identifier`）；不检查它是谁的标识，汇总表的粒度本来就可能是别的概念的标识 |
 | `self_reference_relation_unnamed` | 自关联列没写 `relation`，而该概念有两条或更多自关联——说不清它实现哪一条，会被归给每一条 |
+| `relation_cardinality_reversed` | 关系（association / composition，非自关联）的基数与承载它的外部标识正好相反：A 的表绑了 B 的标识、B 的表没绑 A 的，说明每个 A 只对应一个 B，基数却写 A 端「1 / 0..1」、B 端「0..* / 1..*」。绑定写了 `relation` 时只看指名这条关系的绑定。外部标识只在「一」那侧（宽表里的「最近一条某某」）时也会报，读定义判 |
 | `unknown_file` | 布局里没有的文件；已忽略 |
 
 语义完整性——目录说得比它自己的结构要求的少：
