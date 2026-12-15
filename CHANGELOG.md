@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.27.0
+- **Changed (service): requires `scope-lineage>=0.27`.** The ask panel scopes its search to concepts and records a
+  gap as a term; both arguments are new in the core package.
+- **Changed (collaboration template): fixes and a fuller spec from a three-domain rehearsal.** The template under
+  `examples/ontology-collab-repo` (not part of the package) was run on a local GitLab with three domains and 13
+  merge requests. A moved file now counts for both its old and new path in `reviewers.py`, `approval_check.py` and
+  `reports.py`. The gate reports why GitLab would refuse a merge (open threads, behind `main`, conflicts). A rebase
+  that only grows the report's not-counted notes keeps approvals. `resolve_shared.py` takes a later commit's version
+  of an entry an earlier commit of the same round created. `check_export.py --head` reads the changes file from that
+  commit. The spec gains a reconfirm line for changed confirmed entries, an export script, a table move in four
+  steps, the release in seven steps, and a check of imported documents on day one.
 - **Fix (ontology runbook): a later batch keeps the catalog the owner confirmed.** Appendix E's S10 started from an
   empty catalog when no starting point was named, which drops what the owner confirmed in the previous catalog. Now
   a later batch starts from the previous run's `merged/` (new appendix E2.8):
