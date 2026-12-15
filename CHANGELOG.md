@@ -1,6 +1,20 @@
 # Changelog
 
 ## Unreleased
+- **Fix (ontology runbook): a later batch keeps the catalog the owner confirmed.** Appendix E's S10 started from an
+  empty catalog when no starting point was named, which drops what the owner confirmed in the previous catalog. Now
+  a later batch starts from the previous run's `merged/` (new appendix E2.8):
+  - `scripts/batch/redraft_set.py RUN PREV` lists the tables drafted again: a table is drafted again when it is new,
+    when its document's body changed since it was carried, or when it has no representation. Every other table keeps
+    its representation, including tables that neither batch lists (another domain's).
+  - It also carries the previous batch's skip lines, except those for what is drafted again.
+  - S10a goes A when only new tables come in and C otherwise; S10b and S10c take the redraft list, and T5 is told to
+    leave the other tables out of the group plan.
+  - In incremental mode T5 no longer edits a confirmed entry in place; it writes a `suggest` line instead.
+  - `scripts/batch/confirmed_kept.py` runs after S10e. It reports a confirmed entry that changed or went missing,
+    and a kept table whose representation changed. A list that only grew on a confirmed entry is listed, not
+    reported.
+  - `load_tables` in `runlib.sh` takes an optional list file.
 - **New (ask): the SQL check names the question's items the SQL left out.** Once `choose` has run, `check_sql` in
   the panel adds 「问题的各项」: each 筛选 or 时间 item whose chosen column is not in a condition of the SQL (WHERE,
   JOIN ON, HAVING, or a CASE WHEN / IF condition), and each 分组 item whose column is not in GROUP BY. Items with

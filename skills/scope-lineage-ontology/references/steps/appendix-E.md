@@ -114,7 +114,51 @@ slpy "$SKILL/scripts/batch/doc_runs.py" mark "$RUN" --all > "$SCRATCH/mark.json"
 `exit=2` 时 `refused` 逐表说缺什么（附录 F）：照做，再 `mark`。**不要**为了过 `mark` 只重审、只改 `packet_digest`、手改复核状态。
 
 **完成判据**：E2.5 的分类再跑一次，`work` 里每张表都是 `move_record` 或列在 `written_here`；且 `mark --all` 是 `exit=0`
-（两步先后无所谓）。然后 S9–S13 照常。
+（两步先后无所谓）。然后 S9 照常，S10 照 E2.8，S11–S13 照常。
+
+**E2.8 本体目录（S10）**：从上一次运行的 `merged/` 接着建，不从空目录重来。owner 在上一版里确认过的条目（`status: confirmed`、
+`source: owner`）原样留下；只有这次写过或改过文档的表重新起草。S9 做完之后：
+
+```bash
+slpy "$SKILL/scripts/batch/redraft_set.py" "$RUN" "$PREV" > "$SCRATCH/redraft.json"; echo "exit=$?"; cat "$SCRATCH/redraft.json"
+```
+
+- `redraft` 是要重新起草的表和原因：`new`（新表）、`changed`（文档正文和搬过来时不同：重写或修过）、`no_representation`
+  （上一版目录里没有它的表现）。`keep` 里的表沿用上一版目录里的表现，不动。`retired` 是 `$PREV/tables.txt` 里有、这次 `tables.txt` 里没有的表，
+  它们的表现一起去掉。`outside` 是目录里有表现、两批都没列的表（别的域的、更早别人建的），原样留着。
+- 写出 `classify/` 下四个文件：`tables.redraft.txt`（S10b、S10c 用）、`tables.strip.txt`（S10a 用）、`tables.keep.txt`
+  （`keep` 加 `outside`，下面的核对用）、`skips.carried.txt`（上一批 `catalog_changes.md` 里的 skip 行，去掉点名重新起草或退役的表的）。
+- `exit=2` 时看 `stop`：`not_a_later_batch`（这个运行没搬过文档，不是分批加表，S10a 照常）、`previous_run`（`$PREV` 没有
+  `tables.txt`，`$PREV` 要写搬文档时的那个运行）、`no_document`（清单里有表还没文档，回 S9）、
+  `start_catalog`（`$PREV/merged` 不是全 JSON 目录，交 owner）。
+
+然后：
+
+- S10a：`tables.strip.txt` 是空的（只加了新表）就走 A，旧目录写 `$PREV/merged`，S10c 用新建模式；不是空的就走 C，旧目录写
+  `$PREV/merged`，`LIST="$RUN/classify/tables.strip.txt"`，S10c 用增量模式。
+- S10a 之后、S10c 之前（第一行只是说明出处，不要写 skip 这个词）：
+
+```bash
+{ echo "以下各行沿用上一批的了结理由（redraft_set.py 带过来）："; cat "$RUN/classify/skips.carried.txt"; } >> "$RUN/catalog_changes.md"
+```
+
+  S10g 的漏做检查看整个目录，上一批已经了结的（不起草的概念的 `states skip` 等）不带过来会再报一遍。`outside` 表的了结理由
+  不在 `$PREV/catalog_changes.md` 里的（别人写在自己的记录里），S10g 报出来时照 S10g 写一行理由。附录 E 是单人分批加表用的，
+  多人协作时不用，换人接手和重验照协作规范。
+- S10b、S10c 用 `load_tables "$RUN/classify/tables.redraft.txt"`；S10d、S10e 照常。
+- S10e 之后、S10f 之前：
+
+```bash
+slpy "$SKILL/scripts/batch/confirmed_kept.py" "$PREV/merged" "$RUN/merged" --keep "$RUN/classify/tables.keep.txt"; echo "exit=$?"
+```
+
+  `exit=1` 时，`findings` 里每一条是起草改了或丢了的东西：owner 确认过的条目（`changed` 列出改了哪些字段，常见的是在
+  notes 末尾追加了话）或沿用表的表现。确认过的条目里列表只是变长、原来的元素都在（给约束的 `rules` 加了新表的规则编号、
+  给标识符加了拼写），不算问题，列在 `appended` 里，抄进账本「给 owner 的待确认」。S10f 里照 `$PREV/merged` 的原样放回，每一条在 `catalog_changes.md` 记一行，再跑这一条到
+  `exit=0`。新表要说的话写在新表自己的条目里，或记进账本「给 owner 的待确认」，不写进已确认的条目。
+- S10f、S10g 照常。
+
+`redraft` 为空、`retired` 也为空时，这一批没有哪张表的含义变了：目录不用重建，沿用上一次运行的 `merged/` 和页面，记进账本并告诉 owner。
 
 ### E.3 几条不能省的
 
