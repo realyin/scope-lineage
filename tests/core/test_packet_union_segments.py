@@ -14,7 +14,7 @@ from scope_lineage.contract.lineage import to_lineage_dict
 from scope_lineage.scope.scope_builder import parse_scope_lineage
 from scope_lineage.semantics.packet import build_packets
 from scope_lineage.semantics.packet_facts import _segments_over_steps, step_text
-from scope_lineage.semantics.packet_markdown import STEPS_CELL_LIMIT, _steps
+from scope_lineage.semantics.packet_markdown import _steps
 from scope_lineage.semantics.packet_meaning import literal_outputs, union_segments
 
 LONG = "k" * 60  # makes a projection's words long enough to push a chain over the limit
