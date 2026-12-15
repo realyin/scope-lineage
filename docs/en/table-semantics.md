@@ -164,6 +164,14 @@ does not move and no written document goes stale over it:
   says 「全部 N 步都是直接投影 / 合并，没有计算步骤（来源见「来源列」；完整步骤见同目录 packet.json
   该列 producers[].steps）」 instead of 「末层」. So every row is bounded; the author's comments
   and the 「头注释：… 才加入」 note stay.
+- In a UNION column, 「计算步骤」 drops the direct projections, so a branch that only reads a
+  column vanished and the cell read as if every row held the constant another branch writes.
+  When the producer carries `union_segments` and the cell would say 「计算步骤」, it says
+  「按分支：分支 b01（<label>）：…。分支 b02：…（完整步骤见…）」 instead: each branch whole when it
+  fits, else 「内层按分支：…」 when the branch holds a union of its own, else the same three short
+  forms, a branch of pass-throughs naming its first step (the table and column it reads). A cell
+  that fits, or says 「全部 N 步都是直接投影」 or 「末层」, is unchanged, so two columns of the same
+  shape in one table may read differently; that is intended.
 - A 4.1 任务 / 语句 cell notes 「（N 支：merge:matched 分支 0、…）」 when several MERGE branches
   write the same value; in a MERGE with both a matched and a not matched branch, a column only
   the not_matched INSERT writes notes 「（仅 not_matched INSERT 写入；matched UPDATE 不改，见
@@ -309,6 +317,7 @@ when it has content:
 | `inputs[]` | `producer_columns` | how each corpus task producing the input writes the columns this table joins, filters or windows on: its table card's `produced_by[].fields` summaries, `[{task, statement_id, column, summary}]`; another task's SQL, summarised, never this task's. Absent for an input the target writes itself |
 | `lineage.downstream[]` | `columns` | the columns of this table the downstream task joins and filters on (its table card's `consumed_by[].columns`): `{join_key: [...], filter: [...]}`; `packet.md`'s 4.4 gains a column 按哪些列读（关联 / 过滤） |
 | `lineage.columns[].producers[]` | `literal_outputs` | the values the column's SQL writes as literals (SQL spelling: `''`, `'web'`, `0`, `NULL`): when only pass-throughs follow the last computing step of the chain, a constant, the last argument of a COALESCE / NVL, the literal outputs of a CASE / IF; each UNION branch by its own last computing step. A literal only in a condition is none, and a NULL a missed LEFT JOIN brings is `nullable_by_join`'s. `constant_only: true` says every branch ends in a constant, so these are all the column holds |
+| `lineage.columns[].producers[]` | `union_segments` | where each branch's steps are in `steps` when the column's value leaves by a UNION: `[{branch, label?, from, to, segments?}]`, `from` / `to` half-open; `segments` nests a branch's own union. Cut from the contract's scopes and step types only (after the union only direct projections / merges, each branch once, the last one right before the union); absent when a computation sits above the union, a union is read twice, or two unions stand side by side. Not `literal_outputs`' cut, which goes to every leaf branch |
 
 A join rule whose `tables` would be empty (the ON's only equality has several columns on a
 side, `IF(COALESCE(a.x, '') = '', a.y, a.x) = d.k`, which the lineage does not pair as a

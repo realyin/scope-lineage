@@ -29,6 +29,7 @@ from .packet_meaning import (
     code_expression,
     join_facts,
     literal_outputs,
+    union_segments,
 )
 
 # A MERGE WHEN condition (`merge_when`, decision 2.2) keeps its own kind: it selects the
@@ -76,6 +77,7 @@ def column_producer(task: str, statement: dict, field: dict) -> dict:
         "case_outputs": case_outputs(code_expression(field)),
     }
     computed = computed_by(field) if str(field.get("transform")) == "DIRECT" else []
+    derivation = field.get("derivation") or []
     literals, constant_only = literal_outputs(field)
     extra = {
         "computed_by": computed,
@@ -84,10 +86,27 @@ def column_producer(task: str, statement: dict, field: dict) -> dict:
         "sql_comments": [str(text) for text in field.get("sql_comments") or []],
         "literal_outputs": literals,
         "constant_only": constant_only,
+        "union_segments": _segments_over_steps(derivation),
         _LABEL: field.get("column_label"),
     }
     producer.update({key: value for key, value in extra.items() if value})
     return producer
+
+
+def _segments_over_steps(derivation: list[dict]) -> list[dict]:
+    """:func:`union_segments` with ranges over the producer's ``steps``, which leave out a
+    step with no words: 4.1 cuts ``steps`` by branch with them (packet_markdown)."""
+    kept = [0]
+    for step in derivation:
+        kept.append(kept[-1] + (1 if step_text(step) else 0))
+
+    def over_steps(segment: dict) -> dict:
+        moved = dict(segment, **{"from": kept[segment["from"]], "to": kept[segment["to"]]})
+        if "segments" in segment:
+            moved["segments"] = [over_steps(part) for part in segment["segments"]]
+        return moved
+
+    return [over_steps(segment) for segment in union_segments(derivation)]
 
 
 # The profile's name for a field, kept only while MERGE branches are folded.

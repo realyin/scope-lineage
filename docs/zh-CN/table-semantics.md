@@ -134,6 +134,11 @@ scope-lineage catalog render out/catalog/ontology.json --out out/pages \
   本身也过长时截断。整条链全是直接投影 / 合并、又超过 300 个字符时，写「全部 N 步都是直接投影 / 合并，没有计算
   步骤（来源见「来源列」；完整步骤见同目录 packet.json 该列 producers[].steps）」，不再写「末层」。所以每行有界；
   作者注释与「头注释：… 才加入」照写。
+- 4.1 的「步骤」格，UNION 列：上面「计算步骤」会去掉直接投影，只取列的一支就整支不见，格里只剩另一支的常量，
+  读起来像整列都是那个值。所以列带 `union_segments`、本来要写「计算步骤」时，改写「按分支：分支 b01（<来源>）：…。分支 b02：…
+  （完整步骤见…）」：每支放得下就整段写；放不下且这一支里还有 UNION，就写「内层按分支：…」；否则同样用三种缩写，
+  全是直接投影的一支写它第一步（取哪张表的哪一列）。没超限的格、写「全部 N 步都是直接投影」或「末层」的格不变，
+  所以同一张表里形状相同的列，可能一个全写、一个按分支写，这是有意的。
 - 4.1 的「任务 / 语句」格：MERGE 几个分支写同一个值时注「（N 支：merge:matched 分支 0、…）」；有 matched 与
   not matched 两个分支的 MERGE 里只由 not_matched INSERT 写入的列，注「（仅 not_matched INSERT 写入；matched UPDATE
   不改，见 4.3）」。
@@ -231,6 +236,7 @@ R6）与 `values`（过滤所在 scope 沿单输入链读到内联 VALUES 列表
 | `inputs[]` | `producer_columns` | 语料里生产该输入的任务怎么写本表关联、过滤、开窗所用的那些列：表卡 `produced_by[].fields` 的摘要，`[{task, statement_id, column, summary}]`；是别的任务的 SQL 摘要，不是本任务的。输入即目标表本身时不出现 |
 | `lineage.downstream[]` | `columns` | 语料里该下游任务按本表哪些列关联、过滤（表卡 `consumed_by[].columns`）：`{join_key: [...], filter: [...]}`；`packet.md` 4.4 多一列「按哪些列读（关联 / 过滤）」 |
 | `lineage.columns[].producers[]` | `literal_outputs` | 本列 SQL 字面写出的值（SQL 写法：`''`、`'web'`、`0`、`NULL`）：链上最后一步计算之后只有直传时，取常量、COALESCE / NVL 的末参数、CASE / IF 各分支的字面量；UNION 每个分支各按自己的最后一步计算。只出现在条件里的字面量不算，LEFT JOIN 未命中带来的 NULL 归 `nullable_by_join`。`constant_only: true` 表示每个分支最后都是常量，列只取这些值 |
+| `lineage.columns[].producers[]` | `union_segments` | 列的值经由一个 UNION 离开时，各分支在 `steps` 里的区间：`[{branch, label?, from, to, segments?}]`，`from` / `to` 左闭右开；分支里还有自己的 UNION 时用 `segments` 嵌套。只按契约的作用域和步骤类型切（UNION 之后只剩直接投影 / 合并、各分支恰好一次、最后一支紧挨 UNION），UNION 之上还有计算、同一 UNION 读两次、两个 UNION 并列时不出。与 `literal_outputs` 的切法不同：那里按每个叶子分支 |
 
 关联规则的 `tables` 为空时（ON 里唯一的等式一侧引用多列，如 `IF(COALESCE(a.x, '') = '', a.y, a.x) = d.k`，
 血缘不把它当关联键），回退为 ON 条件涉及的表加右侧物理表。这是过渡做法：血缘把这类等式配成关联键之后不再触发。
