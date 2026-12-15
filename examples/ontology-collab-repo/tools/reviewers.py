@@ -131,7 +131,7 @@ def merge_base(base: str, head: str, root=".") -> str:
 
 
 def changed_files(base: str, head: str, root=".") -> list[str]:
-    return [l for l in git("diff", "--name-only", f"{base}...{head}", root=root).stdout.splitlines() if l]
+    return [l for l in git("diff", "--name-only", "--no-renames", f"{base}...{head}", root=root).stdout.splitlines() if l]
 
 
 def group_people(group: str, owners: dict) -> list[str]:

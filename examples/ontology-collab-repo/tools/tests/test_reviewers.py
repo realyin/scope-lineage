@@ -2,8 +2,6 @@
 
 域名用 alpha、beta，人名用 u_*，表名用 db.t_*，数据都是模拟的。
 """
-import contextlib
-import io
 import json
 import os
 import pathlib
@@ -190,6 +188,38 @@ class ReviewGroupsTest(unittest.TestCase):
         self.r.commit()
         g = self.groups()
         self.assertEqual(set(g), {"kernel", "alpha"})
+
+    def test_moved_doc_counts_for_both_domains(self):
+        # 表换域只挪表语义文档：git 默认把它当改名，只给新路径；原域也要批
+        doc = {"table": "db.t_b", "columns": [{"name": "c", "comment": "一列的说明"}]}
+        self.r.git("checkout", "-q", "main")
+        self.r.write("semantics/beta/docs/db.t_b.json", doc)
+        self.base = self.r.commit("doc")
+        self.r.git("checkout", "-q", "-b", "tools/move-t_b")
+        (self.r.dir / "semantics/beta/docs/db.t_b.json").unlink()
+        self.r.write("semantics/alpha/docs/db.t_b.json", doc)
+        self.r.commit("move")
+        changed = rv.changed_files(self.base, "HEAD", root=self.r.dir)
+        self.assertIn("semantics/beta/docs/db.t_b.json", changed)
+        self.assertIn("semantics/alpha/docs/db.t_b.json", changed)
+        self.assertEqual(set(self.groups()), {"kernel", "alpha", "beta"})
+
+    def test_gate_sees_check_file_moved_out(self):
+        # 把 tools/ 下的文件挪出去：关口也要看到 tools/ 被改了
+        self.r.git("checkout", "-q", "main")
+        self.r.write("tools/gate.py", {"x": 1})
+        self.base = self.r.commit("tools")
+        self.r.git("checkout", "-q", "-b", "onto/alpha/r2")
+        (self.r.dir / "notes").mkdir()
+        self.r.git("mv", "tools/gate.py", "notes/gate.py")
+        head = self.r.commit("move tool")
+        old = os.getcwd()
+        os.chdir(self.r.dir)  # approval_check 在克隆根目录里跑
+        try:
+            changed = approval_check.changed_files(self.base, head)
+        finally:
+            os.chdir(old)
+        self.assertIn("tools/gate.py", changed)
 
     def test_owners_come_from_start(self):
         # 分支上改 owners.json 把 beta 的表挪给 alpha：不影响结果

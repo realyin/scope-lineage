@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import approval_check  # noqa: E402
 from approval_check import fingerprint  # noqa: E402
 
 
@@ -143,3 +144,53 @@ class StaleHintTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MergeBlockersTest(unittest.TestCase):
+    def test_ready(self):
+        self.assertEqual(approval_check.merge_blockers(
+            {"blocking_discussions_resolved": True, "diverged_commits_count": 0, "has_conflicts": False}), [])
+
+    def test_open_threads(self):
+        msgs = approval_check.merge_blockers({"blocking_discussions_resolved": False, "diverged_commits_count": 0})
+        self.assertEqual(len(msgs), 1)
+        self.assertIn("未解决的讨论", msgs[0])
+
+    def test_behind_main(self):
+        msgs = approval_check.merge_blockers({"blocking_discussions_resolved": True, "diverged_commits_count": 2})
+        self.assertEqual(len(msgs), 1)
+        self.assertIn("落后 main 2 个提交", msgs[0])
+
+    def test_unknown_fields_do_not_block(self):
+        self.assertEqual(approval_check.merge_blockers({}), [])
+
+
+def report_diff(path, lines):
+    body = "\n".join("+" + line for line in lines)
+    return (f"diff --git a/{path} b/{path}\nnew file mode 100644\nindex 0000000..abc1234\n"
+            f"--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{len(lines)} @@\n{body}\n")
+
+
+class ReportNoteLinesTest(unittest.TestCase):
+    REPORT = "semantics/billing/reports/2026-12-14-r1/catalog_check.txt"
+
+    def lines(self, units, finding="0 finding(s)"):
+        return [f"供人看（不计入）：{len(units)} 个度量属性没有单位", *[f"  {u}" for u in units],
+                "== 漏做", "  attr:x.y 缺单位", finding]
+
+    def test_note_block_from_other_domains_does_not_count(self):
+        a = fingerprint(report_diff(self.REPORT, self.lines(["attr:a.b"])))
+        b = fingerprint(report_diff(self.REPORT, self.lines(["attr:a.b", "attr:other.c", "attr:other.d"])))
+        self.assertEqual(a, b)
+
+    def test_counted_lines_still_count(self):
+        a = fingerprint(report_diff(self.REPORT, self.lines(["attr:a.b"])))
+        self.assertNotEqual(a, fingerprint(report_diff(self.REPORT, self.lines(["attr:a.b"], "1 finding(s)"))))
+        changed = self.lines(["attr:a.b"])
+        changed[3] = "  attr:x.z 缺单位"
+        self.assertNotEqual(a, fingerprint(report_diff(self.REPORT, changed)))
+
+    def test_other_files_keep_every_line(self):
+        path = "semantics/billing/docs/t.json"
+        a = fingerprint(report_diff(path, self.lines(["attr:a.b"])))
+        self.assertNotEqual(a, fingerprint(report_diff(path, self.lines(["attr:a.b", "attr:c.d"]))))
