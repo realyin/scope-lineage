@@ -89,3 +89,32 @@ def test_runlib_gives_note_and_load_tables(shell, tmp_path):
     done = subprocess.run([shell, str(script)], env=_env(run, tmp_path / "s"), capture_output=True, text=True)
     assert done.returncode == 0 and "tables=2" in done.stdout, done.stderr
     assert (run / "ledger.md").read_text(encoding="utf-8").rstrip().endswith("S3 选表 2")
+
+
+def test_the_rereview_template_does_not_send_the_reviewer_to_another_template():
+    """T3's reviewer may read only what T3 lists, and T2 is not on that list: the start
+    commands, the front matter and the self-check are written out in T3 itself."""
+    text = (SKILL / "references" / "templates" / "T3.md").read_text(encoding="utf-8")
+
+    assert "T2" not in text
+    for needed in ("sl semantic digest", "packet_digest", "batch_run_id", "reviewed_packet_digest",
+                   "head -7", "--only"):
+        assert needed in text, needed
+
+
+@pytest.mark.parametrize("template", ["T1.md", "T5.md", "T6.md"])
+def test_the_drafting_templates_ask_for_judgement_not_generated_content(template):
+    """A large run once had most of its catalog fragments and one wide document written
+    by scripts: same-named columns bound to one attribute, additivity filled from a word
+    in the column name, one sentence pattern per column. The drafting templates say not
+    to; a merge conflict goes back to T6, never to a picking script."""
+    text = (SKILL / "references" / "templates" / template).read_text(encoding="utf-8")
+
+    assert "**逐" in text and "不批量生成**" in text
+    assert "不要写程序批量生成" in text
+
+
+def test_a_merge_conflict_is_not_resolved_by_a_script():
+    text = (SKILL / "references" / "steps" / "S10e.md").read_text(encoding="utf-8")
+
+    assert "不要写程序按规则自动选一边" in text

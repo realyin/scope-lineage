@@ -510,6 +510,133 @@ def test_two_self_relations_and_an_unnamed_self_reference_warn(tmp_path: Path) -
     assert "rel:loan_renews_loan" in warning.message
 
 
+ACCOUNT_MAP = "demo_dwd.dwd_party_account_map_df"
+
+
+def _relation(data: dict, relation_id: str) -> dict:
+    return item(data["relations"], relation_id)
+
+
+def _cardinality(root: Path, relation_id: str, said: dict) -> None:
+    mutate(root, "relations.yaml", lambda d: _relation(d, relation_id).update(cardinality=said))
+
+
+def _reversed(report) -> list:
+    return [w for w in report.warnings if w.rule == "relation_cardinality_reversed"]
+
+
+@pytest.mark.parametrize(
+    "relation_id, said",
+    [
+        # the account map holds channel_code: one channel per account
+        ("rel:app_account_opened_in_channel", {"from": "1", "to": "0..*"}),
+        # the account map holds customer_id: one customer per account
+        ("rel:customer_holds_app_account", {"from": "0..*", "to": "1"}),
+    ],
+)
+def test_a_cardinality_against_its_foreign_identifiers_warns(
+    tmp_path: Path, relation_id: str, said: dict
+) -> None:
+    root = copy_demo(tmp_path)
+    _cardinality(root, relation_id, said)
+
+    report = _validate(root)
+
+    assert report.errors == []
+    [warning] = _reversed(report)
+    assert (warning.file, warning.at) == ("relations.yaml", relation_id)
+    assert ACCOUNT_MAP in warning.message
+    assert "inferred from the bindings" in warning.message
+    assert "Read the definition" in warning.message
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        {"from": "0..*", "to": "0..*"},  # many to many: no direction to check
+        {"from": "0..1", "to": "1"},  # one to one
+        {"from": "0..*", "to": "1"},  # as written in the demo: agrees
+    ],
+)
+def test_a_cardinality_not_exactly_reversed_is_left_alone(tmp_path: Path, said: dict) -> None:
+    root = copy_demo(tmp_path)
+    _cardinality(root, "rel:app_account_opened_in_channel", said)
+
+    assert _reversed(_validate(root)) == []
+
+
+def _customer_holds_an_account(data: dict) -> None:
+    _rep(data, CUSTOMER_INFO)["bindings"].append(
+        {"column": "main_account_id", "to": "foreign_identifier", "ref": "id:app_account_id"}
+    )
+
+
+def test_foreign_identifiers_on_both_sides_decide_nothing(tmp_path: Path) -> None:
+    root = copy_demo(tmp_path)
+    mutate(root, "mapping/party.yaml", _customer_holds_an_account)
+    _cardinality(root, "rel:customer_holds_app_account", {"from": "0..*", "to": "1"})
+
+    assert _reversed(_validate(root)) == []
+
+
+def test_a_binding_naming_the_relation_decides_alone(tmp_path: Path) -> None:
+    """Both concepts hold the other's identifier, so the bindings alone decide nothing;
+    the account map's customer_id says it is the column that carries this relation."""
+    root = copy_demo(tmp_path)
+    mutate(root, "mapping/party.yaml", _customer_holds_an_account)
+    mutate(
+        root, "mapping/party.yaml",
+        lambda d: _binding(d, ACCOUNT_MAP, "customer_id").update(
+            relation="rel:customer_holds_app_account"),
+    )
+    _cardinality(root, "rel:customer_holds_app_account", {"from": "0..*", "to": "1"})
+
+    [warning] = _reversed(_validate(root))
+
+    assert warning.at == "rel:customer_holds_app_account"
+    assert f"{ACCOUNT_MAP}.customer_id" in warning.message
+    assert "names the relation" in warning.message
+
+
+def test_a_derived_or_self_relation_is_not_checked(tmp_path: Path) -> None:
+    root = copy_demo(tmp_path)
+    _cardinality(root, "rel:loan_renews_loan", {"from": "1", "to": "0..*"})
+    _cardinality(root, "rel:installment_loan_is_a_loan", {"from": "1", "to": "1"})
+
+    assert _reversed(_validate(root)) == []
+
+
+def test_a_foreign_identifier_only_on_the_one_side_is_a_known_false_alarm(
+    tmp_path: Path,
+) -> None:
+    """The loan keeps its latest disbursement's number; disbursements bind no loan.
+    One loan, many disbursements is right, and the check still warns: the structure
+    cannot tell this from a reversed cardinality. The message says to read the
+    definition. Known limit, kept as a test so a change to it is a decision."""
+    root = copy_demo(tmp_path)
+    mutate(
+        root, "mapping/lending.yaml",
+        lambda d: _rep(d, LOAN_DF)["bindings"].append(
+            {"column": "last_disburse_txn_no", "to": "foreign_identifier",
+             "ref": "id:disbursement_txn_no"}),
+    )
+    mutate(
+        root, "relations.yaml",
+        lambda d: d["relations"].append({
+            "id": "rel:loan_is_paid_out_by", "kind": "association",
+            "from": "concept:loan", "to": "concept:disbursement",
+            "name": "is paid out by", "cardinality": {"from": "1", "to": "0..*"},
+            "definition": "A loan may be paid out in several disbursements.",
+            "status": "drafted", "source": "llm",
+        }),
+    )
+
+    [warning] = _reversed(_validate(root))
+
+    assert warning.at == "rel:loan_is_paid_out_by"
+    assert "latest" in warning.message
+
+
 def test_naming_every_self_referencing_column_silences_the_warning(tmp_path: Path) -> None:
     root = copy_demo(tmp_path)
     add_second_self_relation(
