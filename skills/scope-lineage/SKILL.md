@@ -102,6 +102,7 @@ fallback covers 0.2.0):
 | an entity with no core or extension table listing its summary and identifier-map tables under 「数据在哪」, each marked (`note` on the overview's `data` items) | 0.24.0 (0.23.0 lists nothing there) |
 | an entity whose only own tables are state-history tables listing them under 「数据在哪」 (marked 「状态历史表」); `row_filter` on lineage source refs read under a pinning JOIN, and constant rows from `INLINE` / `STACK` | 0.25.0 (0.24.0 lists nothing there and traces such reads to every row, or to none for `INLINE` / `STACK`) |
 | `semantic packet` packing a table tasks only read (`"kind": "source"`), or one no task reads from its metadata alone; `table-semantics/1` documents with `"kind": "source"` | 0.26.0 (0.25.0 refuses such a table and such a document) |
+| `catalog search --concept <id>` (search scoped to concepts), `catalog pending add --gap-type term` (`gap_type`), `check-sql` naming the question's items the SQL left out | 0.27.0 (0.26.0 rejects `--concept` and `--gap-type`) |
 
 When unsure which workflows the session will need, require >= 0.11.2 (the runbook's S0, in
 `scope-lineage-ontology`). A table-semantics run directory made with an older release: rebuild its packets; every document whose packet changed
