@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import approval_check  # noqa: E402
 from approval_check import fingerprint  # noqa: E402
 
 
@@ -143,3 +144,22 @@ class StaleHintTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MergeBlockersTest(unittest.TestCase):
+    def test_ready(self):
+        self.assertEqual(approval_check.merge_blockers(
+            {"blocking_discussions_resolved": True, "diverged_commits_count": 0, "has_conflicts": False}), [])
+
+    def test_open_threads(self):
+        msgs = approval_check.merge_blockers({"blocking_discussions_resolved": False, "diverged_commits_count": 0})
+        self.assertEqual(len(msgs), 1)
+        self.assertIn("未解决的讨论", msgs[0])
+
+    def test_behind_main(self):
+        msgs = approval_check.merge_blockers({"blocking_discussions_resolved": True, "diverged_commits_count": 2})
+        self.assertEqual(len(msgs), 1)
+        self.assertIn("落后 main 2 个提交", msgs[0])
+
+    def test_unknown_fields_do_not_block(self):
+        self.assertEqual(approval_check.merge_blockers({}), [])

@@ -280,8 +280,21 @@ def self_check(out) -> bool:
     return True
 
 
+def merge_blockers(mr: dict) -> list[str]:
+    """GitLab 自己会拒绝合并的情况（仓库设置要求讨论全部解决、半线性合并要求先变基），先说清楚。"""
+    msgs = []
+    if mr.get("blocking_discussions_resolved") is False:
+        msgs.append("还有未解决的讨论：请作者逐条回复并标为已解决（第 6 节），GitLab 才让合并")
+    behind = mr.get("diverged_commits_count") or 0
+    if behind:
+        msgs.append(f"分支落后 main {behind} 个提交：请作者变基后强推（第 9 节 8.1）；只是变基的话，批准仍有效")
+    if mr.get("has_conflicts"):
+        msgs.append("分支和 main 有冲突：请作者变基并解冲突（第 9 节 8.1）")
+    return msgs
+
+
 def check_mr(gl: GitLab, iid: str, allow_check_changes: bool, out):
-    st, mr = gl.call("GET", f"/merge_requests/{iid}")
+    st, mr = gl.call("GET", f"/merge_requests/{iid}?include_diverged_commits_count=true")
     if st != 200:
         raise SystemExit(f"取不到 MR !{iid}：{st} {mr}")
     st, me = gl.call("GET", "/user", project=False)
@@ -319,6 +332,9 @@ def check_mr(gl: GitLab, iid: str, allow_check_changes: bool, out):
             replace = False
     if ok:
         ok &= rerun_checks(mr["sha"], latest["base_commit_sha"], mr["source_branch"], replace, out)
+    for msg in merge_blockers(mr):
+        out.append("不通过：" + msg)
+        ok = False
     st, ps = gl.call("GET", f"/merge_requests/{iid}/pipelines")
     if isinstance(ps, list) and ps:
         out.append(f"（参考）MR 流水线 {ps[0]['id']}：{ps[0]['status']}；流水线只是提醒，结论以本脚本为准")
