@@ -158,6 +158,65 @@ class RebaseTest(unittest.TestCase):
         self.assert_refused(main_data, branch_data, "在已有条目上新加了字段")
 
 
+class MultiCommitRebaseTest(unittest.TestCase):
+    """一轮有两个提交：后一个提交改本轮前一个提交新建的条目（例如审后修改给新 id 改名）。"""
+
+    setUp = RebaseTest.setUp
+
+    def replay(self, main_data, first, second):
+        self.r.git("checkout", "-q", "-b", "feature", self.base)
+        self.r.write(first)
+        self.r.commit("round v1")
+        self.r.write(second)
+        self.r.commit("after review")
+        self.r.git("checkout", "-q", "main")
+        self.r.write(main_data)
+        self.r.commit("main")
+        self.r.git("checkout", "-q", "feature")
+        outputs = []
+        done = subprocess.run(["git", "rebase", "main"], cwd=self.r.dir, capture_output=True, text=True)
+        while done.returncode != 0:
+            script = subprocess.run([sys.executable, "tools/resolve_shared.py"], cwd=self.r.dir,
+                                    capture_output=True, text=True)
+            outputs.append(script)
+            if script.returncode != 0:
+                return outputs
+            done = subprocess.run(["git", "-c", "core.editor=true", "rebase", "--continue"], cwd=self.r.dir,
+                                  capture_output=True, text=True)
+        return outputs
+
+    def test_later_commit_renames_entry_this_round_created(self):
+        main_data = copy.deepcopy(BASE)
+        main_data["constraints"].append(entry("cons:b_new", ["t_b#r1"]))
+        first = copy.deepcopy(BASE)
+        first["constraints"] += [entry("cons:c_generic", ["t_c#r1"]), entry("cons:c_keep", ["t_c#r2"])]
+        second = copy.deepcopy(BASE)
+        second["constraints"] += [entry("cons:c_specific", ["t_c#r1"]), entry("cons:c_keep", ["t_c#r2"], notes="补的说明"),
+                                  entry("cons:c_more", ["t_c#r3"])]
+        outputs = self.replay(main_data, first, second)
+        self.assertEqual(len(outputs), 2, [o.stdout for o in outputs])  # 两个提交都停在冲突上
+        for o in outputs:
+            self.assertEqual(o.returncode, 0, o.stdout + o.stderr)
+        self.assertIn("本轮前面的提交新建的条目", outputs[1].stdout)
+        result = json.loads(self.r.read())
+        self.assertEqual(sorted(c["id"] for c in result["constraints"]),
+                         ["cons:a_one", "cons:a_two", "cons:b_new", "cons:c_keep", "cons:c_more", "cons:c_specific"])
+        keep = next(c for c in result["constraints"] if c["id"] == "cons:c_keep")
+        self.assertEqual(keep.get("notes"), "补的说明")
+
+    def test_later_commit_still_cannot_change_main_entry(self):
+        main_data = copy.deepcopy(BASE)
+        main_data["constraints"].append(entry("cons:b_new", ["t_b#r1"]))
+        first = copy.deepcopy(BASE)
+        first["constraints"].append(entry("cons:c_generic", ["t_c#r1"]))
+        second = copy.deepcopy(BASE)
+        second["constraints"][1]["notes"] = "改过的说明"
+        second["constraints"] += [entry("cons:c_specific", ["t_c#r1"]), entry("cons:c_more", ["t_c#r3"])]
+        outputs = self.replay(main_data, first, second)
+        self.assertEqual(outputs[-1].returncode, 1, outputs[-1].stdout)
+        self.assertIn("本分支改了起点已有的值", outputs[-1].stdout)
+
+
 class ResolveTest(unittest.TestCase):
     """不经 git，直接测三方合并的边角情况。"""
 

@@ -13,6 +13,8 @@
   本分支相对起点改了或删了东西（在已有条目上新加值不是列表的字段，例如 notes、predicate，也算改了）
   同一个新 id（或其它配对键）两边都加了但内容不同
   main 删了本分支追加过的条目
+一轮有几个提交、变基逐个重放时：前面的提交新建的条目（在变基目标 main 里没有），后面的提交可以改、改名或删，
+按后面这个提交的版本取，不算「改了起点已有的东西」（例如审后修改给本轮新建的 id 改名）。
 合上的文件：照 normalize_json.py 的格式写回、跑一遍 normalize_json.py、git add，
 并打印「main N 条 + 本轮新增 M 条 = 结果 K 条」（条数按文件顶层的列表数）。
 有文件没合上就退出 1。
@@ -71,6 +73,7 @@ class Merger:
         self.added = 0      # 本分支新增的列表元素（含条目内追加）
         self.appended = 0   # 其中追加在已有条目内部的
         self.new_fields = 0
+        self.round_own = 0  # 本轮前面提交新建、按本提交版本取的条目
 
     def merge(self, base, main, branch, where: str, depth: int = 0):
         if isinstance(base, dict) and isinstance(main, dict) and isinstance(branch, dict):
@@ -148,9 +151,52 @@ def top_count(data) -> int:
     return 0
 
 
-def resolve(base, main, branch):
-    """返回 (结果, Merger)；不能自动合时抛 Refuse。base 为 None 表示起点没有这个文件（两边都新建）。"""
+def top_lists(data):
+    """文件顶层的条目列表：文件本身是列表，或根对象下的列表字段。返回 [(字段名或 None, 列表)]。"""
+    if isinstance(data, list):
+        return [(None, data)]
+    if isinstance(data, dict):
+        return [(k, v) for k, v in data.items() if isinstance(v, list)]
+    return []
+
+
+def drop_round_own(base, main, upstream):
+    """变基重放本轮后面的提交时，把本轮前面提交新建的顶层条目从起点和 main 两份里拿掉，返回拿掉的条数。
+
+    本轮新建 = 在起点（被重放提交的父提交）里有、在变基目标 main（upstream）里没有、在已重放的结果（main）里有。
+    拿掉以后，本提交里它们的版本就按新条目加进去；本提交删了的就不再出现。
+    """
+    if not isinstance(base, (dict, list)):
+        return 0
+    up = dict(top_lists(upstream)) if upstream is not None else {}
+    mains = dict(top_lists(main))
+    dropped = 0
+    for name, items in top_lists(base):
+        up_items, main_items = up.get(name, []), mains.get(name)
+        if main_items is None:
+            continue
+        for item in list(items):
+            if find(item, up_items, set()) is not None:
+                continue
+            m = find(item, main_items, set())
+            if m is None:
+                continue
+            if main_items[m] != item:
+                raise Refuse(f"本轮前面的提交新建的条目在已重放的结果里和起点不一样：{label(item)}")
+            items.remove(item)
+            del main_items[m]
+            dropped += 1
+    return dropped
+
+
+def resolve(base, main, branch, upstream=None, rebasing=False):
+    """返回 (结果, Merger)；不能自动合时抛 Refuse。base 为 None 表示起点没有这个文件（两边都新建）。
+
+    rebasing 时 upstream 是变基目标 main 里的这个文件（没有这个文件为 None）。
+    """
     merger = Merger()
+    if rebasing and base is not None:
+        merger.round_own = drop_round_own(base, main, upstream)
     if base is None:
         if isinstance(main, dict) and isinstance(branch, dict):
             base = {k: empty_like(v) for k, v in main.items()
@@ -198,6 +244,11 @@ def main() -> int:
     merging = (git_dir / "MERGE_HEAD").exists() and not (git_dir / "CHERRY_PICK_HEAD").exists() \
         and not (git_dir / "rebase-merge").exists() and not (git_dir / "rebase-apply").exists()
     main_stage, branch_stage = (3, 2) if merging else (2, 3)
+    onto = None
+    for name in ("rebase-merge", "rebase-apply"):
+        f = git_dir / name / "onto"
+        if f.exists():
+            onto = f.read_text(encoding="utf-8").strip()
     merged, refused = [], []
     for path in paths:
         try:
@@ -212,7 +263,11 @@ def main() -> int:
             refused.append((path, "本分支删了这个文件"))
             continue
         try:
-            result, merger = resolve(base, main_v, branch_v)
+            upstream = None
+            if onto:
+                shown = git("show", f"{onto}:{path}", check=False)
+                upstream = json.loads(shown.stdout) if shown.returncode == 0 else None
+            result, merger = resolve(base, main_v, branch_v, upstream, rebasing=onto is not None)
         except Refuse as reason:
             refused.append((path, str(reason)))
             continue
@@ -236,6 +291,8 @@ def main() -> int:
             extra.append(f"条目内追加 {merger.appended} 个列表元素")
         if merger.new_fields:
             extra.append(f"新列表字段 {merger.new_fields} 个")
+        if merger.round_own:
+            extra.append(f"本轮前面的提交新建的条目 {merger.round_own} 条按这个提交的版本取")
         tail = f"（{'，'.join(extra)}）" if extra else ""
         print(f"已合并：{path}：main {n} 条 + 本轮新增 {new_top} 条 = 结果 {k} 条{tail}")
     for path, reason in refused:
