@@ -5,7 +5,7 @@
 
   --changes  本轮的 semantics/<本域>/changes/<轮次>.md；本域「不见了」（removed:）和改了已确认条目（reconfirm:）的声明
              从这里读（run_checks.py 按分支名自动传）。
-  --head     和某个提交比，而不是和工作区比（重放、审 MR 时用）。
+  --head     和某个提交比，而不是和工作区比（重放、审 MR 时用）；--changes 也从这个提交里读，路径写仓库里的相对路径。
 
 条目 = 每个文件顶层列表里的一个元素（概念、约束、标识符、表的对应关系……），按 id / table / term / column / role_name / value 配对，
 列表里更深的子项也按这套键配对；没有这些键的元素要求原样还在。逐条列出四类：
@@ -430,12 +430,21 @@ def main(argv: list[str] | None = None) -> int:
     reconfirmed: dict[str, str] = {}
     if opts["--changes"]:
         changes = pathlib.Path(opts["--changes"])
-        if changes.exists():
+        text = None
+        if opts["--head"]:
+            # 和某个提交比时，changes 文件也取那个提交里的（审 MR 时工作区通常是 main）
+            done = subprocess.run(["git", "-c", "core.quotePath=false", "show", f"{opts['--head']}:{changes.as_posix()}"],
+                                  capture_output=True, text=True, encoding="utf-8")
+            if done.returncode == 0:
+                text = done.stdout
+        elif changes.exists():
             text = changes.read_text(encoding="utf-8")
+        if text is not None:
             declared = read_declarations(text)
             reconfirmed = read_declarations(text, "reconfirm")
         else:
-            print(f"（没有 changes 文件 {changes}，按没有任何 removed、reconfirm 声明处理）")
+            where = f"提交 {opts['--head']} 里" if opts["--head"] else ""
+            print(f"（{where}没有 changes 文件 {changes}，按没有任何 removed、reconfirm 声明处理）")
     findings = compare_catalog(base, domain, opts["--head"])
     return report(findings, declared, domain, reconfirmed=reconfirmed)
 

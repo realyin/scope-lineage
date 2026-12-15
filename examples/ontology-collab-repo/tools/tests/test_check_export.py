@@ -383,6 +383,18 @@ class CheckExportTest(unittest.TestCase):
         code, _ = self.run_main(self.base, "alpha", "--head", head)
         self.assertEqual(code, 1)
 
+    def test_head_reads_changes_file_from_that_commit(self):
+        # 审 MR 时检出的是 main：changes 文件只在 MR 那个提交里
+        self.confirm_alpha()
+        self.edit("catalog/concepts/alpha.json", lambda d: d["concepts"][0].__setitem__("definition", "新定义"))
+        changes = self.write_changes("- concept:alpha_thing reconfirm: decisions/alpha.md\n")
+        head = self.r.commit("round")
+        self.r.git("checkout", "-q", self.base)
+        self.assertFalse((self.r.dir / changes).exists())
+        code, out = self.run_main(self.base, "alpha", "--changes", changes, "--head", head)
+        self.assertEqual(code, 0, out)
+        self.assertIn("（已重新确认：decisions/alpha.md）", out)
+
     def test_missing_changes_file_means_no_declarations(self):
         self.r.remove("catalog/mapping/alpha-2.json")
         code, out = self.run_main(self.base, "alpha", "--changes", "semantics/alpha/changes/none.md")
