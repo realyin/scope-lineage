@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased
+- **Fix (packet): a long UNION column's steps cell says each branch.** 4.1's 「计算步骤」 drops direct projections, so
+  a branch that only reads a column vanished and the cell read as if every row held another branch's constant
+  (「计算步骤：常量 ''（略去 …）」). `producers[].union_segments` now records where each branch's steps are, cut
+  from the contract's scopes and step types, nested for a branch's own union. A cell that would say 「计算步骤」
+  says 「按分支：分支 b01（…）：…。…」 instead. Other cells, `literal_outputs` and the document schema are unchanged.
+  **Every table with a cut column gets a new `packet_digest`, so its document reads `packet_stale`**; re-review
+  those tables when convenient (S8/S9). A later batch carrying old documents sees the same change.
 - **New (catalog): `relation_cardinality_reversed` warning.** `catalog validate` warns when an association or
   composition relation's cardinality is exactly the reverse of the foreign identifiers that carry it: concept A's
   tables bind B's identifier, B's bind none of A's, so each A has one B, yet A's end says `1` / `0..1` and B's

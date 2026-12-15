@@ -239,8 +239,21 @@ def _literal(node) -> str | None:
 # ------------------------------------------------------------------ literal outputs
 
 # A scope the contract names for one branch of a UNION (`union:main:b01`): the last step of
-# that branch's part of a field's derivation.
-_BRANCH_SCOPE = re.compile(r"^union:.+:b\d+$")
+# that branch's part of a field's derivation. The union's own scope is what precedes `:bNN`.
+_BRANCH_SCOPE = re.compile(r"^(union:.+):b\d+$")
+
+
+def branch_union(step: dict) -> str | None:
+    """The scope of the UNION whose branch ``step`` ends (``union:main`` for a step at
+    ``union:main:b01``); ``None`` when the step ends no branch.
+
+    The one test both :func:`literal_outputs` and :func:`union_segments` use for "the
+    last step of a branch". They cut differently on purpose: ``literal_outputs`` at every
+    branch, nested ones included, because each leaf branch decides what it writes;
+    ``union_segments`` only at the branches of the union the column's value leaves by.
+    """
+    match = _BRANCH_SCOPE.match(str(step.get("scope_id") or ""))
+    return match.group(1) if match else None
 
 
 def literal_outputs(field: dict) -> tuple[list[str], bool]:
@@ -261,7 +274,7 @@ def literal_outputs(field: dict) -> tuple[list[str], bool]:
     segments, current = [], []
     for step in field.get("derivation") or []:
         current.append(step)
-        if _BRANCH_SCOPE.match(str(step.get("scope_id") or "")):
+        if branch_union(step):
             segments.append(current)
             current = []
     above = _deciding_step(current)
@@ -274,6 +287,73 @@ def literal_outputs(field: dict) -> tuple[list[str], bool]:
         literals += [value for value in found if value not in literals]
         constant_only = constant_only and constant
     return literals, constant_only and bool(literals)
+
+
+def union_segments(derivation: list[dict]) -> list[dict]:
+    """The branches of the UNION a field's value leaves by, each with its own steps.
+
+    ``[{"branch": scope, "label"?: ..., "from": i, "to": j, "segments"?: [...]}, ...]``,
+    ``from`` / ``to`` a half-open range of ``derivation``; ``[]`` when the field is not cut.
+    A branch's steps are cut again the same way when they hold a union of their own.
+
+    Cut only when the structure says so, never from the words: a step U of type
+    ``union`` with scope S such that
+
+    1. two or more steps before U end a branch of S (:func:`branch_union`), each branch once;
+    2. the last of them is the step right before U;
+    3. after U come only pass-throughs (:data:`PASS_THROUGH_STEPS`), none of them ending a
+       branch -- so a union read twice, two unions side by side, or a CASE / aggregate
+       above the union are left uncut, and of an inner and an outer union only the outer
+       one qualifies.
+
+    The steps from the start to the first branch's end are that branch's, and so on.
+    """
+    ends = _branch_ends(derivation)
+    if ends is None:
+        return []
+    segments, start = [], 0
+    for end in ends:
+        step = derivation[end]
+        segment = {"branch": str(step["scope_id"])}
+        label = (step.get("branch") or {}).get("label") if isinstance(step.get("branch"), dict) else None
+        if label:
+            segment["label"] = str(label)
+        segment.update({"from": start, "to": end + 1})
+        # The branch's own last step ends a branch of *this* union: leave it out, so a
+        # union inside the branch is followed by pass-throughs only -- when it is one
+        # itself. A CASE ending the branch may combine the inner union with another
+        # input, whose steps would then fall into the inner union's first branch.
+        passes_on = str(step.get("step_type")) in PASS_THROUGH_STEPS
+        inner = union_segments(derivation[start:end]) if passes_on else []
+        if inner:
+            segment["segments"] = [_shifted(part, start) for part in inner]
+        segments.append(segment)
+        start = end + 1
+    return segments
+
+
+def _branch_ends(steps: list[dict]) -> list[int] | None:
+    for index in range(len(steps) - 1, -1, -1):
+        step = steps[index]
+        if str(step.get("step_type")) != "union":
+            continue
+        after = steps[index + 1:]
+        if any(branch_union(later) or str(later.get("step_type")) not in PASS_THROUGH_STEPS
+               for later in after):
+            continue
+        scope = str(step.get("scope_id") or "")
+        ends = [position for position in range(index) if branch_union(steps[position]) == scope]
+        names = [str(steps[position]["scope_id"]) for position in ends]
+        if len(ends) >= 2 and len(set(names)) == len(names) and ends[-1] == index - 1:
+            return ends
+    return None
+
+
+def _shifted(segment: dict, offset: int) -> dict:
+    moved = dict(segment, **{"from": segment["from"] + offset, "to": segment["to"] + offset})
+    if "segments" in segment:
+        moved["segments"] = [_shifted(part, offset) for part in segment["segments"]]
+    return moved
 
 
 def _deciding_step(steps: list[dict]) -> dict | None:

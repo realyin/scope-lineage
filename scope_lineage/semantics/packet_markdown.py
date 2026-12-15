@@ -683,11 +683,51 @@ def _steps(producer: dict, later: str = "") -> str:
     parts += [f"注释：{'；'.join(comments)}"] if comments else []
     steps = [str(step) for step in producer["steps"]]
     if len("；".join(steps)) > STEPS_CELL_LIMIT:
-        steps = [_pass_throughs_only(steps) or _computing_steps(steps) or _last_step(steps)]
+        segments = producer.get("union_segments") or []
+        if segments and not _pass_throughs_only(steps) and _computing_steps(steps):
+            steps = [_by_branch(steps, segments)]
+        else:
+            steps = [_pass_throughs_only(steps) or _computing_steps(steps) or _last_step(steps)]
     return _text("；".join([*parts, *steps]))
 
 
-def _computing_steps(steps: list[str]) -> str:
+def _by_branch(steps: list[str], segments: list[dict]) -> str:
+    """A long chain of a UNION column, branch by branch (``producers[].union_segments``).
+
+    ``计算步骤`` over the whole chain drops the pass-throughs, so a branch that only
+    projects a column vanishes and the cell reads as if every row held the constant
+    another branch writes. Each branch says what it does instead: its steps whole when
+    they fit, else its own branches when it holds a union, else the same three
+    short forms a cell has -- a chain of pass-throughs names the column it reads.
+    """
+    return (f"按分支：{'。'.join(_branch_part(steps, segment) for segment in segments)}"
+            f"（{_FULL_CHAIN}）")
+
+
+def _branch_part(steps: list[str], segment: dict) -> str:
+    own = steps[segment["from"]:segment["to"]]
+    return f"{_branch_name(segment)}：{_segment_steps(steps, segment, own)}"
+
+
+def _segment_steps(steps: list[str], segment: dict, own: list[str]) -> str:
+    if len("；".join(own)) <= STEPS_CELL_LIMIT:
+        return "；".join(own)
+    if segment.get("segments"):
+        inner = " / ".join(_branch_part(steps, part) for part in segment["segments"])
+        return f"内层按分支：{inner}"
+    if all(step.startswith(tuple(PASS_THROUGH_TEXT_PREFIXES.values())) for step in own):
+        return own[0]
+    return _computing_steps(own, tail=False) or _last_step(own, tail=False)
+
+
+def _branch_name(segment: dict) -> str:
+    """``分支 b01（ods.a）``: the branch's number, and what the contract labels it."""
+    number = str(segment["branch"]).rsplit(":", 1)[-1]
+    label = segment.get("label")
+    return f"分支 {number}（{label}）" if label else f"分支 {number}"
+
+
+def _computing_steps(steps: list[str], tail: bool = True) -> str:
     """``计算步骤：…`` -- the chain without its pass-throughs, each text once; "" if too long.
 
     ``packet.json`` keeps a step as words only, so a pass-through is told by the prefix
@@ -701,7 +741,7 @@ def _computing_steps(steps: list[str]) -> str:
     left_out = f"略去 {len(steps) - len(computing)} 个直接投影 / 合并步骤"
     if len(computing) > len(unique):
         left_out += f"、{len(computing) - len(unique)} 个重复步骤"
-    return f"计算步骤：{'；'.join(unique)}（{left_out}；{_FULL_CHAIN}）"
+    return f"计算步骤：{'；'.join(unique)}（{left_out}{'；' + _FULL_CHAIN if tail else ''}）"
 
 
 def _pass_throughs_only(steps: list[str]) -> str:
@@ -711,10 +751,10 @@ def _pass_throughs_only(steps: list[str]) -> str:
     return f"全部 {len(steps)} 步都是直接投影 / 合并，没有计算步骤（来源见「来源列」；{_FULL_CHAIN}）"
 
 
-def _last_step(steps: list[str]) -> str:
+def _last_step(steps: list[str], tail: bool = True) -> str:
     last = steps[-1]
     last = last if len(last) <= STEPS_CELL_LIMIT else last[:STEPS_CELL_LIMIT] + "…"
-    return f"末层：{last}（共 {len(steps)} 步；{_FULL_CHAIN}）"
+    return f"末层：{last}（共 {len(steps)} 步{'；' + _FULL_CHAIN if tail else ''}）"
 
 
 # D-G4. SQLGlot writes FROM_UNIXTIME / UNIX_TIMESTAMP without a format argument equal to
