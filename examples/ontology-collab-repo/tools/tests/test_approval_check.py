@@ -163,3 +163,34 @@ class MergeBlockersTest(unittest.TestCase):
 
     def test_unknown_fields_do_not_block(self):
         self.assertEqual(approval_check.merge_blockers({}), [])
+
+
+def report_diff(path, lines):
+    body = "\n".join("+" + line for line in lines)
+    return (f"diff --git a/{path} b/{path}\nnew file mode 100644\nindex 0000000..abc1234\n"
+            f"--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{len(lines)} @@\n{body}\n")
+
+
+class ReportNoteLinesTest(unittest.TestCase):
+    REPORT = "semantics/billing/reports/2026-12-14-r1/catalog_check.txt"
+
+    def lines(self, units, finding="0 finding(s)"):
+        return [f"供人看（不计入）：{len(units)} 个度量属性没有单位", *[f"  {u}" for u in units],
+                "== 漏做", "  attr:x.y 缺单位", finding]
+
+    def test_note_block_from_other_domains_does_not_count(self):
+        a = fingerprint(report_diff(self.REPORT, self.lines(["attr:a.b"])))
+        b = fingerprint(report_diff(self.REPORT, self.lines(["attr:a.b", "attr:other.c", "attr:other.d"])))
+        self.assertEqual(a, b)
+
+    def test_counted_lines_still_count(self):
+        a = fingerprint(report_diff(self.REPORT, self.lines(["attr:a.b"])))
+        self.assertNotEqual(a, fingerprint(report_diff(self.REPORT, self.lines(["attr:a.b"], "1 finding(s)"))))
+        changed = self.lines(["attr:a.b"])
+        changed[3] = "  attr:x.z 缺单位"
+        self.assertNotEqual(a, fingerprint(report_diff(self.REPORT, changed)))
+
+    def test_other_files_keep_every_line(self):
+        path = "semantics/billing/docs/t.json"
+        a = fingerprint(report_diff(path, self.lines(["attr:a.b"])))
+        self.assertNotEqual(a, fingerprint(report_diff(path, self.lines(["attr:a.b", "attr:c.d"]))))

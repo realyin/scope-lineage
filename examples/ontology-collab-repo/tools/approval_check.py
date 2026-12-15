@@ -35,11 +35,32 @@ CHECK_FILES = (".gitlab-ci.yml", "tools/", "vendor/", "owners.json")
 
 # ---------- 改动指纹（纯函数，见 tests/test_approval_check.py） ----------
 
+REPORT_CHECK = re.compile(r"^semantics/[^/]+/reports/[^/]+/catalog_check\.txt$")
+NOTE_HEAD = "供人看（不计入）"
+
+
 def fingerprint(diff_text: str) -> str:
-    """`git diff -U0` 的输出去掉 @@ 行和 index 行；二进制文件用 index 行里的新对象号代替。"""
+    """`git diff -U0` 的输出去掉 @@ 行和 index 行；二进制文件用 index 行里的新对象号代替。
+
+    本轮报告里的漏做检查（semantics/<域>/reports/<轮次>/catalog_check.txt）：「供人看（不计入）」那几段不算。
+    它们列的是整个目录的提示（例如别的域新加的属性没有单位），变基后会跟着 main 变，和批准的人看过的本轮改动无关；
+    计入的发现和末行照常比。报告在一轮里总是新文件，整份都在 diff 里，分段认得出来。
+    """
     out: list[str] = []
     new_blob = ""
+    in_report = in_note = False
     for line in diff_text.splitlines():
+        if line.startswith("diff --git "):
+            path = line.split(" b/", 1)[-1]
+            in_report, in_note = bool(REPORT_CHECK.match(path)), False
+        elif in_report and line[:1] in "+-" and not line.startswith(("+++", "---")):
+            text = line[1:]
+            if text.startswith(NOTE_HEAD):
+                in_note = True
+                continue
+            if in_note and text.startswith("  "):
+                continue
+            in_note = False
         if line.startswith("index "):
             m = re.match(r"index [0-9a-f]+\.\.([0-9a-f]+)", line)
             new_blob = m.group(1) if m else ""
