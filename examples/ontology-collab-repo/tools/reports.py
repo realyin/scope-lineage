@@ -142,7 +142,7 @@ def valid_reports(problems: list) -> set:
 
 def changed_since(commit: str):
     """改过的文件；对比的提交不存在（例如仓库的第一个提交）时返回 None。"""
-    done = subprocess.run(["git", "-c", "core.quotePath=false", "diff", "--name-only", f"{commit}...HEAD"],
+    done = subprocess.run(["git", "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", f"{commit}...HEAD"],
                           capture_output=True, text=True, encoding="utf-8")
     if done.returncode != 0:
         return None

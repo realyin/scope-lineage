@@ -128,7 +128,7 @@ def version_fingerprint(v) -> str | None:
 
 
 def changed_files(base: str, head: str) -> list[str]:
-    return [l for l in git("diff", "--name-only", f"{base}...{head}").splitlines() if l]
+    return [l for l in git("diff", "--name-only", "--no-renames", f"{base}...{head}").splitlines() if l]
 
 
 # ---------- 判定 ----------
