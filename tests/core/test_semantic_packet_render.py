@@ -374,7 +374,9 @@ def test_a_table_joined_twice_names_both_outer_joins() -> None:
     assert _join_cells(packet)[inner["id"]].startswith(f"在 {first['id']}、{second['id']} 右侧内部")
 
 
-def test_a_join_below_an_aggregate_whose_outer_join_has_no_verdict() -> None:
+def test_a_join_below_an_aggregate_gets_an_anchor_verdict() -> None:
+    # h9: this used to pin the symptom -- the outer JOIN under ROOT's GROUP BY had no
+    # verdict and read 「工具未判定」. Every aggregate's input subtree is judged now.
     packet = _pack(
         "INSERT OVERWRITE TABLE dw.t_out SELECT t.k, max(t.v) AS v FROM ("
         " SELECT a.k, d.v FROM ods.a a LEFT JOIN ("
@@ -382,12 +384,21 @@ def test_a_join_below_an_aggregate_whose_outer_join_has_no_verdict() -> None:
         "  ON a.k = d.k) t GROUP BY t.k"
     )
     inner, outer = _rules(packet, "join")
-    assert inner["fan_out"] is not None and outer["fan_out"] is None
-    assert outer["below_aggregate"] == "ROOT" and "inside" not in outer
-    assert "below_aggregate" not in inner
-    assert _join_cells(packet)[outer["id"]] == (
-        "位于聚合 `ROOT` 之下：不复制输出行，可能放大聚合值；工具未判定"
+    assert inner["fan_out"]["path"] == outer["fan_out"]["path"] == "anchor"
+    assert outer["verdict_aggregate"] == "ROOT"
+    assert all("below_aggregate" not in rule and "inside" not in rule for rule in (inner, outer))
+    assert _join_cells(packet)[outer["id"]].startswith(
+        f"{outer['fan_out']['status']}（位于聚合 `ROOT` 之下，不复制输出行；"
+        "右侧未证按连接键唯一：聚合前的行可能重复）："
     )
+
+
+def test_a_join_below_an_aggregate_without_a_verdict_still_says_where_it_sits() -> None:
+    # The fallback note stays for a JOIN the profile did not judge.
+    from scope_lineage.semantics.packet_markdown import _fan_out
+
+    rule = {"kind": "join", "fan_out": None, "below_aggregate": "ROOT", "scope": "subq:z"}
+    assert _fan_out(rule) == "位于聚合 `ROOT` 之下：不复制输出行，可能放大聚合值；工具未判定"
 
 
 def test_an_undecided_join_with_nothing_to_say_is_undecided() -> None:

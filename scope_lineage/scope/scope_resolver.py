@@ -332,6 +332,38 @@ def _lateral_function_name(inner: exp.Expression) -> str:
     return str(key).upper()
 
 
+#: Spark's row generators that read the input row, by name. Source: Spark 4.0.0
+#: ``FunctionRegistry.scala`` -- the eight names ``FunctionRegistry.expressions`` builds
+#: a ``Generator`` for (explode, explode_outer, posexplode, posexplode_outer, inline,
+#: inline_outer, stack, json_tuple), plus the two ``TableFunctionRegistry.logicalPlans``
+#: builds from a generator over its input (variant_explode, variant_explode_outer). The
+#: same table's collations and sql_keywords read no input row and range is no generator,
+#: so they are not here. sqlglot parses some of these to classes (``exp.Explode``,
+#: ``exp.Inline`` …) and leaves the rest as ``exp.Anonymous``; this list names the latter.
+GENERATOR_NAMES = frozenset({
+    "explode", "explode_outer", "posexplode", "posexplode_outer",
+    "inline", "inline_outer", "stack", "json_tuple",
+    "variant_explode", "variant_explode_outer",
+})
+
+
+def projection_generator(projection: exp.Expression) -> str | None:
+    """The generator a SELECT-list item calls at its top, lower-cased, or None.
+
+    ``posexplode(a) AS (p, w)`` parses to ``Aliases`` and ``explode(a) AS w`` to
+    ``Alias``; both are unwrapped, as are parentheses. Spark accepts a generator only at
+    the top of a SELECT item, so a call nested in another expression is not read.
+    """
+    node = projection
+    while isinstance(node, (exp.Alias, exp.Aliases, exp.Paren)):
+        node = node.this
+    if isinstance(node, (exp.UDTF, exp.Inline)):
+        return (node.sql_name() if isinstance(node, exp.Func) else str(node.key)).lower()
+    if isinstance(node, exp.Anonymous) and str(node.name).lower() in GENERATOR_NAMES:
+        return str(node.name).lower()
+    return None
+
+
 def _infer_lateral_output_names(inner: exp.Expression | None) -> list[str]:
     if isinstance(inner, exp.Posexplode):
         return ["pos", "col"]

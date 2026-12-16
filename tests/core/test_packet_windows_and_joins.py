@@ -140,14 +140,21 @@ def test_a_lead_window_is_a_row_no_join_names_and_the_narrower_lead_hangs_on_it(
 
 
 def test_a_verdict_under_an_aggregate_says_where_it_sits() -> None:
+    # h9: every aggregate's input subtree is judged, so both JOINs under an aggregate have a
+    # verdict now; each names its own aggregate. The one inside the SUM's argument keeps the
+    # "may count twice" sentence, the one that only feeds the aggregate's rows does not.
     packet = _pack(UNDER_AGGREGATE)
-    (inner,) = [rule for rule in _rules(packet, "join")
-                if (rule.get("fan_out") or {}).get("path") not in (None, "grain")]
-    assert inner["verdict_aggregate"] == "subq:b"
+    below = {rule["scope"]: rule for rule in _rules(packet, "join")
+             if (rule.get("fan_out") or {}).get("path") not in (None, "grain")}
+    assert sorted(below) == ["subq:b", "subq:s"]
+    inner, feeding = below["subq:b"], below["subq:s"]
+    assert inner["verdict_aggregate"] == "subq:b" and inner["fan_out"]["path"] == "argument"
     assert "below_aggregate" not in inner
-    cell = _row(packet, inner["id"])[6]
     status = inner["fan_out"]["status"]
-    assert cell.startswith(f"{status}（位于聚合 `subq:b` 之下：不复制输出行，可能让聚合值重复计入）：")
+    assert _row(packet, inner["id"])[6].startswith(
+        f"{status}（位于聚合 `subq:b` 之下：不复制输出行，可能让聚合值重复计入）：")
+    assert feeding["verdict_aggregate"] == "subq:s" and feeding["fan_out"]["path"] == "anchor"
+    assert _row(packet, feeding["id"])[6].startswith("safe（位于聚合 `subq:s` 之下，不复制输出行）：")
 
 
 def test_a_grain_path_verdict_reads_as_before() -> None:

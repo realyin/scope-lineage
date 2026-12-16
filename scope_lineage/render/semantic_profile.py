@@ -3742,7 +3742,7 @@ def _build_output_shape(
         visited,
         metric_argument_scopes,
         _card_lookup(table_cards),
-        metric_anchor_scopes,
+        [*metric_anchor_scopes, *_aggregated_input_scopes(document)],
     )
     risks = [risk for risk, _level in decided]
     keys, unexposed, key_evidence, confidence = _key_block(document, grain, decided)
@@ -4344,6 +4344,23 @@ def _is_merge(document: dict) -> bool:
     return str(document.get("stmt_kind")) == "MERGE"
 
 
+def _aggregated_input_scopes(document: dict) -> list[str]:
+    """Every scope whose rows feed an aggregating scope, at any depth (h9 section A).
+
+    A JOIN there does not copy output rows but feeds an aggregate, so it is judged on the
+    ``anchor`` path. This is a structural fact; it used to be derived from metrics -- the
+    inputs of the aggregate a metric is anchored to, less that metric's own grain path --
+    which left a JOIN on a metric's grain path, or under an aggregate no metric anchors
+    to (the earlier branch of a UNION of aggregates), unjudged.
+    """
+    return [
+        item
+        for scope_id in _scopes(document)
+        if _is_aggregating_scope(document, scope_id)
+        for item in _input_subtree(document, scope_id)
+    ]
+
+
 def _classify_shape(document: dict) -> tuple[str, list[str]]:
     """R2, by priority. Anything the structure does not prove stays ``unknown``."""
     if _ROOT not in _scopes(document):
@@ -4355,9 +4372,14 @@ def _classify_shape(document: dict) -> tuple[str, list[str]]:
     aggregating = _blocks_of_type(document, _ROOT, "group_by") or _blocks_of_type(
         document, _ROOT, "aggregate"
     )
-    if aggregating:
+    # A SELECT-list expansion runs after ROOT's GROUP BY and its rn = 1 filter, so neither
+    # leaves one row per key; a DISTINCT runs after it and still does.
+    late = _row_expansions(document, _ROOT, after_select=True)
+    if aggregating and not late:
         return SHAPE_AGGREGATED, _block_ids(aggregating)
     dedup = _root_dedup_evidence(document)
+    if late and not _blocks_of_type(document, _ROOT, "distinct"):
+        dedup = []
     if dedup:
         return SHAPE_DEDUPLICATED, dedup
     if _root_reads_only_union_scopes(document):
@@ -4429,6 +4451,10 @@ def _root_dedup_evidence(document: dict) -> list[str]:
     evidence: list[str] = []
     for scope_id, block_id, spec in _ranking_window_specifications(document):
         if scope_id not in driving:
+            continue
+        if scope_id != _ROOT and _row_expansions(document, _ROOT):
+            # The ranking numbered the rows below ROOT; ROOT's own expansion (an UNPIVOT
+            # on its FROM item) turns each kept row into several before ROOT filters.
             continue
         output = str(spec.get("output_field") or "")
         for entry in spec.get("filter_after_window") or []:
@@ -4686,6 +4712,11 @@ def _scope_grain(
     aggregating = _blocks_of_type(document, scope_id, "group_by") or _blocks_of_type(
         document, scope_id, "aggregate"
     )
+    late = _row_expansions(document, scope_id, after_select=True)
+    if aggregating and late:
+        # The SELECT list expands the grouped rows again: the GROUP BY keys no longer
+        # name one row each.
+        return BASIS_UNKNOWN, [], [_expansion_reason(scope_id, late)], None
     if aggregating:
         keys = _aggregation_logical_keys(document, scope_id) or []
         # B10: no GROUP BY clause at all is an *empty grouping set*, not a missing key
@@ -4785,6 +4816,9 @@ def _grain_blocker(document: dict, scope_id: str, types: set) -> str | None:
         return f"{scope_id} 含 UNION（行数为各分支之和，非单一上游行数）"
     if _has_lateral_view(document, scope_id):
         return f"{scope_id} 含 LATERAL VIEW（行数展开）"
+    expanding = _row_expansions(document, scope_id)
+    if expanding:
+        return _expansion_reason(scope_id, expanding)
     inputs = _scope_inputs(document, scope_id)
     expanded = [item for item in inputs if _has_lateral_view(document, item)]
     if expanded:
@@ -4792,6 +4826,25 @@ def _grain_blocker(document: dict, scope_id: str, types: set) -> str | None:
     if _AMBIGUOUS in inputs:
         return f"{scope_id} 的输入含 {_AMBIGUOUS}（裸列多源歧义），驱动输入无从判定"
     return None
+
+
+def _row_expansions(document: dict, scope_id: str, *, after_select: bool = False) -> list[dict]:
+    """The contract's ``row_expansion`` blocks on this scope: one row becomes several.
+
+    A SELECT-list generator, a TRANSFORM script or an UNPIVOT. UNPIVOT expands the FROM
+    item, before the same scope's WHERE, GROUP BY and windows; a SELECT-list generator
+    and a TRANSFORM expand after them. ``after_select`` keeps only the latter. A ranking
+    computed *below* the scope is before either (see :func:`_root_dedup_evidence`).
+    """
+    blocks = _blocks_of_type(document, scope_id, "row_expansion")
+    if after_select:
+        blocks = [block for block in blocks if str(block.get("subtype")) != "unpivot"]
+    return blocks
+
+
+def _expansion_reason(scope_id: str, blocks: Sequence[dict]) -> str:
+    names = "、".join(dict.fromkeys(str(block.get("subtype")) for block in blocks))
+    return f"{scope_id} 含 {names}（一行展开为多行）"
 
 
 def _has_lateral_view(document: dict, scope_id: str) -> bool:
@@ -5201,8 +5254,12 @@ def _carries_column_unchanged(document: dict, scope_id: str, column: str) -> boo
 
 
 def _bare_column_name(text) -> str | None:
-    """The unqualified name when ``text`` is a column reference, else None."""
-    value = _normalized_expression(text or "")
+    """The unqualified name when ``text`` is a column reference, else None.
+
+    The contract keeps an expression's inline comments in its text; ``a.k /* note */`` is
+    still the column ``k``.
+    """
+    value = _normalized_expression(_without_comments(text or ""))
     if not value or not _BARE_COLUMN.fullmatch(value):
         return None
     return value.split(".")[-1].strip('`"').lower()
@@ -5794,6 +5851,10 @@ def _fan_out_verdict(
         return "unknown", _uncarded_physical_reason(right, detail, card_lookup), None, None, []
     if right not in _scopes(document):
         return "unknown", f"右侧 {right} 不是本语句的 scope，无唯一性事实", None, None, []
+    late = _row_expansions(document, right, after_select=True)
+    if late:
+        # Every proof below is about the rows before the SELECT list expands them.
+        return "risk", f"右侧 {_expansion_reason(right, late)}，按连接键唯一未证", None, None, []
     columns = _join_side_columns(detail, "right")
     if not columns:
         # A right side that aggregates with no GROUP BY is one row whatever the ON clause
@@ -5807,6 +5868,9 @@ def _fan_out_verdict(
     grouped = _grouped_uniqueness(document, right, columns)
     if grouped is not None and grouped[0] == "safe":
         return grouped[0], grouped[1], None, None, grouped[2]
+    lower = _lower_grouped_uniqueness(document, right, columns)
+    if lower is not None:
+        return lower[0], lower[1], None, None, lower[2]
     proven = _ranking_uniqueness(document, right, (block_id, detail), columns)
     if proven is not None:
         function, partition, consumer = proven
@@ -5825,8 +5889,17 @@ def _fan_out_verdict(
         carded = _card_verdict(subset[0], detail, card_lookup, subset[1])
         if carded:
             return (*carded, [])
-    fallback = grouped or ("risk", "右侧未被证明按连接键唯一", [])
+    fallback = grouped or ("risk", _unproven_reason(document, right), [])
     return fallback[0], fallback[1], None, None, fallback[2]
+
+
+def _unproven_reason(document: dict, right: str) -> str:
+    """The generic risk sentence, naming the expansion that stopped the proofs if any."""
+    bottom = _single_input_chain(document, right)[-1]
+    expanding = _row_expansions(document, bottom)
+    if expanding:
+        return f"右侧未被证明按连接键唯一：{_expansion_reason(bottom, expanding)}"
+    return "右侧未被证明按连接键唯一"
 
 
 def _row_subset_of_table(
@@ -5876,12 +5949,17 @@ def _fan_out_claim(
         )
     if right not in _scopes(document):
         return None
+    if _row_expansions(document, right, after_select=True):
+        return None
     grouped = _grouped_key_claim(document, right)
     if grouped is not None:
         return grouped
     columns = _join_side_columns(detail, "right")
     if not columns:
         return None
+    lower = _lower_grouped_key_claim(document, right, columns)
+    if lower is not None:
+        return lower
     ranked = _ranking_key_claim(document, right, (block_id, detail), columns)
     listed = ranked or _values_key_claim(document, right, detail, columns)
     if listed is not None or card_lookup is None:
@@ -6338,6 +6416,63 @@ def _grouped_uniqueness(
     ), pinned
 
 
+def _lower_grouped_key_claim(
+    document: dict, scope_id: str, columns: Sequence[str]
+) -> claims.Claim | None:
+    """The GROUP BY sits below the right side, on its single-input chain (h9 B1).
+
+    ``(SELECT a.k1, a.k2 … FROM (… GROUP BY k1, k2) a) r`` is one row per ``(k1, k2)``:
+    every scope from ``r`` down to the grouping scope reads one input and neither joins,
+    groups, deduplicates nor expands rows (:func:`_single_input_chain`), so a row of ``r``
+    is one grouped row. The grouping scope's keys, less those its WHERE pins, are lifted
+    to ``r`` through bare-column projections only (the same lifting the lower ranking
+    proof uses, #21-b); one that cannot be lifted, or is derived on the way, proves
+    nothing. The claim holds when the lifted keys are within the join keys. ``content``
+    is the keys as ``r`` publishes them; the evidence is the grouping scope.
+    """
+    chain = _single_input_chain(document, scope_id)
+    if len(chain) < 2:
+        return None
+    owner = chain[-1]
+    claim = _grouped_key_claim(document, owner)
+    if claim is None:
+        return None
+    level = len(chain) - 1
+    lifted = [_lifted_names(document, chain, level, name)[0] for name in claim.content]
+    if any(name is None for name in lifted):
+        return None
+    if not _comparable(lifted) <= _comparable(columns):
+        return None
+    return claims.Claim(
+        "unique_by",
+        claims.Subject(claims.SUBJECT_QUERY_ROWS, (scope_id,)),
+        tuple(lifted),
+        claims.PROVEN,
+        claim.rule,
+        (owner,),
+        conditions=claim.conditions,
+    )
+
+
+def _lower_grouped_uniqueness(
+    document: dict, scope_id: str, columns: Sequence[str]
+) -> tuple[str, str, list[dict]] | None:
+    """The ``safe`` verdict :func:`_lower_grouped_key_claim` proves, or None."""
+    claim = _lower_grouped_key_claim(document, scope_id, columns)
+    if claim is None:
+        return None
+    owner = claim.evidence[0]
+    if claim.rule == "R-EMPTY-GROUPING":
+        return "safe", f"右侧取自 {owner} 的全表聚合，至多一行", []
+    if not claim.content:
+        return "safe", f"右侧取自 {owner} 的分组行，等值过滤后键集为空，至多一行", list(claim.conditions)
+    # The keys as the grouping scope names them; the claim carries them as lifted.
+    keys = (_grouped_key_claim(document, owner) or claim).content
+    return "safe", (
+        f"右侧取自 {owner} 按 {'、'.join(keys)} GROUP BY 的行，键集原样传到右侧并被连接键覆盖"
+    ), list(claim.conditions)
+
+
 def _grouped_key_claim(document: dict, scope_id: str) -> claims.Claim | None:
     """What a scope's GROUP BY proves about its own rows, or None when it does not group.
 
@@ -6586,7 +6721,7 @@ def _ranking_claim(scope_id: str, spec: dict, consumer: str) -> claims.Claim:
 
 #: What ends a single-input chain: anything that can make one row many, or many one.
 _CHAIN_STOP_TYPES = frozenset(
-    {"join", "group_by", "aggregate", "distinct", "union", "lateral_view"}
+    {"join", "group_by", "aggregate", "distinct", "union", "lateral_view", "row_expansion"}
 )
 
 
@@ -6594,7 +6729,8 @@ def _single_input_chain(document: dict, scope_id: str) -> list[str]:
     """``scope_id`` and the scopes below it, each the only input of the one above.
 
     A scope is descended only when it reads exactly one scope and carries no join,
-    grouping, DISTINCT, UNION or LATERAL VIEW: then every row it publishes is one row of
+    grouping, DISTINCT, UNION, LATERAL VIEW or other row expansion (a SELECT-list
+    generator, TRANSFORM, UNPIVOT): then every row it publishes is one row of
     its input, filtered or renamed, and a uniqueness proven below holds above it. The
     last scope is whatever the descent reached; it is not itself checked.
     """
@@ -7277,6 +7413,13 @@ def _stage_actions(document: dict, scope_id: str, step: dict) -> list[dict]:
 
 def _action_sort_rank(action: dict) -> int:
     return _ACTION_TYPE_RANK.get(str(action.get("type")), len(ACTION_TYPE_ORDER))
+
+
+def _is_aggregating_scope(document: dict, scope_id: str) -> bool:
+    """Whether a scope aggregates: the one test the stage's ``aggregate`` action and the
+    fan-out ``anchor`` list share (h9 section A), so a packet's "below an aggregate" note
+    and the verdict paths name the same scopes."""
+    return _aggregation_anchor(_scope_blocks(document, scope_id)) is not None
 
 
 def _aggregation_anchor(blocks: Sequence[dict]) -> str | None:

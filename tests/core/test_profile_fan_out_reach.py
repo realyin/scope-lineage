@@ -93,7 +93,8 @@ def test_the_walk_does_not_cross_an_aggregation():
         " LEFT JOIN ods.shop b ON a.shop_id = b.shop_id) u GROUP BY u.order_id"
     )
     shape = profile["output_shape"]
-    assert "logic:union:u:b02:join:001" not in _risks(profile)
+    # h9: the JOIN under the GROUP BY is judged (path anchor), never on the grain path.
+    assert _risks(profile)["logic:union:u:b02:join:001"]["path"] != "grain"
     assert shape["grain"]["basis"] == "group_by"
     assert shape["key_confidence"] == "proven"
 
