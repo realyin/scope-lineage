@@ -32,6 +32,13 @@
   page ends with its carrier columns (「承载列：…（n 个）」), or says no column links the ends, or that an end has no
   table. The "does this column carry this relation" judgement is shared by validation, the page and
   `catalog_check.py`, and a test keeps the three the same.
+- **Fix (validate): check 5 cites a subquery filter whose projection `qualify` named.** SQLGlot's `qualify` names
+  every unaliased projection of a subquery after its output name, or `_col_<position>` when it has none, so the
+  lineage renders `NOT EXISTS (select 1 from …)` as ``NOT EXISTS(SELECT 1 AS `1` FROM …)`` and a scalar
+  `(select avg(x) from …)` as `(SELECT AVG(x) AS _col_0 FROM …)`. Check 5 only dropped `col AS col`, so quoting the
+  script cited nothing and quoting the packet was "not in the task SQL". Its comparison form now drops every alias
+  `qualify` would have written itself; an alias that renames (`1 AS flag`) stays. Lineage, packets and
+  `packet_digest` are unchanged; a check 5 result can only go from fail to pass.
 - **Fix (packet): a long UNION column's steps cell says each branch.** 4.1's 「计算步骤」 drops direct projections, so
   a branch that only reads a column vanished and the cell read as if every row held another branch's constant
   (「计算步骤：常量 ''（略去 …）」). `producers[].union_segments` now records where each branch's steps are, cut
