@@ -558,7 +558,7 @@ scope-lineage catalog validate examples/catalog-demo --json
 | `grain_identifier_unbound` | 表现表的 grain 写了一个本表没有任何列绑定的标识（`identifier` 或 `foreign_identifier`）；不检查它是谁的标识，汇总表的粒度本来就可能是别的概念的标识 |
 | `self_reference_relation_unnamed` | 自关联列没写 `relation`，而该概念有两条或更多自关联——说不清它实现哪一条，会被归给每一条 |
 | `relation_cardinality_reversed` | 关系（association / composition，非自关联）的基数与承载它的外部标识正好相反：A 的表绑了 B 的标识、B 的表没绑 A 的，说明每个 A 只对应一个 B，基数却写 A 端「1 / 0..1」、B 端「0..* / 1..*」。绑定写了 `relation` 时只看指名这条关系的绑定。外部标识只在「一」那侧（宽表里的「最近一条某某」）时也会报，读定义判 |
-| `fk_without_relation` | 某列持有另一个概念的标识（`foreign_identifier`，没写 `relation`），两个概念都有表，却没有任何关系（含事件的参与）连着它们——它能承载的关系一条都没有（角色的表可绑承担者的标识，标识也指名以其概念为承担者的角色）。一对概念一条，列出这些列。指向本概念另一实例的列、事件表的列（`catalog_check` 的 `missing_participant` 管）不报。该不该建关系由起草者判断 |
+| `fk_without_relation` | 某列持有另一个概念的标识（`foreign_identifier`，没写 `relation`），两个概念都有表，却没有任何关系（含事件的参与）连着它们——它能承载的关系一条都没有（角色的表可绑承担者的标识，标识也指名以其概念为承担者的角色）。一对概念一条，列出这些列。指向本概念另一实例的列、事件表的列（`catalog_check` 管：指向实体 / 角色的是 `missing_participant`，指向另一个事件的是 `event_reference_without_relation`）不报。该不该建关系由起草者判断 |
 | `duplicate_attribute_name` | 同一概念有两个以上属性名称相同（NFKC、去首尾空白后完全相同）。一组一条，列出 id、绑定的表、定义是否相同。只报，不建议合并或改名 |
 | `unknown_file` | 布局里没有的文件；已忽略 |
 

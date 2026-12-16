@@ -408,8 +408,10 @@ def _foreign_identifiers_without_relation(catalog: Catalog) -> list[Finding]:
     one the column could carry (``binding_carries``: a role's table binds its player's
     identifiers, an identifier names the roles its concept plays). Not warned: a binding
     naming its ``relation``; a column naming another instance of its own concept (an error
-    of its own when no relation runs to itself); an event's table, whose missing
-    participant ``catalog_check`` reports. One warning per pair, listing the columns.
+    of its own when no relation runs to itself); an event's table, which ``catalog_check``
+    reports -- ``missing_participant`` for an entity or a role it points at,
+    ``event_reference_without_relation`` for another event. One warning per pair, listing
+    the columns.
     Whether a relation should be drafted is the drafter's call.
     """
     index = build_index(catalog)

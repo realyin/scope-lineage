@@ -13,6 +13,17 @@
   whose two ends have tables of their own while no foreign identifier column links them rests only on its
   definition. S10g reports it; fix the binding, drop the relation, or clear it with
   `<relation id> carrier skip: <reason>` in `catalog_changes.md`.
+- **Fix (ontology runbook): an event's table pointing at another event no longer asks for a participant.**
+  `missing_participant` told the drafter to list the other event as a participant, which `catalog validate`
+  refuses (only an entity or a role can be one), and no relation between the two events cleared it, so the only
+  way out was rebinding the column as a plain attribute and losing the link. Such a column is now
+  `event_reference_without_relation` in `catalog_check.py`: draft an association (or composition) between the two
+  events, or clear it with `<db.table.column> link skip: <reason>`. A role among the participants now counts for its
+  player's identifier, and `code_attribute_without_relation` on an event's table asks for a relation, not a
+  participant, when the column names another event. Known limitations: one role of an entity among the
+  participants passes every column holding that entity's identifier; one relation between two events clears every
+  column naming the other. A catalog whose drafter already rebound such columns as attributes does not get the
+  link back by itself: rebind them as foreign identifiers and draft the relation in the next rework.
 - **New (catalog): `fk_without_relation` and `duplicate_attribute_name` warnings.** `catalog validate` warns when
   a column holds another concept's identifier while no relation (an event's participation included) joins the two
   concepts, one warning per pair listing the columns; and when two attributes of one concept have the same name
