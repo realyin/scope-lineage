@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- **Fix (catalog): the question board no longer stalls on a large catalog when a pending file is given.** Any
+  pending text, even an empty file, made the pending report build the full search index, and that index re-walked
+  every attribute for every code set. The service passes the pending file's text on every `/api/questions` call, so
+  with `--pending` the business overview page could wait minutes. `CatalogView` now indexes `attributes_coded_by`
+  and `columns_translated_by` once per view (same answers, same order), and the pending report builds the search
+  index only when it has lines to check. Search and catalog pages that ask about every code set get the same saving.
 - **Fix (profile, packet): JOINs under an aggregate are judged; a GROUP BY below a projection proves the right side.**
   - `fan_out_risks[].path = anchor` changes meaning: it is now every JOIN in the input subtree of **any** aggregating
     scope (GROUP BY or an aggregate function, the same test the stage's aggregate action uses), not only the

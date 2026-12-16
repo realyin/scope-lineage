@@ -291,7 +291,8 @@ def pending_report(
         {catalog_table_name(name).lower(): doc for name, doc in semantics.items()}
         if semantics is not None else None
     )
-    find = named_finder(document) if document is not None else None
+    # the search index costs a scan of the whole catalog: only for lines that need it
+    find = named_finder(document) if document is not None and groups else None
     items = []
     for key, group in groups.items():
         item = _item(group, find, documents)
