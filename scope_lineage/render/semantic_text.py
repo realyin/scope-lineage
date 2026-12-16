@@ -1831,18 +1831,47 @@ def describe_join(
     right: str | None,
     key_pairs: Sequence[dict],
     extra_conditions: Sequence[str] = (),
+    outer_branches: Mapping | None = None,
 ) -> str:
-    """``<JOIN 类型> 关联 <右侧>，键 <a = b>[，附加条件 …][，<空值语义>]``."""
+    """``<JOIN 类型> 关联 <右侧>，键 <a = b>[，附加条件 …][，<空值语义>]``.
+
+    A FULL JOIN whose own WHERE decides its branches says what the WHERE keeps instead
+    of the join type's sentence, which is not true of it."""
     parts = [f"{join_type or 'JOIN'} 关联 {right or '未知上游'}"]
     keys = [join_key_text(pair) for pair in key_pairs]
     parts.append(f"键 {'、'.join(keys)}" if keys else "无可证明的连接键")
     extras = [str(item) for item in extra_conditions if item]
     if extras:
         parts.append(f"附加条件 {'、'.join(extras)}")
-    null_semantics = join_null_semantics(join_type)
+    null_semantics = (describe_outer_branches(outer_branches) if outer_branches
+                      else join_null_semantics(join_type))
     if null_semantics:
         parts.append(null_semantics)
     return "，".join(parts)
+
+
+OUTER_BRANCH_WORDS = {"kept": "保留", "dropped": "丢弃", "conditional": "按条件取舍"}
+
+
+def describe_outer_branches(branches: Mapping, by: str | None = None) -> str:
+    """What a FULL JOIN's own WHERE keeps of its three kinds of row, one sentence.
+
+    The profile's join action, its rule's ``null_semantics`` and the packet's 说明 column
+    all say it in these words, so they cannot disagree."""
+    left, right = "、".join(branches["left_aliases"]), "、".join(branches["right_aliases"])
+    exceptions = set(branches.get("null_key_kept") or [])
+
+    def said(name: str, side: str) -> str:
+        text = OUTER_BRANCH_WORDS[branches[name]]
+        if name in exceptions:
+            text += f"（{side} 侧连接键为空的行除外）"
+        return text
+
+    by = by or "同一层的 WHERE"
+    head = f"经{' ' if by[0].isascii() else ''}{by}{' ' if by[-1].isascii() else ''}后"
+    return (f"{head}：只在 {left} 侧有的行{said('left_only', left)}；"
+            f"只在 {right} 侧有的行{said('right_only', right)}；"
+            f"两侧都有的行{OUTER_BRANCH_WORDS[branches['matched']]}")
 
 
 def describe_aggregation(group_by_keys: Sequence[str], calls: Sequence[str]) -> str:

@@ -22,7 +22,11 @@ import re
 from sqlglot import exp
 
 from ..render.markdown_text import cell, expr_span
-from ..render.semantic_text import PASS_THROUGH_TEXT_PREFIXES, parse_expression
+from ..render.semantic_text import (
+    PASS_THROUGH_TEXT_PREFIXES,
+    describe_outer_branches,
+    parse_expression,
+)
 from .packet_context import string_literals
 from .packet_facts import (
     date_partition_columns,
@@ -886,6 +890,14 @@ def _note_position(rule: dict, _context: dict) -> list[str]:
     return [f"在 {'、'.join(joins)} 右侧：不丢目标行，决定右侧{decides}"]
 
 
+def _note_outer_branches(rule: dict, _context: dict) -> list[str]:
+    """Which rows of a FULL JOIN its own scope's WHERE keeps."""
+    branches = rule.get("outer_branches")
+    if not branches:
+        return []
+    return [describe_outer_branches(branches, "、".join(branches.get("decided_by") or []) or None)]
+
+
 def _note_comments(rule: dict, _context: dict) -> list[str]:
     return [f"注释：{'；'.join(rule['sql_comments'])}"] if rule.get("sql_comments") else []
 
@@ -912,6 +924,7 @@ _NOTE_PARTS = (
     _note_text,
     _note_dates,
     _note_position,
+    _note_outer_branches,
     _note_comments,
     _note_switched_off,
     _note_unconsumed,

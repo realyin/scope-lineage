@@ -310,3 +310,15 @@ def merge_block(task: str, statement: dict, rules: list[dict]) -> dict | None:
     if block.get("union_branches"):
         block["union_branches"] = [numbered(branch) for branch in block["union_branches"]]
     return block
+
+
+def mark_outer_branches(rules: list[dict]) -> None:
+    """A FULL JOIN's ``outer_branches.decided_by`` as packet rule numbers."""
+    numbered = {(_statement_key(rule), rule.get(PROFILE_RULE)): rule["id"] for rule in rules
+                if rule.get(PROFILE_RULE)}
+    for rule in rules:
+        branches = rule.get("outer_branches")
+        if branches:
+            key = _statement_key(rule)
+            branches["decided_by"] = [numbered[(key, item)] for item in branches.get("decided_by") or []
+                                      if (key, item) in numbered]

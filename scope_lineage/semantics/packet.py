@@ -24,6 +24,7 @@ from .packet_confirmed import Confirmed
 from .packet_context import _named_after
 from .packet_notes import (
     RightSides,
+    mark_outer_branches,
     mark_right_side_filters,
     mark_undecided_joins,
     mark_unfiltered_rankings,
@@ -533,6 +534,7 @@ def _packet(table: str, statements: list[tuple[str, dict]], corpus: _Corpus,
     mark_verdict_paths(rules, statements)
     mark_unfiltered_rankings(rules, statements)
     mark_right_side_filters(rules, statements, corpus.right_sides)
+    mark_outer_branches(rules)
     target = target_section(table, statements, corpus)
     feeders = feeding_statements(statements, corpus.script)
     feeder_rules = [rule for task, statement, _table in feeders

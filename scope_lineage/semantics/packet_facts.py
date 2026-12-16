@@ -220,6 +220,9 @@ def _profile_rule(task: str, statement: dict, rule: dict) -> dict:
     }
     if rule.get("join_type"):
         entry["join_type"] = rule["join_type"]
+    if rule.get("outer_branches"):
+        # `decided_by` names profile rules until the packet numbers them.
+        entry["outer_branches"] = dict(rule["outer_branches"])
     if entry["kind"] == "merge_when":
         entry["text"] = describe_merge_when(
             rule.get("clause"), rule.get("action"), rule.get("expression"))
