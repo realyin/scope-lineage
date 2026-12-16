@@ -10,8 +10,8 @@ cannot relate the two, so check 5 compares *forms*:
 - a fragment's forms are its loose text (:func:`normalize_sql`) and, when SQLGlot parses
   it, the text SQLGlot renders for it in the lineage's dialect -- once as is and once
   without the echo aliases ``qualify`` adds inside a subquery (``follow_no AS follow_no``,
-  ``sales AS sales``), so the script's ``x IN (SELECT follow_no FROM sales)`` and the
-  lineage's qualified rendering of it meet;
+  ``1 AS `1```, ``AVG(amt) AS _col_0``, ``sales AS sales``), so the script's
+  ``x IN (SELECT follow_no FROM sales)`` and the lineage's qualified rendering of it meet;
 - the task SQL's forms are its loose text, its rendered text, and one *unit* per WHERE,
   HAVING and ON predicate and per conjunct of each: the unit rendered as written and with
   every column a derived table or CTE computes replaced by the expression behind it.
@@ -230,14 +230,16 @@ def _rendered(fragment: str) -> list[str]:
 
 
 def _without_echo_aliases(tree):
-    """A copy without aliases that only repeat a name: ``col AS col``, ``tbl AS tbl``.
+    """A copy without the aliases ``qualify`` would have written itself.
 
-    ``qualify`` writes them on every projection and table of a subquery; they change no
-    meaning, and a script never needs to spell them. An alias that renames stays.
+    ``qualify`` names every unaliased projection of a subquery after its output name
+    (``col AS col``, ``1 AS `1```, ``CAST(k AS STRING) AS k``) or, when it has none, after
+    its position (``AVG(amt) AS _col_0``), and every table after itself (``tbl AS tbl``).
+    They change no meaning, and a script never needs to spell them. An alias that renames
+    stays: ``1 AS flag`` is not ``1``.
     """
     def drop(node):
-        if (isinstance(node, exp.Alias) and isinstance(node.this, exp.Column)
-                and node.this.name.lower() == node.alias.lower()):
+        if isinstance(node, exp.Alias) and node.alias.lower() == _qualify_name(node):
             return node.this
         if (isinstance(node, exp.TableAlias) and not node.columns
                 and isinstance(node.parent, exp.Table)
@@ -246,6 +248,20 @@ def _without_echo_aliases(tree):
         return node
 
     return tree.copy().transform(drop)
+
+
+def _qualify_name(alias) -> str:
+    """The name ``qualify`` gives the aliased projection when it has none, lower case.
+
+    SQLGlot's ``qualify_outputs`` rule: the projection's ``output_name``, else
+    ``_col_<its position in the SELECT list>``.
+    """
+    if alias.this.output_name:
+        return alias.this.output_name.lower()
+    select = alias.parent
+    if isinstance(select, exp.Select) and alias.arg_key == "expressions":
+        return f"_col_{select.expressions.index(alias)}"
+    return ""
 
 
 @lru_cache(maxsize=64)
