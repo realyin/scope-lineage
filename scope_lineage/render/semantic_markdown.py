@@ -305,6 +305,7 @@ _PARTITION_MODE_LABELS = {
     "static": "静态分区",
     "dynamic": "动态分区",
     "mixed": "混合分区",
+    "no_clause": "无 PARTITION 子句的动态分区",
 }
 
 # Section 7, verbatim. The only lines in the document that restate no contract value.

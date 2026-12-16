@@ -148,9 +148,13 @@ scope-lineage catalog render out/catalog/ontology.json --out out/pages \
 - 4.2 的「说明」在规则文字之后写规则表达式里本任务日期字面量与期望日期的偏移，如「日期字面量 '20250115'（期望
   日期 −1 天）」。口径同 2.x 的 `date_literals`：只给偏移，不说哪个是批次日。SQL 取自调度模板的任务没有偏移，写「写死的日期字面量 '20250115'」：模板里没有被参数替换的值，不随运行日变化。
 
-每张输入表带上第 9 项检查要用的事实：`partition_read`（只取一个分区为 `equality`；每个分区过滤都是等值或全由
-字面量组成的 `IN`、合起来不止一个值时为 `multi_equality`，即读几个固定分区；其余为 `range`；不过滤为
-`none`）及其依据 `partition_filters`；`date_filters`（落在日期、时间类列上的非分区过滤）；`name_convention`
+每张输入表带上第 9 项检查要用的事实：`partition_read`（只取一个分区为 `equality`；每个分区过滤都是等值、全由
+字面量组成的 `IN`、或同一分区列的若干等值用 OR 连起来（`dt = 'a' OR dt = 'b'`），合起来不止一个值时为
+`multi_equality`，即读几个固定分区；其余为 `range`；不过滤为 `none`。按解析后的条件判断，不按字符：等值指顶层是
+「分区列（裸列，可带限定名）= 字面量、参数或只由常量算出的一天（如 `CONCAT(SUBSTRING('${dt}', 1, 6), '05')`）」；
+`NOT`、函数包住分区列、`IS NULL`、`LIKE`、OR 里混了别的列或不等式、右侧引用列或子查询都不算，判 `range`；注释不参与判断。
+已知限制：一对一的函数包住分区列（`CAST(dt AS STRING) = …`、`TO_DATE(dt) = …`）其实只读一个分区，也保守判 `range`；
+不带引号的参数（`@dt`、`${dt}`）在「读 N 个固定分区」的取值里写成 `${dt}`，带引号的 `'${dt}'` 照原文）及其依据 `partition_filters`；`date_filters`（落在日期、时间类列上的非分区过滤）；`name_convention`
 （表名以调用方 `--domain-profile` 的 `table_name_convention` 里的 `_<后缀>` 结尾时为 `full` 或 `incremental`，其余
 `unknown`；没有配置约定时一律 `unknown`）——这是数仓的命名约定，不是本工具的规则，公开出来让读者看到检查的前提。`full_snapshot` 即以 `equality` 方式读取的 `full` 表；它为假时，`packet.md` 写明原因：
 `不适用（非分区表）`、`未证明（未见分区条件）`、`否（读 N 个固定分区 …）`（`full` 表另加「每个分区是一份快照，
@@ -231,7 +235,7 @@ R6）与 `values`（过滤所在 scope 沿单输入链读到内联 VALUES 列表
 | `tasks[]` | `writes` | 脚本写入不止一条时出现：任务每条写入语句的 `{statement_id, statement_index, table}`，按脚本顺序（含写中间表的语句）。`packet.md` 据此在 SQL 块里每条写入语句前加一行 `-- [stmt:NNN] 写 <表>`；语句原文里找不到该表名时不加 |
 | `inputs[]` | `via` | 同一任务里写目标表之前、经中间表喂给目标语句（可传递）的写入语句读的表，也列为输入：`[{task, statement_id, writes}]` 说明是哪条语句读它、写进哪张中间表。分区读取、日期过滤与列用法照直接输入一样给出；角色不合并（那是中间表的角色）。`packet.md` 在「在本表的作用」行后写「经同任务中间语句读入：`stmt:NNN` 写 `<表>`」 |
 | `inputs[]` | `producer_header` | 语料里生产该输入的任务，其 SQL 头注释写的主键、存储设计、分区设计、生命周期、数据规模：`[{task, primary_key?, storage?, partition_design?, lifecycle?, volume?}]`。是作者说法，不是 SQL 事实；输入即目标表本身、或头注释点名的是该任务写的另一张表时不出现 |
-| `lineage.partition[]` | `select_values` | 动态分区列（`PARTITION (dt)`）由 SELECT 只写常量时（`'${bizdate}' AS dt`，每个 UNION 分支一条），这些常量：`{列: [字面量…]}`。MERGE 没有 PARTITION 子句：`columns` 取目标表元数据的分区列，`mode` 为 `merge_row_values`（按写入行的分区列值落分区），常量只取 not matched（INSERT）分支 |
+| `lineage.partition[]` | `select_values` | 动态分区列（`PARTITION (dt)`）由 SELECT 只写常量时（`'${bizdate}' AS dt`，每个 UNION 分支一条），这些常量：`{列: [字面量…]}`。MERGE 没有 PARTITION 子句：`columns` 取目标表元数据的分区列，`mode` 为 `merge_row_values`（按写入行的分区列值落分区），常量只取 not matched（INSERT）分支。INSERT 没有 PARTITION 子句、目标表元数据有分区列时，`mode` 为 `no_clause`，`columns` 取元数据的分区列，每列都按动态分区读：目标列已绑定到目标表（`target_field_binding.status` 为 `applied`）时，`select_values` 取写进该列的常量，另带 `binding`（`ddl_position` / `schema_position` 按位置，`insert_column_list` 按 INSERT 列清单），4.3 按绑定方式写依据（按位置写「取值按 SELECT 与目标表列的位置对应推定（Spark 的写入规则，工具未在引擎上核对）」，按列清单写「取值按 INSERT 列清单对应」），由列取值的写「按行取值」；没绑上时不按别名取值，全部分区列列在 `unbound_columns`，4.3 写「取值未知」。这些列的 `producers[].role` 是 `partition`，也不进候选键 |
 | `lineage.partition[]` | `merge_columns` | 只在 `merge_row_values` 时出现：`{分区列: {update, key, pinned?}}`。`update` 为 `none`（没有 UPDATE 子句）、`keeps`（列在 `insert_only_columns` 里，或只更新的 MERGE 的 `update_columns` 没有它：被更新的行留在原分区）或 `writes`（UPDATE 也写它：值变了行就换分区）；`key` 表示它是合并键的目标列（ON 保证 matched 行上值不变）；`pinned` 是每个 matched WHEN 条件都把它钉成的值（画像的 `matched_target_pins`），此时只有该分区的已有行会被更新，其他分区的同键行既不更新也不再插入。`packet.md` 4.3 的「分区写入」按列写这些后果，带 `pinned` 的写明旧分区不被本语句改写 |
 | `inputs[]` | `producer_columns` | 语料里生产该输入的任务怎么写本表关联、过滤、开窗所用的那些列：表卡 `produced_by[].fields` 的摘要，`[{task, statement_id, column, summary}]`；是别的任务的 SQL 摘要，不是本任务的。输入即目标表本身时不出现 |
 | `lineage.downstream[]` | `columns` | 语料里该下游任务按本表哪些列关联、过滤（表卡 `consumed_by[].columns`）：`{join_key: [...], filter: [...]}`；`packet.md` 4.4 多一列「按哪些列读（关联 / 过滤）」 |
@@ -435,7 +439,9 @@ Schema 时退出码 2。`semantic status`、`semantic fixed`、`semantic render`
 不引用 `b.is_deleted = 0`；限定可以是过滤自己的限定，也可以是这列所在表的表名。不写限定的引用仍按宽松文本比较。
 
 血缘里的每个谓词都经 SQLGlot 渲染，`rules[].sql` 却照抄脚本原文，所以第 5 项在同一个空间里比较两者。一段
-片段有两种形式：宽松文本，以及 SQLGlot 按血缘所用方言能解析时渲染出的文本。任务 SQL 有宽松文本、渲染文本，
+片段有两种形式：宽松文本，以及 SQLGlot 按血缘所用方言能解析时渲染出的文本——原样渲染一次，再去掉 SQLGlot
+`qualify` 在子查询里自己补的别名渲染一次：投影按它的输出名命名、没有输出名时按位置命名（``1 AS `1` ``、
+`k AS k`、`AVG(amt) AS _col_0`），表按自己的名字命名。改了名的别名（`1 AS flag`）保留。任务 SQL 有宽松文本、渲染文本，
 以及每个 `WHERE`、`HAVING`、`ON` 谓词和其中每个合取项各一个单元——按原样渲染一次，再把子查询或 CTE 算出的
 列替换成它背后的表达式渲染一次。引用的片段只要有一种形式出现在脚本里或等于某个单元，就算找到；过滤只要有
 一种形式与某条引用、或与该引用相等的单元的某种形式相合，就算被引用。因此脚本里的 `nvl(x, 0) = 1`、

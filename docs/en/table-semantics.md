@@ -187,9 +187,18 @@ does not move and no written document goes stale over it:
   「写死的日期字面量 '20250115'」, a value nothing replaced, the same on every run.
 
 Each input carries the facts check 9 needs: `partition_read` (`equality` for a single
-partition; `multi_equality` when every partition filter is an equality or an `IN` list of
-literals and they come to more than one value, i.e. several fixed partitions; `range`
-otherwise; `none` when unfiltered) with the `partition_filters` behind
+partition; `multi_equality` when every partition filter is an equality, an `IN` list of
+literals, or equalities on one partition column joined by OR (`dt = 'a' OR dt = 'b'`), and
+they come to more than one value, i.e. several fixed partitions; `range` otherwise; `none`
+when unfiltered. It is judged on the parsed condition, not on its characters: an equality is
+a top-level `partition column (a bare column, qualified or not) = a literal, a parameter or a
+day computed from constants alone` (such as `CONCAT(SUBSTRING('${dt}', 1, 6), '05')`); `NOT`, a
+function around the partition column, `IS NULL`, `LIKE`, an OR that mixes in another column
+or a bound, and a side that reads a column or a query are not, and read as `range`; comments
+play no part. Known limitations: a one-to-one function around the column (`CAST(dt AS
+STRING) = …`, `TO_DATE(dt) = …`) reads one partition but is read as `range` too; an unquoted
+parameter (`@dt`, `${dt}`) is listed as `${dt}` among the 「读 N 个固定分区」 values, a quoted
+`'${dt}'` as written) with the `partition_filters` behind
 it, `date_filters` (non-partition filters on a date- or time-like column), and
 `name_convention` (`full` or `incremental` when the table name ends in `_<suffix>` of the
 caller's `--domain-profile` `table_name_convention`, `unknown` otherwise; always `unknown`
@@ -312,7 +321,7 @@ when it has content:
 | `tasks[]` | `writes` | present when the script writes more than once: `{statement_id, statement_index, table}` of every write statement of the task, in script order (intermediate tables included). `packet.md` puts a line `-- [stmt:NNN] 写 <table>` above each write statement in the SQL block; a statement whose text does not name the table gets none |
 | `inputs[]` | `via` | a table read by an earlier write of the same task that feeds the target's statements through an intermediate table (transitively) is an input too: `[{task, statement_id, writes}]` names the statement reading it and the intermediate table it writes. Its partition reads, date filters and column usages are given as for a direct input; its roles are not merged (they are the intermediate table's). `packet.md` adds 「经同任务中间语句读入：`stmt:NNN` 写 `<table>`」 to the role line |
 | `inputs[]` | `producer_header` | what the SQL header of each corpus task producing the input states: primary key, storage design, partition design, lifecycle, volume, as `[{task, primary_key?, storage?, partition_design?, lifecycle?, volume?}]`. The author's claim, not a SQL fact; absent for an input the target writes itself and when the header describes another table of that task |
-| `lineage.partition[]` | `select_values` | for a dynamic partition column (`PARTITION (dt)`) the SELECT fills with constants only (`'${bizdate}' AS dt`, one per UNION branch), those constants as `{column: [literal…]}`. A MERGE has no PARTITION clause: `columns` are the target table's partition columns from the metadata, `mode` is `merge_row_values` (each written row lands in the partition its values name), and the constants are read from the not matched (INSERT) branch only |
+| `lineage.partition[]` | `select_values` | for a dynamic partition column (`PARTITION (dt)`) the SELECT fills with constants only (`'${bizdate}' AS dt`, one per UNION branch), those constants as `{column: [literal…]}`. A MERGE has no PARTITION clause: `columns` are the target table's partition columns from the metadata, `mode` is `merge_row_values` (each written row lands in the partition its values name), and the constants are read from the not matched (INSERT) branch only. An INSERT with no PARTITION clause into a table the metadata says is partitioned has `mode` `no_clause`, `columns` the metadata's partition columns, each read as dynamic: once the fields were bound to the target (`target_field_binding.status` is `applied`), `select_values` holds the constants written into it and `binding` says how (`ddl_position` / `schema_position` by position, `insert_column_list` by the INSERT's column list); 4.3 states the basis per binding (by position 「取值按 SELECT 与目标表列的位置对应推定（Spark 的写入规则，工具未在引擎上核对）」, by the list 「取值按 INSERT 列清单对应」), and a column fed by a column 「按行取值」. Unbound, no value is taken by alias: every partition column is in `unbound_columns` and 4.3 says 「取值未知」. These columns' `producers[].role` is `partition`, and they stay out of the candidate keys |
 | `lineage.partition[]` | `merge_columns` | with `merge_row_values` only: `{partition column: {update, key, pinned?}}`. `update` is `none` (no UPDATE clause), `keeps` (the column is in `insert_only_columns`, or missing from an UPDATE-only MERGE's `update_columns`: an updated row stays in its partition) or `writes` (the UPDATE writes it too: a row whose value changes moves to another partition); `key` says it is a merge key's target column (ON keeps it equal on a matched row); `pinned` is the value every matched WHEN condition pins it to (the profile's `matched_target_pins`): only that partition's rows are updated, and a same-key row elsewhere is neither updated nor inserted again. The 4.3 「分区写入」 line of `packet.md` says these per column, and says for a pinned one that no old partition is rewritten |
 | `inputs[]` | `producer_columns` | how each corpus task producing the input writes the columns this table joins, filters or windows on: its table card's `produced_by[].fields` summaries, `[{task, statement_id, column, summary}]`; another task's SQL, summarised, never this task's. Absent for an input the target writes itself |
 | `lineage.downstream[]` | `columns` | the columns of this table the downstream task joins and filters on (its table card's `consumed_by[].columns`): `{join_key: [...], filter: [...]}`; `packet.md`'s 4.4 gains a column 按哪些列读（关联 / 过滤） |
@@ -577,7 +586,10 @@ is read from. A quote without qualifiers still compares loosely.
 The lineage renders every predicate through SQLGlot, while `rules[].sql` quotes the script
 as written, so check 5 compares both in one space. A fragment counts in two forms: its
 loose text, and — when SQLGlot parses it in the lineage's dialect — the text SQLGlot renders
-for it. The task SQL counts as its loose text, its rendered text, and one unit per `WHERE`,
+for it, once as is and once without the aliases SQLGlot's `qualify` writes itself inside a
+subquery: a projection named after its output name or, lacking one, after its position
+(``1 AS `1` ``, `k AS k`, `AVG(amt) AS _col_0`), and a table named after itself. An alias
+that renames (`1 AS flag`) stays. The task SQL counts as its loose text, its rendered text, and one unit per `WHERE`,
 `HAVING` and `ON` predicate and per conjunct of each, rendered as written and with every
 column a subquery or CTE computes replaced by the expression behind it. A quote is found
 when any of its forms occurs in the script or equals a unit; a filter is cited when one of

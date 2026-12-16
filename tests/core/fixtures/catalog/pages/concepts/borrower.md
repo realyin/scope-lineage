@@ -67,7 +67,7 @@ A customer while they hold at least one loan that is not settled.
 
 | 关系 | 种类 | 读法 | 对端 | 基数 | 证据连接 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| owes `rel:borrower_owes_loan` | 关联 | 借款人 owes 借据 | [借据](loan.md) | 借款人 1 : 借据 1..* | 1 次（如 `demo_dwd.dwd_lending_borrower_df.customer_id = demo_dwd.dwd_lending_loan_df.customer_id`） | 已确认（owner） |
+| owes `rel:borrower_owes_loan` | 关联 | 借款人 owes 借据 | [借据](loan.md) | 借款人 1 : 借据 1..* | 1 次（如 `demo_dwd.dwd_lending_borrower_df.customer_id = demo_dwd.dwd_lending_loan_df.customer_id`）；承载列：`demo_dwd.dwd_lending_loan_df.customer_id`（1 个） | 已确认（owner） |
 
 #### 参与的事件
 

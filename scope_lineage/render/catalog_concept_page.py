@@ -21,6 +21,8 @@ The page reads the built ``ontology-json/3`` document only. Evidence merged by
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from .catalog_gaps import concept_gaps, conflict_text, share_text
 from .catalog_overview import concept_overview, overview_lines
 from .catalog_scopes import constraint_tables
@@ -470,9 +472,35 @@ def _relation_row(view: CatalogView, concept_id: str, relation: dict) -> str:
         _self_text(view, concept_id, relation["id"]) if other == concept_id else link(view, other),
         f"{view.name(relation['from'])} {relation['cardinality']['from']} : "
         f"{view.name(relation['to'])} {relation['cardinality']['to']}",
-        joins_text(view, relation["id"]),
+        "；".join(
+            part for part in (joins_text(view, relation["id"]), carrier_text(view, concept_id, relation))
+            if part
+        ),
         status_text(relation),
     )
+
+
+def carrier_text(view: CatalogView, concept_id: str, relation: Mapping) -> str:
+    """What an association or composition rests on in the tables: the foreign identifier
+    columns carrying it, or that there are none, or that an end has no table. Empty for a
+    generalization and for a relation from a concept to itself (the far-end cell names its
+    columns)."""
+    if relation["kind"] not in ("association", "composition") or relation["from"] == relation["to"]:
+        return ""
+    other = relation["to"] if relation["from"] == concept_id else relation["from"]
+    if not (view.representations_of(concept_id) and view.representations_of(other)):
+        if view.relation_joins(relation["id"]) is None and view.lineage_checked():
+            return ""  # the JOIN part already says 「一端无表现表」
+        return "本概念没有表" if not view.representations_of(concept_id) else "对端概念没有表"
+    columns = view.relation_carriers(relation)
+    if not columns:
+        return "两端之间没有外部标识列，关系只有定义里的说法"
+    shown = "、".join(expr_span(c) for c in columns[:_CARRIERS_SHOWN])
+    more = "等" if len(columns) > _CARRIERS_SHOWN else ""
+    return f"承载列：{shown}{more}（{len(columns)} 个）"
+
+
+_CARRIERS_SHOWN = 3
 
 
 def _self_text(view: CatalogView, concept_id: str, relation_id: str) -> str:

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from .index import Index, build_index, derived_relation_id
+from .index import Index, binding_carries, build_index, derived_relation_id, named_by
 from .model import Catalog, Finding
 
 
@@ -368,24 +368,14 @@ def _binding_relation(checks: _Checks, file: str, at: str, ref: str, relation_id
                 f"instance of {selves[0]}, so expected a relation from {selves[0]} to itself",
             )
         return
-    named = _named_by(index, ref)
-    if not ((source in owners and target in named) or (target in owners and source in named)):
+    if not binding_carries(index, owners[0], ref, source, target):
         checks.fail(
             "binding_relation", file, at,
             f"{relation_id!r} runs from {source} to {target}; expected a relation between "
-            f"{owners[0]} and {' or '.join(sorted(named))}",
+            f"{owners[0]} and {' or '.join(sorted(named_by(index, ref)))}",
         )
 
 
-def _named_by(index: Index, ref: str) -> set[str]:
-    """The concepts an identifier names an instance of: those it identifies, and the roles
-    whose player it identifies (a borrower is named by its customer's id)."""
-    named = set()
-    for concept_id, _entry in index.of_type("concept"):
-        owners = index.binding_owners(concept_id) or (concept_id,)
-        if any(ref in index.identifiers_of(owner) for owner in owners):
-            named.add(concept_id)
-    return named
 
 
 def _foreign_attribute(checks: _Checks, file: str, at: str, binding: dict, owners, by_column) -> None:

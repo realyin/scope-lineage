@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import unicodedata
 from collections import defaultdict
 
-from .index import build_index
+from .index import binding_carries, build_index, named_by
 from .model import Catalog, Finding
 
 # Every object that carries a status of its own (attributes and bindings inherit theirs).
@@ -55,6 +56,8 @@ def soft_checks(catalog: Catalog) -> list[Finding]:
         *_grain_identifiers_unbound(catalog),
         *_self_references_without_relation_named(catalog),
         *_relation_cardinalities_reversed(catalog),
+        *_foreign_identifiers_without_relation(catalog),
+        *_duplicate_attribute_names(catalog),
         *semantic_checks(catalog),
     ]
 
@@ -393,6 +396,98 @@ def _relation_cardinalities_reversed(catalog: Catalog) -> list[Finding]:
             f"a foreign identifier held only on the one side ({holder} keeping a single "
             f"{other} such as the latest) looks the same",
         ))
+    return findings
+
+
+def _foreign_identifiers_without_relation(catalog: Catalog) -> list[Finding]:
+    """A column holding another concept's identifier while no relation joins the two.
+
+    The column says rows of its table's concept point at an instance of the other; the
+    catalog then has a connection no relation, page or query knows about. Warned when both
+    concepts have a table and no relation of any kind -- nor an event's participation -- is
+    one the column could carry (``binding_carries``: a role's table binds its player's
+    identifiers, an identifier names the roles its concept plays). Not warned: a binding
+    naming its ``relation``; a column naming another instance of its own concept (an error
+    of its own when no relation runs to itself); an event's table, which ``catalog_check``
+    reports -- ``missing_participant`` for an entity or a role it points at,
+    ``event_reference_without_relation`` for another event. One warning per pair, listing
+    the columns.
+    Whether a relation should be drafted is the drafter's call.
+    """
+    index = build_index(catalog)
+    tabled = {representation["concept"] for _file, representation in catalog.records("mapping")}
+    ends = [
+        (entry.obj.get("from"), entry.obj.get("to")) for _key, entry in index.of_type("relation")
+    ]
+    for concept_id, entry in index.of_type("concept"):
+        for participant in entry.obj.get("participants") or []:
+            ends.append((concept_id, participant.get("concept")))
+    ends = [(a, b) for a, b in ends if a and b and a != b]
+    pairs: dict[tuple[str, str], list[str]] = defaultdict(list)
+    files: dict[tuple[str, str], str] = {}
+    for file, representation in catalog.records("mapping"):
+        holder = representation["concept"]
+        owners = index.binding_owners(holder) or (holder,)
+        if index.concept_kind(holder) == "event":
+            continue
+        for binding in representation.get("bindings") or []:
+            ref = binding.get("ref")
+            if binding.get("to") != "foreign_identifier" or binding.get("relation"):
+                continue
+            named = named_by(index, ref)
+            if not named or set(owners) & named or not named & tabled:
+                continue
+            if any(binding_carries(index, holder, ref, a, b) for a, b in ends):
+                continue
+            target = index.get(ref).obj.get("identifies") or sorted(named)[0]
+            pair = tuple(sorted((holder, target)))
+            pairs[pair].append(f"{representation['table']}.{binding['column']}")
+            files.setdefault(pair, file)
+    return [
+        Finding(
+            "fk_without_relation", files[pair], f"{pair[0]} ↔ {pair[1]}",
+            f"{len(columns)} column(s) hold one concept's identifier in the other's table "
+            f"({', '.join(columns)}), and no relation or participation joins {pair[0]} and "
+            f"{pair[1]}; draft the relation, or leave it if the column is not one",
+        )
+        for pair, columns in sorted(pairs.items())
+    ]
+
+
+def _duplicate_attribute_names(catalog: Catalog) -> list[Finding]:
+    """Two or more attributes of one concept with the same name (NFKC, trimmed).
+
+    Fragments drafted in parallel each name an attribute after their own columns, and
+    ``catalog merge`` joins by id; the same thing can end up twice under one name, and a
+    reader cannot tell which to use. Reported only: they may be one thing, or two that
+    want different names.
+    """
+    index = build_index(catalog)
+    tables: dict[str, set[str]] = defaultdict(set)
+    for _file, representation in catalog.records("mapping"):
+        for binding in representation.get("bindings") or []:
+            if binding.get("to") in ("attribute", "foreign_attribute"):
+                tables[binding.get("ref")].add(representation["table"])
+    findings = []
+    for concept_id, entry in index.of_type("concept"):
+        groups: dict[str, list[dict]] = defaultdict(list)
+        for attribute in entry.obj.get("attributes") or []:
+            name = unicodedata.normalize("NFKC", str(attribute.get("name") or "")).strip()
+            if name:
+                groups[name].append(attribute)
+        for name, attributes in groups.items():
+            if len(attributes) < 2:
+                continue
+            definitions = {str(a.get("definition") or "").strip() for a in attributes}
+            listed = "; ".join(
+                f"{a['id']} ({', '.join(sorted(tables.get(a['id'], ()))) or 'no table'})"
+                for a in attributes
+            )
+            same = "definitions are the same" if len(definitions) == 1 else "definitions differ"
+            findings.append(Finding(
+                "duplicate_attribute_name", entry.file, concept_id,
+                f"{len(attributes)} attributes named {name!r}: {listed}; {same}",
+            ))
     return findings
 
 

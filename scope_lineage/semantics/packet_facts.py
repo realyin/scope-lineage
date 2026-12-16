@@ -22,7 +22,13 @@ from ..render.semantic_text import (
     aggregate_functions,
     describe_merge_when,
 )
-from .names import bare_column, bare_table, normalize_sql, strip_leading_keyword
+from .names import (
+    _COMMENT_OR_STRING,
+    bare_column,
+    bare_table,
+    normalize_sql,
+    strip_leading_keyword,
+)
 from .packet_meaning import (
     PASS_THROUGH_STEPS,
     case_outputs,
@@ -311,15 +317,26 @@ def statement_keys(task: str, statement: dict, grain_columns=()) -> dict:
 
 
 MERGE_ROW_VALUES = "merge_row_values"
+# The profile's mode for a write with no PARTITION clause into a partitioned target.
+NO_CLAUSE = "no_clause"
+_CLAUSE_FREE_WRITES = frozenset({"INSERT", "INSERT_OVERWRITE"})
 
 
 def statement_partition(task: str, statement: dict, table_partitions=()) -> dict:
-    """How the statement writes partitions: its PARTITION clause, or a MERGE's rows (A-M6).
+    """How the statement writes partitions: its PARTITION clause, or a MERGE's rows (A-M6),
+    or an INSERT with no clause (``no_clause``).
 
     A MERGE has no PARTITION clause, so the lineage names no partition column for it; each
     written row lands in the partition its own values name. ``table_partitions`` are the
     target table's partition columns the metadata states; a MERGE then writes them as
     ``merge_row_values``, with the constants its INSERT writes into them.
+
+    An INSERT with no clause into a partitioned target writes every partition column
+    dynamically from its own place in the SELECT. The profile reads it as ``no_clause``
+    once the fields were bound to the target (``binding`` says how: by position or by the
+    INSERT's column list), so each partition column is the field of its name. Not bound,
+    the fields keep the SELECT's own aliases and no value can be told: every partition
+    column is listed in ``unbound_columns``.
     """
     partition = (statement.get("task") or {}).get("partition") or {}
     spec = partition.get("spec") or {}
@@ -333,7 +350,19 @@ def statement_partition(task: str, statement: dict, table_partitions=()) -> dict
     dynamic = [name for name, value in spec.items() if value is None]
     fields = statement.get("fields") or []
     merging = (statement.get("output_shape") or {}).get("merge")
-    if merging and not entry["columns"] and not entry["mode"] and table_partitions:
+    if entry["mode"] == NO_CLAUSE:
+        # The profile read the clause-free write with the metadata's partition columns,
+        # after the fields were bound to the target: each is the field of its own name.
+        dynamic = list(entry["columns"])
+        if partition.get("binding"):
+            entry["binding"] = partition["binding"]
+    elif (not merging and not entry["columns"] and not entry["mode"] and table_partitions
+            and str((statement.get("task") or {}).get("stmt_kind") or "") in _CLAUSE_FREE_WRITES):
+        # Clause-free too, but the fields were not bound to the target: a field's name is
+        # the SELECT's own alias, so no partition column's value can be told.
+        entry["columns"], entry["mode"] = list(table_partitions), NO_CLAUSE
+        entry["unbound_columns"] = list(table_partitions)
+    if merging and not entry["mode"] and table_partitions:
         entry["columns"], entry["mode"], dynamic = list(table_partitions), MERGE_ROW_VALUES, list(
             table_partitions)
         # The value an inserted row lands with is the INSERT's; an UPDATE keeps the row.
@@ -760,11 +789,13 @@ def _filter_columns(rule: dict, table: str) -> list[str]:
 def _partition_read(expressions: list[str]) -> str:
     """``none``, ``equality``, ``multi_equality`` (C-P7) or ``range``.
 
-    Every filter an equality: ``equality``, as before. Every filter an equality or an IN
-    list of literals, the literals together more than one value: ``multi_equality`` --
-    several fixed partitions, not a range (``dt IN ('20250101', '20260101')``). An IN
-    list of one value is an equality; anything else (a bound, BETWEEN, a subquery) is
-    ``range``.
+    Every filter an equality (:func:`_is_equality`): ``equality``, as before. Every filter
+    an equality, an IN list of literals, or equalities on one column joined by OR, the
+    values together more than one: ``multi_equality`` -- several fixed partitions, not a
+    range (``dt IN ('20250101', '20260101')``, ``dt = '20250101' OR dt = '20260101'``).
+    One value in all is an equality; anything else (a bound, BETWEEN, a subquery, NOT, a
+    function around the column, IS NULL, LIKE, another column in the OR) is ``range``.
+    Both are judged on the parsed condition, not on its characters.
     """
     if not expressions:
         return "none"
@@ -777,23 +808,83 @@ def _partition_read(expressions: list[str]) -> str:
 
 
 def _is_equality(expression: str) -> bool:
-    text = normalize_sql(expression)
-    return text.count("=") == 1 and not any(op in text for op in ("<", ">", "in(", "between"))
+    """One partition column -- a bare column, qualified or not -- equal to one literal, one
+    run parameter or one day computed from constants alone, at the top of the condition.
+
+    ``NOT``, a function around the column (``substr(dt, 1, 4) = '2026'``), ``IS NULL``,
+    ``LIKE``, an OR, and a side that reads a column or a query are not: they read other or
+    several partitions, or one the data picks. A one-to-one function around the column
+    (``CAST(dt AS STRING) = ..``) is read as a range too: the tool keeps no list of which
+    functions fold partitions together (a known limitation).
+    """
+    tree = _condition(expression)
+    if not isinstance(tree, exp.EQ):
+        return False
+    if _fixed(tree) is not None:
+        return True
+    # A day the run computes from constants (`CONCAT(SUBSTRING('${dt}', 1, 6), '05')`) is
+    # one partition too: the other side reads no column and no query.
+    return any(
+        isinstance(side.unnest(), exp.Column)
+        and not other.find(exp.Column, exp.Select, exp.Subquery)
+        for side, other in ((tree.this, tree.expression), (tree.expression, tree.this)))
 
 
-_LITERAL = r"'[^']*'|\d+"
-_IN_LIST = re.compile(rf"^[^=<>()]+in\(((?:{_LITERAL})(?:,(?:{_LITERAL}))*)\)$")
-_EQUALS = re.compile(rf"^[^=<>()]+=({_LITERAL})$")
+def _condition(expression) -> exp.Expression | None:
+    """The parsed condition, brackets around it looked through; ``None`` when it does not
+    parse."""
+    # Comments out, strings kept: a `/* note */` before WHERE or after the value is no part
+    # of the condition (the lineage keeps the script's comments beside it).
+    text = _COMMENT_OR_STRING.sub(
+        lambda match: " " if match.group(1) is not None else match.group(0),
+        str(expression or ""))
+    try:
+        tree = sqlglot.parse_one(strip_leading_keyword(text), read="spark")
+    except (SqlglotError, ValueError, RecursionError):
+        return None
+    return tree.unnest() if tree is not None else None
+
+
+def _fixed(node: exp.Expression) -> tuple[tuple[str, str], list[str]] | None:
+    """``((qualifier, column), values)`` of ``col = <literal or parameter>`` (either side) or
+    ``col IN (<literals or parameters>)`` with ``col`` a bare column; ``None`` otherwise."""
+    node = node.unnest()
+    if isinstance(node, exp.EQ):
+        pairs = [(node.this, [node.expression]), (node.expression, [node.this])]
+    elif isinstance(node, exp.In) and not node.args.get("query"):
+        pairs = [(node.this, list(node.expressions))]
+    else:
+        return None
+    for side, values in pairs:
+        side = side.unnest()
+        if (isinstance(side, exp.Column) and values
+                and all(isinstance(value, (exp.Literal, exp.Parameter)) for value in values)):
+            written = [value.sql("spark", comments=False) for value in values]
+            return (side.table.lower(), side.name.lower()), written
+    return None
 
 
 def partition_values(expression: str) -> list[str] | None:
-    """The literals an equality or a literal IN list fixes its column to; ``None`` otherwise."""
-    if not (_IN_LIST.match(normalize_sql(expression)) or _EQUALS.match(normalize_sql(expression))):
+    """The literals (or run parameters) an equality, an IN list, or an OR of those on one
+    column fixes its column to; ``None`` otherwise -- another column in the OR, a bound,
+    NOT, a function around the column, IS NULL, LIKE, a subquery.
+
+    A literal is kept as written (``'${dt}'`` too); an unquoted run parameter is spelt as
+    the parser writes it, ``@dt`` and ``${dt}`` both as ``${dt}`` (a known limitation: it
+    changes the values listed, not the verdict).
+    """
+    tree = _condition(expression)
+    if tree is None:
         return None
-    # The literals as written: the normalised text is lower-cased.
-    written = re.split(r"=|\bin\s*\(", strip_leading_keyword(expression), maxsplit=1,
-                       flags=re.IGNORECASE)[-1]
-    return re.findall(_LITERAL, written)
+    branches = list(tree.flatten()) if isinstance(tree, exp.Or) else [tree]
+    column, values = None, []
+    for branch in branches:
+        found = _fixed(branch)
+        if found is None or column not in (None, found[0]):
+            return None
+        column = found[0]
+        values += found[1]
+    return values
 
 
 def _name_convention(table: str, convention: NameConvention | None) -> str:
