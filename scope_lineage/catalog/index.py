@@ -178,6 +178,28 @@ def attribute_code_set_ids(attribute: Mapping, bindings: Iterable[Mapping]) -> l
     return found
 
 
+def named_by(index: Index, ref: str) -> set[str]:
+    """The concepts an identifier names an instance of: those it identifies, and the roles
+    whose player it identifies (a borrower is named by its customer's id)."""
+    named = set()
+    for concept_id, _entry in index.of_type("concept"):
+        owners = index.binding_owners(concept_id) or (concept_id,)
+        if any(ref in index.identifiers_of(owner) for owner in owners):
+            named.add(concept_id)
+    return named
+
+
+def binding_carries(index: Index, holder: str, ref: str, source: str, target: str) -> bool:
+    """Whether a foreign identifier ``ref`` in a table of concept ``holder`` can carry a
+    relation between two different concepts ``source`` and ``target``: one end is a concept
+    the table binds as its own (``binding_owners``), the other one the identifier names
+    (``named_by``). The skill's ``catalog_check.py`` (standard library only) repeats this
+    judgement; ``tests/core/test_catalog_relation_basis.py`` keeps the two the same."""
+    owners = index.binding_owners(holder) or (holder,)
+    named = named_by(index, ref)
+    return (source in owners and target in named) or (target in owners and source in named)
+
+
 def derived_relation_id(event_id: str, role_name: str) -> str:
     """A participant becomes ``rel:<event>.<role_name>``."""
     return f"rel:{event_id.split(':', 1)[1]}.{role_name}"

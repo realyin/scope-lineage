@@ -586,7 +586,10 @@ is read from. A quote without qualifiers still compares loosely.
 The lineage renders every predicate through SQLGlot, while `rules[].sql` quotes the script
 as written, so check 5 compares both in one space. A fragment counts in two forms: its
 loose text, and — when SQLGlot parses it in the lineage's dialect — the text SQLGlot renders
-for it. The task SQL counts as its loose text, its rendered text, and one unit per `WHERE`,
+for it, once as is and once without the aliases SQLGlot's `qualify` writes itself inside a
+subquery: a projection named after its output name or, lacking one, after its position
+(``1 AS `1` ``, `k AS k`, `AVG(amt) AS _col_0`), and a table named after itself. An alias
+that renames (`1 AS flag`) stays. The task SQL counts as its loose text, its rendered text, and one unit per `WHERE`,
 `HAVING` and `ON` predicate and per conjunct of each, rendered as written and with every
 column a subquery or CTE computes replaced by the expression behind it. A quote is found
 when any of its forms occurs in the script or equals a unit; a filter is cited when one of

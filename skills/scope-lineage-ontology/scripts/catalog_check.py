@@ -9,9 +9,23 @@ these kinds of omission:
   empty_concept                      a concept with no attribute at all, unless it has no
                                      table of its own in the batch and ``catalog_changes.md``
                                      has ``<concept id> empty skip: …``;
-  missing_participant                an event whose table points at another concept
-                                     through a foreign identifier, while that concept is not
-                                     among the event's participants;
+  missing_participant                an event whose table points at an entity or a role
+                                     through a foreign identifier, while neither that concept
+                                     nor a role it plays is among the event's participants
+                                     (an identifier names the roles its concept plays). Known
+                                     limitation: with one role of an entity among the
+                                     participants, every column holding that entity's
+                                     identifier passes, a column meant for another of its
+                                     roles too -- the table cannot say which role a column is;
+  event_reference_without_relation   (cleared by ``<db.table.column> link skip: …``) an event
+                                     whose table points at another event (or any concept that
+                                     is not an entity or a role) through a foreign identifier:
+                                     it cannot be a participant, and no ``association`` or
+                                     ``composition`` joins the two (either way round). Known
+                                     limitation: one such relation clears every column of the
+                                     table naming the other event, whatever the relation says;
+                                     ``relation_without_carrier`` catches a relation no column
+                                     carries, not a second column the relation does not cover;
   attribute_beside_foreign_identifier
                                      a name or description column (``*_desc``, ``*_name``,
                                      ``*_nm``) bound as an attribute of the table's own
@@ -43,7 +57,8 @@ these kinds of omission:
                                      identifier or a foreign identifier, whose attribute has no
                                      code set, and whose stem names another concept (a concept
                                      id's last word or an identifier column's stem) -- it wants a
-                                     relation. Such columns naming no concept are listed after
+                                     relation (a participant when the table's concept is an
+                                     event and the named one an entity or a role). Such columns naming no concept are listed after
                                      the findings for a look and do not count;
   unabsorbed_rule                    (with ``--digest``) a filter, dedup or derive rule of a
                                      table in ``digest.json`` that no constraint names in its
@@ -84,6 +99,18 @@ these kinds of omission:
                                      column beside the column holding its meaning, are not
                                      reported; a column one of the findings above already names
                                      is left out of the groups;
+  relation_without_carrier           (cleared by ``<relation id> carrier skip: …``) an
+                                     ``association`` or ``composition`` both of whose ends
+                                     have a table of their own, while no foreign identifier
+                                     links them: no binding names it in ``relation``, and no
+                                     foreign identifier column of one end's table names the
+                                     other end -- a role's table counts for its player's
+                                     relations too, and an identifier names the roles its
+                                     concept plays. A self relation wants a column naming
+                                     another instance of the concept (``self_reference``). A
+                                     binding naming a relation carries only that one. The
+                                     relation has nothing in the tables behind it: fix the
+                                     binding, drop the relation, or say why it stays;
   column_spells_other_identifier     (cleared by ``<db.table.column> spelling skip: …``) a column
                                      bound as an identifier or a foreign identifier Y whose name
                                      is in the ``spellings`` of another identifier X (a spelling
@@ -146,9 +173,10 @@ def check(
     look = look if look is not None else []
     units = units if units is not None else {}
     reported: set[str] = set()  # db.table.column already named by a finding about its binding
+    link_skipped = {m.lower() for m in re.findall(r"([\w.]+)`?\s+link\s+skip", changes)}
     findings = _empty_concept_findings(ontology, concepts, changes)
     for representation in ontology.get("representations") or []:
-        findings += _representation_findings(ontology, concepts, representation, reported)
+        findings += _representation_findings(ontology, concepts, representation, reported, link_skipped)
     findings += _state_and_measure_findings(ontology, concepts, changes)
     findings += _unit_findings(
         ontology, digest, units.setdefault("left", []), units.setdefault("unsupported", [])
@@ -160,6 +188,7 @@ def check(
     look += [item for at, item in code_look if at not in reported]
     findings += _shared_attribute_findings(ontology, changes, reported)
     findings += _spelling_findings(ontology, changes)
+    findings += _carrier_findings(ontology, concepts, changes)
     findings += _metric_findings(ontology)
     findings += _metric_evidence_findings(ontology)
     if digest is not None:
@@ -191,6 +220,77 @@ def _empty_concept_findings(ontology: dict, concepts: dict, changes: str) -> lis
                 f"在 catalog_changes.md 写一行 `{concept_id} empty skip: <理由>`）"
             )
     return findings
+
+
+def _carrier_findings(ontology: dict, concepts: dict, changes: str) -> list[str]:
+    """``relation_without_carrier``: an association or composition between two concepts
+    with tables of their own that no foreign identifier carries."""
+    holders, named = _end_widening(ontology)
+    with_table = {r.get("concept") for r in ontology.get("representations") or []}
+    carriers = []  # (concept of the table, concepts the column names, self, relation named)
+    for representation in ontology.get("representations") or []:
+        for binding in representation.get("bindings") or []:
+            if binding.get("to") == "foreign_identifier":
+                carriers.append((
+                    representation.get("concept"), named(binding.get("ref")),
+                    bool(binding.get("self_reference")), binding.get("relation"),
+                ))
+    skipped = {m.lower() for m in re.findall(r"([\w:.]+)`?\s+carrier\s+skip", changes)}
+    findings = []
+    for relation in ontology.get("relations") or []:
+        if relation.get("kind") not in ("association", "composition"):
+            continue
+        rid, a, b = relation.get("id"), relation.get("from"), relation.get("to")
+        if a not in with_table or b not in with_table or str(rid).lower() in skipped:
+            continue
+        if any(_carries(c, rid, a, b, holders) for c in carriers):
+            continue
+        findings.append(
+            f"relation_without_carrier  {rid}：{a} 与 {b} 都有自己的表，但两端之间没有外部标识列"
+            f"（也没有绑定用 relation 指向它），这条关系只有定义里的说法；补绑定、删关系，或在"
+            f" catalog_changes.md 写一行 `{rid} carrier skip: <理由>`"
+        )
+    return findings
+
+
+def _end_widening(ontology: dict):
+    """``holders(concept)``: the concepts a table of ``concept`` binds as its own (a role's
+    table, its player's too); ``named(ref)``: the concepts an identifier names (the one it
+    identifies and the roles that one plays). The same rules as ``binding_owners`` and
+    ``named_by`` in ``scope_lineage/catalog/index.py``, which this script cannot import;
+    ``tests/core/test_catalog_relation_basis.py`` keeps the two the same."""
+    concepts = {c["id"]: c for c in ontology.get("concepts") or []}
+    identified: dict[str, set[str]] = {}  # identifier -> concepts it identifies or that list it
+    for identifier in ontology.get("identifiers") or []:
+        if identifier.get("identifies"):
+            identified.setdefault(identifier["id"], set()).add(identifier["identifies"])
+    for concept_id, concept in concepts.items():
+        for ref in concept.get("identifiers") or []:
+            identified.setdefault(ref, set()).add(concept_id)
+    roles_of: dict[str, set[str]] = {}
+    for concept_id, concept in concepts.items():
+        if concept.get("kind") == "role" and concept.get("player"):
+            roles_of.setdefault(concept["player"], set()).add(concept_id)
+
+    def holders(concept_id: str) -> set[str]:
+        concept = concepts.get(concept_id) or {}
+        player = concept.get("player") if concept.get("kind") == "role" else None
+        return {concept_id, player} if player else {concept_id}
+
+    def named(ref: str) -> set[str]:
+        targets = identified.get(ref, set())
+        return set(targets).union(*(roles_of.get(t, set()) for t in targets))
+
+    return holders, named
+
+
+def _carries(carrier: tuple, rid: str, a: str, b: str, holders) -> bool:
+    holder, names, self_reference, relation = carrier
+    if relation:
+        return relation == rid
+    if a == b:
+        return self_reference and a in holders(holder)
+    return (bool(holders(holder) & {a}) and b in names) or (bool(holders(holder) & {b}) and a in names)
 
 
 def _metric_findings(ontology: dict) -> list[str]:
@@ -257,32 +357,51 @@ def _metric_evidence_findings(ontology: dict) -> list[str]:
 
 
 def _representation_findings(
-    ontology: dict, concepts: dict, representation: dict, reported: set[str]
+    ontology: dict, concepts: dict, representation: dict, reported: set[str],
+    link_skipped: set[str] = frozenset(),
 ) -> list[str]:
-    """``missing_participant`` and ``attribute_beside_foreign_identifier`` of one table; the
-    columns of the latter go into ``reported``."""
+    """``missing_participant``, ``event_reference_without_relation`` and
+    ``attribute_beside_foreign_identifier`` of one table; the columns of the last go into
+    ``reported``. ``link_skipped``: the ``db.table.column`` of ``link skip`` lines, lower case."""
     identifies = {i["id"]: i.get("identifies") for i in ontology.get("identifiers") or []}
     table, own = representation["table"], representation.get("concept")
     bindings = representation.get("bindings") or []
     findings = []
-    pointers = {}  # column -> concept it points at
+    pointers = {}  # column -> (concept it points at, identifier it holds)
     for binding in bindings:
         if binding.get("to") == "foreign_identifier":
             target = identifies.get(binding.get("ref"))
             if target and target != own:
-                pointers[binding["column"]] = target
+                pointers[binding["column"]] = (target, binding.get("ref"))
 
     event = concepts.get(own) or {}
     if event.get("kind") == "event":
         participants = {p.get("concept") for p in event.get("participants") or []}
-        for column, target in pointers.items():
-            if target not in participants:
+        _holders, named = _end_widening(ontology)
+        linked = {
+            frozenset((r.get("from"), r.get("to"))) for r in ontology.get("relations") or []
+            if r.get("kind") in ("association", "composition")
+        }
+        for column, (target, ref) in pointers.items():
+            kind = (concepts.get(target) or {}).get("kind")
+            if kind not in ("entity", "role"):
+                # Only an entity or a role can be a participant: another event is linked by a relation.
+                at = f"{table}.{column}"
+                if frozenset((own, target)) not in linked and at.lower() not in link_skipped:
+                    findings.append(
+                        f"event_reference_without_relation  {own}：{at} 指向 {target}"
+                        f"（{kind or '未知种类'}，不能作参与者），两者之间没有关联 / 组成关系；"
+                        f"目录起草者在 relations 里建两者之间的 association（或 composition），"
+                        f"这一列其实不指向 {target} 时，在 catalog_changes.md 写一行 `{at} link skip: <理由>`"
+                    )
+                continue
+            if not participants & named(ref):
                 findings.append(
                     f"missing_participant  {own}：{table}.{column} 指向 {target}，它不在参与者里"
                 )
 
     code_stems = {}
-    for column, target in pointers.items():
+    for column, (target, _ref) in pointers.items():
         stem = _stem(column, CODE_SUFFIXES)
         if stem:
             code_stems[stem] = (column, target)
@@ -414,8 +533,9 @@ def _code_column_findings(
     """``code_attribute_without_relation``; the code columns naming no concept go to ``look``
     (``(db.table.column, line)``), the reported ones into ``reported``.
     A column may be cleared by ``<db.table.column> code skip: <reason>``. What the finding asks
-    for depends on the table's own concept: an event lists the other concept as a participant
-    (participation relations are derived, never handwritten); anything else gets a relation."""
+    for depends on both concepts: an event's table naming an entity or a role lists it as a
+    participant (participation relations are derived, never handwritten); anything else --
+    another event included, which cannot be a participant -- gets a relation."""
     skipped = {m.lower() for m in re.findall(r"([\w.]+)`?\s+code\s+skip", changes)}
     names = _concept_stems(concepts, ontology.get("identifiers") or [])
     attributes = {a["id"]: a for c in concepts.values() for a in c.get("attributes") or []}
@@ -434,7 +554,9 @@ def _code_column_findings(
                 if at.lower() in skipped:
                     continue
                 reported.add(at.lower())
-                if (concepts.get(own) or {}).get("kind") == "event":
+                if (concepts.get(own) or {}).get("kind") == "event" and (
+                    (concepts.get(target) or {}).get("kind") in ("entity", "role")
+                ):
                     action = (f"{own} 是事件：目录起草者把 {target} 列进它的 participants（没有标识符就先建），"
                               f"片段作者把这一列改绑 foreign_identifier（参与关系自动派生，不手写）")
                 else:

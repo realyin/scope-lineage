@@ -26,6 +26,44 @@
   `catalog` hand no metadata and are unchanged. **Every table written this way gets a new `packet_digest`, so its
   document reads `packet_stale`**; re-review those tables when convenient (S8/S9). A later batch carrying old
   documents sees the same change.
+- **Changed (packet): another table's own column algorithm is counted, not listed.** Under a table, a constraint
+  from a table with no lineage relation to it that is a `derivation` on the concept drafted from that one table
+  says how *that* table computes one of its columns; it read like a second formula for the same thing. It is now
+  counted in `constraints_unrelated_derivations` (an integer beside `constraints_unbound`) and the unrelated
+  segment ends with how many were left out. Filters, thresholds, uniqueness and every other kind stay listed, as do
+  derivations from several tables, upstream, downstream or this table's own. Nothing is left out when either
+  table's lineage evidence names a table without its database. The concept pack, concept page, `catalog query` and
+  `scopes.md` list everything as before; `doc_format` is unchanged.
+- **New (ontology runbook): `relation_without_carrier` in `catalog_check.py`.** An association or composition
+  whose two ends have tables of their own while no foreign identifier column links them rests only on its
+  definition. S10g reports it; fix the binding, drop the relation, or clear it with
+  `<relation id> carrier skip: <reason>` in `catalog_changes.md`.
+- **Fix (ontology runbook): an event's table pointing at another event no longer asks for a participant.**
+  `missing_participant` told the drafter to list the other event as a participant, which `catalog validate`
+  refuses (only an entity or a role can be one), and no relation between the two events cleared it, so the only
+  way out was rebinding the column as a plain attribute and losing the link. Such a column is now
+  `event_reference_without_relation` in `catalog_check.py`: draft an association (or composition) between the two
+  events, or clear it with `<db.table.column> link skip: <reason>`. A role among the participants now counts for its
+  player's identifier, and `code_attribute_without_relation` on an event's table asks for a relation, not a
+  participant, when the column names another event. Known limitations: one role of an entity among the
+  participants passes every column holding that entity's identifier; one relation between two events clears every
+  column naming the other. A catalog whose drafter already rebound such columns as attributes does not get the
+  link back by itself: rebind them as foreign identifiers and draft the relation in the next rework.
+- **New (catalog): `fk_without_relation` and `duplicate_attribute_name` warnings.** `catalog validate` warns when
+  a column holds another concept's identifier while no relation (an event's participation included) joins the two
+  concepts, one warning per pair listing the columns; and when two attributes of one concept have the same name
+  (NFKC, trimmed), one warning per group saying whether the definitions are the same. Both report only.
+- **New (catalog pages): a relation row says what carries it.** An association or composition row on a concept
+  page ends with its carrier columns (「承载列：…（n 个）」), or says no column links the ends, or that an end has no
+  table. The "does this column carry this relation" judgement is shared by validation, the page and
+  `catalog_check.py`, and a test keeps the three the same.
+- **Fix (validate): check 5 cites a subquery filter whose projection `qualify` named.** SQLGlot's `qualify` names
+  every unaliased projection of a subquery after its output name, or `_col_<position>` when it has none, so the
+  lineage renders `NOT EXISTS (select 1 from …)` as ``NOT EXISTS(SELECT 1 AS `1` FROM …)`` and a scalar
+  `(select avg(x) from …)` as `(SELECT AVG(x) AS _col_0 FROM …)`. Check 5 only dropped `col AS col`, so quoting the
+  script cited nothing and quoting the packet was "not in the task SQL". Its comparison form now drops every alias
+  `qualify` would have written itself; an alias that renames (`1 AS flag`) stays. Lineage, packets and
+  `packet_digest` are unchanged; a check 5 result can only go from fail to pass.
 - **Fix (packet): a long UNION column's steps cell says each branch.** 4.1's 「计算步骤」 drops direct projections, so
   a branch that only reads a column vanished and the cell read as if every row held another branch's constant
   (「计算步骤：常量 ''（略去 …）」). `producers[].union_segments` now records where each branch's steps are, cut
