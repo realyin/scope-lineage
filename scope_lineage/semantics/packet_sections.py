@@ -164,15 +164,37 @@ def inputs_section(
             entry["driving"] = entry["driving"] or bool(item.get("driving"))
             _merge_used(entry, item)
     for task, statement, writes in feeders:
+        others = [other.get("statement_id") for other_task, other, other_writes in feeders
+                  if (other_task, other_writes) == (task, writes) and other is not statement]
         for item in statement.get("inputs") or []:
             table = bare_table(item.get("table"))
             entry = merged.setdefault(table, _new_input(target, table, item, corpus))
-            via = {"task": task, "statement_id": statement.get("statement_id"), "writes": writes}
+            via = {"task": task, "statement_id": statement.get("statement_id"), "writes": writes,
+                   **_feeder_branches(statement, others)}
             if via not in entry.setdefault("via", []):
                 entry["via"].append(via)
             _merge_used(entry, item)
     every = list(rules) + list(feeder_rules)
     return [_finish_input(merged[table], every, corpus) for table in sorted(merged)]
+
+
+def _feeder_branches(statement: dict, others: list) -> dict:
+    """What a FULL JOIN of an intermediate write keeps, beside the pointer to it -- not as
+    a rule of this table, which checks 5 and 10 would hold a document to. Only a join in
+    the layer that writes the intermediate table (``write_layer``): a join under a UNION
+    branch, in a subquery or below a GROUP BY keeps rows of that layer, not of the table.
+    ``also_written_by`` names the other statements of the task writing that table: the
+    branches say nothing of their rows."""
+    found = [
+        {"join": rule.get("expression"),
+         **{key: value for key, value in rule["outer_branches"].items()
+            if key not in ("decided_by", "write_layer")},
+         **({"also_written_by": list(others)} if others else {})}
+        for rule in statement.get("rules") or []
+        if rule.get("kind") == "join_condition"
+        and (rule.get("outer_branches") or {}).get("write_layer")
+    ]
+    return {"outer_branches": found} if found else {}
 
 
 def _merge_used(entry: dict, item: dict) -> None:
@@ -245,14 +267,16 @@ _KEYED_USAGES = frozenset({"join_key", "join_condition", "filter", "window_parti
 def _producer_columns(produced: list[dict], used: dict[str, list]) -> list[dict]:
     """D-G5a-1: how each corpus task producing the input writes the columns read by key.
 
-    ``[{task, statement_id, column, summary}]`` from the table card's
+    ``[{task, statement_id, column, summary[, comment]}]`` from the table card's
     ``produced_by[].fields``, for every column this table joins, filters or windows on:
-    another task's SQL, summarised, never this task's.
+    another task's SQL, summarised, never this task's. ``comment`` is the metadata
+    comment the summary opens with, so a reader can tell the two apart.
     """
     keyed = {name for name, usages in used.items() if _KEYED_USAGES & set(usages)}
     return [
         {"task": producer.get("task"), "statement_id": producer.get("statement_id"),
-         "column": field.get("column"), "summary": field.get("summary")}
+         "column": field.get("column"), "summary": field.get("summary"),
+         **({"comment": field["comment"]} if field.get("comment") else {})}
         for producer in produced
         for field in producer.get("fields") or []
         if field.get("column") in keyed and field.get("summary")

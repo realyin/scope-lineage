@@ -2168,7 +2168,268 @@ def _build_rules(document: dict) -> list[dict]:
             rules.append(_case_rule(document, scope_id, block))
     for index, rule in enumerate(rules, start=1):
         rule["rule_id"] = f"rule:{index:03d}"
+    _mark_outer_branches(document, rules)
     return [_ordered_rule(rule) for rule in rules]
+
+
+# Which rows of a FULL OUTER JOIN the WHERE of the same scope keeps.
+_BRANCH_JOIN_TYPES = ("FULL_OUTER",)
+_TRUE, _FALSE, _NULL = "T", "F", "N"
+_ANY = frozenset({_TRUE, _FALSE, _NULL})
+
+
+def _mark_outer_branches(document: dict, rules: list[dict]) -> None:
+    """``outer_branches`` on a FULL JOIN rule (:func:`outer_branches`), and the rule's
+    ``null_semantics`` replaced by what those branches say: the join type's own sentence
+    ("任一侧无匹配都保留") is not true of a statement whose WHERE drops a branch.
+    ``write_layer`` marks a join whose surviving rows are the rows the statement writes
+    (:func:`_writes_its_rows`); only then may a reader of the written table be told
+    what the WHERE kept."""
+    for rule in rules:
+        if rule.get("kind") != "join_condition":
+            continue
+        block = _logic_block(document, rule.get("scope_id"), rule.get("evidence"))
+        found = outer_branches(document, str(rule.get("scope_id")), block or {})
+        if not found:
+            continue
+        by = [item["rule_id"] for item in rules
+              if item.get("kind") == "filter" and item.get("scope_id") == rule.get("scope_id")]
+        rule["outer_branches"] = {
+            **found,
+            **({"write_layer": True} if _writes_its_rows(document, str(rule.get("scope_id"))) else {}),
+            "decided_by": by,
+        }
+        rule["null_semantics"] = semantic_text.describe_outer_branches(found)
+
+
+# The blocks a scope may hold and still write, one for one, the rows its WHERE keeps.
+_ROW_FOR_ROW_LOGIC_TYPES = frozenset({"join", "filter", "case_when"})
+# The only clauses such a scope's SELECT may have: SELECT … FROM … JOIN … WHERE.
+_ROW_FOR_ROW_CLAUSES = frozenset({"expressions", "from", "from_", "joins", "where"})
+
+
+def _writes_its_rows(document: dict, scope_id: str) -> bool:
+    """Whether the rows this scope's WHERE keeps are, one for one, the rows the
+    statement writes: the scope is the statement's root, its blocks are one join and
+    filters / CASEs, and its SQL is a single ``SELECT … FROM … JOIN … WHERE`` with no other
+    clause -- a list of what may be there, so a clause that drops, adds or merges rows
+    (GROUP BY, DISTINCT, LIMIT, OFFSET, QUALIFY, LATERAL VIEW, a UNION …) never passes,
+    whether or not anyone thought of it -- and no subquery (``IN`` / ``EXISTS``) in the
+    WHERE. Read from the scope's own SQL; a scope whose SQL is missing or not clean
+    proves nothing."""
+    scope = _scopes(document).get(scope_id) or {}
+    if str(scope.get("kind")) != "root":
+        return False
+    types = [str(block.get("logic_type")) for block in scope.get("logic_blocks") or []]
+    if not set(types) <= _ROW_FOR_ROW_LOGIC_TYPES or types.count("join") != 1:
+        return False
+    quality = scope.get("raw_sql_quality") or {}
+    if not scope.get("raw_sql_available") or quality.get("status") != "clean":
+        return False
+    select = semantic_text.parse_expression(scope.get("raw_sql"))
+    if not isinstance(select, exp.Select):
+        return False
+    if any(value for name, value in select.args.items() if name not in _ROW_FOR_ROW_CLAUSES):
+        return False
+    if len(select.args.get("joins") or []) != 1:
+        return False
+    where = select.args.get("where")
+    return where is None or not where.find(exp.Subquery, exp.Exists, exp.Select)
+
+
+def _logic_block(document: dict, scope_id, block_id) -> dict | None:
+    return next((item for item in (_scopes(document).get(str(scope_id)) or {}).get("logic_blocks")
+                 or [] if str(item.get("logic_block_id")) == str(block_id)), None)
+
+
+def outer_branches(document: dict, scope_id: str, block: dict) -> dict | None:
+    """Which rows of a FULL JOIN the WHERE of its own scope keeps, or ``None``.
+
+    Three-valued reading of the WHERE for each branch of the join: a row matched on
+    neither side has every column of the other side NULL; a matched row has non-null,
+    equal keys -- only for a key pair the contract records as two bare columns compared
+    with ``=``. ``kept`` -- the WHERE is TRUE for every such row; ``dropped`` -- never
+    TRUE; ``conditional`` -- it depends on other columns. A branch whose verdict holds
+    only while its own key is non-null is named in ``null_key_kept``; each side is one
+    input, so such a row is a row of that input whose key value is NULL. ``None`` unless
+    each side is proven to be one input (:func:`_outer_join_sides`) and the WHERE decides
+    at least one branch. Which side a WHERE column reads is the contract's binding of it
+    (:func:`_column_sides`), not its qualifier as written; a column the contract does not
+    bind to exactly one of the two inputs (one without a qualifier, say) is read as
+    unknown.
+
+    Not read by ``nullable_by_join`` / ``_JOIN_DRIVES_BOTH``: while a one-side branch is
+    ``dropped`` with ``null_key_kept``, that side's NULL-key rows still arrive with the
+    other side all NULL, so both stay true. A ``dropped`` branch without the exception
+    would make them too broad.
+
+    "Kept" means passing the WHERE: a HAVING, an outer query or a later statement can
+    still drop the row.
+    """
+    detail = block.get("join_relation_detail") or {}
+    if str(detail.get("join_type")) not in _BRANCH_JOIN_TYPES:
+        return None
+    conjuncts = [
+        conjunct
+        for item in (_scopes(document).get(scope_id) or {}).get("logic_blocks") or []
+        if str(item.get("logic_type")) in _PREDICATE_LOGIC_TYPES and not _is_merge_when(item)
+        and (item.get("filter_predicate_detail") or {}).get("predicate_type") != "having"
+        for conjunct in _predicate_conjuncts(item)
+    ]
+    if not conjuncts:
+        return None
+    sides = _outer_join_sides(document, scope_id, str(detail.get("left_input")),
+                              str(detail.get("right_input")))
+    if sides is None:
+        return None
+    left, right = sides
+    keys = _bare_equal_keys(detail, left, right)
+    side_of = _column_sides(document, scope_id, conjuncts)
+    node = semantic_text.parse_expression(" AND ".join(
+        f"({_without_comments(conjunct.get('expression'))})" for conjunct in conjuncts))
+    if node is None:
+        return None
+    branches = {}
+    exceptions = []
+    for name, null_side, own in (("left_only", right, left), ("right_only", left, right)):
+        strict = _verdict(_truth(node, side_of, null_side, {k for k in keys if k[0] in own}))
+        loose = _verdict(_truth(node, side_of, null_side, set()))
+        branches[name] = strict
+        if loose != strict:
+            exceptions.append(name)
+    branches["matched"] = _verdict(_truth(node, side_of, set(), keys))
+    if all(value == "conditional" for value in branches.values()):
+        return None
+    return {
+        "left_aliases": sorted(left),
+        "right_aliases": sorted(right),
+        **branches,
+        **({"null_key_kept": exceptions} if exceptions else {}),
+    }
+
+
+def _outer_join_sides(document: dict, scope_id, left_input: str, right_input: str):
+    """``(left alias, right alias)`` of a join, or ``None`` when they cannot be proven.
+
+    Only a join whose two sides are each one input -- one table or one subquery, the
+    scope's FROM item and the one item joined to it, and nothing else in the scope. When
+    a side is itself the result of another join, a column of that side can be NULL
+    because its input did not match, not because the value is NULL, and the branch
+    reading below has no way to tell the two apart; a join after this one changes which
+    rows reach the WHERE. Both leave the sides unproven.
+    """
+    refs = (_scopes(document).get(str(scope_id)) or {}).get("input_source_refs") or []
+    ids = [str(ref.get("source_id")) for ref in refs]
+    if ids != [left_input, right_input] or left_input == right_input:
+        return None
+    if any(str(ref.get("position")) not in (_EDGE_FROM, _EDGE_JOIN) for ref in refs):
+        return None
+    names = [str(ref.get("alias") or "").lower() for ref in refs]
+    if not all(names) or names[0] == names[1]:
+        return None
+    return {names[0]}, {names[1]}
+
+
+def _column_sides(document: dict, scope_id, conjuncts: list[dict]):
+    """``column -> alias`` of the input a WHERE column reads, from the contract.
+
+    Each conjunct's ``fields`` binds a reference -- ``qualifier`` and ``column``, the
+    first two parts of what is written, so ``h.c.k`` (field ``k`` of struct column ``c``
+    of ``h``) is ``h`` / ``c`` -- to an input (``input_ref_id``). A reference bound to
+    no input, or to more than one, has no side: ``None``."""
+    refs = (_scopes(document).get(str(scope_id)) or {}).get("input_source_refs") or []
+    aliases = {str(ref.get("input_ref_id")): str(ref.get("alias") or "").lower()
+               for ref in refs if ref.get("input_ref_id")}
+    bound: dict[tuple[str, str], set[str]] = {}
+    for conjunct in conjuncts:
+        for field in conjunct.get("fields") or []:
+            qualifier = str(field.get("qualifier") or "").lower()
+            if not qualifier:
+                continue
+            reference = (qualifier, str(field.get("column") or "").lower())
+            bound.setdefault(reference, set()).add(
+                aliases.get(str(field.get("input_ref_id")), ""))
+
+    def side_of(column: exp.Column) -> str | None:
+        parts = [part.name.lower() for part in column.parts]
+        if len(parts) < 2:
+            return None
+        found = bound.get((parts[0], parts[1])) or set()
+        (alias,) = found if len(found) == 1 else (None,)
+        return alias or None
+
+    return side_of
+
+
+def _bare_equal_keys(detail: dict, left: set[str], right: set[str]) -> set[tuple[str, str]]:
+    """The key columns a matched row proves non-null: ``l.a = r.b`` pairs of bare columns
+    that are conjuncts of the ON. Any other pair (a function around a column,
+    ``<=>``, a pair under an OR) proves nothing."""
+    condition = semantic_text.parse_expression(str(detail.get("condition_expression") or ""))
+    if condition is None:
+        return set()
+    conjuncts = ({item.sql() for item in condition.flatten()} if isinstance(condition, exp.And)
+                 else {condition.sql()})
+    keys: set[tuple[str, str]] = set()
+    for pair in detail.get("join_key_pairs") or []:
+        ends = [pair.get("left"), pair.get("right")]
+        if pair.get("operator") != "=" or not all(isinstance(end, dict) and end.get("bare")
+                                                  for end in ends):
+            continue
+        parsed = semantic_text.parse_expression(str(pair.get("expression") or ""))
+        if parsed is None or parsed.sql() not in conjuncts:
+            continue
+        found = {(str(end.get("qualifier") or "").lower(), str(end.get("column") or "").lower())
+                 for end in ends}
+        if {q for q, _ in found} & left and {q for q, _ in found} & right:
+            keys |= found
+    return keys
+
+
+def _verdict(values: frozenset) -> str:
+    if values == {_TRUE}:
+        return "kept"
+    return "dropped" if _TRUE not in values else "conditional"
+
+
+def _truth(node, side_of, null_side: set[str],
+           non_null_keys: set[tuple[str, str]]) -> frozenset:
+    """The truth values ``node`` can take on a row of one branch (Kleene logic).
+
+    ``side_of`` names the input a column reads (:func:`_column_sides`); a column of the
+    side absent from the branch is NULL, a struct field of it too. Only a two-part column
+    that is a key of ``non_null_keys`` is known to be non-null."""
+    def again(item) -> frozenset:
+        return _truth(item, side_of, null_side, non_null_keys)
+
+    def absent(item) -> bool:
+        return isinstance(item, exp.Column) and side_of(item) in null_side
+
+    if isinstance(node, exp.Paren):
+        return again(node.this)
+    if isinstance(node, exp.Not):
+        flip = {_TRUE: _FALSE, _FALSE: _TRUE, _NULL: _NULL}
+        return frozenset(flip[value] for value in again(node.this))
+    if isinstance(node, (exp.And, exp.Or)):
+        left, right = again(node.left), again(node.right)
+        dominant, other = (_FALSE, _TRUE) if isinstance(node, exp.And) else (_TRUE, _FALSE)
+        return frozenset(
+            dominant if dominant in (a, b) else (_NULL if _NULL in (a, b) else other)
+            for a in left for b in right
+        )
+    if isinstance(node, exp.Is) and isinstance(node.expression, exp.Null):
+        column = node.this
+        if absent(column):
+            return frozenset({_TRUE})
+        if isinstance(column, exp.Column) and side_of(column) is not None:
+            parts = tuple(part.name.lower() for part in column.parts)
+            if parts in non_null_keys:
+                return frozenset({_FALSE})
+        return frozenset({_TRUE, _FALSE})
+    if isinstance(node, (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)):
+        if any(absent(item) for item in (node.this, node.expression)):
+            return frozenset({_NULL})
+    return _ANY
 
 
 _RULE_KEY_ORDER = (
@@ -2188,6 +2449,7 @@ _RULE_KEY_ORDER = (
     "right_input",
     "key_pairs",
     "physical_key_pairs",
+    "outer_branches",
     "extra_conditions",
     "extra_condition_fields",
     "branches",
@@ -2213,17 +2475,23 @@ def _ordered_rule(rule: dict) -> dict:
     return {key: rule[key] for key in _RULE_KEY_ORDER if key in rule}
 
 
-def _filter_rules(document: dict, scope_id: str, block: dict) -> list[dict]:
+def _predicate_conjuncts(block: dict) -> list[dict]:
+    """A WHERE / HAVING block's conjuncts as the contract splits them, or the whole."""
     detail = block.get("filter_predicate_detail") or {}
-    kind = "having" if detail.get("predicate_type") == "having" else "filter"
-    evidence = str(block.get("logic_block_id"))
-    partition = bool(detail.get("is_partition_filter"))
-    conjuncts = detail.get("conjuncts") or [
+    return detail.get("conjuncts") or [
         {
             "expression": detail.get("expression") or block.get("raw_expression"),
             "expression_resolution": detail.get("expression_resolution"),
         }
     ]
+
+
+def _filter_rules(document: dict, scope_id: str, block: dict) -> list[dict]:
+    detail = block.get("filter_predicate_detail") or {}
+    kind = "having" if detail.get("predicate_type") == "having" else "filter"
+    evidence = str(block.get("logic_block_id"))
+    partition = bool(detail.get("is_partition_filter"))
+    conjuncts = _predicate_conjuncts(block)
     own = [_conjunct_comments(conjunct) for conjunct in conjuncts]
     claimed = {comment for comments in own for comment in comments}
     # C-P1: what the block carries beyond every conjunct's own was written on the WHERE /
@@ -7395,7 +7663,7 @@ def _stage_actions(document: dict, scope_id: str, step: dict) -> list[dict]:
         elif logic_type in _PREDICATE_LOGIC_TYPES:
             actions.extend(_filter_actions(document, block))
         elif logic_type == "join":
-            actions.append(_join_action(document, block))
+            actions.append(_join_action(document, scope_id, block))
         elif logic_type == "case_when":
             actions.append(_case_action(document, block))
         elif logic_type == "window":
@@ -7504,7 +7772,7 @@ def _merge_when_action(document: dict, block: dict) -> dict:
     )
 
 
-def _join_action(document: dict, block: dict) -> dict:
+def _join_action(document: dict, scope_id: str, block: dict) -> dict:
     detail = block.get("join_relation_detail") or {}
     pairs: list[dict] = []
     for pair in detail.get("join_key_pairs") or []:
@@ -7516,6 +7784,7 @@ def _join_action(document: dict, block: dict) -> dict:
             detail.get("right_input"),
             _dedupe(pairs),
             _extra_conditions(detail),
+            outer_branches(document, scope_id, block),
         ),
         expression=detail.get("condition_expression"),
         fields=_join_condition_physical_fields(document, detail),

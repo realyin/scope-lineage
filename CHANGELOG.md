@@ -1,6 +1,54 @@
 # Changelog
 
 ## Unreleased
+- **New (packet): a column summary says which part is the metadata comment; an intermediate write's FULL JOIN is
+  explained where the table is read through it.** A table card's column summary is 「<注释>：<写法>」, and packet.md
+  printed it unlabelled in 「生产任务怎么写这些列」 and in a source table's reader columns, so a metadata comment read
+  as the tool's account of the SQL. The comment now travels beside the summary (`comment` on those packet.json
+  items, taken from the card, not re-cut from the text), and packet.md prints 「元数据注释原文「…」；写法：…」; a
+  summary that does not open with its comment is printed as it was. The 「经同任务中间语句读入」 pointer of §3 now
+  carries the intermediate statement's `outer_branches` (on the `via` item of packet.json) when its FULL JOIN is in
+  the layer that writes that table (`write_layer` on the profile's branches): the root scope of a single
+  `SELECT … FROM … JOIN … WHERE`, one join, no other clause, no subquery in the WHERE. When other statements of the
+  task also write that table, the pointer says their rows are not covered. It is a pointer, not a rule of this
+  table: `lineage.rules` is unchanged, so checks 5 and 10 hold no document to it. **Tables whose producer columns
+  or reader columns carry a comment get a new `packet_digest`, so their documents read `packet_stale`**; for most of
+  them only the new field differs, and a re-review needs no change to the text.
+- **New (profile, packet): what a FULL OUTER JOIN's own WHERE keeps of its three kinds of row.** A FULL JOIN said
+  only 「任一侧无匹配都保留，对侧字段为空」, also where the WHERE of the same layer drops a kind (a change table's
+  `WHERE c.k IS NULL OR (… h.hd <> c.hd)` drops every row only on the `c` side). The profile now reads that WHERE in
+  three-valued logic for each kind -- left only, right only, matched -- and publishes `outer_branches`
+  (`left_aliases`, `right_aliases`, `left_only` / `right_only` / `matched` = `kept`, `dropped` or `conditional`,
+  optional `null_key_kept`, `decided_by`) on the join rule of semantic.json and on the packet's join rule, where
+  the 说明 column reads 「经 p3 后：只在 h 侧有的行保留；只在 c 侧有的行丢弃（c 侧连接键为空的行除外）；两侧都有的行按条件取舍」.
+  With `outer_branches`, the rule's `null_semantics` and semantic.md's 「关联：」 line say that sentence instead of the
+  join type's. Published only when it can be proven: each side of the FULL JOIN is one input (a table or a
+  subquery, not a join result) and no other JOIN is in the layer; a WHERE column's side is the contract's binding
+  of it, and a column bound to neither input is read as unknown; only a bare `l.k = r.k` key of the ON counts as
+  non-null on a matched row. 「保留」 means passing the WHERE (and QUALIFY) of that layer; a HAVING, an outer query
+  or a later statement may still drop the row. LEFT / RIGHT JOINs are unchanged. **Tables with such a join get a
+  new `packet_digest`, so their documents read `packet_stale`**; re-review those tables when convenient (S8/S9).
+- **Fix (packet): two days of a full table read side by side are no longer a single full snapshot.** An input read
+  with separate equalities on its day partition column at different values (`dt = '${d2}'` in one subquery,
+  `dt = '${d1}'` in another, as a change table comparing yesterday's and today's snapshot does) was
+  `partition_read: equality`, `full_snapshot: true`, and check 9 failed `refresh.time = incremental` on it.
+  Partition conditions are now read one way, per column (`partition_values_by_column`), for `partition_read`,
+  packet.md's fixed-partition text and the batch values of date shapes. An input's day columns are its partition
+  columns named `dt`, `ds`, `pt` or `p_date` (the names the tool already reads as a day partition); with none of
+  those, every partition column. A day column at more than one value is `multi_equality` (`full_snapshot: false`).
+  Behaviour changes:
+  - equality → multi_equality: several equalities fixing a day column to different values (the case above), and two
+    statements of one task each reading their own day; check 9 no longer fails `incremental` there, including a
+    full snapshot that LEFT JOINs yesterday's copy (a day-over-day table) -- the fact, two partitions read, is true.
+  - multi_equality → equality: one day of `dt` / `ds` / `pt` / `p_date` read beside several values of another
+    partition column written as an IN list or an OR (`dt = '${d1}' AND src IN ('x', 'y')`, a source or batch
+    slice): one day's copy, as the same slices written as separate equalities already were; check 9 now fails
+    `incremental` there. Known limitation, locked by a test: an hour or month level beside `dt` is read as such a
+    slice too.
+  - packet.md's 「读 N 个固定分区」 lists only the values of the day column read at several values, not a source or
+    month value beside them.
+  **Tables with such an input get a new `packet_digest`, so their documents read `packet_stale`**; re-review those
+  tables when convenient (S8/S9). A later batch carrying old documents sees the same change.
 - **Fix (catalog): the question board no longer stalls on a large catalog when a pending file is given.** Any
   pending text, even an empty file, made the pending report build the full search index, and that index re-walked
   every attribute for every code set. The service passes the pending file's text on every `/api/questions` call, so
