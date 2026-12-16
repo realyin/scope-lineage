@@ -425,6 +425,46 @@ class CatalogView:
             if self._holds(table, source) and self._holds(table, target)
         ]
 
+    def relation_carriers(self, relation: Mapping) -> list[str]:
+        """``db.table.column`` of every foreign identifier that carries a relation between
+        two different concepts: one naming the relation in ``relation``, or one naming none
+        whose table's concept is one end (a role's table binds its player's identifiers) and
+        whose identifier names the other (the concept it identifies, or a role that concept
+        plays) -- the validator's ``binding_carries``."""
+        ends = {relation["from"], relation["to"]}
+        found = []
+        for table in sorted(self.representations):
+            rep = self.representations[table]
+            holders = self._binding_owners(rep["concept"])
+            for binding in rep["bindings"]:
+                if binding["to"] != "foreign_identifier":
+                    continue
+                if binding.get("relation"):
+                    carries = binding["relation"] == relation["id"]
+                else:
+                    named = self._named_by(binding.get("ref"))
+                    carries = any(
+                        a in holders and b in named for a in ends for b in ends - {a}
+                    )
+                if carries:
+                    found.append(f"{table}.{binding['column']}")
+        return found
+
+    def _binding_owners(self, concept_id: str) -> set[str]:
+        concept = self.concepts.get(concept_id) or {}
+        player = concept.get("player") if concept.get("kind") == "role" else None
+        return {concept_id, player} if player else {concept_id}
+
+    def _named_by(self, ref) -> set[str]:
+        return {
+            concept_id
+            for concept_id in self.concepts
+            if any(
+                ref in {i["id"] for i in self.identifiers_of(owner)}
+                for owner in self._binding_owners(concept_id)
+            )
+        }
+
     def _holds(self, table: str, concept_id: str) -> bool:
         rep = self.representations[table]
         if rep["concept"] == concept_id:

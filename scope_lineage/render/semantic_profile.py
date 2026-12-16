@@ -45,7 +45,7 @@ from __future__ import annotations
 import re
 from collections import Counter, OrderedDict
 from dataclasses import replace
-from typing import Iterable, Mapping, NamedTuple, Sequence
+from typing import Callable, Iterable, Mapping, NamedTuple, Sequence
 
 from sqlglot import exp
 
@@ -189,6 +189,13 @@ WINDOW_INTENT_BY_FUNCTION = {
 }
 
 _ROOT = "ROOT"
+
+# A write with no PARTITION clause into a partitioned target, read with the partition
+# columns the caller's metadata names (:func:`_with_clause_free_partitions`).
+NO_CLAUSE_PARTITION_MODE = "no_clause"
+_CLAUSE_FREE_WRITES = frozenset({"INSERT", "INSERT_OVERWRITE"})
+# The caller's lookup: a target table -> its partition columns per the metadata.
+TargetPartitions = Callable[[str], "Sequence[str] | None"]
 
 _ACTION_KEY_ORDER = (
     "type",
@@ -408,6 +415,7 @@ def build_semantic_profile(
     diagnostics_document: dict | None = None,
     *,
     table_cards: Mapping | None = None,
+    target_partitions: TargetPartitions | None = None,
 ) -> dict:
     """Build the semantic profile of one statement document or one task document.
 
@@ -423,13 +431,20 @@ def build_semantic_profile(
     the shape -- a field's ``candidate_key`` role, the inferred-item counts -- has to see
     the same answer. Without it the profile is byte for byte what it was before cards
     existed.
+
+    ``target_partitions`` is an optional lookup of a target table's partition columns
+    from the caller's metadata (only ``semantic packet --schema`` has one). The lineage
+    names no partition column for a write without a PARTITION clause; with the lookup
+    such a write is read as mode ``no_clause`` once its fields were bound to the target
+    (:func:`_with_clause_free_partitions`). Without it the profile is unchanged.
     """
     version = lineage_document.get("schema_version")
     if (
         version == TASK_SCHEMA_VERSION
         and lineage_document.get("artifact_kind") == TASK_ARTIFACT_KIND
     ):
-        return _build_task_profile(lineage_document, diagnostics_document, table_cards)
+        return _build_task_profile(
+            lineage_document, diagnostics_document, table_cards, target_partitions)
     if version != SUPPORTED_SCHEMA_VERSION:
         raise ValueError(
             f"semantic profile builder supports schema_version "
@@ -439,7 +454,8 @@ def build_semantic_profile(
     # A bare statement document has no task metadata to read: `task_meta` is a 2.0
     # top-level fact, and the statement it wraps cannot supply one.
     profile = _build_statement_profile(
-        lineage_document, diagnostics_document, table_cards=table_cards
+        lineage_document, diagnostics_document, table_cards=table_cards,
+        target_partitions=target_partitions,
     )
     _add_writer_facts(
         lineage_document, profile, [], table_cards, str(lineage_document.get("task_id") or "")
@@ -454,6 +470,7 @@ def _build_task_profile(
     task_document: dict,
     diagnostics_document: dict | None,
     table_cards: Mapping | None = None,
+    target_partitions: TargetPartitions | None = None,
 ) -> dict:
     statement_lineage = task_document.get("statement_lineage") or {}
     ordered_ids = [
@@ -490,6 +507,7 @@ def _build_task_profile(
                 # so it is handed down rather than looked up per statement.
                 task_meta=task_document.get("task_meta"),
                 table_cards=table_cards,
+                target_partitions=target_partitions,
             )
             for sid in ordered_ids
         ],
@@ -803,7 +821,10 @@ def _validity_window(document: dict) -> dict | None:
     kind = str(document.get("stmt_kind") or "")
     if not target or kind not in ("MERGE", "INSERT_OVERWRITE"):
         return None
-    if kind == "INSERT_OVERWRITE" and document.get("target_partition_columns"):
+    # A clause-free write stays a whole-table write here: without a PARTITION clause
+    # Spark's default (static) overwrite mode replaces the whole table.
+    if (kind == "INSERT_OVERWRITE" and document.get("target_partition_columns")
+            and document.get("target_partition_mode") != NO_CLAUSE_PARTITION_MODE):
         return None
     for output in (_scopes(document).get(_ROOT) or {}).get("outputs") or []:
         found = _window_feeding(document, output)
@@ -997,7 +1018,11 @@ def _build_statement_profile(
     diagnostics: dict | None,
     task_meta: dict | None = None,
     table_cards: Mapping | None = None,
+    target_partitions: TargetPartitions | None = None,
 ) -> dict:
+    # The digest is the lineage document's own, before the clause-free reading below.
+    lineage_digest = lineage_document_digest(document)
+    document = _with_clause_free_partitions(document, target_partitions)
     rules = _build_rules(document)
     # WI-2.1c item 5: the metric cards are what know where a metric's *argument* was
     # read from, so the fields are built first and hand their argument paths to the
@@ -1027,7 +1052,7 @@ def _build_statement_profile(
         "doc_format": DOC_FORMAT,
         "schema_version": document.get("schema_version"),
         "statement_id": document.get("statement_id"),
-        "lineage_digest": lineage_document_digest(document),
+        "lineage_digest": lineage_digest,
         "task": _build_task_block(document, task_meta, rules, output_shape),
         "inputs": _build_inputs(document),
         "output_shape": output_shape,
@@ -1044,6 +1069,45 @@ def _build_statement_profile(
         if key != "statement_id" or "statement_id" in document
     ]
     return {key: profile[key] for key in keys}
+
+
+def _with_clause_free_partitions(
+    document: dict, target_partitions: TargetPartitions | None
+) -> dict:
+    """An INSERT with no PARTITION clause, read with the target's partition columns.
+
+    The lineage records the clause as written (``none``, no columns) and names no
+    partition column for such a write; the target metadata does. Every partition column
+    of such a write is taken dynamically from the column the SELECT writes into it. Once
+    the lineage bound the fields to the target's columns (``target_field_binding.status``
+    is ``applied``: by position, or by the INSERT's column list), the fields named after
+    the metadata's partition columns are those columns. The profile then reads the write
+    with them, as mode ``no_clause``, and says how the fields were bound
+    (``partition.binding`` is the binding ``method``); the lineage document itself (and
+    its digest) is left as it is. Without a lookup, without an applied binding, or for an
+    unpartitioned target nothing changes.
+    """
+    if target_partitions is None:
+        return document
+    kind = str(document.get("stmt_kind") or "")
+    if kind == "MERGE" and not document.get("target_partition_columns"):
+        # A MERGE has no PARTITION clause either; its columns are named after the
+        # target's own (``merge_target``), so the partition columns are known by name.
+        partitions = list(target_partitions(str(document.get("target_table") or "")) or [])
+        return {**document, "target_partition_columns": partitions} if partitions else document
+    if kind not in _CLAUSE_FREE_WRITES:
+        return document
+    if (document.get("target_partition_columns")
+            or document.get("target_partition_mode") not in (None, "none")):
+        return document
+    if (document.get("target_field_binding") or {}).get("status") != "applied":
+        return document
+    partitions = list(target_partitions(str(document.get("target_table") or "")) or [])
+    if not partitions:
+        return document
+    return {**document, "target_partition_columns": partitions,
+            "target_partition_mode": NO_CLAUSE_PARTITION_MODE,
+            "_partition_binding": (document.get("target_field_binding") or {}).get("method")}
 
 
 # --------------------------------------------------------------------- shared lookups
@@ -1269,6 +1333,8 @@ def _build_task_block(
             "columns": list(document.get("target_partition_columns") or []),
             "mode": None if mode in (None, "none") else mode,
             "spec": document.get("target_partition_spec") or None,
+            **({"binding": document["_partition_binding"]}
+               if document.get("_partition_binding") else {}),
         },
         # WI-2.9 item A. Which day (or days) this instance reads, as its own filters
         # write it. Empty means no filter pins a day-shaped constant -- a parameterised
@@ -3676,7 +3742,7 @@ def _build_output_shape(
         visited,
         metric_argument_scopes,
         _card_lookup(table_cards),
-        metric_anchor_scopes,
+        [*metric_anchor_scopes, *_aggregated_input_scopes(document)],
     )
     risks = [risk for risk, _level in decided]
     keys, unexposed, key_evidence, confidence = _key_block(document, grain, decided)
@@ -4278,6 +4344,23 @@ def _is_merge(document: dict) -> bool:
     return str(document.get("stmt_kind")) == "MERGE"
 
 
+def _aggregated_input_scopes(document: dict) -> list[str]:
+    """Every scope whose rows feed an aggregating scope, at any depth (h9 section A).
+
+    A JOIN there does not copy output rows but feeds an aggregate, so it is judged on the
+    ``anchor`` path. This is a structural fact; it used to be derived from metrics -- the
+    inputs of the aggregate a metric is anchored to, less that metric's own grain path --
+    which left a JOIN on a metric's grain path, or under an aggregate no metric anchors
+    to (the earlier branch of a UNION of aggregates), unjudged.
+    """
+    return [
+        item
+        for scope_id in _scopes(document)
+        if _is_aggregating_scope(document, scope_id)
+        for item in _input_subtree(document, scope_id)
+    ]
+
+
 def _classify_shape(document: dict) -> tuple[str, list[str]]:
     """R2, by priority. Anything the structure does not prove stays ``unknown``."""
     if _ROOT not in _scopes(document):
@@ -4289,9 +4372,14 @@ def _classify_shape(document: dict) -> tuple[str, list[str]]:
     aggregating = _blocks_of_type(document, _ROOT, "group_by") or _blocks_of_type(
         document, _ROOT, "aggregate"
     )
-    if aggregating:
+    # A SELECT-list expansion runs after ROOT's GROUP BY and its rn = 1 filter, so neither
+    # leaves one row per key; a DISTINCT runs after it and still does.
+    late = _row_expansions(document, _ROOT, after_select=True)
+    if aggregating and not late:
         return SHAPE_AGGREGATED, _block_ids(aggregating)
     dedup = _root_dedup_evidence(document)
+    if late and not _blocks_of_type(document, _ROOT, "distinct"):
+        dedup = []
     if dedup:
         return SHAPE_DEDUPLICATED, dedup
     if _root_reads_only_union_scopes(document):
@@ -4363,6 +4451,10 @@ def _root_dedup_evidence(document: dict) -> list[str]:
     evidence: list[str] = []
     for scope_id, block_id, spec in _ranking_window_specifications(document):
         if scope_id not in driving:
+            continue
+        if scope_id != _ROOT and _row_expansions(document, _ROOT):
+            # The ranking numbered the rows below ROOT; ROOT's own expansion (an UNPIVOT
+            # on its FROM item) turns each kept row into several before ROOT filters.
             continue
         output = str(spec.get("output_field") or "")
         for entry in spec.get("filter_after_window") or []:
@@ -4620,6 +4712,11 @@ def _scope_grain(
     aggregating = _blocks_of_type(document, scope_id, "group_by") or _blocks_of_type(
         document, scope_id, "aggregate"
     )
+    late = _row_expansions(document, scope_id, after_select=True)
+    if aggregating and late:
+        # The SELECT list expands the grouped rows again: the GROUP BY keys no longer
+        # name one row each.
+        return BASIS_UNKNOWN, [], [_expansion_reason(scope_id, late)], None
     if aggregating:
         keys = _aggregation_logical_keys(document, scope_id) or []
         # B10: no GROUP BY clause at all is an *empty grouping set*, not a missing key
@@ -4719,6 +4816,9 @@ def _grain_blocker(document: dict, scope_id: str, types: set) -> str | None:
         return f"{scope_id} 含 UNION（行数为各分支之和，非单一上游行数）"
     if _has_lateral_view(document, scope_id):
         return f"{scope_id} 含 LATERAL VIEW（行数展开）"
+    expanding = _row_expansions(document, scope_id)
+    if expanding:
+        return _expansion_reason(scope_id, expanding)
     inputs = _scope_inputs(document, scope_id)
     expanded = [item for item in inputs if _has_lateral_view(document, item)]
     if expanded:
@@ -4726,6 +4826,25 @@ def _grain_blocker(document: dict, scope_id: str, types: set) -> str | None:
     if _AMBIGUOUS in inputs:
         return f"{scope_id} 的输入含 {_AMBIGUOUS}（裸列多源歧义），驱动输入无从判定"
     return None
+
+
+def _row_expansions(document: dict, scope_id: str, *, after_select: bool = False) -> list[dict]:
+    """The contract's ``row_expansion`` blocks on this scope: one row becomes several.
+
+    A SELECT-list generator, a TRANSFORM script or an UNPIVOT. UNPIVOT expands the FROM
+    item, before the same scope's WHERE, GROUP BY and windows; a SELECT-list generator
+    and a TRANSFORM expand after them. ``after_select`` keeps only the latter. A ranking
+    computed *below* the scope is before either (see :func:`_root_dedup_evidence`).
+    """
+    blocks = _blocks_of_type(document, scope_id, "row_expansion")
+    if after_select:
+        blocks = [block for block in blocks if str(block.get("subtype")) != "unpivot"]
+    return blocks
+
+
+def _expansion_reason(scope_id: str, blocks: Sequence[dict]) -> str:
+    names = "、".join(dict.fromkeys(str(block.get("subtype")) for block in blocks))
+    return f"{scope_id} 含 {names}（一行展开为多行）"
 
 
 def _has_lateral_view(document: dict, scope_id: str) -> bool:
@@ -5135,8 +5254,12 @@ def _carries_column_unchanged(document: dict, scope_id: str, column: str) -> boo
 
 
 def _bare_column_name(text) -> str | None:
-    """The unqualified name when ``text`` is a column reference, else None."""
-    value = _normalized_expression(text or "")
+    """The unqualified name when ``text`` is a column reference, else None.
+
+    The contract keeps an expression's inline comments in its text; ``a.k /* note */`` is
+    still the column ``k``.
+    """
+    value = _normalized_expression(_without_comments(text or ""))
     if not value or not _BARE_COLUMN.fullmatch(value):
         return None
     return value.split(".")[-1].strip('`"').lower()
@@ -5728,6 +5851,10 @@ def _fan_out_verdict(
         return "unknown", _uncarded_physical_reason(right, detail, card_lookup), None, None, []
     if right not in _scopes(document):
         return "unknown", f"右侧 {right} 不是本语句的 scope，无唯一性事实", None, None, []
+    late = _row_expansions(document, right, after_select=True)
+    if late:
+        # Every proof below is about the rows before the SELECT list expands them.
+        return "risk", f"右侧 {_expansion_reason(right, late)}，按连接键唯一未证", None, None, []
     columns = _join_side_columns(detail, "right")
     if not columns:
         # A right side that aggregates with no GROUP BY is one row whatever the ON clause
@@ -5741,6 +5868,9 @@ def _fan_out_verdict(
     grouped = _grouped_uniqueness(document, right, columns)
     if grouped is not None and grouped[0] == "safe":
         return grouped[0], grouped[1], None, None, grouped[2]
+    lower = _lower_grouped_uniqueness(document, right, columns)
+    if lower is not None:
+        return lower[0], lower[1], None, None, lower[2]
     proven = _ranking_uniqueness(document, right, (block_id, detail), columns)
     if proven is not None:
         function, partition, consumer = proven
@@ -5759,8 +5889,17 @@ def _fan_out_verdict(
         carded = _card_verdict(subset[0], detail, card_lookup, subset[1])
         if carded:
             return (*carded, [])
-    fallback = grouped or ("risk", "右侧未被证明按连接键唯一", [])
+    fallback = grouped or ("risk", _unproven_reason(document, right), [])
     return fallback[0], fallback[1], None, None, fallback[2]
+
+
+def _unproven_reason(document: dict, right: str) -> str:
+    """The generic risk sentence, naming the expansion that stopped the proofs if any."""
+    bottom = _single_input_chain(document, right)[-1]
+    expanding = _row_expansions(document, bottom)
+    if expanding:
+        return f"右侧未被证明按连接键唯一：{_expansion_reason(bottom, expanding)}"
+    return "右侧未被证明按连接键唯一"
 
 
 def _row_subset_of_table(
@@ -5810,12 +5949,17 @@ def _fan_out_claim(
         )
     if right not in _scopes(document):
         return None
+    if _row_expansions(document, right, after_select=True):
+        return None
     grouped = _grouped_key_claim(document, right)
     if grouped is not None:
         return grouped
     columns = _join_side_columns(detail, "right")
     if not columns:
         return None
+    lower = _lower_grouped_key_claim(document, right, columns)
+    if lower is not None:
+        return lower
     ranked = _ranking_key_claim(document, right, (block_id, detail), columns)
     listed = ranked or _values_key_claim(document, right, detail, columns)
     if listed is not None or card_lookup is None:
@@ -6272,6 +6416,63 @@ def _grouped_uniqueness(
     ), pinned
 
 
+def _lower_grouped_key_claim(
+    document: dict, scope_id: str, columns: Sequence[str]
+) -> claims.Claim | None:
+    """The GROUP BY sits below the right side, on its single-input chain (h9 B1).
+
+    ``(SELECT a.k1, a.k2 … FROM (… GROUP BY k1, k2) a) r`` is one row per ``(k1, k2)``:
+    every scope from ``r`` down to the grouping scope reads one input and neither joins,
+    groups, deduplicates nor expands rows (:func:`_single_input_chain`), so a row of ``r``
+    is one grouped row. The grouping scope's keys, less those its WHERE pins, are lifted
+    to ``r`` through bare-column projections only (the same lifting the lower ranking
+    proof uses, #21-b); one that cannot be lifted, or is derived on the way, proves
+    nothing. The claim holds when the lifted keys are within the join keys. ``content``
+    is the keys as ``r`` publishes them; the evidence is the grouping scope.
+    """
+    chain = _single_input_chain(document, scope_id)
+    if len(chain) < 2:
+        return None
+    owner = chain[-1]
+    claim = _grouped_key_claim(document, owner)
+    if claim is None:
+        return None
+    level = len(chain) - 1
+    lifted = [_lifted_names(document, chain, level, name)[0] for name in claim.content]
+    if any(name is None for name in lifted):
+        return None
+    if not _comparable(lifted) <= _comparable(columns):
+        return None
+    return claims.Claim(
+        "unique_by",
+        claims.Subject(claims.SUBJECT_QUERY_ROWS, (scope_id,)),
+        tuple(lifted),
+        claims.PROVEN,
+        claim.rule,
+        (owner,),
+        conditions=claim.conditions,
+    )
+
+
+def _lower_grouped_uniqueness(
+    document: dict, scope_id: str, columns: Sequence[str]
+) -> tuple[str, str, list[dict]] | None:
+    """The ``safe`` verdict :func:`_lower_grouped_key_claim` proves, or None."""
+    claim = _lower_grouped_key_claim(document, scope_id, columns)
+    if claim is None:
+        return None
+    owner = claim.evidence[0]
+    if claim.rule == "R-EMPTY-GROUPING":
+        return "safe", f"右侧取自 {owner} 的全表聚合，至多一行", []
+    if not claim.content:
+        return "safe", f"右侧取自 {owner} 的分组行，等值过滤后键集为空，至多一行", list(claim.conditions)
+    # The keys as the grouping scope names them; the claim carries them as lifted.
+    keys = (_grouped_key_claim(document, owner) or claim).content
+    return "safe", (
+        f"右侧取自 {owner} 按 {'、'.join(keys)} GROUP BY 的行，键集原样传到右侧并被连接键覆盖"
+    ), list(claim.conditions)
+
+
 def _grouped_key_claim(document: dict, scope_id: str) -> claims.Claim | None:
     """What a scope's GROUP BY proves about its own rows, or None when it does not group.
 
@@ -6520,7 +6721,7 @@ def _ranking_claim(scope_id: str, spec: dict, consumer: str) -> claims.Claim:
 
 #: What ends a single-input chain: anything that can make one row many, or many one.
 _CHAIN_STOP_TYPES = frozenset(
-    {"join", "group_by", "aggregate", "distinct", "union", "lateral_view"}
+    {"join", "group_by", "aggregate", "distinct", "union", "lateral_view", "row_expansion"}
 )
 
 
@@ -6528,7 +6729,8 @@ def _single_input_chain(document: dict, scope_id: str) -> list[str]:
     """``scope_id`` and the scopes below it, each the only input of the one above.
 
     A scope is descended only when it reads exactly one scope and carries no join,
-    grouping, DISTINCT, UNION or LATERAL VIEW: then every row it publishes is one row of
+    grouping, DISTINCT, UNION, LATERAL VIEW or other row expansion (a SELECT-list
+    generator, TRANSFORM, UNPIVOT): then every row it publishes is one row of
     its input, filtered or renamed, and a uniqueness proven below holds above it. The
     last scope is whatever the descent reached; it is not itself checked.
     """
@@ -7211,6 +7413,13 @@ def _stage_actions(document: dict, scope_id: str, step: dict) -> list[dict]:
 
 def _action_sort_rank(action: dict) -> int:
     return _ACTION_TYPE_RANK.get(str(action.get("type")), len(ACTION_TYPE_ORDER))
+
+
+def _is_aggregating_scope(document: dict, scope_id: str) -> bool:
+    """Whether a scope aggregates: the one test the stage's ``aggregate`` action and the
+    fan-out ``anchor`` list share (h9 section A), so a packet's "below an aggregate" note
+    and the verdict paths name the same scopes."""
+    return _aggregation_anchor(_scope_blocks(document, scope_id)) is not None
 
 
 def _aggregation_anchor(blocks: Sequence[dict]) -> str | None:

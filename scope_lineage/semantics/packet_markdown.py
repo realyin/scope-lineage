@@ -935,6 +935,14 @@ def _verdict(rule: dict, verdict: dict) -> str:
         return f"{verdict['status']}：{verdict['reason']}"
     where = (f"位于聚合 {_code(rule['verdict_aggregate'])} 之下" if rule.get("verdict_aggregate")
              else "在聚合参数路径上")
+    # The anchor path's rows only feed an aggregate (h9): a right side not proven unique
+    # may repeat them, which need not change the value (max, a DISTINCT-style GROUP BY).
+    # The argument path feeds the aggregated measure itself, so "may count twice" is exact.
+    if verdict.get("path") != "argument":
+        if verdict["status"] == "safe":
+            return f"safe（{where}，不复制输出行）：{verdict['reason']}"
+        return (f"{verdict['status']}（{where}，不复制输出行；右侧未证按连接键唯一：聚合前的行可能重复）："
+                f"{verdict['reason']}")
     return f"{verdict['status']}（{where}：不复制输出行，可能让聚合值重复计入）：{verdict['reason']}"
 
 
@@ -1205,7 +1213,10 @@ def _findings(findings: list[dict]) -> list[str]:
 
 
 def _partition_values(item: dict) -> str:
-    """The write mode and each partition's value: the spec's, or the constants a SELECT writes."""
+    """The write mode and each partition's value: the spec's, or the constants a SELECT writes.
+
+    A MERGE (``merge_row_values``) and an INSERT with no PARTITION clause (``no_clause``)
+    say they have no clause and how a row's partition is picked."""
     chosen = item.get("select_values") or {}
     spec = "、".join(f"{name} = {_code(value)}" for name, value in item["spec"].items()
                      if name not in chosen)
@@ -1220,6 +1231,19 @@ def _partition_values(item: dict) -> str:
                 else "UPDATE 不改该列时行留在原分区")
         return ("MERGE 无 PARTITION 子句：按写入行的分区列值落分区（INSERT 时取 USING 该列的值；"
                 f"{rows}）" + (f"（INSERT 写常量：{constants}）" if chosen else ""))
+    if item["mode"] == "no_clause":
+        unbound = item.get("unbound_columns") or []
+        if unbound:
+            return ("无 PARTITION 子句：按目标表元数据的分区列动态写入；目标列没有绑定到目标表，"
+                    f"{'、'.join(unbound)} 的取值未知")
+        rest = "、".join(name for name in item["columns"] if name not in chosen)
+        # The basis follows how the lineage bound the fields to the target's columns.
+        basis = ("取值按 INSERT 列清单对应" if item.get("binding") == "insert_column_list"
+                 else "取值按 SELECT 与目标表列的位置对应推定"
+                      "（Spark 的写入规则，工具未在引擎上核对）")
+        return ("无 PARTITION 子句：按目标表元数据的分区列动态写入；" + basis
+                + (f"（SELECT 写常量：{constants}）" if chosen else "")
+                + (f"；{rest} 按行取值" if rest else ""))
     if not chosen:
         return f"{_text(item['mode'])}，{spec or '无分区值'}"
     return f"{_text(item['mode'])}（SELECT 写常量：{constants}）" + (f"，{spec}" if spec else "")

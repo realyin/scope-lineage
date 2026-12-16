@@ -303,7 +303,7 @@ CTE 名按所在查询块的词法作用域绑定。例如，一个嵌套查询�
 | Key | Value | 含义 |
 | --- | --- | --- |
 | `logic_block_id` | string | 可稳定引用的逻辑 ID。 |
-| `logic_type` | string | 如 `join`、`filter`、`aggregate`、`group_by`、`window`。 |
+| `logic_type` | string | 如 `join`、`filter`、`aggregate`、`group_by`、`window`、`row_expansion`。`row_expansion`：本 scope 让一行变多行的构造，每个一块——SELECT 列表里的生成函数（`subtype` 为函数名：`explode`、`explode_outer`、`posexplode`、`posexplode_outer`、`inline`、`inline_outer`、`stack`、`json_tuple`、`variant_explode`、`variant_explode_outer`，名字表依 Spark 4.0.0 `FunctionRegistry`）、`TRANSFORM … USING` 脚本（`transform`）、FROM / JOIN 关系上的 UNPIVOT（`unpivot`）；`raw_expression` 为原文，id 为 `logic:<scope>:row_expansion:<n>`。LATERAL VIEW 仍是自己的 `lateral_view` 块，不重复发；未登记的表函数（自定义 UDTF）工具认不出，不发。新增取值，`schema_version` 不变。 |
 | `raw_expression` | string/null | 接近原 SQL 的表达式。 |
 | `normalized_expression` | string/null | 便于比较和检索的规范化表达式：全部小写、空白折叠，**字符串常量也被转成小写**，只用于比较和去重，不要拿来展示。 |
 | `display_expression` | string | 可选，仅当别名解析改变了文本时出现：把 `raw_expression` 里本 scope 的本地 FROM 别名改写为真实表名后的展示用表达式。字符串常量、注释、大小写和空白都保持原文。展示条件时读它；比较、去重读 `normalized_expression` / `fingerprint`。 |

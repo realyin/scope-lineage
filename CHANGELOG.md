@@ -7,6 +7,90 @@
   with `--pending` the business overview page could wait minutes. `CatalogView` now indexes `attributes_coded_by`
   and `columns_translated_by` once per view (same answers, same order), and the pending report builds the search
   index only when it has lines to check. Search and catalog pages that ask about every code set get the same saving.
+- **Fix (profile, packet): JOINs under an aggregate are judged; a GROUP BY below a projection proves the right side.**
+  - `fan_out_risks[].path = anchor` changes meaning: it is now every JOIN in the input subtree of **any** aggregating
+    scope (GROUP BY or an aggregate function, the same test the stage's aggregate action uses), not only the
+    subtree of the aggregate a metric anchors to less that metric's grain path. JOINs that read 「位于聚合 … 之下：
+    …工具未判定」 or 「在 pN 右侧内部」 while feeding an aggregate get a verdict. The enum is unchanged.
+  - A right side that projects from a scope grouped by the join keys (`(SELECT a.k … FROM (… GROUP BY k) a) r`) is
+    `safe`, its reason 「右侧取自 <scope> 按 … GROUP BY 的行，键集原样传到右侧并被连接键覆盖」. A bare column with an
+    inline `/* */` comment is no longer read as derived.
+  - packet.md: an `anchor` verdict reads 「（位于聚合 X 之下，不复制输出行）」 when safe and adds
+    「右侧未证按连接键唯一：聚合前的行可能重复」 otherwise; an `argument` verdict keeps its old sentence.
+  **Tables with such a JOIN get a new `packet_digest`, so their documents read `packet_stale`**; re-review those
+  tables when convenient (S8/S9). A later batch carrying old documents sees the same change.
+- **New (lineage contract): `row_expansion` logic block.** A construct that makes one row several -- a SELECT-list
+  generator (`subtype` = its name, per Spark 4.0.0's `FunctionRegistry`: explode, posexplode, inline, stack,
+  json_tuple, variant_explode and their `_outer` forms), a `TRANSFORM … USING` script (`transform`) or an UNPIVOT
+  (`unpivot`) -- gets one block. A new `logic_type` value; `schema_version` is unchanged, and a statement with such
+  a construct gets a new `pattern_signature`. The profile reads it everywhere a layer that adds rows matters: a key
+  proven below it is not carried up (JOIN fan-out, the lower GROUP BY and `row_number() = 1` proofs), a scope that
+  groups then expands is not keyed by its GROUP BY, ROOT's GROUP BY / `rn = 1` does not survive a SELECT-list
+  expansion, and a ranking below ROOT does not survive an UNPIVOT on ROOT. Previously such shapes could read
+  `safe` / `proven`. A custom table function is not recognised (known gap).
+- **Fix (packet): partition reads are judged on the parsed condition.** `partition_read` counted characters, so
+  equalities on one partition column joined by OR (`dt = '${d}' OR dt = '99991231'`) read as `range`, and
+  `dt = '…'` beside `NOT src IN ('a', 'b')` read as `multi_equality` with `'a'`, `'b'` listed as fixed partitions.
+  Now an equality is a top-level `bare partition column = a literal, a parameter or a day computed from constants`;
+  an OR of such equalities on one column is `multi_equality` (「否（读 2 个固定分区 …）」); `NOT`, a function
+  around the partition column, `IS NULL`, `LIKE`, an OR with another column or a bound, and a side that reads a
+  column are `range`; a comment inside the filter no longer turns an equality into a range. Known limitations,
+  locked by tests: a one-to-one function around the column (`CAST(dt AS STRING) = …`, `TO_DATE(dt) = …`) is read
+  as `range` too, and an unquoted parameter (`@dt`) is listed as `${dt}`. `full_snapshot` and check 9 read the
+  same verdicts. **Inputs read this way get a new `packet_digest`, so their tables' documents read
+  `packet_stale`**; re-review those tables when convenient (S8/S9).
+- **Fix (packet): an INSERT with no PARTITION clause into a partitioned table names its partition columns.** 4.3
+  said 「—，—，无分区值」 and the partition columns' `producers[].role` was `constant`, `attribute` or even
+  `measure`: the lineage records the clause as written and names no partition column, and the profile reads only
+  the lineage. `semantic packet --schema` now hands the target metadata's partition columns to the profile
+  (`build_semantic_profile(..., target_partitions=)`, optional), which reads such a write as `mode: no_clause` once
+  `target_field_binding.status` is `applied`. 4.3 says the basis per binding: 「取值按 SELECT 与目标表列的位置对应推定
+  （Spark 的写入规则，工具未在引擎上核对）」 by position, 「取值按 INSERT 列清单对应」 by the column list; unbound, it
+  takes no value by alias and says 「取值未知」 (`unbound_columns`). Three outputs change: 4.3 and
+  `lineage.partition[]` (new `mode` `no_clause`, optional `binding`, `unbound_columns`), the partition columns'
+  `producers[].role` (now `partition`; a MERGE's too), and the candidate keys, which now leave the partition columns
+  out as a dynamic PARTITION clause does. The lineage contract is unchanged; `describe`, `tables`, `ontology` and
+  `catalog` hand no metadata and are unchanged. **Every table written this way gets a new `packet_digest`, so its
+  document reads `packet_stale`**; re-review those tables when convenient (S8/S9). A later batch carrying old
+  documents sees the same change.
+- **Changed (packet): another table's own column algorithm is counted, not listed.** Under a table, a constraint
+  from a table with no lineage relation to it that is a `derivation` on the concept drafted from that one table
+  says how *that* table computes one of its columns; it read like a second formula for the same thing. It is now
+  counted in `constraints_unrelated_derivations` (an integer beside `constraints_unbound`) and the unrelated
+  segment ends with how many were left out. Filters, thresholds, uniqueness and every other kind stay listed, as do
+  derivations from several tables, upstream, downstream or this table's own. Nothing is left out when either
+  table's lineage evidence names a table without its database. The concept pack, concept page, `catalog query` and
+  `scopes.md` list everything as before; `doc_format` is unchanged.
+- **New (ontology runbook): `relation_without_carrier` in `catalog_check.py`.** An association or composition
+  whose two ends have tables of their own while no foreign identifier column links them rests only on its
+  definition. S10g reports it; fix the binding, drop the relation, or clear it with
+  `<relation id> carrier skip: <reason>` in `catalog_changes.md`.
+- **Fix (ontology runbook): an event's table pointing at another event no longer asks for a participant.**
+  `missing_participant` told the drafter to list the other event as a participant, which `catalog validate`
+  refuses (only an entity or a role can be one), and no relation between the two events cleared it, so the only
+  way out was rebinding the column as a plain attribute and losing the link. Such a column is now
+  `event_reference_without_relation` in `catalog_check.py`: draft an association (or composition) between the two
+  events, or clear it with `<db.table.column> link skip: <reason>`. A role among the participants now counts for its
+  player's identifier, and `code_attribute_without_relation` on an event's table asks for a relation, not a
+  participant, when the column names another event. Known limitations: one role of an entity among the
+  participants passes every column holding that entity's identifier; one relation between two events clears every
+  column naming the other. A catalog whose drafter already rebound such columns as attributes does not get the
+  link back by itself: rebind them as foreign identifiers and draft the relation in the next rework.
+- **New (catalog): `fk_without_relation` and `duplicate_attribute_name` warnings.** `catalog validate` warns when
+  a column holds another concept's identifier while no relation (an event's participation included) joins the two
+  concepts, one warning per pair listing the columns; and when two attributes of one concept have the same name
+  (NFKC, trimmed), one warning per group saying whether the definitions are the same. Both report only.
+- **New (catalog pages): a relation row says what carries it.** An association or composition row on a concept
+  page ends with its carrier columns (「承载列：…（n 个）」), or says no column links the ends, or that an end has no
+  table. The "does this column carry this relation" judgement is shared by validation, the page and
+  `catalog_check.py`, and a test keeps the three the same.
+- **Fix (validate): check 5 cites a subquery filter whose projection `qualify` named.** SQLGlot's `qualify` names
+  every unaliased projection of a subquery after its output name, or `_col_<position>` when it has none, so the
+  lineage renders `NOT EXISTS (select 1 from …)` as ``NOT EXISTS(SELECT 1 AS `1` FROM …)`` and a scalar
+  `(select avg(x) from …)` as `(SELECT AVG(x) AS _col_0 FROM …)`. Check 5 only dropped `col AS col`, so quoting the
+  script cited nothing and quoting the packet was "not in the task SQL". Its comparison form now drops every alias
+  `qualify` would have written itself; an alias that renames (`1 AS flag`) stays. Lineage, packets and
+  `packet_digest` are unchanged; a check 5 result can only go from fail to pass.
 - **Fix (packet): a long UNION column's steps cell says each branch.** 4.1's 「计算步骤」 drops direct projections, so
   a branch that only reads a column vanished and the cell read as if every row held another branch's constant
   (「计算步骤：常量 ''（略去 …）」). `producers[].union_segments` now records where each branch's steps are, cut

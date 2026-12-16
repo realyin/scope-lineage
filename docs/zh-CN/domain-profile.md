@@ -124,7 +124,7 @@ Evidence for 12 corpus table(s), 12 found in metadata (100%): 4 suffix(es) -- 1 
 | 读法 | 含义 |
 | --- | --- |
 | `equality` | 只取一个分区 |
-| `multi_equality` | 取几个固定分区（例如两个时点对比） |
+| `multi_equality` | 取几个固定分区（例如两个时点对比）：多值 `IN`，或同一分区列的若干等值用 OR 连起来 |
 | `range` | 按范围取 |
 | `unconditioned` | 表有分区，这次读取却没带分区条件 |
 | `unpartitioned` | 表本身没有分区 |

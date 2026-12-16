@@ -7,8 +7,9 @@
 - A-M4 (README 裁决 2): the ``window_partition_narrower`` lead names that window row;
 - C-P3: a verdict on a JOIN off the grain path (under an aggregate) says so
   (``verdict_aggregate``) instead of reading like a row-copying risk;
-- C-P7: two or more fixed partitions read by equalities / a literal IN list are
-  ``multi_equality``, not a range;
+- C-P7: two or more fixed partitions read by equalities / a literal IN list / an OR of
+  equalities on one column are ``multi_equality``, not a range; the read is judged on
+  the parsed condition, not on its characters;
 - README 裁决 12: rules are numbered once, after every row is out; every ``pN`` a packet
   refers to exists, and the numbers run from p1 without a gap.
 
@@ -139,14 +140,21 @@ def test_a_lead_window_is_a_row_no_join_names_and_the_narrower_lead_hangs_on_it(
 
 
 def test_a_verdict_under_an_aggregate_says_where_it_sits() -> None:
+    # h9: every aggregate's input subtree is judged, so both JOINs under an aggregate have a
+    # verdict now; each names its own aggregate. The one inside the SUM's argument keeps the
+    # "may count twice" sentence, the one that only feeds the aggregate's rows does not.
     packet = _pack(UNDER_AGGREGATE)
-    (inner,) = [rule for rule in _rules(packet, "join")
-                if (rule.get("fan_out") or {}).get("path") not in (None, "grain")]
-    assert inner["verdict_aggregate"] == "subq:b"
+    below = {rule["scope"]: rule for rule in _rules(packet, "join")
+             if (rule.get("fan_out") or {}).get("path") not in (None, "grain")}
+    assert sorted(below) == ["subq:b", "subq:s"]
+    inner, feeding = below["subq:b"], below["subq:s"]
+    assert inner["verdict_aggregate"] == "subq:b" and inner["fan_out"]["path"] == "argument"
     assert "below_aggregate" not in inner
-    cell = _row(packet, inner["id"])[6]
     status = inner["fan_out"]["status"]
-    assert cell.startswith(f"{status}（位于聚合 `subq:b` 之下：不复制输出行，可能让聚合值重复计入）：")
+    assert _row(packet, inner["id"])[6].startswith(
+        f"{status}（位于聚合 `subq:b` 之下：不复制输出行，可能让聚合值重复计入）：")
+    assert feeding["verdict_aggregate"] == "subq:s" and feeding["fan_out"]["path"] == "anchor"
+    assert _row(packet, feeding["id"])[6].startswith("safe（位于聚合 `subq:s` 之下，不复制输出行）：")
 
 
 def test_a_grain_path_verdict_reads_as_before() -> None:
@@ -237,3 +245,88 @@ def test_an_in_list_of_partitions_in_a_packet_is_multi_equality() -> None:
     orders = next(entry for entry in packet["inputs"] if entry["table"] == "ods.orders")
     assert orders["partition_read"] == "multi_equality"
     assert orders["full_snapshot"] is False
+
+
+# The partition read is judged on the parsed condition, not on its characters.
+
+
+@pytest.mark.parametrize(("filters", "read"), [
+    (["`o`.`dt` = '20250101' OR `o`.`dt` = '20260101'"], "multi_equality"),
+    (["(`o`.`dt` = '${d1}' OR `o`.`dt` = '99991231')"], "multi_equality"),
+    (["`o`.`dt` = '20250101' OR `o`.`dt` IN ('20240101', '20260101')"], "multi_equality"),
+    (["`o`.`dt` = '20250101' OR `o`.`dt` = '20250101'"], "equality"),
+    # not several fixed partitions of one column
+    (["`o`.`dt` = '20250101' OR `o`.`dt` >= '20260101'"], "range"),
+    (["`o`.`dt` = '20250101' OR `o`.`hr` = '01'"], "range"),
+    (["`o`.`dt` = '20250101' OR `p`.`dt` = '20260101'"], "range"),
+    (["(`o`.`dt` = '20250101' AND `o`.`hr` = '01') OR `o`.`dt` = '20260101'"], "range"),
+    (["`o`.`dt` = '20250101' OR `o`.`dt` IS NULL"], "range"),
+    (["`o`.`dt` = '20250101' OR `o`.`dt` LIKE '2026%'"], "range"),
+])
+def test_an_or_of_equalities_on_one_partition_column_is_multi_equality(filters, read) -> None:
+    from scope_lineage.semantics.packet_facts import _partition_read
+
+    assert _partition_read(filters) == read
+
+
+@pytest.mark.parametrize(("filters", "read"), [
+    # the top must be `bare partition column = literal / parameter / a day from constants`
+    (["NOT `o`.`dt` = '20250101'"], "range"),
+    (["substr(`o`.`dt`, 1, 4) = '2026'"], "range"),
+    (["`o`.`dt` IS NULL"], "range"),
+    (["`o`.`dt` LIKE '2026%'"], "range"),
+    (["`o`.`dt` = '20250101'", "NOT `o`.`hr` IN ('01', '02')"], "range"),
+    (["`o`.`dt` = `p`.`dt`"], "range"),
+    # still one partition (behaviour not meant to change)
+    (["`o`.`dt` = '${dt8_1}'"], "equality"),
+    (["`o`.`dt` = ${dt8_1}"], "equality"),
+    (["`o`.`dt` = '20250101' /* a <> b */"], "equality"),
+    (["/* note */ WHERE `o`.`dt` = '20250101'"], "equality"),
+    (["`o`.`dt` = CONCAT(SUBSTRING('${d1}', 1, 6), '05')"], "equality"),
+])
+def test_an_equality_is_a_bare_partition_column_at_the_top(filters, read) -> None:
+    from scope_lineage.semantics.packet_facts import _partition_read
+
+    assert _partition_read(filters) == read
+
+
+@pytest.mark.parametrize("expression", [
+    "CAST(`o`.`dt` AS STRING) = '20250101'",
+    "TO_DATE(`o`.`dt`) = '2025-01-01'",
+])
+def test_known_limitation_a_function_around_the_partition_column_is_a_range(expression) -> None:
+    """KNOWN LIMITATION, locked as it stands -- not an intended verdict.
+
+    These read one partition, but the tool cannot tell a one-to-one function (CAST,
+    TO_DATE) from one that folds many partitions into a value (SUBSTR), and keeps no list
+    of functions; any function around the partition column is read as a range. Change this
+    test when the tool learns one-to-one functions.
+    """
+    from scope_lineage.semantics.packet_facts import _partition_read
+
+    assert _partition_read([expression]) == "range"
+
+
+def test_known_limitation_a_parameter_value_is_spelt_as_the_parser_writes_it() -> None:
+    """KNOWN LIMITATION, locked as it stands: an unquoted run parameter (`@dt`, `${dt}`)
+    is listed as sqlglot renders it, `${dt}`, not as written; a quoted `'${dt}'` is a
+    literal and kept as written. Only the listed values change, not the verdict."""
+    from scope_lineage.semantics.packet_facts import partition_values
+
+    assert partition_values("`o`.`dt` = @dt OR `o`.`dt` = '99991231'") == ["${dt}", "'99991231'"]
+
+
+def test_an_or_of_partitions_in_a_packet_is_multi_equality() -> None:
+    from scope_lineage.semantics.packet_markdown import full_snapshot_text
+
+    schema = {"demo_ods.t_a": ["id", "dt"], "demo_dwd.t_b": ["id", "dt"]}
+    metadata = {"demo_ods.t_a": {"columns": [{"name": "id"}, {"name": "dt"}],
+                                 "partitioned": True, "partition_columns": ["dt"]}}
+    sql = ("INSERT OVERWRITE TABLE demo_dwd.t_b PARTITION (dt) "
+           "SELECT id, dt FROM demo_ods.t_a WHERE dt = '${d1}' OR dt = '99991231'")
+    document = to_lineage_dict(parse_scope_lineage(sql, "t0", schema=schema))
+    (packet,) = build_packets([(document, None)], metadata=metadata.get)
+    (entry,) = [e for e in packet["inputs"] if e["table"] == "demo_ods.t_a"]
+    assert entry["partition_read"] == "multi_equality"
+    assert entry["full_snapshot"] is False
+    assert full_snapshot_text(entry) == "否（读 2 个固定分区 '${d1}'、'99991231'）"

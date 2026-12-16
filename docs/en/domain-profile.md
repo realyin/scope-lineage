@@ -140,7 +140,7 @@ partitions of those tables, one statement reading one table being one read:
 | Read | Meaning |
 | --- | --- |
 | `equality` | One partition |
-| `multi_equality` | A few fixed partitions (two points in time compared, say) |
+| `multi_equality` | A few fixed partitions (two points in time compared, say): an `IN` list of several values, or equalities on one partition column joined by OR |
 | `range` | A range of partitions |
 | `unconditioned` | The table is partitioned, but this read has no partition condition |
 | `unpartitioned` | The table has no partitions |
