@@ -1,6 +1,31 @@
 # Changelog
 
 ## Unreleased
+- **Fix (packet): partition reads are judged on the parsed condition.** `partition_read` counted characters, so
+  equalities on one partition column joined by OR (`dt = '${d}' OR dt = '99991231'`) read as `range`, and
+  `dt = '…'` beside `NOT src IN ('a', 'b')` read as `multi_equality` with `'a'`, `'b'` listed as fixed partitions.
+  Now an equality is a top-level `bare partition column = a literal, a parameter or a day computed from constants`;
+  an OR of such equalities on one column is `multi_equality` (「否（读 2 个固定分区 …）」); `NOT`, a function
+  around the partition column, `IS NULL`, `LIKE`, an OR with another column or a bound, and a side that reads a
+  column are `range`; a comment inside the filter no longer turns an equality into a range. Known limitations,
+  locked by tests: a one-to-one function around the column (`CAST(dt AS STRING) = …`, `TO_DATE(dt) = …`) is read
+  as `range` too, and an unquoted parameter (`@dt`) is listed as `${dt}`. `full_snapshot` and check 9 read the
+  same verdicts. **Inputs read this way get a new `packet_digest`, so their tables' documents read
+  `packet_stale`**; re-review those tables when convenient (S8/S9).
+- **Fix (packet): an INSERT with no PARTITION clause into a partitioned table names its partition columns.** 4.3
+  said 「—，—，无分区值」 and the partition columns' `producers[].role` was `constant`, `attribute` or even
+  `measure`: the lineage records the clause as written and names no partition column, and the profile reads only
+  the lineage. `semantic packet --schema` now hands the target metadata's partition columns to the profile
+  (`build_semantic_profile(..., target_partitions=)`, optional), which reads such a write as `mode: no_clause` once
+  `target_field_binding.status` is `applied`. 4.3 says the basis per binding: 「取值按 SELECT 与目标表列的位置对应推定
+  （Spark 的写入规则，工具未在引擎上核对）」 by position, 「取值按 INSERT 列清单对应」 by the column list; unbound, it
+  takes no value by alias and says 「取值未知」 (`unbound_columns`). Three outputs change: 4.3 and
+  `lineage.partition[]` (new `mode` `no_clause`, optional `binding`, `unbound_columns`), the partition columns'
+  `producers[].role` (now `partition`; a MERGE's too), and the candidate keys, which now leave the partition columns
+  out as a dynamic PARTITION clause does. The lineage contract is unchanged; `describe`, `tables`, `ontology` and
+  `catalog` hand no metadata and are unchanged. **Every table written this way gets a new `packet_digest`, so its
+  document reads `packet_stale`**; re-review those tables when convenient (S8/S9). A later batch carrying old
+  documents sees the same change.
 - **Fix (packet): a long UNION column's steps cell says each branch.** 4.1's 「计算步骤」 drops direct projections, so
   a branch that only reads a column vanished and the cell read as if every row held another branch's constant
   (「计算步骤：常量 ''（略去 …）」). `producers[].union_segments` now records where each branch's steps are, cut

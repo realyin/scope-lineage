@@ -45,7 +45,7 @@ from __future__ import annotations
 import re
 from collections import Counter, OrderedDict
 from dataclasses import replace
-from typing import Iterable, Mapping, NamedTuple, Sequence
+from typing import Callable, Iterable, Mapping, NamedTuple, Sequence
 
 from sqlglot import exp
 
@@ -189,6 +189,13 @@ WINDOW_INTENT_BY_FUNCTION = {
 }
 
 _ROOT = "ROOT"
+
+# A write with no PARTITION clause into a partitioned target, read with the partition
+# columns the caller's metadata names (:func:`_with_clause_free_partitions`).
+NO_CLAUSE_PARTITION_MODE = "no_clause"
+_CLAUSE_FREE_WRITES = frozenset({"INSERT", "INSERT_OVERWRITE"})
+# The caller's lookup: a target table -> its partition columns per the metadata.
+TargetPartitions = Callable[[str], "Sequence[str] | None"]
 
 _ACTION_KEY_ORDER = (
     "type",
@@ -408,6 +415,7 @@ def build_semantic_profile(
     diagnostics_document: dict | None = None,
     *,
     table_cards: Mapping | None = None,
+    target_partitions: TargetPartitions | None = None,
 ) -> dict:
     """Build the semantic profile of one statement document or one task document.
 
@@ -423,13 +431,20 @@ def build_semantic_profile(
     the shape -- a field's ``candidate_key`` role, the inferred-item counts -- has to see
     the same answer. Without it the profile is byte for byte what it was before cards
     existed.
+
+    ``target_partitions`` is an optional lookup of a target table's partition columns
+    from the caller's metadata (only ``semantic packet --schema`` has one). The lineage
+    names no partition column for a write without a PARTITION clause; with the lookup
+    such a write is read as mode ``no_clause`` once its fields were bound to the target
+    (:func:`_with_clause_free_partitions`). Without it the profile is unchanged.
     """
     version = lineage_document.get("schema_version")
     if (
         version == TASK_SCHEMA_VERSION
         and lineage_document.get("artifact_kind") == TASK_ARTIFACT_KIND
     ):
-        return _build_task_profile(lineage_document, diagnostics_document, table_cards)
+        return _build_task_profile(
+            lineage_document, diagnostics_document, table_cards, target_partitions)
     if version != SUPPORTED_SCHEMA_VERSION:
         raise ValueError(
             f"semantic profile builder supports schema_version "
@@ -439,7 +454,8 @@ def build_semantic_profile(
     # A bare statement document has no task metadata to read: `task_meta` is a 2.0
     # top-level fact, and the statement it wraps cannot supply one.
     profile = _build_statement_profile(
-        lineage_document, diagnostics_document, table_cards=table_cards
+        lineage_document, diagnostics_document, table_cards=table_cards,
+        target_partitions=target_partitions,
     )
     _add_writer_facts(
         lineage_document, profile, [], table_cards, str(lineage_document.get("task_id") or "")
@@ -454,6 +470,7 @@ def _build_task_profile(
     task_document: dict,
     diagnostics_document: dict | None,
     table_cards: Mapping | None = None,
+    target_partitions: TargetPartitions | None = None,
 ) -> dict:
     statement_lineage = task_document.get("statement_lineage") or {}
     ordered_ids = [
@@ -490,6 +507,7 @@ def _build_task_profile(
                 # so it is handed down rather than looked up per statement.
                 task_meta=task_document.get("task_meta"),
                 table_cards=table_cards,
+                target_partitions=target_partitions,
             )
             for sid in ordered_ids
         ],
@@ -803,7 +821,10 @@ def _validity_window(document: dict) -> dict | None:
     kind = str(document.get("stmt_kind") or "")
     if not target or kind not in ("MERGE", "INSERT_OVERWRITE"):
         return None
-    if kind == "INSERT_OVERWRITE" and document.get("target_partition_columns"):
+    # A clause-free write stays a whole-table write here: without a PARTITION clause
+    # Spark's default (static) overwrite mode replaces the whole table.
+    if (kind == "INSERT_OVERWRITE" and document.get("target_partition_columns")
+            and document.get("target_partition_mode") != NO_CLAUSE_PARTITION_MODE):
         return None
     for output in (_scopes(document).get(_ROOT) or {}).get("outputs") or []:
         found = _window_feeding(document, output)
@@ -997,7 +1018,11 @@ def _build_statement_profile(
     diagnostics: dict | None,
     task_meta: dict | None = None,
     table_cards: Mapping | None = None,
+    target_partitions: TargetPartitions | None = None,
 ) -> dict:
+    # The digest is the lineage document's own, before the clause-free reading below.
+    lineage_digest = lineage_document_digest(document)
+    document = _with_clause_free_partitions(document, target_partitions)
     rules = _build_rules(document)
     # WI-2.1c item 5: the metric cards are what know where a metric's *argument* was
     # read from, so the fields are built first and hand their argument paths to the
@@ -1027,7 +1052,7 @@ def _build_statement_profile(
         "doc_format": DOC_FORMAT,
         "schema_version": document.get("schema_version"),
         "statement_id": document.get("statement_id"),
-        "lineage_digest": lineage_document_digest(document),
+        "lineage_digest": lineage_digest,
         "task": _build_task_block(document, task_meta, rules, output_shape),
         "inputs": _build_inputs(document),
         "output_shape": output_shape,
@@ -1044,6 +1069,45 @@ def _build_statement_profile(
         if key != "statement_id" or "statement_id" in document
     ]
     return {key: profile[key] for key in keys}
+
+
+def _with_clause_free_partitions(
+    document: dict, target_partitions: TargetPartitions | None
+) -> dict:
+    """An INSERT with no PARTITION clause, read with the target's partition columns.
+
+    The lineage records the clause as written (``none``, no columns) and names no
+    partition column for such a write; the target metadata does. Every partition column
+    of such a write is taken dynamically from the column the SELECT writes into it. Once
+    the lineage bound the fields to the target's columns (``target_field_binding.status``
+    is ``applied``: by position, or by the INSERT's column list), the fields named after
+    the metadata's partition columns are those columns. The profile then reads the write
+    with them, as mode ``no_clause``, and says how the fields were bound
+    (``partition.binding`` is the binding ``method``); the lineage document itself (and
+    its digest) is left as it is. Without a lookup, without an applied binding, or for an
+    unpartitioned target nothing changes.
+    """
+    if target_partitions is None:
+        return document
+    kind = str(document.get("stmt_kind") or "")
+    if kind == "MERGE" and not document.get("target_partition_columns"):
+        # A MERGE has no PARTITION clause either; its columns are named after the
+        # target's own (``merge_target``), so the partition columns are known by name.
+        partitions = list(target_partitions(str(document.get("target_table") or "")) or [])
+        return {**document, "target_partition_columns": partitions} if partitions else document
+    if kind not in _CLAUSE_FREE_WRITES:
+        return document
+    if (document.get("target_partition_columns")
+            or document.get("target_partition_mode") not in (None, "none")):
+        return document
+    if (document.get("target_field_binding") or {}).get("status") != "applied":
+        return document
+    partitions = list(target_partitions(str(document.get("target_table") or "")) or [])
+    if not partitions:
+        return document
+    return {**document, "target_partition_columns": partitions,
+            "target_partition_mode": NO_CLAUSE_PARTITION_MODE,
+            "_partition_binding": (document.get("target_field_binding") or {}).get("method")}
 
 
 # --------------------------------------------------------------------- shared lookups
@@ -1269,6 +1333,8 @@ def _build_task_block(
             "columns": list(document.get("target_partition_columns") or []),
             "mode": None if mode in (None, "none") else mode,
             "spec": document.get("target_partition_spec") or None,
+            **({"binding": document["_partition_binding"]}
+               if document.get("_partition_binding") else {}),
         },
         # WI-2.9 item A. Which day (or days) this instance reads, as its own filters
         # write it. Empty means no filter pins a day-shaped constant -- a parameterised
