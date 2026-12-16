@@ -1,6 +1,27 @@
 # Changelog
 
 ## Unreleased
+- **Fix (profile, packet): JOINs under an aggregate are judged; a GROUP BY below a projection proves the right side.**
+  - `fan_out_risks[].path = anchor` changes meaning: it is now every JOIN in the input subtree of **any** aggregating
+    scope (GROUP BY or an aggregate function, the same test the stage's aggregate action uses), not only the
+    subtree of the aggregate a metric anchors to less that metric's grain path. JOINs that read 「位于聚合 … 之下：
+    …工具未判定」 or 「在 pN 右侧内部」 while feeding an aggregate get a verdict. The enum is unchanged.
+  - A right side that projects from a scope grouped by the join keys (`(SELECT a.k … FROM (… GROUP BY k) a) r`) is
+    `safe`, its reason 「右侧取自 <scope> 按 … GROUP BY 的行，键集原样传到右侧并被连接键覆盖」. A bare column with an
+    inline `/* */` comment is no longer read as derived.
+  - packet.md: an `anchor` verdict reads 「（位于聚合 X 之下，不复制输出行）」 when safe and adds
+    「右侧未证按连接键唯一：聚合前的行可能重复」 otherwise; an `argument` verdict keeps its old sentence.
+  **Tables with such a JOIN get a new `packet_digest`, so their documents read `packet_stale`**; re-review those
+  tables when convenient (S8/S9). A later batch carrying old documents sees the same change.
+- **New (lineage contract): `row_expansion` logic block.** A construct that makes one row several -- a SELECT-list
+  generator (`subtype` = its name, per Spark 4.0.0's `FunctionRegistry`: explode, posexplode, inline, stack,
+  json_tuple, variant_explode and their `_outer` forms), a `TRANSFORM … USING` script (`transform`) or an UNPIVOT
+  (`unpivot`) -- gets one block. A new `logic_type` value; `schema_version` is unchanged, and a statement with such
+  a construct gets a new `pattern_signature`. The profile reads it everywhere a layer that adds rows matters: a key
+  proven below it is not carried up (JOIN fan-out, the lower GROUP BY and `row_number() = 1` proofs), a scope that
+  groups then expands is not keyed by its GROUP BY, ROOT's GROUP BY / `rn = 1` does not survive a SELECT-list
+  expansion, and a ranking below ROOT does not survive an UNPIVOT on ROOT. Previously such shapes could read
+  `safe` / `proven`. A custom table function is not recognised (known gap).
 - **Fix (packet): a long UNION column's steps cell says each branch.** 4.1's 「计算步骤」 drops direct projections, so
   a branch that only reads a column vanished and the cell read as if every row held another branch's constant
   (「计算步骤：常量 ''（略去 …）」). `producers[].union_segments` now records where each branch's steps are, cut

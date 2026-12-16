@@ -49,6 +49,12 @@ PRODUCERS: dict[str, tuple[str, ...]] = {
     "render/semantic_profile.py:_grouped_key_claim": (
         "R-GROUPBY-KEY", "R-PIN-DROP", "R-EMPTY-GROUPING",
     ),
+    "render/semantic_profile.py:_lower_grouped_key_claim": (
+        "R-GROUPBY-KEY", "R-PIN-DROP", "R-EMPTY-GROUPING",
+    ),
+    "render/semantic_profile.py:_lower_grouped_uniqueness": (
+        "R-GROUPBY-KEY", "R-PIN-DROP", "R-EMPTY-GROUPING",
+    ),
     "render/semantic_profile.py:_ranking_claim": ("R-ROWNUM-FIRST", "R-RANK-FIRST"),
     "render/semantic_profile.py:_values_key_claim": ("R-VALUES-DISTINCT",),
     "render/semantic_profile.py:_card_verdict": (
@@ -136,6 +142,7 @@ READERS: frozenset[str] = frozenset({
     "semantics/packet_facts.py:statement_keys",
     "semantics/packet_notes.py:mark_unfiltered_rankings",
     "semantics/packet_markdown.py:_keys",
+    "semantics/packet_markdown.py:_verdict",
 })
 
 

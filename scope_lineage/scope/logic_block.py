@@ -28,6 +28,7 @@ from .source_refs import _is_cross_join_type, _is_internal_scope_id, _normalize_
 from .column_expression_resolution import _expression_resolution_for_scope_column
 from .sql_comments import comments_in_sql, node_comments, normalize, subtree_comments
 from .qualify_clause import own_windows, qualify_condition
+from .scope_resolver import projection_generator
 
 
 def _populate_logic_blocks(
@@ -143,6 +144,8 @@ def _populate_logic_blocks(
                 logic_type="distinct",
             )
         )
+
+    blocks.extend(_row_expansion_blocks(scope_id, sg_scope))
 
     counters: dict[str, int] = {}
     for column in scope_data.columns:
@@ -1221,3 +1224,40 @@ def _merge_filter_block(
         filter_predicate_detail=detail,
         comments=comments_in_sql(expression),
     )
+
+
+def _row_expansion_blocks(scope_id: str, sg_scope: Scope) -> list[ScopeLogicBlock]:
+    """One ``row_expansion`` block per construct that makes one input row several.
+
+    A SELECT-list generator (``subtype`` = its name), a ``TRANSFORM … USING`` script
+    (``transform``) and an UNPIVOT on a FROM / JOIN relation (``unpivot``). The scope layer
+    already reads each of them to name the output columns; without a block a reader of
+    the contract could not tell that this layer adds rows. A LATERAL VIEW keeps its own
+    ``lateral_view`` block and is not repeated here.
+    """
+    select = sg_scope.expression
+    if not isinstance(select, exp.Select):
+        return []
+    expanding: list[tuple[exp.Expression, str]] = []
+    for item in select.expressions:
+        name = projection_generator(item) or (
+            "transform" if isinstance(item, exp.QueryTransform) else None
+        )
+        if name:
+            expanding.append((item, name))
+    sources = [select.args.get("from_") or select.args.get("from")]
+    sources += list(select.args.get("joins") or [])
+    for source in sources:
+        relation = source.this if source is not None else None
+        for pivot in (relation.args.get("pivots") or []) if relation is not None else []:
+            if pivot.args.get("unpivot"):
+                expanding.append((pivot, "unpivot"))
+    return [
+        ScopeLogicBlock(
+            logic_block_id=_logic_block_id(scope_id, "row_expansion", index),
+            logic_type="row_expansion",
+            raw_expression=item.sql(dialect=DIALECT),
+            subtype=name,
+        )
+        for index, (item, name) in enumerate(expanding, start=1)
+    ]

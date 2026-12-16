@@ -935,6 +935,14 @@ def _verdict(rule: dict, verdict: dict) -> str:
         return f"{verdict['status']}：{verdict['reason']}"
     where = (f"位于聚合 {_code(rule['verdict_aggregate'])} 之下" if rule.get("verdict_aggregate")
              else "在聚合参数路径上")
+    # The anchor path's rows only feed an aggregate (h9): a right side not proven unique
+    # may repeat them, which need not change the value (max, a DISTINCT-style GROUP BY).
+    # The argument path feeds the aggregated measure itself, so "may count twice" is exact.
+    if verdict.get("path") != "argument":
+        if verdict["status"] == "safe":
+            return f"safe（{where}，不复制输出行）：{verdict['reason']}"
+        return (f"{verdict['status']}（{where}，不复制输出行；右侧未证按连接键唯一：聚合前的行可能重复）："
+                f"{verdict['reason']}")
     return f"{verdict['status']}（{where}：不复制输出行，可能让聚合值重复计入）：{verdict['reason']}"
 
 

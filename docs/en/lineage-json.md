@@ -324,7 +324,7 @@ Every logic block has at least:
 | Key | Value | Meaning |
 | --- | --- | --- |
 | `logic_block_id` | string | A stably referenceable logic ID. |
-| `logic_type` | string | Such as `join`, `filter`, `aggregate`, `group_by`, `window`. |
+| `logic_type` | string | Such as `join`, `filter`, `aggregate`, `group_by`, `window`, `row_expansion`. `row_expansion`: a construct in this scope that makes one row several, one block each -- a generator in the SELECT list (`subtype` is its name: `explode`, `explode_outer`, `posexplode`, `posexplode_outer`, `inline`, `inline_outer`, `stack`, `json_tuple`, `variant_explode`, `variant_explode_outer`; the list follows Spark 4.0.0's `FunctionRegistry`), a `TRANSFORM … USING` script (`transform`) or an UNPIVOT on a FROM / JOIN relation (`unpivot`); `raw_expression` is the text, the id `logic:<scope>:row_expansion:<n>`. A LATERAL VIEW keeps its own `lateral_view` block and gets none; an unregistered table function (a custom UDTF) is not recognised and gets none. A new value; `schema_version` is unchanged. |
 | `raw_expression` | string/null | The expression close to the original SQL. |
 | `normalized_expression` | string/null | A normalized expression for comparison and search: all lower case with whitespace collapsed, **string literals lower-cased too**. Use it to compare and deduplicate, never to display. |
 | `display_expression` | string | Optional; present only when alias resolution changes the text: `raw_expression` with this scope's local FROM aliases rewritten to the real table, for display. String literals, comments, case and whitespace stay as written. Read it to show a condition; compare and deduplicate with `normalized_expression` / `fingerprint`. |
