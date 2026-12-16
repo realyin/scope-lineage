@@ -431,11 +431,13 @@ THIS_TABLE, UPSTREAM, DOWNSTREAM, UNRELATED, OTHER_TABLE = (
 )
 
 
-def _table_constraints(view: CatalogView, rep: Mapping) -> tuple[list[dict], dict]:
+def _table_constraints(view: CatalogView, rep: Mapping) -> tuple[list[dict], dict, int]:
     """The constraints on a table's concept, each saying how its sources relate to the
-    table, and ``{relation: n}`` of those from other tables left out for being on an
+    table, ``{relation: n}`` of those from other tables left out for being on an
     attribute the table binds no column to (one from this table's own rules is always
-    listed, so that segment is what ``catalog query table`` lists).
+    listed, so that segment is what ``catalog query table`` lists), and how many
+    ``unrelated`` ones were left out as another table's own column algorithm
+    (``_another_tables_formula``).
 
     A constraint from this table's rules is ``this_table``. Otherwise, with lineage
     evidence in the catalog, it is ``upstream`` when a source is upstream of this table
@@ -451,6 +453,7 @@ def _table_constraints(view: CatalogView, rep: Mapping) -> tuple[list[dict], dic
     bound = {b.get("ref") for b in rep["bindings"] if b.get("ref")}
     listed: list[dict] = []
     unbound: dict[str, int] = {}
+    formulas = 0
     for constraint in view.constraints_on(rep["concept"]):
         entry = _constraint(view, constraint)
         tables = constraint_tables(view, constraint)
@@ -474,11 +477,33 @@ def _table_constraints(view: CatalogView, rep: Mapping) -> tuple[list[dict], dic
         ):
             unbound[relation] = unbound.get(relation, 0) + 1
             continue
+        if relation == UNRELATED and _another_tables_formula(view, constraint, table, tables):
+            formulas += 1
+            continue
         entry.update(tables=tables, relation=relation)
         if both:
             entry["also_downstream"] = both
         listed.append(entry)
-    return listed, unbound
+    return listed, unbound, formulas
+
+
+def _another_tables_formula(view: CatalogView, constraint: Mapping, table: str, tables) -> bool:
+    """A ``derivation`` drafted from one unrelated table's rules and stated on the concept:
+    how that table computes one of its own columns, which under this table reads as a second
+    formula for the same thing. Left out only when both tables' lineage evidence is whole --
+    a table name without its database is a name the lineage did not resolve, so the chain
+    between the two may be broken and the source may in fact be upstream."""
+    if constraint.get("kind") != "derivation" or len(tables) != 1:
+        return False
+    if constraint.get("on") not in view.concepts:
+        return False
+    return _lineage_whole(view, table) and _lineage_whole(view, tables[0])
+
+
+def _lineage_whole(view: CatalogView, table: str) -> bool:
+    evidence = view.rep_evidence(table)
+    names = list(evidence.get("upstream_tables") or []) + list(evidence.get("downstream_tables") or [])
+    return all("." in name for name in names)
 
 
 def _reach(view: CatalogView, table: str, key: str) -> set[str]:
@@ -852,9 +877,11 @@ def _table(
         **({"partition": _partition(rep, document)} if partition_reading(rep) else {}),
         "joins": _joins(view, rep, brief=brief),
     }
-    answer["constraints"], unbound = _table_constraints(view, rep)
+    answer["constraints"], unbound, formulas = _table_constraints(view, rep)
     if unbound:
         answer["constraints_unbound"] = unbound
+    if formulas:
+        answer["constraints_unrelated_derivations"] = formulas
     answer["metrics"] = [
         {"id": m["id"], "name": m["name"]} for m in view.metrics_on(concept_id)
     ]
@@ -1658,9 +1685,11 @@ def _table_constraint_lines(table: Mapping) -> list[str]:
     constraints = table["constraints"]
     lines = _constraint_lines([c for c in constraints if not c.get("relation")])
     unbound = table.get("constraints_unbound") or {}
+    formulas = table.get("constraints_unrelated_derivations") or 0
     for relation, label, meaning in _SEGMENTS:
         group = [c for c in constraints if c.get("relation") == relation]
-        if not group and not unbound.get(relation):
+        left_out = formulas if relation == UNRELATED else 0
+        if not group and not unbound.get(relation) and not left_out:
             continue
         lines.append(f"- 约束（{label}）：{meaning}")
         unique = [c for c in group if relation == UPSTREAM and c["kind"] == "unique"]
@@ -1669,6 +1698,8 @@ def _table_constraint_lines(table: Mapping) -> list[str]:
             lines += [_UNIQUE_UPSTREAM] + [_sourced_line(c, table["table"]) for c in unique]
         if unbound.get(relation):
             lines.append(f"  - 另有 {unbound[relation]} 条约束针对本表没有绑定列的属性，未列出")
+        if left_out:
+            lines.append(f"  - 另有 {left_out} 条是那些表自己的列的算法，未列出；按概念查看可列出全部")
     return lines
 
 

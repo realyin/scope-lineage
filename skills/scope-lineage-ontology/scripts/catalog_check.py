@@ -84,6 +84,18 @@ these kinds of omission:
                                      column beside the column holding its meaning, are not
                                      reported; a column one of the findings above already names
                                      is left out of the groups;
+  relation_without_carrier           (cleared by ``<relation id> carrier skip: …``) an
+                                     ``association`` or ``composition`` both of whose ends
+                                     have a table of their own, while no foreign identifier
+                                     links them: no binding names it in ``relation``, and no
+                                     foreign identifier column of one end's table names the
+                                     other end -- a role's table counts for its player's
+                                     relations too, and an identifier names the roles its
+                                     concept plays. A self relation wants a column naming
+                                     another instance of the concept (``self_reference``). A
+                                     binding naming a relation carries only that one. The
+                                     relation has nothing in the tables behind it: fix the
+                                     binding, drop the relation, or say why it stays;
   column_spells_other_identifier     (cleared by ``<db.table.column> spelling skip: …``) a column
                                      bound as an identifier or a foreign identifier Y whose name
                                      is in the ``spellings`` of another identifier X (a spelling
@@ -160,6 +172,7 @@ def check(
     look += [item for at, item in code_look if at not in reported]
     findings += _shared_attribute_findings(ontology, changes, reported)
     findings += _spelling_findings(ontology, changes)
+    findings += _carrier_findings(ontology, concepts, changes)
     findings += _metric_findings(ontology)
     findings += _metric_evidence_findings(ontology)
     if digest is not None:
@@ -191,6 +204,77 @@ def _empty_concept_findings(ontology: dict, concepts: dict, changes: str) -> lis
                 f"在 catalog_changes.md 写一行 `{concept_id} empty skip: <理由>`）"
             )
     return findings
+
+
+def _carrier_findings(ontology: dict, concepts: dict, changes: str) -> list[str]:
+    """``relation_without_carrier``: an association or composition between two concepts
+    with tables of their own that no foreign identifier carries."""
+    holders, named = _end_widening(ontology)
+    with_table = {r.get("concept") for r in ontology.get("representations") or []}
+    carriers = []  # (concept of the table, concepts the column names, self, relation named)
+    for representation in ontology.get("representations") or []:
+        for binding in representation.get("bindings") or []:
+            if binding.get("to") == "foreign_identifier":
+                carriers.append((
+                    representation.get("concept"), named(binding.get("ref")),
+                    bool(binding.get("self_reference")), binding.get("relation"),
+                ))
+    skipped = {m.lower() for m in re.findall(r"([\w:.]+)`?\s+carrier\s+skip", changes)}
+    findings = []
+    for relation in ontology.get("relations") or []:
+        if relation.get("kind") not in ("association", "composition"):
+            continue
+        rid, a, b = relation.get("id"), relation.get("from"), relation.get("to")
+        if a not in with_table or b not in with_table or str(rid).lower() in skipped:
+            continue
+        if any(_carries(c, rid, a, b, holders) for c in carriers):
+            continue
+        findings.append(
+            f"relation_without_carrier  {rid}：{a} 与 {b} 都有自己的表，但两端之间没有外部标识列"
+            f"（也没有绑定用 relation 指向它），这条关系只有定义里的说法；补绑定、删关系，或在"
+            f" catalog_changes.md 写一行 `{rid} carrier skip: <理由>`"
+        )
+    return findings
+
+
+def _end_widening(ontology: dict):
+    """``holders(concept)``: the concepts a table of ``concept`` binds as its own (a role's
+    table, its player's too); ``named(ref)``: the concepts an identifier names (the one it
+    identifies and the roles that one plays). The same rules as ``binding_owners`` and
+    ``named_by`` in ``scope_lineage/catalog/index.py``, which this script cannot import;
+    ``tests/core/test_catalog_relation_basis.py`` keeps the two the same."""
+    concepts = {c["id"]: c for c in ontology.get("concepts") or []}
+    identified: dict[str, set[str]] = {}  # identifier -> concepts it identifies or that list it
+    for identifier in ontology.get("identifiers") or []:
+        if identifier.get("identifies"):
+            identified.setdefault(identifier["id"], set()).add(identifier["identifies"])
+    for concept_id, concept in concepts.items():
+        for ref in concept.get("identifiers") or []:
+            identified.setdefault(ref, set()).add(concept_id)
+    roles_of: dict[str, set[str]] = {}
+    for concept_id, concept in concepts.items():
+        if concept.get("kind") == "role" and concept.get("player"):
+            roles_of.setdefault(concept["player"], set()).add(concept_id)
+
+    def holders(concept_id: str) -> set[str]:
+        concept = concepts.get(concept_id) or {}
+        player = concept.get("player") if concept.get("kind") == "role" else None
+        return {concept_id, player} if player else {concept_id}
+
+    def named(ref: str) -> set[str]:
+        targets = identified.get(ref, set())
+        return set(targets).union(*(roles_of.get(t, set()) for t in targets))
+
+    return holders, named
+
+
+def _carries(carrier: tuple, rid: str, a: str, b: str, holders) -> bool:
+    holder, names, self_reference, relation = carrier
+    if relation:
+        return relation == rid
+    if a == b:
+        return self_reference and a in holders(holder)
+    return (bool(holders(holder) & {a}) and b in names) or (bool(holders(holder) & {b}) and a in names)
 
 
 def _metric_findings(ontology: dict) -> list[str]:

@@ -122,7 +122,7 @@ A person the shop has registered, whether or not they ever borrow.
 
 | 关系 | 种类 | 读法 | 对端 | 基数 | 证据连接 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| holds `rel:customer_holds_app_account` | 组成 | 客户 holds 应用账户 | [应用账户](app_account.md) | 客户 1 : 应用账户 0..* | 1 次（如 `demo_dwd.dwd_party_customer_info_df.customer_id = demo_dwd.dwd_party_account_map_df.customer_id`） | 已确认（owner） |
+| holds `rel:customer_holds_app_account` | 组成 | 客户 holds 应用账户 | [应用账户](app_account.md) | 客户 1 : 应用账户 0..* | 1 次（如 `demo_dwd.dwd_party_customer_info_df.customer_id = demo_dwd.dwd_party_account_map_df.customer_id`）；承载列：`demo_dwd.dwd_party_account_map_df.customer_id`（1 个） | 已确认（owner） |
 
 #### 参与的事件
 

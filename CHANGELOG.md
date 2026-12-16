@@ -1,6 +1,26 @@
 # Changelog
 
 ## Unreleased
+- **Changed (packet): another table's own column algorithm is counted, not listed.** Under a table, a constraint
+  from a table with no lineage relation to it that is a `derivation` on the concept drafted from that one table
+  says how *that* table computes one of its columns; it read like a second formula for the same thing. It is now
+  counted in `constraints_unrelated_derivations` (an integer beside `constraints_unbound`) and the unrelated
+  segment ends with how many were left out. Filters, thresholds, uniqueness and every other kind stay listed, as do
+  derivations from several tables, upstream, downstream or this table's own. Nothing is left out when either
+  table's lineage evidence names a table without its database. The concept pack, concept page, `catalog query` and
+  `scopes.md` list everything as before; `doc_format` is unchanged.
+- **New (ontology runbook): `relation_without_carrier` in `catalog_check.py`.** An association or composition
+  whose two ends have tables of their own while no foreign identifier column links them rests only on its
+  definition. S10g reports it; fix the binding, drop the relation, or clear it with
+  `<relation id> carrier skip: <reason>` in `catalog_changes.md`.
+- **New (catalog): `fk_without_relation` and `duplicate_attribute_name` warnings.** `catalog validate` warns when
+  a column holds another concept's identifier while no relation (an event's participation included) joins the two
+  concepts, one warning per pair listing the columns; and when two attributes of one concept have the same name
+  (NFKC, trimmed), one warning per group saying whether the definitions are the same. Both report only.
+- **New (catalog pages): a relation row says what carries it.** An association or composition row on a concept
+  page ends with its carrier columns (「承载列：…（n 个）」), or says no column links the ends, or that an end has no
+  table. The "does this column carry this relation" judgement is shared by validation, the page and
+  `catalog_check.py`, and a test keeps the three the same.
 - **Fix (packet): a long UNION column's steps cell says each branch.** 4.1's 「计算步骤」 drops direct projections, so
   a branch that only reads a column vanished and the cell read as if every row held another branch's constant
   (「计算步骤：常量 ''（略去 …）」). `producers[].union_segments` now records where each branch's steps are, cut
