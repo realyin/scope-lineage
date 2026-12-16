@@ -14,12 +14,15 @@ from __future__ import annotations
 
 import pytest
 
+from scope_lineage import parse_task_lineage
 from scope_lineage.contract.lineage import to_lineage_dict
+from scope_lineage.contract.task_lineage import to_task_lineage_dict
+from scope_lineage.metadata.schema_metadata import SchemaMap
 from scope_lineage.render.semantic_profile import build_semantic_profile
 from scope_lineage.render.semantic_text import JOIN_NULL_SEMANTICS
 from scope_lineage.scope.scope_builder import parse_scope_lineage
 from scope_lineage.semantics.packet import build_packets
-from scope_lineage.semantics.packet_markdown import render_packet_markdown
+from scope_lineage.semantics.packet_markdown import _marked_summary, render_packet_markdown
 
 SCHEMA = {
     "demo_dwt.t_snap": ["k", "v", "hd", "dt"],
@@ -257,3 +260,159 @@ def _verdicts(branches: dict | None):
 ], ids=["is-null", "is-not-null", "compared"])
 def test_a_struct_field_of_the_left_named_like_the_right_alias_is_the_left_s(where, said) -> None:
     assert _verdicts(_pack_struct(where)) == said
+
+
+# A pass-through table written later in the same task.
+
+PASS = DIFF + """;
+insert overwrite table demo_dwd.t_pass partition (dt)
+select k, v, dt from demo_dwd.t_diff where dt = '20260102'"""
+
+SCHEMA["demo_dwd.t_pass"] = ["k", "v", "dt"]
+
+
+def _pack_table(sql: str, table: str) -> dict:
+    document = to_task_lineage_dict(parse_task_lineage(sql, task_name="t0", schema=SCHEMA))
+    return next(packet for packet in build_packets([(document, None)]) if packet["table"] == table)
+
+
+def test_the_intermediate_write_s_branches_ride_on_its_pointer_not_in_the_rules() -> None:
+    packet = _pack_table(PASS, "demo_dwd.t_pass")
+    (via,) = [item for entry in packet["inputs"] for item in entry.get("via") or []]
+    (branch,) = via["outer_branches"]
+    assert (branch["left_only"], branch["right_only"], branch["matched"]) == (
+        "kept", "dropped", "conditional")
+    # Guard: never a rule of the pass-through table (checks 5 and 10 read rules).
+    assert not any(rule.get("join_type") for rule in packet["lineage"]["rules"])
+    line = next(text for text in render_packet_markdown(packet).splitlines()
+                if "经同任务中间语句读入" in text)
+    assert "上游语句 `stmt:001` 的 FULL JOIN" in line
+    assert "在写入层，经同一层的 WHERE 后：" in line
+    assert "只在 c 侧有的行丢弃（c 侧连接键为空的行除外）" in line
+
+
+def _via_branches(first: str) -> list:
+    packet = _pack_table(first + PASS[len(DIFF):], "demo_dwd.t_pass")
+    return [branch for entry in packet["inputs"] for item in entry.get("via") or []
+            for branch in item.get("outer_branches") or []]
+
+
+def test_a_full_join_under_a_union_is_not_said_of_the_written_table() -> None:
+    """The c-only rows the diff drops are written by the other UNION branch."""
+    assert _via_branches(DIFF + "\nunion all select k, v, '20260102' as dt from demo_dwt.t_snap"
+                         " where dt = '20260102'") == []
+
+
+def test_a_full_join_inside_an_in_subquery_is_not_said_of_the_written_table() -> None:
+    """The FULL JOIN only picks keys; neither side's rows are written."""
+    assert _via_branches(
+        HEAD + "select s.k, s.v, '20260102' as dt from demo_dwt.t_snap s where s.dt = '20260102'"
+        " and s.k in (select a.k from demo_dwt.t_d a full outer join demo_dwt.t_snap b"
+        " on a.k = b.k where b.k is null)") == []
+
+
+def test_a_write_layer_where_with_a_subquery_is_not_said_of_the_written_table() -> None:
+    """Guard: the join is in the root, but an IN subquery in the same WHERE filters further."""
+    assert _via_branches(DIFF + " and h.k in (select k from demo_dwt.t_d)") == []
+
+
+def test_a_write_layer_with_group_by_is_not_said_of_the_written_table() -> None:
+    """Guard: GROUP BY merges the kept rows; they are not the written rows one for one."""
+    assert _via_branches(DIFF.replace("select h.k, h.v,", "select h.k, max(h.v) as v,")
+                         + " group by h.k") == []
+
+
+
+
+def test_offset_after_the_where_is_not_the_write_layer() -> None:
+    """Guard: OFFSET drops some of the kept rows; only SELECT … FROM … JOIN … WHERE is the
+    write layer, whatever else a later dialect adds."""
+    assert _via_branches(DIFF + " order by h.k offset 5") == []
+
+
+def test_a_single_writer_says_no_other_writer() -> None:
+    packet = _pack_table(PASS, "demo_dwd.t_pass")
+    line = next(text for text in render_packet_markdown(packet).splitlines()
+                if "经同任务中间语句读入" in text)
+    assert "本表另由" not in line
+
+
+# The intermediate table is written by two statements: the diff writes one partition and
+# a full copy of today's snapshot another. The branches are said of the diff's rows only.
+TWO_WRITERS = DIFF + """;
+insert overwrite table demo_dwd.t_diff partition (dt)
+select k, v, '99991231' as dt from demo_dwt.t_snap where dt = '20260102';
+insert overwrite table demo_dwd.t_pass partition (dt)
+select k, v, dt from demo_dwd.t_diff where dt in ('20260102', '99991231')"""
+
+
+def test_another_writer_of_the_intermediate_table_is_named_beside_the_branches() -> None:
+    packet = _pack_table(TWO_WRITERS, "demo_dwd.t_pass")
+    vias = [item for entry in packet["inputs"] for item in entry.get("via") or []]
+    (diff,) = [item for item in vias if item.get("outer_branches")]
+    assert diff["statement_id"] == "stmt:001"
+    (branch,) = diff["outer_branches"]
+    assert branch["also_written_by"] == ["stmt:002"]
+    line = next(text for text in render_packet_markdown(packet).splitlines()
+                if "经同任务中间语句读入" in text)
+    assert ("两侧都有的行按条件取舍；本表另由 `stmt:002` 写入，这些行不受此限）" in line)
+    assert "`stmt:002` 写 `demo_dwd.t_diff`" in line
+
+
+def test_the_producer_summary_marks_the_metadata_comment() -> None:
+    assert _marked_summary({"summary": "日期分区：常量 '1'", "comment": "日期分区"}) == (
+        "元数据注释原文「日期分区」；写法：常量 '1'")
+    assert _marked_summary({"summary": "（注释未知）：常量 '1'"}) == "无元数据注释；写法：常量 '1'"
+
+
+def test_known_limitation_a_summary_not_opening_with_its_comment_is_left_unmarked() -> None:
+    """Known limitation, locked as it stands: the comment carried beside a summary is the one
+    the summary was built from, so they agree by construction; when they do not, the summary
+    is printed as it is, with no mark, rather than cut in a wrong place."""
+    assert _marked_summary({"summary": "别的：常量 '1'", "comment": "日期分区"}) == "别的：常量 '1'"
+
+
+COMMENTED = {"demo_ods.t_src": ["k", "v"], "demo_dim.t_dim": ["k", "v"], "demo_dwd.t_fact": ["k", "v"]}
+WORDS = {"k": "编号：主键", "v": "取值"}
+
+
+def _metadata(table: str):
+    columns = COMMENTED.get(table)
+    return {"columns": [{"name": name, "type": "string", "comment": WORDS[name]} for name in columns]} if columns else None
+
+
+def _commented_schema():
+    return SchemaMap(COMMENTED, column_details={
+        table: [{"name": name, "type": "string", "comment": WORDS[name]} for name in columns]
+        for table, columns in COMMENTED.items()})
+
+
+def _pack_commented(table: str, only=None) -> dict:
+    sqls = ["insert overwrite table demo_dim.t_dim select k, upper(v) as v from demo_ods.t_src",
+            "insert overwrite table demo_dwd.t_fact select f.k, d.v from demo_ods.t_src f"
+            " left join demo_dim.t_dim d on f.k = d.k"]
+    documents = [(to_lineage_dict(parse_scope_lineage(sql, f"t{index}", schema=_commented_schema())), None)
+                 for index, sql in enumerate(sqls)]
+    return next(p for p in build_packets(documents, metadata=_metadata, only=only)
+                if p["table"] == table)
+
+
+def test_the_producer_column_carries_the_comment_its_summary_opens_with() -> None:
+    """The comment is carried from the table card, not cut back out of the summary; one
+    holding the separator itself is still told apart."""
+    packet = _pack_commented("demo_dwd.t_fact")
+    entry = next(item for item in packet["inputs"] if item["table"] == "demo_dim.t_dim")
+    (item,) = [item for item in entry["producer_columns"] if item["column"] == "k"]
+    assert item["comment"] == "编号：主键"
+    assert "元数据注释原文「编号：主键」；写法：" in render_packet_markdown(packet)
+
+
+def test_a_reader_column_summary_marks_the_metadata_comment_too() -> None:
+    """The second place a table card summary is copied: a source table's readers."""
+    packet = _pack_commented("demo_ods.t_src", only=["demo_ods.t_src"])
+    reader = next(item for item in packet["readers"] if "demo_dim.t_dim" in item["tables"])
+    (item,) = [item for item in reader["columns"] if item["column"] == "demo_dim.t_dim.v"]
+    assert item["comment"] == "取值"
+    row = next(line for line in render_packet_markdown(packet).splitlines()
+               if line.startswith("| `v` | `demo_dim.t_dim.v`"))
+    assert "元数据注释原文「取值」；写法：" in row

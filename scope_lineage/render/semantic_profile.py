@@ -2181,7 +2181,10 @@ _ANY = frozenset({_TRUE, _FALSE, _NULL})
 def _mark_outer_branches(document: dict, rules: list[dict]) -> None:
     """``outer_branches`` on a FULL JOIN rule (:func:`outer_branches`), and the rule's
     ``null_semantics`` replaced by what those branches say: the join type's own sentence
-    ("任一侧无匹配都保留") is not true of a statement whose WHERE drops a branch."""
+    ("任一侧无匹配都保留") is not true of a statement whose WHERE drops a branch.
+    ``write_layer`` marks a join whose surviving rows are the rows the statement writes
+    (:func:`_writes_its_rows`); only then may a reader of the written table be told
+    what the WHERE kept."""
     for rule in rules:
         if rule.get("kind") != "join_condition":
             continue
@@ -2191,8 +2194,47 @@ def _mark_outer_branches(document: dict, rules: list[dict]) -> None:
             continue
         by = [item["rule_id"] for item in rules
               if item.get("kind") == "filter" and item.get("scope_id") == rule.get("scope_id")]
-        rule["outer_branches"] = {**found, "decided_by": by}
+        rule["outer_branches"] = {
+            **found,
+            **({"write_layer": True} if _writes_its_rows(document, str(rule.get("scope_id"))) else {}),
+            "decided_by": by,
+        }
         rule["null_semantics"] = semantic_text.describe_outer_branches(found)
+
+
+# The blocks a scope may hold and still write, one for one, the rows its WHERE keeps.
+_ROW_FOR_ROW_LOGIC_TYPES = frozenset({"join", "filter", "case_when"})
+# The only clauses such a scope's SELECT may have: SELECT … FROM … JOIN … WHERE.
+_ROW_FOR_ROW_CLAUSES = frozenset({"expressions", "from", "from_", "joins", "where"})
+
+
+def _writes_its_rows(document: dict, scope_id: str) -> bool:
+    """Whether the rows this scope's WHERE keeps are, one for one, the rows the
+    statement writes: the scope is the statement's root, its blocks are one join and
+    filters / CASEs, and its SQL is a single ``SELECT … FROM … JOIN … WHERE`` with no other
+    clause -- a list of what may be there, so a clause that drops, adds or merges rows
+    (GROUP BY, DISTINCT, LIMIT, OFFSET, QUALIFY, LATERAL VIEW, a UNION …) never passes,
+    whether or not anyone thought of it -- and no subquery (``IN`` / ``EXISTS``) in the
+    WHERE. Read from the scope's own SQL; a scope whose SQL is missing or not clean
+    proves nothing."""
+    scope = _scopes(document).get(scope_id) or {}
+    if str(scope.get("kind")) != "root":
+        return False
+    types = [str(block.get("logic_type")) for block in scope.get("logic_blocks") or []]
+    if not set(types) <= _ROW_FOR_ROW_LOGIC_TYPES or types.count("join") != 1:
+        return False
+    quality = scope.get("raw_sql_quality") or {}
+    if not scope.get("raw_sql_available") or quality.get("status") != "clean":
+        return False
+    select = semantic_text.parse_expression(scope.get("raw_sql"))
+    if not isinstance(select, exp.Select):
+        return False
+    if any(value for name, value in select.args.items() if name not in _ROW_FOR_ROW_CLAUSES):
+        return False
+    if len(select.args.get("joins") or []) != 1:
+        return False
+    where = select.args.get("where")
+    return where is None or not where.find(exp.Subquery, exp.Exists, exp.Select)
 
 
 def _logic_block(document: dict, scope_id, block_id) -> dict | None:

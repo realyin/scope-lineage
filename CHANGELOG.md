@@ -1,6 +1,19 @@
 # Changelog
 
 ## Unreleased
+- **New (packet): a column summary says which part is the metadata comment; an intermediate write's FULL JOIN is
+  explained where the table is read through it.** A table card's column summary is 「<注释>：<写法>」, and packet.md
+  printed it unlabelled in 「生产任务怎么写这些列」 and in a source table's reader columns, so a metadata comment read
+  as the tool's account of the SQL. The comment now travels beside the summary (`comment` on those packet.json
+  items, taken from the card, not re-cut from the text), and packet.md prints 「元数据注释原文「…」；写法：…」; a
+  summary that does not open with its comment is printed as it was. The 「经同任务中间语句读入」 pointer of §3 now
+  carries the intermediate statement's `outer_branches` (on the `via` item of packet.json) when its FULL JOIN is in
+  the layer that writes that table (`write_layer` on the profile's branches): the root scope of a single
+  `SELECT … FROM … JOIN … WHERE`, one join, no other clause, no subquery in the WHERE. When other statements of the
+  task also write that table, the pointer says their rows are not covered. It is a pointer, not a rule of this
+  table: `lineage.rules` is unchanged, so checks 5 and 10 hold no document to it. **Tables whose producer columns
+  or reader columns carry a comment get a new `packet_digest`, so their documents read `packet_stale`**; for most of
+  them only the new field differs, and a re-review needs no change to the text.
 - **New (profile, packet): what a FULL OUTER JOIN's own WHERE keeps of its three kinds of row.** A FULL JOIN said
   only 「任一侧无匹配都保留，对侧字段为空」, also where the WHERE of the same layer drops a kind (a change table's
   `WHERE c.k IS NULL OR (… h.hd <> c.hd)` drops every row only on the `c` side). The profile now reads that WHERE in

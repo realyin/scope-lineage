@@ -498,7 +498,9 @@ def source_readers(table: str, reading: list[tuple[str, dict]], corpus: _Corpus)
                     entry = {"source": source.get("column"),
                              "column": f"{target}.{field.get('column')}",
                              "transform": source.get("transform") or field.get("transform"),
-                             "summary": field.get("summary")}
+                             "summary": field.get("summary"),
+                             **({"comment": field["target_comment"]}
+                                if field.get("target_comment") else {})}
                     if entry not in columns:
                         columns.append(entry)
         card = usage.get(task) or {}

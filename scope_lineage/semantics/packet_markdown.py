@@ -24,6 +24,7 @@ from sqlglot import exp
 from ..render.markdown_text import cell, expr_span
 from ..render.semantic_text import (
     PASS_THROUGH_TEXT_PREFIXES,
+    UNKNOWN_COMMENT_TEXT,
     describe_outer_branches,
     parse_expression,
 )
@@ -134,7 +135,7 @@ def _reader_column_rows(columns: list[dict]) -> list[str]:
     columns has the same summary on each, so it is printed once and the later rows say so."""
     rows, said = [], set()
     for item in columns:
-        summary = _text(item["summary"])
+        summary = _text(_marked_summary(item)) if item["summary"] else "—"
         if item["summary"] and (item["column"], item["summary"]) in said:
             summary = "（同上：这一列的摘要见它的第一行）"
         said.add((item["column"], item["summary"]))
@@ -459,9 +460,20 @@ def _inputs(inputs: list[dict], rules: list[dict] = ()) -> list[str]:
     return lines
 
 
+def _via_branches(statement_id: str, branch: dict) -> str:
+    """What a FULL JOIN in the write layer of an intermediate write kept, beside its
+    pointer; when other statements also write that table, its other rows are theirs."""
+    others = "、".join(_code(item) for item in branch.get("also_written_by") or [])
+    return (f"（上游语句 {_code(statement_id)} 的 FULL JOIN {_code(branch['join'])} 在写入层，"
+            f"{describe_outer_branches(branch)}"
+            + (f"；本表另由 {others} 写入，这些行不受此限" if others else "") + "）")
+
+
 def _via(entry: dict) -> str:
     """G1: the same task's earlier writes that read this table into an intermediate one."""
     said = "、".join(f"{_code(item['statement_id'])} 写 {_code(item['writes'])}"
+                     + "".join(_via_branches(item['statement_id'], branch)
+                               for branch in item.get("outer_branches") or [])
                      for item in entry.get("via") or [])
     return f"；经同任务中间语句读入：{said}" if said else ""
 
@@ -536,8 +548,22 @@ def _producer_columns(entry: dict) -> list[str]:
     if not written:
         return []
     said = "；".join(f"{_code(item['task'])} / {_text(item['statement_id'])} "
-                    f"{_code(item['column'])}：{cell(item['summary'])}" for item in written)
+                    f"{_code(item['column'])}：{cell(_marked_summary(item))}"
+                    for item in written)
     return [f"- 生产任务怎么写这些列（表卡摘要，非本任务 SQL）：{said}"]
+
+
+def _marked_summary(item: dict) -> str:
+    """A column summary opens with the written column's metadata comment, unlabelled
+    (``<注释>：<加工>``); say it is the comment, quoted, and what follows is how the SQL
+    writes it. ``comment`` is the comment the summary was built from, carried beside it;
+    a summary that does not open with it is printed as it is (a known limitation)."""
+    text, comment = str(item.get("summary") or ""), item.get("comment")
+    if comment and text.startswith(f"{comment}："):
+        return f"元数据注释原文「{comment}」；写法：{text[len(comment) + 1:]}"
+    if text.startswith(f"{UNKNOWN_COMMENT_TEXT}："):
+        return f"无元数据注释；写法：{text[len(UNKNOWN_COMMENT_TEXT) + 1:]}"
+    return text
 
 
 _DATE_SHAPES = {
