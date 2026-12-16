@@ -90,7 +90,7 @@ def build_packets(
     sources = sorted(wanted - set().union(*(document_writes(d) for d, _ in documents))) \
         if wanted else []
     readers = [pair for pair in documents if document_reads(pair[0]) & set(sources)]
-    profiles, cards = _profiles(producers, documents, cards)
+    profiles, cards = _profiles(producers, documents, cards, metadata)
     produced = _produced_statements(profiles)
     statements = _lineage_statements(producers)
     corpus = _Corpus(
@@ -99,7 +99,7 @@ def build_packets(
     )
     corpus.script = _task_statements(profiles)
     corpus.name_convention = name_convention
-    reading = _reading_statements(_profiles(readers, documents, cards)[0], set(sources))
+    reading = _reading_statements(_profiles(readers, documents, cards, metadata)[0], set(sources))
     _check_sources(sources, corpus, tasks, reading)
     selected = _selected({**produced, **{table: [] for table in sources}}, only)
     return [
@@ -257,7 +257,18 @@ def packet_digest(packet: Mapping) -> str:
     return canonical_digest({key: value for key, value in packet.items() if key != "packet_digest"})
 
 
-def _profiles(producers: list, documents: list, cards: dict | None) -> tuple[list[dict], dict]:
+def _target_partitions(metadata):
+    """The lookup the profile reads a clause-free write's partition columns with: a
+    target table's partition columns as the metadata states them; ``None`` without
+    metadata."""
+    if metadata is None:
+        return None
+    return lambda table: (metadata(bare_table(table)) or {}).get("partition_columns") or []
+
+
+def _profiles(
+    producers: list, documents: list, cards: dict | None, metadata=None
+) -> tuple[list[dict], dict]:
     """The producers' semantic profiles, read with the corpus's table cards.
 
     Without ``--tables`` the cards are built from ``documents`` first -- the same two
@@ -267,10 +278,15 @@ def _profiles(producers: list, documents: list, cards: dict | None) -> tuple[lis
     from ..render.semantic_profile import build_semantic_profile
     from ..render.table_cards import apply_table_cards, build_table_cards
 
+    partitions = _target_partitions(metadata)
     if cards is None:
-        cards = build_table_cards(build_semantic_profile(doc, diag) for doc, diag in documents)
+        cards = build_table_cards(
+            build_semantic_profile(doc, diag, target_partitions=partitions)
+            for doc, diag in documents)
     profiles = [
-        apply_table_cards(build_semantic_profile(doc, diag, table_cards=cards), cards)
+        apply_table_cards(
+            build_semantic_profile(doc, diag, table_cards=cards, target_partitions=partitions),
+            cards)
         for doc, diag in producers
     ]
     return profiles, cards
