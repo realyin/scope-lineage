@@ -300,6 +300,9 @@ class CatalogView:
         self._rep_evidence = evidence.get("representations") or {}
         self._binding_evidence = evidence.get("bindings") or {}
         self._relation_evidence = evidence.get("relations") or {}
+        # code set id -> what names it, built on first use (see ``_reverse_code_sets``)
+        self._translated_by: Optional[dict[str, list]] = None
+        self._coded_by: Optional[dict[str, list]] = None
 
     # ------------------------------------------------------------------ names
 
@@ -458,12 +461,8 @@ class CatalogView:
 
     def columns_translated_by(self, code_set_id: str) -> list[tuple[dict, dict]]:
         """``(representation, binding)`` for every column whose ``code_sets`` names the set."""
-        return [
-            (self.representations[table], binding)
-            for table in sorted(self.representations)
-            for binding in self.representations[table]["bindings"]
-            if code_set_id in (binding.get("code_sets") or [])
-        ]
+        self._reverse_code_sets()
+        return list(self._translated_by.get(code_set_id) or [])
 
     def attribute_code_set_ids(self, attribute: Mapping) -> list[str]:
         """The attribute's code sets by rule R1: its own ``code_set``, else its columns'
@@ -479,9 +478,26 @@ class CatalogView:
 
     def attributes_coded_by(self, code_set_id: str) -> list[dict]:
         """Every attribute whose code sets (rule R1) include the set."""
-        return [
-            a for a, _ in self.attributes.values() if code_set_id in self.attribute_code_set_ids(a)
-        ]
+        self._reverse_code_sets()
+        return list(self._coded_by.get(code_set_id) or [])
+
+    def _reverse_code_sets(self) -> None:
+        """Index both lookups by code set once, in the order a scan would find them: a
+        catalog with hundreds of code sets asks about every one of them (search, pages),
+        and scanning every attribute and binding per question was quadratic."""
+        if self._coded_by is not None:
+            return
+        translated: dict[str, list] = {}
+        for table in sorted(self.representations):
+            rep = self.representations[table]
+            for binding in rep["bindings"]:
+                for code_set_id in dict.fromkeys(binding.get("code_sets") or []):
+                    translated.setdefault(code_set_id, []).append((rep, binding))
+        coded: dict[str, list] = {}
+        for attribute, _ in self.attributes.values():
+            for code_set_id in dict.fromkeys(self.attribute_code_set_ids(attribute)):
+                coded.setdefault(code_set_id, []).append(attribute)
+        self._translated_by, self._coded_by = translated, coded
 
     def roles_played_by(self, concept_id: str) -> list[dict]:
         return [c for c in self.concepts.values() if c.get("player") == concept_id]

@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- **Fix (catalog): the question board no longer stalls on a large catalog when a pending file is given.** Any
+  pending text, even an empty file, made the pending report build the full search index, and that index re-walked
+  every attribute for every code set. The service passes the pending file's text on every `/api/questions` call, so
+  with `--pending` the business overview page could wait minutes. `CatalogView` now indexes `attributes_coded_by`
+  and `columns_translated_by` once per view (same answers, same order), and the pending report builds the search
+  index only when it has lines to check. Search and catalog pages that ask about every code set get the same saving.
 - **Fix (packet): a long UNION column's steps cell says each branch.** 4.1's 「计算步骤」 drops direct projections, so
   a branch that only reads a column vanished and the cell read as if every row held another branch's constant
   (「计算步骤：常量 ''（略去 …）」). `producers[].union_segments` now records where each branch's steps are, cut
