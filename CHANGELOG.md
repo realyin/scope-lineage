@@ -1,6 +1,27 @@
 # Changelog
 
 ## Unreleased
+- **Fix (packet): two days of a full table read side by side are no longer a single full snapshot.** An input read
+  with separate equalities on its day partition column at different values (`dt = '${d2}'` in one subquery,
+  `dt = '${d1}'` in another, as a change table comparing yesterday's and today's snapshot does) was
+  `partition_read: equality`, `full_snapshot: true`, and check 9 failed `refresh.time = incremental` on it.
+  Partition conditions are now read one way, per column (`partition_values_by_column`), for `partition_read`,
+  packet.md's fixed-partition text and the batch values of date shapes. An input's day columns are its partition
+  columns named `dt`, `ds`, `pt` or `p_date` (the names the tool already reads as a day partition); with none of
+  those, every partition column. A day column at more than one value is `multi_equality` (`full_snapshot: false`).
+  Behaviour changes:
+  - equality → multi_equality: several equalities fixing a day column to different values (the case above), and two
+    statements of one task each reading their own day; check 9 no longer fails `incremental` there, including a
+    full snapshot that LEFT JOINs yesterday's copy (a day-over-day table) -- the fact, two partitions read, is true.
+  - multi_equality → equality: one day of `dt` / `ds` / `pt` / `p_date` read beside several values of another
+    partition column written as an IN list or an OR (`dt = '${d1}' AND src IN ('x', 'y')`, a source or batch
+    slice): one day's copy, as the same slices written as separate equalities already were; check 9 now fails
+    `incremental` there. Known limitation, locked by a test: an hour or month level beside `dt` is read as such a
+    slice too.
+  - packet.md's 「读 N 个固定分区」 lists only the values of the day column read at several values, not a source or
+    month value beside them.
+  **Tables with such an input get a new `packet_digest`, so their documents read `packet_stale`**; re-review those
+  tables when convenient (S8/S9). A later batch carrying old documents sees the same change.
 - **Fix (catalog): the question board no longer stalls on a large catalog when a pending file is given.** Any
   pending text, even an empty file, made the pending report build the full search index, and that index re-walked
   every attribute for every code set. The service passes the pending file's text on every `/api/questions` call, so

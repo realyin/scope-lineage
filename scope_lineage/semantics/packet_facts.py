@@ -440,8 +440,9 @@ def _select_values(fields: list[dict], dynamic: list[str]) -> dict[str, list[str
 
 # ------------------------------------------------------------------ partition filters
 
-# Names a warehouse gives its date partition column; read only for a table the metadata
-# marks partitioned without saying which column is the partition.
+# Names a warehouse gives its date partition column: read for a table the metadata marks
+# partitioned without saying which column is the partition, and as the day column of an
+# input whose partition columns include one (:func:`date_partition_columns`).
 _PARTITION_NAMES = frozenset({"dt", "ds", "pt", "p_date"})
 _CONSTANT = r"('[^']*'|\d+|\$\{[a-z0-9_.\-]+\})"
 _COMPARISON = re.compile(rf"^[a-z0-9_]+(=|<=|>=|<|>){_CONSTANT}$")
@@ -626,9 +627,10 @@ def read_facts(
         # OR the partition rule cannot split it off, but it is no business-date filter.
         and not (by_name.get(name) or {}).get("partition")
     ]
-    _mark_date_shapes(dated, _batch_values(partition), parameter_equality=not partition_known)
+    days = date_partition_columns(columns)
+    _mark_date_shapes(dated, _batch_values(partition, days), parameter_equality=not partition_known)
     return {
-        "partition_read": _partition_read(partition),
+        "partition_read": _partition_read(partition, days),
         "partition_filters": partition,
         "date_filters": dated,
     }
@@ -713,10 +715,14 @@ _PERIOD = re.compile(
 _LITERALS = re.compile(r"'([^']*)'")
 
 
-def _batch_values(partition: list[str]) -> frozenset:
-    """The batch values an input's partition equalities fix, as digits (``20261018``)."""
-    values = {re.sub(r"\D", "", value.strip("'")) for text in partition
-              for value in partition_values(text) or []}
+def _batch_values(partition: list[str], days: frozenset = _PARTITION_NAMES) -> frozenset:
+    """The batch values (literals and run parameters, not computed days) an input's
+    partition conditions fix on its day columns (:func:`date_partition_columns`), as
+    digits (``20261018``)."""
+    values = set()
+    for text in partition:
+        if set(partition_values_by_column([text]) or ()) <= days:
+            values |= {re.sub(r"\D", "", value.strip("'")) for value in partition_values(text) or []}
     return frozenset(value for value in values if len(value) >= 8)
 
 
@@ -786,48 +792,88 @@ def _filter_columns(rule: dict, table: str) -> list[str]:
     return [ref[len(prefix):] for ref in rule.get("columns") or [] if ref.startswith(prefix)]
 
 
-def _partition_read(expressions: list[str]) -> str:
+def _partition_read(expressions: list[str], days: frozenset = _PARTITION_NAMES) -> str:
     """``none``, ``equality``, ``multi_equality`` (C-P7) or ``range``.
 
-    Every filter an equality (:func:`_is_equality`): ``equality``, as before. Every filter
-    an equality, an IN list of literals, or equalities on one column joined by OR, the
-    values together more than one: ``multi_equality`` -- several fixed partitions, not a
-    range (``dt IN ('20250101', '20260101')``, ``dt = '20250101' OR dt = '20260101'``).
-    One value in all is an equality; anything else (a bound, BETWEEN, a subquery, NOT, a
-    function around the column, IS NULL, LIKE, another column in the OR) is ``range``.
-    Both are judged on the parsed condition, not on its characters.
+    Every filter an equality (a bare partition column equal to a literal, a run parameter or
+    a day computed from constants alone), an IN list of literals, or equalities on one
+    column joined by OR: the values are gathered per column
+    (:func:`partition_values_by_column`). A day column (``days``,
+    :func:`date_partition_columns`) fixed to more than one value is ``multi_equality`` --
+    several fixed days, not a range (``dt IN ('20250101', '20260101')``, ``dt =
+    '20250101' OR dt = '20260101'``, or ``dt = '${d2}'`` in one subquery and ``dt =
+    '${d1}'`` in another). Several values of a partition column that is not the day (a
+    source slice) still read one day: ``equality``. Anything else (a bound, BETWEEN, a
+    subquery, NOT, a function around the column, IS NULL, LIKE, another column in the OR)
+    is ``range``. All judged on the parsed condition, not on its characters.
     """
     if not expressions:
         return "none"
-    if all(_is_equality(text) for text in expressions):
-        return "equality"
-    values = [partition_values(text) for text in expressions]
-    if any(found is None for found in values):
+    found = partition_values_by_column(expressions)
+    if found is None:
         return "range"
-    return "multi_equality" if len({v for found in values for v in found}) > 1 else "equality"
+    return "multi_equality" if any(len(found.get(day, ())) > 1 for day in days) else "equality"
 
 
-def _is_equality(expression: str) -> bool:
-    """One partition column -- a bare column, qualified or not -- equal to one literal, one
-    run parameter or one day computed from constants alone, at the top of the condition.
+def date_partition_columns(columns: Sequence[Mapping]) -> frozenset:
+    """The partition columns of one input that carry its day, lower-cased: the axis along
+    which a full table holds one copy per value.
 
-    ``NOT``, a function around the column (``substr(dt, 1, 4) = '2026'``), ``IS NULL``,
-    ``LIKE``, an OR, and a side that reads a column or a query are not: they read other or
-    several partitions, or one the data picks. A one-to-one function around the column
-    (``CAST(dt AS STRING) = ..``) is read as a range too: the tool keeps no list of which
-    functions fold partitions together (a known limitation).
+    ``columns`` are :func:`time_columns` (or a packet input's columns); only those flagged
+    ``partition`` count. Two tiers:
+
+    1. the partition names the tool already reads as a day (``_PARTITION_NAMES``), so a
+       table reads the same whether or not its metadata lists its partition columns; any
+       other partition column beside one of them is a slice of that day (a source, a
+       batch -- and, a known limitation, an hour);
+    2. failing that, every partition column: which one is the day is not known, and a
+       single partition read is then not proven. No name, type or comment picks a part.
+
+    With no partition column flagged at all, ``_PARTITION_NAMES``.
     """
-    tree = _condition(expression)
-    if not isinstance(tree, exp.EQ):
-        return False
-    if _fixed(tree) is not None:
-        return True
-    # A day the run computes from constants (`CONCAT(SUBSTRING('${dt}', 1, 6), '05')`) is
-    # one partition too: the other side reads no column and no query.
-    return any(
-        isinstance(side.unnest(), exp.Column)
-        and not other.find(exp.Column, exp.Select, exp.Subquery)
-        for side, other in ((tree.this, tree.expression), (tree.expression, tree.this)))
+    flagged = {str(column.get("name") or "").lower()
+               for column in columns if column.get("partition")}
+    if not flagged:
+        return _PARTITION_NAMES
+    return frozenset(flagged & _PARTITION_NAMES or flagged)
+
+
+def partition_values_by_column(expressions: Sequence[str]) -> dict[str, list[str]] | None:
+    """``{column: values}`` the partition conditions fix, per bare column name, in order;
+    ``None`` when one of them is not an equality, an IN list, or an OR of those on one
+    column (:func:`_column_values`). The one reading of "which partitions" that
+    ``partition_read`` and ``packet.md``'s fixed-partition text both use."""
+    found: dict[str, list[str]] = {}
+    for text in expressions:
+        tree = _condition(text)
+        if tree is None:
+            return None
+        branches = list(tree.flatten()) if isinstance(tree, exp.Or) else [tree]
+        column = None
+        for branch in branches:
+            pair = _column_values(branch)
+            if pair is None or column not in (None, pair[0]):
+                return None
+            column = pair[0]
+            values = found.setdefault(column[1], [])
+            values += [value for value in pair[1] if value not in values]
+    return found
+
+
+def _column_values(node: exp.Expression) -> tuple[tuple[str, str], list[str]] | None:
+    """:func:`_fixed`, or ``col = <a day computed from constants>`` with the computation
+    as its one value (``CONCAT(SUBSTRING('${dt}', 1, 6), '05')``)."""
+    fixed = _fixed(node)
+    if fixed is not None:
+        return fixed
+    node = node.unnest()
+    if not isinstance(node, exp.EQ):
+        return None
+    for side, other in ((node.this, node.expression), (node.expression, node.this)):
+        side = side.unnest()
+        if isinstance(side, exp.Column) and not other.find(exp.Column, exp.Select, exp.Subquery):
+            return (side.table.lower(), side.name.lower()), [other.sql("spark", comments=False)]
+    return None
 
 
 def _condition(expression) -> exp.Expression | None:

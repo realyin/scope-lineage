@@ -24,7 +24,11 @@ from sqlglot import exp
 from ..render.markdown_text import cell, expr_span
 from ..render.semantic_text import PASS_THROUGH_TEXT_PREFIXES, parse_expression
 from .packet_context import string_literals
-from .packet_facts import partition_filter_rules, partition_values
+from .packet_facts import (
+    date_partition_columns,
+    partition_filter_rules,
+    partition_values_by_column,
+)
 from .sql_forms import DIALECT, statement_starts
 
 
@@ -565,9 +569,16 @@ def full_snapshot_text(entry: dict) -> str:
 
 
 def _fixed_partitions(entry: dict) -> str:
-    """C-P7: which fixed partitions are read, and that a full table holds a copy in each."""
+    """C-P7: which fixed days are read, and that a full table holds a copy in each.
+
+    Only the values of the day columns (:func:`date_partition_columns`) read at more than
+    one value: a source slice, or a month read at one value beside two days, is no third
+    partition of the copy."""
+    days = date_partition_columns(entry.get("columns") or ())
+    found = partition_values_by_column(entry["partition_filters"]) or {}
     values = list(dict.fromkeys(
-        value for text in entry["partition_filters"] for value in partition_values(text) or []))
+        value for column, written in found.items()
+        if column in days and len(written) > 1 for value in written))
     said = f"读 {len(values)} 个固定分区 {'、'.join(values)}"
     if entry["name_convention"] == "full":
         said += "；表名约定 full：每个分区是一份快照，同一记录在每份里各一行"
