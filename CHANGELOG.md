@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.29.0
+- **Upgrading: rebuild packets, then re-stamp what turns `packet_stale`.** 第 3 节 now marks a partition read the
+  way 4.2 does, so packets whose §3 gains 「分区过滤」 (and a few whose type-comparison findings drop a partition
+  filter) get a new `packet_digest`. The documents' text needs no change; review the packet change and re-stamp them
+  (runbook S3 and S4). mapping.md changes only where a JOIN ON condition sits above a ranking or LIMIT layer.
 - **Fix (mapping.md): a JOIN ON condition above a ranking or LIMIT layer is no longer listed as the table's filter.**
   `ON a.k = h.k AND h.dt = '…'` where `h` is a subquery that ranks (`ROW_NUMBER() OVER …`), limits, samples or has
   no SQL to read chooses among the rows that layer already kept, not among the table's rows. mapping.md's source
