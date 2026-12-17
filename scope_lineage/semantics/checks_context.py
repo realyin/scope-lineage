@@ -147,12 +147,18 @@ def check_neighbours(document: dict, packet: dict, confirmed=None) -> list[dict]
     """Upstream tables are lineage inputs; downstream tasks (and tables) are known; the
     observed input tables are lineage inputs and the confirmations' own
     (:func:`~.checks_observed.check_observed_inputs`)."""
-    upstream = set(packet["lineage"]["upstream_tables"])
+    # 4.4 and the tables of 第 3 节 (h3-13). A session relation (h3-cache) is no table: §3
+    # marks it `session_scoped`, and 4.4 names one only when its read was left unresolved,
+    # which the packet says (`unresolved_session_relations`, review-v3 I1) -- a name in 4.4
+    # equal to a session relation's (a view `t` over the table `t`) is the table.
+    upstream = (set(packet["lineage"]["upstream_tables"]) | {
+        bare_table(item["table"]) for item in packet.get("inputs") or []
+        if not item.get("session_scoped")}) - set(packet["lineage"].get("unresolved_session_relations") or [])
     results = [
         result("neighbours", "pass", f"summary.upstream[{index}].table")
         if bare_table(item["table"]) in upstream
         else result("neighbours", "fail", f"summary.upstream[{index}].table",
-                    f"{item['table']} 不是本表血缘里的输入表；上游只能写材料包 4.4 列出的表")
+                    f"{item['table']} 不是本表血缘里的输入表；上游只能写材料包 4.4 或第 3 节列出的表")
         for index, item in enumerate(document["summary"]["upstream"])
     ]
     known = {entry["task"]: entry["tables"] for entry in packet["lineage"]["downstream"]}

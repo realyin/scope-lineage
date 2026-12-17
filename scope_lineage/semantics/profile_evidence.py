@@ -30,6 +30,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
+from ..session_relations import session_reads, session_statements
 from ..redaction import redact
 from ..render.concepts import builtin_concept_words, table_name_words
 from ..render.semantic_profile import build_semantic_profile
@@ -216,19 +217,24 @@ _LOW_COVERAGE = (
 def _walk(document: dict, diagnostics: list, meta: Metadata, flags: dict, tally: _Tally) -> None:
     profile = build_semantic_profile(document, diagnostics)
     task = str(profile.get("task_id") or document.get("task_id") or "")
+    # h3-cache: a session relation is no table -- neither its build nor a read of it counts.
+    building = session_statements(document)
+    reads = {statement_id: {bare_table(name) for name in found}
+             for statement_id, found in session_reads(document).items()}
     for statement in profile.get("statements") or [profile]:
         rules = facts.statement_rules(task, statement)
         facts.mark_partition_filters(rules, meta)
         window = False
         for item in statement.get("inputs") or []:
             table = bare_table(item.get("table"))
-            if not table:
+            if not table or table in reads.get(str(statement.get("statement_id")), set()):
                 continue
             tally.tables.add(table)
             if item.get("comment"):
                 tally.lineage_table_comments.setdefault(table, str(item["comment"]))
             window |= _count_read(table, item, rules, meta, flags, tally)
-        _count_write(statement, window, tally)
+        if str(statement.get("statement_id")) not in building:
+            _count_write(statement, window, tally)
 
 
 def _count_read(table, item, rules, meta, flags, tally) -> bool:

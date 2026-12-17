@@ -53,6 +53,7 @@ from dataclasses import field as dataclass_field
 from functools import partial
 from typing import NamedTuple, Optional
 
+from ..session_relations import session_reads, session_statements
 from ..table_identity import canonical_table_name, group_spellings
 from .catalog_view import catalog_table_name, lookup_columns, realises
 from .ontology import join_key_pairs, write_statements
@@ -132,10 +133,40 @@ def lineage_facts(pairs: Iterable[tuple[Mapping, Optional[Mapping]]]) -> Lineage
         documents.append(dict(document))
         profiles.append(build_semantic_profile(dict(document), diagnostics))
     records = write_statements(documents, profiles)
+    statements = _through_session(
+        [_write_statement(record) for record in records],
+        [(str(document.get("task_id") or (profile.get("task") or {}).get("task_name") or ""), document)
+         for document, profile in zip(documents, profiles)],
+    )
     return LineageFacts(
-        statements=tuple(_write_statement(record) for record in records),
+        statements=tuple(statements),
         tasks=len({record.task for record in records}),
     )
+
+
+def _through_session(statements: list, documents: list[tuple[str, Mapping]]) -> list:
+    """A session relation is no table (h3-cache): the statement building it writes none, and
+    a statement reading it reads the tables behind it -- the contract's own answer, the
+    relation as it stood when that statement ran (``session_relations.session_reads``)."""
+    building: set = set()
+    reads: dict = {}
+    for task, document in documents:
+        building |= {(task, statement_id) for statement_id in session_statements(document)}
+        for statement_id, found in session_reads(document).items():
+            reads[(task, statement_id)] = {
+                catalog_table_name(name): {catalog_table_name(table) for table in tables}
+                for name, tables in found.items()
+            }
+    out = []
+    for statement in statements:
+        key = (statement.task, statement.statement_id)
+        behind = reads.get(key) or {}
+        target = "" if key in building else statement.target
+        inputs = tuple(sorted({
+            table for name in statement.inputs for table in behind.get(name, {name})}))
+        out.append(statement if (target, inputs) == (statement.target, statement.inputs)
+                   else replace(statement, target=target, inputs=inputs))
+    return out
 
 
 def _write_statement(record) -> WriteStatement:

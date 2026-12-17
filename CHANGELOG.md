@@ -1,6 +1,22 @@
 # Changelog
 
 ## Unreleased
+- **Fix (packet, catalog evidence, domain-profile evidence, check 6): a CACHE TABLE or temporary view is no upstream
+  table; check 6 accepts the tables 第 3 节 lists.** A session relation a task builds with `CACHE [LAZY] TABLE r AS …`
+  or `CREATE TEMPORARY VIEW r AS …` and reads in the statement that writes the target was listed in the packet's 4.4
+  上游表 and given a §3 section like a table, so documents wrote it into `summary.upstream`; the catalog evidence's
+  `upstream_tables` / `downstream_tables` and the domain-profile evidence counted it as a table. All three now read
+  the relation through to the tables its definition read, as it stood when it was read (a redefined view names the
+  definition that was read; a name read before any session definition is the table of that name), down a chain of
+  such relations -- the same answer the contract's column fold gives, from one shared module
+  (`scope_lineage/session_relations.py`). The §3 section says 「（会话关系）」 and is marked `session_scoped`. When its
+  tables cannot be resolved (its definition reads no table, the chain loops or runs too long) 4.4 keeps its name,
+  the packet says so (`session_unresolved` on the §3 item, `unresolved_session_relations` beside 4.4) and the page
+  says the name is no table; a view named like the table it reads (`CREATE TEMPORARY VIEW t AS … FROM t`) resolves
+  to that table. Check 6 (`neighbours`) now accepts an upstream table listed in 4.4 or in 第 3 节, the tables an
+  intermediate statement of the same task feeds in through (`via`), and rejects every session relation name; the
+  message reads 「上游只能写材料包 4.4 或第 3 节列出的表」. **Packets of tables written from a session relation get a
+  new `packet_digest`: rewrite their upstream.** `observed_inputs` is not widened.
 - **Fix (contract, profile, packet, mapping.md): a WHERE on a subquery / CTE alias names the table it filters;
   a condition above a ranking or LIMIT reads its columns without being that table's filter; a date column compared
   with another column is no date filter.** A filter conjunct was resolved before the subqueries it reads had

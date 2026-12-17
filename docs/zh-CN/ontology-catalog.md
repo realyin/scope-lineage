@@ -695,7 +695,7 @@ scope-lineage catalog build examples/catalog-demo --out out/ \
 | --- | --- | --- | --- |
 | `representations["库.表"]` | `producing_tasks` | `--lineage` | 写这张表的语句所属的任务 |
 | `representations["库.表"]` | `refresh` | `--lineage` | 这些任务的调度周期；周期缺失或是字面量 `unknown`（不分大小写）时取 cron；cron 也没有才是 `unknown` |
-| `representations["库.表"]` | `upstream_tables` / `downstream_tables` | `--lineage` | 表级血缘一跳：写它的任务读了什么，读它的任务写了什么 |
+| `representations["库.表"]` | `upstream_tables` / `downstream_tables` | `--lineage` | 表级血缘一跳：写它的任务读了什么，读它的任务写了什么。同任务用 CACHE TABLE 或临时视图建的会话关系不是表：读它的语句按它当时那一版定义读的表算，建它的语句不算写任何表，所以这里不出现会话名 |
 | `representations["库.表"]` | `grain_proof` | `--lineage` | 所有生产语句里证据最强的粒度：`confidence`（`proven` / `candidate` / `none`）、`keys`（目标表的列名，被 WHERE 钉死的键不算）、`basis`、`task` |
 | `representations["库.表"]` | `conflicts` | `--lineage` | `grain_not_proven`（目录声明 `proven`，血缘证明不了）、`grain_not_exposed`（目录声明 `proven`，血缘证明的键没有写到目标列上）、`grain_mismatch`（两边都已证明，列不同）或 `table_identity_ambiguous`（血缘里不是同一张表的几个名字都落到这张目录表上，`names` 列出它们；此时不挂其他血缘证据） |
 | `representations["库.表"]` | `table_comment` | `--tables` | 表卡上的表注释 |

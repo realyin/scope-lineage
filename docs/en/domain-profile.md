@@ -122,7 +122,7 @@ cp profile/domain-profile.draft.json profile/domain-profile.json
 | `--metadata-patch` | As for `semantic packet`; repeatable. A run that patched its comments passes the same patch, so the evidence reads the comments the packets read |
 | `--out` | Output directory for `evidence.json` (`domain-profile-evidence/1`, complete, for `check`) and `evidence.md` (for the model) |
 
-Only the tables the corpus reads or writes (the corpus tables) are counted; no domain profile is read, and the output carries no
+Only the tables the corpus reads or writes (the corpus tables) are counted -- a session relation a task builds with CACHE TABLE or a temporary view is no table, and neither its reads nor its writes count; no domain profile is read, and the output carries no
 business word of the package's. On success stdout gets one summary line:
 
 ```

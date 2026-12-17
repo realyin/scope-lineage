@@ -436,6 +436,9 @@ def _inputs(inputs: list[dict], rules: list[dict] = ()) -> list[str]:
     if not inputs:
         return [*lines, "（没有输入表）", ""]
     for entry in inputs:
+        if entry.get("session_scoped"):
+            lines += _session_entry(entry, rules)
+            continue
         lines += [
             f"### {_code(entry['table'])}（{_comment(entry)}）",
             "",
@@ -458,6 +461,38 @@ def _inputs(inputs: list[dict], rules: list[dict] = ()) -> list[str]:
         lines += _column_table(["列", "类型", "注释", "本表用到"], rows, entry["columns"])
         lines.append("")
     return lines
+
+
+SESSION_ENTRY = (
+    "- 会话关系：同一任务里用 CACHE TABLE 或临时视图建立，脚本结束即消失，**不是表**，"
+    "不要写进 summary.upstream；"
+)
+# review-v2 minor 1: where the tables behind it are listed depends on who reads it.
+SESSION_TABLES = "它读的表列在 4.4「上游表」，或（经同任务中间语句读入时）列在本节"
+# review-v3 I1: said only when the packet marks the read unresolved (`session_unresolved`),
+# never inferred from the name -- a view `t` over the table `t` is resolved, to the table.
+SESSION_NO_TABLE = ("它背后的表没能全部解开（定义不读任何表，或会话关系链成环、过长），"
+                    "4.4 里因此留下的会话关系名已注明，也不是表")
+
+
+def _session_entry(entry: dict, rules: list[dict]) -> list[str]:
+    """A session relation (h3-cache) is no table: no layer, producer, partition read or
+    name convention is said of it -- only what it is, what this table uses it for, and
+    which of its columns are read."""
+    behind = SESSION_NO_TABLE if entry.get("session_unresolved") else SESSION_TABLES
+    lines = [
+        f"### {_code(entry['table'])}（会话关系）",
+        "",
+        SESSION_ENTRY + behind,
+        f"- 在本表的作用：{_names(entry['roles'])}；主表：{'是' if entry['driving'] else '否'}{_via(entry)}",
+        "",
+    ]
+    rows = [
+        [_code(c["name"]), _text(c["type"]), _comment(c),
+         "、".join(c["usages"]) or (READ_UNUSED if c["used"] else UNREAD)]
+        for c in entry["columns"]
+    ]
+    return [*lines, *_column_table(["列", "类型", "注释", "本表用到"], rows, entry["columns"]), ""]
 
 
 def _via_branches(statement_id: str, branch: dict) -> str:
@@ -1339,11 +1374,17 @@ def _merge_partition(name: str, state: dict) -> str:
     return f"{column}：matched UPDATE 不改 {name}：被更新的已有行留在原分区，本语句会改写旧分区里的行"
 
 
+def _unresolved_sessions(lineage: dict) -> str:
+    """review-v3 I1: a session relation 4.4 keeps by name because its read was not resolved."""
+    names = lineage.get("unresolved_session_relations") or []
+    return f"（其中 {_names(names)} 是没解开的会话关系，不是表，不要写进 summary.upstream）" if names else ""
+
+
 def _neighbours(lineage: dict) -> list[str]:
     lines = [
         "### 4.4 上下游",
         "",
-        f"- 上游表：{_names(lineage['upstream_tables'])}",
+        f"- 上游表：{_names(lineage['upstream_tables'])}{_unresolved_sessions(lineage)}",
         f"- 上游任务：{_names(lineage['upstream_tasks'])}",
         "",
         "| 下游任务 | 写入的表 | 依据 | 读法 | 按哪些列读（关联 / 过滤） |",
