@@ -1,6 +1,15 @@
 # Changelog
 
 ## Unreleased
+- **Fix (parse): repeated lines in a script's header comment are kept; UNION branch columns are no longer renamed
+  into duplicates.** Two lines of the same comment group with the same text (a separator line written twice, a
+  repeated `--` line) were merged into one, so `header_comments` lost lines and a bracketed note could come out
+  unbalanced. A line is now dropped only when an earlier comment group already has it; inside one group a line
+  written twice is two lines of one quotation. Separately, when the branches of a UNION listed their columns in a different order, a branch column could
+  be renamed after the union-level name set into a name another column already had, and the source and steps of
+  those target columns were read by the wrong position; a branch keeps its own column names. **Packets whose
+  scripts repeat a header line get a new `packet_digest` with only the quoted header lines added; re-review and
+  re-stamp them, the text needs no change.** Tables fed by such a UNION get corrected column sources.
 - **Fix (parse): a scheduler parameter whose value is a dotted name now binds in a table name.** With
   `meta.task_sql` and `meta.task_parameters`, `INSERT … ${db}.t` and `FROM ${db}.src` were bound only when the
   value was a plain identifier, so a value such as `cat.db` left the table id as `${db}.t`: no metadata, an
