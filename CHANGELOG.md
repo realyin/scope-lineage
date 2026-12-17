@@ -1,6 +1,19 @@
 # Changelog
 
 ## Unreleased
+- **Fix (profile): a fan-out note no longer calls a fixed partition column unaligned; a LEFT JOIN its own WHERE turns
+  into an inner join is said to be one; a card's candidate key behind a GROUP BY no longer caps its proven key.** A
+  join's conditional claim listed every partition column of the right table as unaligned (「连接没有按分区列 dt、…
+  对齐」) although the WHERE, or the ON (`AND d.dt = '…'`), fixed it, or it was a join key; `conditions` now leaves
+  out the columns already fixed or aligned. An ON equality counts as fixing a right-side column only when the
+  contract binds the column to the right input, it is compared with a literal or a parameter, and, on a derived
+  right side, the column reaches the table unchanged; with every partition column fixed in the ON the claim is
+  proven. A LEFT / RIGHT JOIN whose padded rows the same layer's WHERE drops in full (`r.c = 'x'`, `r.c IN (…)`,
+  `LIKE`, `BETWEEN`, `IS NOT NULL` on the padded side) now says 「经同一层的 WHERE 后：右侧无匹配的左行被丢弃，效果同内关联」
+  in `null_semantics` and the 「关联：」 line, and its columns are no longer `nullable_by_join` (「关联未命中时为空」).
+  A join judged `safe` on a table card's candidate key caps the statement's `key_confidence` at `candidate` only when
+  it comes after the grouping that proves the key; before it the key stays `proven` (B12). **Tables with such joins,
+  and readers whose packets quote those table cards, get a new `packet_digest`**: re-review the join notes.
 - **Fix (packet, catalog evidence, domain-profile evidence, check 6): a CACHE TABLE or temporary view is no upstream
   table; check 6 accepts the tables 第 3 节 lists.** A session relation a task builds with `CACHE [LAZY] TABLE r AS …`
   or `CREATE TEMPORARY VIEW r AS …` and reads in the statement that writes the target was listed in the packet's 4.4

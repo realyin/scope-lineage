@@ -459,7 +459,7 @@ simply its fourth source of evidence. Everything derived from `output_shape` —
 | Condition | Result |
 | --- | --- |
 | The JOIN's right side is a physical table whose card has `key_confidence: "proven"` and whose `candidate_keys` are a subset of that JOIN's right-side key columns | that risk becomes `safe`, its `reason` reads 「生产任务 `<task>` 已证明 `<keys>` 唯一（表卡）」, and it carries `basis: "table_card"` |
-| The same, but the card's `key_confidence` is `candidate` | still `safe`, but the `reason` says 「表卡候选键，未证唯一」 and the statement's whole `key_confidence` is capped at `candidate` |
+| The same, but the card's `key_confidence` is `candidate` | still `safe`, but the `reason` says 「表卡候选键，未证唯一」 and the statement's whole `key_confidence` is capped at `candidate` -- only when this JOIN comes after the GROUP BY / DISTINCT / ranking dedup that makes the grain (downstream of it); before it, the grouping still proves the output key unique (B12) and `proven` is not capped |
 | The card's `key_confidence` is `proven_unexposed` or `none`, or the join keys do not cover the candidate keys | nothing is re-decided; the original verdict stands |
 | The card holds a key, but the JOIN has no usable key pair at all (an ON clause joined by OR, say) | nothing is re-decided, the verdict stays `unknown`; the `reason` reads 「该 JOIN 无可证明的连接键，右侧唯一性无从判定」 rather than 「物理表无主键事实」 -- the table has a key fact, what is missing is this JOIN's key |
 | Some producer appends (`INSERT INTO`) or merges (`MERGE`) into the table, or the producers disagree on the candidate keys | re-decided `unknown`, the `reason` saying why: the key is unique within one batch only / which version is read depends on the schedule (F2) |

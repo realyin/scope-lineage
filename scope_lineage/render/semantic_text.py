@@ -1802,7 +1802,14 @@ def describe_merge_when(
     return f"{condition}，{then}（{MERGE_WHEN_SCOPE_NOTE}）"
 
 
-def join_null_semantics(join_type: str | None) -> str | None:
+# A LEFT / RIGHT JOIN whose own WHERE drops the rows it padded (semantic_profile.unmatched_dropped).
+UNMATCHED_DROPPED_SEMANTICS = {
+    "LEFT_OUTER": "经同一层的 WHERE 后：右侧无匹配的左行被丢弃，效果同内关联",
+    "RIGHT_OUTER": "经同一层的 WHERE 后：左侧无匹配的右行被丢弃，效果同内关联",
+}
+
+
+def join_null_semantics(join_type: str | None, unmatched_dropped: bool = False) -> str | None:
     """WI-1f: what a JOIN of this type does to the rows it cannot match, or None.
 
     A structural fact of the join type alone, not of this statement, which is why it is
@@ -1810,7 +1817,10 @@ def join_null_semantics(join_type: str | None) -> str | None:
     writing a business profile needs it for "what happens when the lookup misses", and
     the skeleton was the only place that could state it without guessing.
     """
-    return JOIN_NULL_SEMANTICS.get(str(join_type or "").upper())
+    kind = str(join_type or "").upper()
+    if unmatched_dropped and kind in UNMATCHED_DROPPED_SEMANTICS:
+        return UNMATCHED_DROPPED_SEMANTICS[kind]
+    return JOIN_NULL_SEMANTICS.get(kind)
 
 
 def join_key_text(pair: Mapping) -> str:
@@ -1832,6 +1842,7 @@ def describe_join(
     key_pairs: Sequence[dict],
     extra_conditions: Sequence[str] = (),
     outer_branches: Mapping | None = None,
+    unmatched_dropped: bool = False,
 ) -> str:
     """``<JOIN 类型> 关联 <右侧>，键 <a = b>[，附加条件 …][，<空值语义>]``.
 
@@ -1844,7 +1855,7 @@ def describe_join(
     if extras:
         parts.append(f"附加条件 {'、'.join(extras)}")
     null_semantics = (describe_outer_branches(outer_branches) if outer_branches
-                      else join_null_semantics(join_type))
+                      else join_null_semantics(join_type, unmatched_dropped))
     if null_semantics:
         parts.append(null_semantics)
     return "，".join(parts)
