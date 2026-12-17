@@ -109,7 +109,10 @@ packet with `"kind": "source"` and `readers` in `packet.json`, and a `packet.md`
 - section 1 is its metadata, sections 2, 3 and 4.1–4.3 are empty, and 4.4 lists the tasks that read it;
 - section 6, "tasks that read it", lists per reader the columns it reads, the reader's filter / join / dedup rules on
   this table, and the columns the reader writes from it (traced through subqueries and CTEs to the source column).
-  These are the reader's own conditions, not the source table's scope. A reader column (`readers[].columns[]`)
+  These are the reader's own conditions, not the source table's scope. A condition the reader puts on one of this
+  table's columns only above a ranking / LIMIT layer (its own packet's 4.2 notes 「作用于选行层之后的中间结果」) is
+  listed too: its 本表的列 cell reads 「—（见说明）」, `readers[].rules[]` carries `columns_after_row_selection`, and
+  the 说明 cell gives the same note, and its 分区过滤 cell is always 「—」 -- it is not the reader's filter on this table. A reader column (`readers[].columns[]`)
   carries `comment`, the metadata comment of the column the reader writes (the part its table card summary opens
   with); the 摘要 cell reads 「元数据注释原文「…」；写法：…」 from it, or 「无元数据注释；写法：…」 when the comment is
   unknown.
