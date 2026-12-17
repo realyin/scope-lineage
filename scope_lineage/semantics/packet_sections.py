@@ -156,10 +156,14 @@ def inputs_section(
     statement and the table it writes. A feeder's roles are its own table's, not this
     one's, so they are not merged; its columns and partition reads are."""
     merged: dict[str, dict] = {}
-    for _, statement in statements:
+    for _task, statement in statements:
         for item in statement.get("inputs") or []:
             table = bare_table(item.get("table"))
             entry = merged.setdefault(table, _new_input(target, table, item, corpus))
+            if table in _session_read(corpus, _task, statement):
+                entry["session_scoped"] = True
+                if table in _session_read(corpus, _task, statement, "session_unresolved"):
+                    entry["session_unresolved"] = True
             entry["roles"].extend(r for r in item.get("roles") or [] if r not in entry["roles"])
             entry["driving"] = entry["driving"] or bool(item.get("driving"))
             _merge_used(entry, item)
@@ -169,6 +173,10 @@ def inputs_section(
         for item in statement.get("inputs") or []:
             table = bare_table(item.get("table"))
             entry = merged.setdefault(table, _new_input(target, table, item, corpus))
+            if table in _session_read(corpus, task, statement):
+                entry["session_scoped"] = True
+                if table in _session_read(corpus, task, statement, "session_unresolved"):
+                    entry["session_unresolved"] = True
             via = {"task": task, "statement_id": statement.get("statement_id"), "writes": writes,
                    **_feeder_branches(statement, others)}
             if via not in entry.setdefault("via", []):
@@ -297,9 +305,17 @@ def lineage_section(
     """
     producers = {task for task, _ in statements}
     upstream = sorted({
-        bare_table(item.get("table"))
-        for _, statement in statements
+        table
+        for task, statement in statements
         for item in statement.get("inputs") or []
+        for table in _session_read(corpus, task, statement).get(
+            bare_table(item.get("table")), [bare_table(item.get("table"))])
+    })
+    unresolved = sorted({
+        name
+        for task, statement in statements
+        for names in _session_read(corpus, task, statement, "session_unresolved").values()
+        for name in names
     })
     partitions = [column["name"] for column in target["columns"] if column.get("partition")]
     lineage = {
@@ -309,6 +325,9 @@ def lineage_section(
         "partition": [facts.statement_partition(task, statement, partitions)
                       for task, statement in statements],
         "upstream_tables": upstream,
+        # review-v3 I1: the names in `upstream_tables` that are session relations left
+        # unresolved, not tables (only when there is one).
+        **({"unresolved_session_relations": unresolved} if unresolved else {}),
         "upstream_tasks": _upstream_tasks(upstream, statements, producers, corpus),
         "downstream": _downstream(table, statements, producers, corpus),
     }
@@ -319,6 +338,16 @@ def lineage_section(
                 + merge_key_leads(lineage)
                 + state_leads(table, statements, rules, list(inputs), feeders, feeder_rules))
     return {**lineage, **({"findings": findings} if findings else {})}
+
+
+def _session_read(corpus, task: str, statement: dict, which: str = "session") -> dict[str, list[str]]:
+    """``{session relation: the tables behind it}`` for what one statement reads (h3-cache):
+    a CACHE TABLE or TEMP VIEW as it stood when the statement ran, read through to the
+    tables its definition read (``session_relations.session_reads``). With
+    ``which="session_unresolved"``, only the reads not resolved in full, each with the
+    session names left in its answer (``session_relations.unresolved_session_reads``)."""
+    by_task = (getattr(corpus, which, None) or {}).get(task) or {}
+    return by_task.get(str(statement.get("statement_id"))) or {}
 
 
 def _keys(task: str, statement: dict, rules: list[dict], corpus) -> dict:

@@ -47,7 +47,7 @@
           "check": "neighbours",
           "status": "fail",
           "at": "summary.upstream[3].table",
-          "message": "demo_ods.ods_product_main_df 不是本表血缘里的输入表；上游只能写材料包 4.4 列出的表"
+          "message": "demo_ods.ods_product_main_df 不是本表血缘里的输入表；上游只能写材料包 4.4 或第 3 节列出的表"
         },
         {
           "check": "neighbours",

@@ -37,9 +37,13 @@ from typing import Any
 
 from ..scope.composition import compose_hop, source_identity
 
-# A relation defined through more than this many session-scoped hops is not something to keep
-# walking; the bound exists so a cycle terminates rather than to model real nesting.
-_MAX_HOPS = 16
+# The bound on session-scoped hops, the walk of a statement's row set and the state each
+# relation was in when a statement ran live in the leaf module `session_relations`, so the
+# table-level answer (`session_reads`) the packet and the evidence use is built on the very
+# facts this fold uses, without those layers importing `contract`.
+from ..session_relations import MAX_HOPS as _MAX_HOPS
+from ..session_relations import relation_rowsets as _relation_rowsets
+from ..session_relations import states_read as _states_read
 
 # The row fields whose entries name a relation, and so can name a session-scoped one.
 _REFERENCE_FIELDS = (
@@ -64,53 +68,6 @@ def _row_index(document: dict) -> dict[tuple[str, str], list[dict]]:
         for item in document.get("end_to_end_lineage") or []
         if item.get("table") is not None
     }
-
-
-def _relation_rowsets(document: dict) -> dict[str, list[str]]:
-    """``state_id -> the physical tables whose rows that state's statement reads``.
-
-    Walked from the statement's ROOT through the relations each scope reads, the same
-    walk the task level uses for a ``COUNT(*)``'s own row set.
-    """
-    statements = document.get("statement_lineage") or {}
-    found: dict[str, list[str]] = {}
-    for step in document.get("statement_sequence") or []:
-        state = step.get("output_state")
-        scopes = (statements.get(step.get("statement_id")) or {}).get("scopes") or {}
-        if not state or "ROOT" not in scopes:
-            continue
-        tables: list[str] = []
-        pending, seen = ["ROOT"], set()
-        while pending:
-            scope_id = pending.pop(0)
-            if scope_id in seen:
-                continue
-            seen.add(scope_id)
-            for item in (scopes.get(scope_id) or {}).get("depends_on") or []:
-                if item in scopes:
-                    pending.append(item)
-                elif item not in tables:
-                    tables.append(item)
-        found[state] = tables
-    return found
-
-
-def _states_read(document: dict) -> dict[str, dict[str, str]]:
-    """``state_id -> {table: the state that table was in when that state's statement ran}``.
-
-    What a statement read is the latest state each table had *before* it, not the one the
-    script ends with: a view redefined after the read is not what was read.
-    """
-    current: dict[str, str] = {}
-    found: dict[str, dict[str, str]] = {}
-    for step in document.get("statement_sequence") or []:
-        state = step.get("output_state")
-        if not state:
-            continue
-        found[state] = dict(current)
-        if step.get("target_table"):
-            current[str(step["target_table"])] = str(state)
-    return found
 
 
 def _state_conditions(document: dict) -> dict[str, list[dict]]:

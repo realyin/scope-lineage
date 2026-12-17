@@ -17,6 +17,7 @@ import re
 from typing import Callable, Iterable, Mapping, Optional
 
 from . import packet_facts as facts
+from ..session_relations import session_reads, unresolved_session_reads
 from .digests import canonical_digest
 from .names import _COMMENT_OR_STRING, bare_table, scrub
 from .packet_comments import References, marker_keys
@@ -99,6 +100,8 @@ def build_packets(
         _task_reads(documents), _right_side_shapes(statements), statements,
     )
     corpus.script = _task_statements(profiles)
+    corpus.session = _session_reads(producers)
+    corpus.session_unresolved = _session_reads(producers, unresolved_session_reads)
     corpus.name_convention = name_convention
     reading = _reading_statements(_profiles(readers, documents, cards, metadata)[0], set(sources))
     _check_sources(sources, corpus, tasks, reading)
@@ -307,6 +310,26 @@ def _produced_statements(profiles: list[dict]) -> dict[str, list[tuple[str, dict
     return produced
 
 
+def _session_reads(documents: list, answer=session_reads) -> dict[str, dict[str, dict[str, list[str]]]]:
+    """``task -> statement_id -> {session relation it reads: the tables behind it}``, the
+    contract's own answer (:func:`~scope_lineage.session_relations.session_reads`) with table
+    names bare as the packet writes them; with ``unresolved_session_reads``, the session
+    names left in the reads it could not resolve in full."""
+    found: dict[str, dict[str, dict[str, list[str]]]] = {}
+    for document, _ in documents:
+        task = str(_task_of(document) or "")
+        for statement_id, reads in answer(document).items():
+            found.setdefault(task, {})[statement_id] = {
+                bare_table(name): _dedupe_names(bare_table(table) for table in tables)
+                for name, tables in reads.items()
+            }
+    return found
+
+
+def _dedupe_names(names) -> list[str]:
+    return list(dict.fromkeys(names))
+
+
 def _task_statements(profiles: list[dict]) -> dict[str, list[dict]]:
     """``task -> [statement profile]`` in script order, every write of the task (G1)."""
     found: dict[str, list[dict]] = {}
@@ -382,6 +405,11 @@ class _Corpus:
         self._statements = statements or {}
         # G1: `task -> [statement profile]` in script order, set by `build_packets`.
         self.script: dict[str, list[dict]] = {}
+        # h3-cache: `task -> statement_id -> {session relation: tables behind it}`.
+        self.session: dict[str, dict[str, dict[str, list[str]]]] = {}
+        # review-v3 I1: the same shape, only for reads not resolved in full -- the session
+        # names (definition reads no table, loop, too many hops) left in the answer.
+        self.session_unresolved: dict[str, dict[str, dict[str, list[str]]]] = {}
         # WP11: the caller's table-name convention, or None (set by `build_packets`).
         self.name_convention: Optional[Mapping] = None
         self.confirmed = confirmed

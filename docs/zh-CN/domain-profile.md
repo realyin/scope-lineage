@@ -109,7 +109,7 @@ cp profile/domain-profile.draft.json profile/domain-profile.json
 | `--metadata-patch` | 与 `semantic packet` 相同，可重复。runbook 里打了补丁就同样带上，保证证据读到的注释和材料包是同一份 |
 | `--out` | 输出目录，写 `evidence.json`（`domain-profile-evidence/1`，全量，给 `check` 用）与 `evidence.md`（给模型读） |
 
-只看语料读过或写过的表（「语料表」），不读任何领域配置，输出里也不带包内的业务词。成功时 stdout 打一行摘要：
+只看语料读过或写过的表（「语料表」；同任务用 CACHE TABLE 或临时视图建的会话关系不是表，它的读和写都不计数），不读任何领域配置，输出里也不带包内的业务词。成功时 stdout 打一行摘要：
 
 ```
 Evidence for 12 corpus table(s), 12 found in metadata (100%): 4 suffix(es) -- 1 incremental, 0 pending, 3 without suggestion; qualifier material 16 entries, concept material 25 entries (truncated 0)

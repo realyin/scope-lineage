@@ -787,7 +787,7 @@ byte for byte what it was.
 | --- | --- | --- | --- |
 | `representations["db.table"]` | `producing_tasks` | `--lineage` | the tasks whose statements write the table |
 | `representations["db.table"]` | `refresh` | `--lineage` | those tasks' schedule cycle, or the cron when the cycle is missing or the literal `unknown` (any case); `unknown` only with no cron either |
-| `representations["db.table"]` | `upstream_tables` / `downstream_tables` | `--lineage` | one hop of table lineage: what the writers read, what the readers write |
+| `representations["db.table"]` | `upstream_tables` / `downstream_tables` | `--lineage` | one hop of table lineage: what the writers read, what the readers write. A session relation a task builds with CACHE TABLE or a temporary view is no table: a statement reading it counts the tables its definition, as it stood when read, read, and the statement building it writes no table, so no session name appears here |
 | `representations["db.table"]` | `grain_proof` | `--lineage` | the best grain any writer proves: `confidence` (`proven` / `candidate` / `none`), `keys` (target column names; keys a WHERE pins are left out), `basis`, `task` |
 | `representations["db.table"]` | `conflicts` | `--lineage` | `grain_not_proven` (declared `proven`, lineage cannot prove it), `grain_not_exposed` (declared `proven`, lineage proves a key the write does not expose on target columns), `grain_mismatch` (both proven, different columns) or `table_identity_ambiguous` (corpus names that are not one table all match this catalog table, listed in `names`; no other lineage evidence is attached) |
 | `representations["db.table"]` | `table_comment` | `--tables` | the table comment on the table card |
