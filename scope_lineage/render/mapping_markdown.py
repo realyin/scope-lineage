@@ -25,6 +25,7 @@ import re
 from collections import Counter, OrderedDict
 from typing import Iterable
 
+from ..row_selection import scope_dict_selects_rows_by_others
 from .diagnostics_view import fact_gaps_for, located_warnings, warnings_for
 from .markdown_text import cell as _cell
 from .markdown_text import expr_span as _expr_span
@@ -448,7 +449,10 @@ def _source_table_filters(
         ]
         if not expression or not fields:
             continue
-        attributed, via, unpierced = _attribute_fields(document, fields, physical)
+        # the contract stops a WHERE conjunct at a ranking / LIMIT layer (h3-subq); a JOIN
+        # ON condition is resolved by the join refresh, which does not, and keeps its walk
+        attributed, via, unpierced = _attribute_fields(
+            document, fields, physical, stop_at_row_selection=position == "WHERE")
         if not attributed:
             record("", expression, position, ["、".join(unpierced)], scope_id)
             continue
@@ -498,7 +502,7 @@ def _filter_conjuncts(document: dict) -> Iterable[tuple[str, str, dict]]:
 
 
 def _attribute_fields(
-    document: dict, fields: list[dict], physical: set[str],
+    document: dict, fields: list[dict], physical: set[str], *, stop_at_row_selection: bool = False,
 ) -> tuple[list[str], dict[str, list[str]], list[str]]:
     """Map a predicate's column refs to physical tables.
 
@@ -516,10 +520,16 @@ def _attribute_fields(
             table: str | None = ref_scope
             hop = None
         else:
-            table = _pierce_direct_source(document, ref_scope, column, physical)
+            table = _pierce_direct_source(document, ref_scope, column, physical,
+                                          through_row_selection=not stop_at_row_selection)
             hop = f"经 {ref_scope}.{column} 直传"
         if table is None:
             label = f"{ref_scope}.{column}"
+            behind = None if ref_scope in physical or not stop_at_row_selection else _pierce_direct_source(
+                document, ref_scope, column, physical, through_row_selection=True)
+            if behind:
+                # the contract's after_row_selection_fields: read, but not behind's filter
+                label += f"（在选行层之后，列出自 {behind}，不是该表上的过滤）"
             if label not in unpierced:
                 unpierced.append(label)
             continue
@@ -532,16 +542,23 @@ def _attribute_fields(
 
 def _pierce_direct_source(
     document: dict, scope_id: str, column: str, physical: set[str], _depth: int = 0,
+    *, through_row_selection: bool = False,
 ) -> str | None:
     """Follow ``scope_id.column`` down DIRECT single-source projections to a physical table.
 
     Only an exact pass-through is followed: a column that is renamed but otherwise
     untouched keeps its predicate meaning, whereas a window/aggregate/union/expression
-    column does not, so the walk stops there and returns ``None``.
+    column does not, so the walk stops there and returns ``None``. A layer that selects
+    rows by other rows (a ranking, a LIMIT: ``row_selection``, the rule the contract's
+    filter resolution applies -- h3-subq, review-v2 I2) stops it too, unless
+    ``through_row_selection`` asks only whether the column reaches a table at all.
     """
     if _depth > 32:
         return None
-    columns = ((document.get("scopes") or {}).get(scope_id) or {}).get("columns") or []
+    scope = (document.get("scopes") or {}).get(scope_id) or {}
+    if not through_row_selection and scope_dict_selects_rows_by_others(scope):
+        return None
+    columns = scope.get("columns") or []
     match = next((item for item in columns if item.get("name") == column), None)
     if match is None:
         match = next(
@@ -560,7 +577,8 @@ def _pierce_direct_source(
     source_column = str(source.get("column") or "")
     if source_scope in physical:
         return source_scope
-    return _pierce_direct_source(document, source_scope, source_column, physical, _depth + 1)
+    return _pierce_direct_source(document, source_scope, source_column, physical, _depth + 1,
+                                 through_row_selection=through_row_selection)
 
 
 def _join_blocks(document: dict) -> list[tuple[str, dict]]:

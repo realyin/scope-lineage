@@ -239,6 +239,9 @@ input's partition column reads partitions and is no business-date filter, even i
 IN subquery or an OR. Only a `window` selects a batch's rows by date, and only a `window` makes check 9
 doubt `snapshot`; `parameter_equality` does not, like every other shape (a reader that
 knows only the older values and treats an unknown shape as `window` should be updated).
+Only a condition comparing the date column with a value (a literal, a run parameter, the current date,
+a day computed from those, or a subquery) is collected; a date column compared with another column
+(`a.end_dt >= b.start_dt`) is no date filter, stays out of `date_filters` and is still a filter rule in 4.2.
 
 Whether a filter reads partitions is decided per conjunct, because the lineage's own flag
 is a name rule over a whole `WHERE` clause (`dt = x AND status = 0` marks neither half).
@@ -348,6 +351,7 @@ content:
 | `lineage.columns[].producers[]`, `lineage.rules[]` | `sql_comments` | the SQL comments the author wrote on the expression (the expression itself carries none) |
 | `lineage.rules[]` | `commented_out_sql` | SQL switched off beside the condition (a filter somebody removed, say), kept apart from the notes; `packet.md`'s 说明 says 「相邻的注释掉的 SQL（不生效）：…」 |
 | `lineage.columns[].producers[]` | `steps` | a step the profile's vocabulary cannot word (a UDF, `MD5(…)`) reads 「表达式 …」 instead of `None` |
+| `lineage.rules[]` | `columns_after_row_selection` | on a filter rule: the table columns the condition reads through a window function, a LIMIT / OFFSET, a sample or a layer whose SQL is not readable (a row-selecting layer), as `db.table.column`; `tables` and `columns` are then empty -- the condition reads these columns (§3 lists a `filter` usage, and the state-column lead counts them as referenced) but is not those tables' filter, nor a partition read. `packet.md`'s 4.2 说明 says 「作用于选行层之后的中间结果（不是表上的过滤；…），引用 …」 |
 | `lineage.rules[]` | `consumed` | only `false`: a CASE / IF whose output provably nobody reads; `packet.md`'s 说明 says 「未被消费」 |
 | `lineage.rules[]` | `outer_branches` | on a FULL JOIN row: the profile rule's `outer_branches`, what the WHERE and QUALIFY of the same layer keep of the three kinds of row (see `rules[]` in [semantic-doc.md](semantic-doc.md)), `decided_by` renumbered as this packet's p numbers; `packet.md`'s 说明 says 「经 pN 后：只在 h 侧有的行保留；只在 c 侧有的行丢弃（c 侧连接键为空的行除外）；两侧都有的行按条件取舍」 |
 | `lineage.keys[]` | `grain_columns` | the target column each grain key lands on, the profile's `grain_key_columns`: `[{logical, column?, via, pinned?}]`, `via` being `exposed` (passed through to a target column), `derived` (through a single-source expression), `merge_on` (through a MERGE's ON equality) or `unexposed` (not written to the target). `grain_keys` are the logical keys' names in the scope that decides the grain; this key is present only when some key does not land on a target column of its own name, so its absence means every grain key is its target column. The 4.3 cell 「粒度键（目标列）」 of `packet.md` names the target columns from it, marking a derived key, one tied by ON and one not written |

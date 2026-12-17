@@ -166,7 +166,13 @@ source with `scope_lineage.render.mapping_markdown.STEP_LINE_PATTERN`):
   single-source pass-through** (annotated `经 … 直传`, "via … pass-through"); window, aggregate,
   UNION and expression columns are never guessed — such predicates are listed separately under
   `- 其他过滤（作用于中间结果列，未直传到物理表）：` ("other filters, on intermediate-result
-  columns"). Column references inside a subquery belong to the subquery's own WHERE (`a.id IN
+  columns"). A WHERE condition whose pass-through crosses a layer that selects rows by other rows
+  (a window function, QUALIFY included, LIMIT, OFFSET, TABLESAMPLE, or a layer with no readable SQL;
+  the same judgment as the contract's `after_row_selection_fields`) is not attributed to the table
+  either: it is listed under 其他过滤 with `<scope>.<column>（在选行层之后，列出自 <table>，不是该表上的过滤）`
+  ("after a row-selecting layer, comes from <table>, not that table's filter"). A JOIN ON condition
+  is not stopped there and still pierces (a known inconsistency: the packet then does not read it as
+  a partition read of that table). Column references inside a subquery belong to the subquery's own WHERE (`a.id IN
   (SELECT id FROM b …)` filters a, not b); a predicate touching several physical tables is listed
   under each of them with a `跨表` ("cross-table") note; HAVING filters groups rather than table
   rows and stays in section 6; a table with no predicate reads `- <table>：无直接过滤条件`, and a

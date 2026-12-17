@@ -937,6 +937,18 @@ def _note_unconsumed(rule: dict, _context: dict) -> list[str]:
     return ["未被消费：这条分支的输出没有被任何下游读取"] if rule.get("consumed") is False else []
 
 
+def _note_after_row_selection(rule: dict, _context: dict) -> list[str]:
+    """review-v2 I1: a condition above a ranking / LIMIT layer reads a table's column but
+    is not that table's filter, so 涉及表 stays empty and this says which column it is."""
+    columns = rule.get("columns_after_row_selection") or []
+    if not columns:
+        return []
+    # review-v3 minor 4: the layer may be a window, a LIMIT / OFFSET, a sample or one whose
+    # SQL is not readable; the note names the kind of layer, not one of them.
+    return [f"作用于选行层之后的中间结果（不是表上的过滤；选行层：窗口函数、LIMIT / OFFSET、抽样，或读不到 SQL 的层），"
+            f"引用 {'、'.join(_code(c) for c in columns)}"]
+
+
 def _note_findings(rule: dict, context: dict) -> list[str]:
     return [str(item["text"]) for item in context["findings"]
             if rule["id"] in (item.get("rules") or [])]
@@ -950,6 +962,7 @@ _NOTE_PARTS = (
     _note_text,
     _note_dates,
     _note_position,
+    _note_after_row_selection,
     _note_outer_branches,
     _note_comments,
     _note_switched_off,
