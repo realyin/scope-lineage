@@ -287,9 +287,13 @@ def _profiles(
         cards = build_table_cards(
             build_semantic_profile(doc, diag, target_partitions=partitions)
             for doc, diag in documents)
+    # h4-usage (review-v1 I1): the findings a packet quotes judge a partition filter the
+    # way the packet's 4.2 does, metadata first.
+    verdict = facts.profile_partition_verdict(metadata) if metadata is not None else None
     profiles = [
         apply_table_cards(
-            build_semantic_profile(doc, diag, table_cards=cards, target_partitions=partitions),
+            build_semantic_profile(doc, diag, table_cards=cards, target_partitions=partitions,
+                                   partition_verdict=verdict),
             cards)
         for doc, diag in producers
     ]
@@ -490,13 +494,14 @@ def source_readers(table: str, reading: list[tuple[str, dict]], corpus: _Corpus)
     usage = {str(item.get("task")): item for item in corpus.card(table).get("consumed_by") or []}
     readers = []
     for task in sorted(by_task):
-        rules, columns = [], []
+        rules, columns, partitions = [], [], set()
         for statement in by_task[task]:
             statement_rules = facts.statement_rules(task, statement)
             # Judged the way a written table's packet judges its inputs: a filter by the
             # metadata's partition columns, a JOIN by the ON conditions that pick this
             # table's partitions (``partition_reads``).
             facts.mark_partition_filters(statement_rules, corpus.metadata)
+            partitions |= facts.partition_read_columns(table, statement_rules)
             for rule in statement_rules:
                 if table not in {bare_table(name) for name in rule.get("tables") or []}:
                     continue
@@ -543,8 +548,14 @@ def source_readers(table: str, reading: list[tuple[str, dict]], corpus: _Corpus)
             "task": task,
             "tables": corpus.tables_written_by(task),
             "role_in_task": card.get("role_in_task"),
-            "read_columns": [{"name": c.get("name"), "usages": c.get("usages") or []}
-                             for c in card.get("columns") or []],
+            # h4-usage: `partition_filter` as these rules judge it, as an input's §3 does.
+            "read_columns": [
+                {"name": name, "usages": usages}
+                for name, usages in facts.with_partition_usages(
+                    {str(c.get("name")): list(c.get("usages") or []) for c in card.get("columns") or []},
+                    partitions & {str(c.get("name")) for c in card.get("columns") or []},
+                ).items()
+            ],
             "rules": rules,
             "columns": columns,
             **({"registered_writers": registered} if registered else {}),

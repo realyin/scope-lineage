@@ -7,6 +7,18 @@
   table filters stopped a WHERE condition there (h3-subq) but let an ON condition pierce to the table; both now stop
   at the same layer and the ON condition is listed under 「其他过滤」 with 「在选行层之后，列出自 <表>，不是该表上的过滤」.
   mapping.md and the material packet now agree on who owns such a condition. Material packets are unchanged.
+- **Fix (packet): 第 3 节's 「分区过滤」 usage, and the type-comparison findings a packet quotes, now say what 4.2 says.**
+  An input column's `partition_filter` usage came from the lineage's flag, a name rule over the whole WHERE: in
+  `WHERE dt = '…' AND st = 0` neither half is flagged, so 4.2 said 「分区过滤：是」 (judged per conjunct, metadata first)
+  while 第 3 节 listed `dt` as a plain `filter`; a partition column outside the name list (one the metadata flags) and
+  an ON condition that picks the right table's partitions were never marked. 第 3 节 now marks exactly the columns the
+  conditions in `partition_filters` compare, from the same walk, and a source packet's readers' `read_columns` do the
+  same. The findings `numeric_compare_on_string` / `string_compare_on_numeric` leave a partition filter out; in a
+  packet they now tell one by the packet's judgment too, so `dt = 20261018` on a string partition column beside
+  another condition is no longer a finding there (`describe` on its own, with no packet judgment, is unchanged).
+  **Upgrading: rebuild packets, then re-stamp.** Every packet with such an input gets a new `packet_digest` and its
+  document turns `packet_stale`; the content change is the added 「分区过滤」 usage word (and, where it applied, the
+  dropped type finding), so a reviewed document needs only a new stamp.
 
 ## 0.28.0
 - **Upgrading: rebuild packets, then re-review what turns `packet_stale`.** Many fixes in this release change what a

@@ -246,6 +246,7 @@ def _producer_headers(table: str, producers: list, corpus) -> list[dict]:
 
 def _finish_input(entry: dict, rules: list[dict], corpus) -> dict:
     declared, used, produced = entry.pop("_declared"), entry.pop("_used"), entry.pop("_produced")
+    used = facts.with_partition_usages(used, facts.partition_read_columns(entry["table"], rules))
     columns = [
         _column(entry["table"],
                 {"name": column["name"], "type": column["type"],

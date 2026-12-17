@@ -55,8 +55,10 @@ EVENTS = (
 )
 
 # The digest of EVENTS' packet before this layout change: packet.md moved, packet.json
-# did not, so no document written against it goes stale.
-EVENTS_DIGEST = "a3fe4f3d98acc3fd"
+# did not, so no document written against it goes stale. h4-usage moved it once, on
+# purpose: §3 now marks `dt` -- one of `partition_filters` -- as `partition_filter` too
+# (was a3fe4f3d98acc3fd).
+EVENTS_DIGEST = "ca3907f43ab30fb0"
 
 
 def _pack(sql: str) -> dict:
