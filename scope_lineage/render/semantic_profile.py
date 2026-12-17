@@ -1300,6 +1300,16 @@ def _physical_fields(resolution: dict | None) -> list[tuple[str, str]]:
     return pairs
 
 
+def _after_row_selection_fields(resolution: dict | None) -> list[tuple[str, str]]:
+    """The physical columns a condition reads through a layer that selects rows by other
+    rows (a ranking, a LIMIT): referenced, but the condition is not their table's filter."""
+    return [
+        (str(field["table"]), str(field["field"]))
+        for field in (resolution or {}).get("after_row_selection_fields") or []
+        if field.get("table") and field.get("field")
+    ]
+
+
 def _dedupe(items: Iterable) -> list:
     """Order-preserving dedupe that also accepts dict items (rendered key pairs)."""
     return unique_ordered(
@@ -1718,6 +1728,9 @@ def _record_filter_usages(block: dict, record) -> None:
     ]
     for resolution in resolutions:
         record(_physical_fields(resolution), "filter")
+        # review-v2 I1: a column the condition reads through a ranking / LIMIT layer is
+        # still used by a condition; it is not the table's filter (no partition_filter).
+        record(_after_row_selection_fields(resolution), "filter")
         if partition:
             record(_physical_fields(resolution), "partition_filter")
 
@@ -2460,6 +2473,9 @@ _RULE_KEY_ORDER = (
     # explains rather than at the end of the rule.
     "value_meanings",
     "fields",
+    # h3-subq (review-v2 I1): only on a filter above a ranking / LIMIT layer -- the table
+    # columns it reads there; `fields` stays empty, for it is not their table's filter.
+    "after_row_selection_fields",
     "scope_fields",
     "sql_comments",
     # C-P2: SQL the author switched off beside this condition. Kept apart from the notes
@@ -2507,6 +2523,9 @@ def _filter_rules(document: dict, scope_id: str, block: dict) -> list[dict]:
                 "expression": _without_comments(conjunct.get("expression")),
                 "is_partition_filter": partition,
                 "fields": _rule_fields(document, pairs),
+                **({"after_row_selection_fields": _rule_fields(document, after)}
+                   if (after := _after_row_selection_fields(conjunct.get("expression_resolution")))
+                   else {}),
                 "scope_fields": _scope_fields(document, conjunct.get("fields")),
                 # C-P1: a conjunct's own comments, then the whole condition's. Handing
                 # every conjunct the block's list (WI-2.2) published a note written beside

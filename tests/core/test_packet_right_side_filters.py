@@ -141,7 +141,9 @@ def test_a_filter_on_a_cte_over_a_physical_table_is_right_of_but_no_kind() -> No
     packet = _pack(ORDER_FLAT)
     filters = _filters(packet)
     state = filters["step_state = 'S9'"]
-    assert state["tables"] == []
+    # The CTE passes step_state through unchanged, so the filter is the source table's
+    # (h3-subq); it is still only matched against, so it gets no kind.
+    assert state["tables"] == ["demo_ods.order_step_src"]
     assert state["right_of"] == [_join_id(packet, "s")] and "right_side_kind" not in state
     assert filters["code_kind = 'KindA'"]["right_side_kind"] == "values"
 

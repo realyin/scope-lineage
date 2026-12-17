@@ -81,17 +81,37 @@ def test_join_on_non_key_predicates_are_listed_as_join_on_filters() -> None:
 
 
 def test_direct_passthrough_columns_pierce_to_the_physical_table() -> None:
-    section = _sources_section(render_mapping_markdown(_document()))
+    # The CTE above ranks its rows, so `s` is no pass-through here (below); without the
+    # ranking the same predicate is `ods.a`'s filter.
+    sql = SQL.replace(", ROW_NUMBER() OVER (PARTITION BY id ORDER BY amt) AS rn", "").replace(
+        "  AND s.rn = 1\n", "")
+    section = _sources_section(render_mapping_markdown(_document(sql)))
     a_block = _table_block(section, "ods.a")
     assert "  - `` `s`.`status` = 1 ``（WHERE @ ROOT；经 cte:s.status 直传）" in a_block
 
 
-def test_cross_table_conjunct_is_listed_under_every_table_it_touches() -> None:
+def test_a_column_filtered_after_a_ranking_is_not_the_tables_filter() -> None:
+    """h3-subq (review-v2 I2): ``s`` ranks ``ods.a``'s rows, so ``s.status = 1`` keeps the
+    top row only if its status is 1 -- not ``ods.a`` filtered on status. The packet's rule
+    says the same (no table); the line names the table the column comes from."""
     section = _sources_section(render_mapping_markdown(_document()))
+    assert "`s`.`status` = 1" not in _table_block(section, "ods.a")
+    assert ("  - `` `s`.`status` = 1 ``（cte:s.status（在选行层之后，列出自 ods.a，"
+            "不是该表上的过滤）；WHERE @ ROOT）") in section
+
+
+def test_cross_table_conjunct_is_listed_under_every_table_it_touches() -> None:
+    sql = SQL.replace(", ROW_NUMBER() OVER (PARTITION BY id ORDER BY amt) AS rn", "").replace(
+        "  AND s.rn = 1\n", "")
+    section = _sources_section(render_mapping_markdown(_document(sql)))
     a_block = _table_block(section, "ods.a")
     b_block = _table_block(section, "ods.b")
     assert "  - `` `s`.`amt` > `b`.`x` ``（WHERE @ ROOT；跨表 ods.b；经 cte:s.amt 直传）" in a_block
     assert "  - `` `s`.`amt` > `b`.`x` ``（WHERE @ ROOT；跨表 ods.a）" in b_block
+    # Above the ranking the same conjunct is only `ods.b`'s, and says where `amt` came from.
+    ranked = _sources_section(render_mapping_markdown(_document()))
+    assert "`s`.`amt` > `b`.`x`" not in _table_block(ranked, "ods.a")
+    assert "另涉及 cte:s.amt（在选行层之后，列出自 ods.a" in _table_block(ranked, "ods.b")
 
 
 def test_window_column_predicate_is_not_attributed_to_a_table() -> None:

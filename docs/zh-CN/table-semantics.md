@@ -176,7 +176,8 @@ scope-lineage catalog render out/catalog/ontology.json --out out/pages \
 的分法判成 `parameter_equality`（等于调度参数）：它取参数指定的那一份，该输入有没有分区、参数指哪一天，工具都
 不知道。输入分区列上的条件是读分区，不算业务日期过滤，即使它在 IN 子查询或 OR 里。只有 `window` 算按批次日逐日
 筛选，检查 9 只对它怀疑 `snapshot`；`parameter_equality` 和其余形状一样不算（只认旧取值的读者会把不认识的形状
-当成 `window`，要按新取值更新）。
+当成 `window`，要按新取值更新）。只收把日期列和值（字面量、运行参数、当前日期、由它们算出的日期，或子查询）比较的条件；
+日期列与另一列比较（`a.end_dt >= b.start_dt`）不是日期过滤，不进 `date_filters`，仍作为过滤规则出现在 4.2。
 
 过滤是否在取分区，逐个合取项判断，因为血缘自己的标记是对整个 `WHERE` 子句的列名规则（`dt = x AND status = 0`
 两半都不会被标记）。每条过滤规则带 `partition_filter` 与它依据的 `partition_basis`：
@@ -257,6 +258,7 @@ R6）与 `values`（过滤所在 scope 沿单输入链读到内联 VALUES 列表
 | `lineage.columns[].producers[]`、`lineage.rules[]` | `sql_comments` | 作者写在表达式上的 SQL 注释（表达式本身已去掉注释） |
 | `lineage.rules[]` | `commented_out_sql` | 条件旁边被注释掉的 SQL（如删掉的一条过滤），与说明分开；`packet.md` 的「说明」写「相邻的注释掉的 SQL（不生效）：…」 |
 | `lineage.columns[].producers[]` | `steps` | 画像无法用词表描述的步骤（UDF、`MD5(…)` 等）写成「表达式 …」，不再出现 `None` |
+| `lineage.rules[]` | `columns_after_row_selection` | 过滤规则：条件经窗口函数、LIMIT / OFFSET、抽样或读不到 SQL 的层（选行层）读到的表列，`库.表.列`；此时 `tables` 与 `columns` 为空——条件读了这些列（§3 记 `filter` 用法，状态列线索也算它被引用），但不是这些表上的过滤，也不算分区读取。`packet.md` 4.2 的「说明」写「作用于选行层之后的中间结果（不是表上的过滤；…），引用 …」 |
 | `lineage.rules[]` | `consumed` | 只有 `false`：CASE / IF 的输出可证明没有任何下游读取；`packet.md` 的「说明」写「未被消费」 |
 | `lineage.rules[]` | `outer_branches` | FULL JOIN 行：画像规则的 `outer_branches`，同一层的 WHERE 与 QUALIFY 对三类行的去留（见 [semantic-doc.md](semantic-doc.md) 的 `rules[]`），`decided_by` 换成本包的 p 号；`packet.md` 的「说明」写「经 pN 后：只在 h 侧有的行保留；只在 c 侧有的行丢弃（c 侧连接键为空的行除外）；两侧都有的行按条件取舍」 |
 | `lineage.keys[]` | `grain_columns` | 每个粒度键落到的目标列，即画像 `grain_key_columns` 的结果：`[{logical, column?, via, pinned?}]`，`via` 为 `exposed`（透传到目标列）、`derived`（经单源表达式）、`merge_on`（经 MERGE 的 ON 等值）或 `unexposed`（未写入目标表）。`grain_keys` 是决定粒度的 scope 里的逻辑键名，只在有键不落在同名目标列上时才出这个键；缺键表示每个粒度键都与目标列同名。`packet.md` 4.3 的「粒度键（目标列）」一格据此写目标列，派生、经 ON 对应与未写入的各自注明 |

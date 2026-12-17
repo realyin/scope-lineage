@@ -218,6 +218,10 @@ def _profile_rule(task: str, statement: dict, rule: dict) -> dict:
         "tables": _tables_of(rule.get("fields")),
         "columns": _columns_of(rule.get("fields")),
     }
+    if rule.get("after_row_selection_fields"):
+        # review-v2 I1: what the condition reads of a table through a row-selecting
+        # layer; `tables` stays empty, for the condition is not that table's filter.
+        entry["columns_after_row_selection"] = _columns_of(rule["after_row_selection_fields"])
     if rule.get("join_type"):
         entry["join_type"] = rule["join_type"]
     if rule.get("outer_branches"):
@@ -629,6 +633,7 @@ def read_facts(
         # A condition on a partition column reads partitions -- inside an IN subquery or an
         # OR the partition rule cannot split it off, but it is no business-date filter.
         and not (by_name.get(name) or {}).get("partition")
+        and _compared_with_a_value(rule["expression"], name)
     ]
     days = date_partition_columns(columns)
     _mark_date_shapes(dated, _batch_values(partition, days), parameter_equality=not partition_known)
@@ -637,6 +642,53 @@ def read_facts(
         "partition_filters": partition,
         "date_filters": dated,
     }
+
+
+_PREDICATES = (exp.EQ, exp.NEQ, exp.NullSafeEQ, exp.LT, exp.LTE, exp.GT, exp.GTE,
+               exp.Between, exp.In, exp.Like, exp.ILike, exp.RegexpLike, exp.Is)
+
+
+def _compared_with_a_value(expression, column: str) -> bool:
+    """Whether the condition holds ``column`` against a value: a literal, a run parameter,
+    the current date, a day computed from those, or a subquery -- not against another
+    column. ``a.start_dt = b.end_dt``, ``a.finish_dt > a.start_dt`` or two row hashes
+    compared select no rows by a date and are no date filter on ``column``.
+
+    Each place the column is written counts by the predicate around it: compared there with
+    an operand that reads no column outside a subquery, or under no comparison at all
+    (``IS NULL``, a bare flag), it is held against a value. A condition that does not
+    parse keeps its date filter.
+    """
+    tree = _condition(expression)
+    if tree is None:
+        return True
+    wanted = str(column).lower()
+    written = [node for node in tree.find_all(exp.Column) if node.name.lower() == wanted]
+    # Read through a renaming subquery the column is written under another name: the
+    # condition as a whole is judged then.
+    return any(_held_against_a_value(node) for node in written or tree.find_all(exp.Column))
+
+
+def _held_against_a_value(node: exp.Column) -> bool:
+    """The predicate around one written column compares it with a value, or with nothing."""
+    child, parent = node, node.parent
+    while parent is not None and not isinstance(parent, _PREDICATES):
+        child, parent = parent, parent.parent
+    if parent is None or isinstance(parent, exp.Is):
+        return True
+    operands = [item for value in parent.args.values()
+                for item in (value if isinstance(value, list) else [value])
+                if isinstance(item, exp.Expression) and item is not child]
+    # BETWEEN holds it against two bounds; one bound that is a value is enough.
+    if isinstance(parent, exp.Between) and child is parent.this:
+        return not all(_reads_a_column(item) for item in operands)
+    return not any(_reads_a_column(item) for item in operands)
+
+
+def _reads_a_column(node: exp.Expression) -> bool:
+    """A column of the row the condition filters: one outside any subquery in ``node``."""
+    return any(column.find_ancestor(exp.Select, exp.Subquery) is None
+               for column in node.find_all(exp.Column))
 
 
 # The shapes a business-date filter takes. Only a window -- a day-level comparison with the

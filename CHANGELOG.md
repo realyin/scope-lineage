@@ -1,6 +1,25 @@
 # Changelog
 
 ## Unreleased
+- **Fix (contract, profile, packet, mapping.md): a WHERE on a subquery / CTE alias names the table it filters;
+  a condition above a ranking or LIMIT reads its columns without being that table's filter; a date column compared
+  with another column is no date filter.** A filter conjunct was resolved before the subqueries it reads had
+  outputs, so `… FROM (SELECT k, v FROM t) h WHERE h.v > 0` left the rule's `tables` empty, the column was listed
+  as 读入未用 in §3 and a state-column lead could say no condition read it. The conjunct is now resolved again when
+  the statement is finished: a column handed up unchanged (`DIRECT`, one source, not `*`) is followed to its table,
+  and the condition is that table's filter, as in mapping.md. It is not followed through a layer that selects rows
+  by other rows -- a window function (QUALIFY included), LIMIT, OFFSET, TABLESAMPLE, or a layer with no readable
+  SQL -- because `WHERE rn = 1 AND st = 0` above a ranking keeps other rows than `st = 0` on the table: such a
+  column is recorded in the new optional `after_row_selection_fields` (contract conjunct resolution, profile rule)
+  and the packet rule's `columns_after_row_selection`, keeps `tables` empty, counts as a `filter` usage of the column
+  and says 「作用于选行层之后的中间结果（不是表上的过滤；…）」 in 4.2. mapping.md uses the same judgment
+  (`scope_lineage/row_selection.py`) for WHERE conditions and lists such a condition under 其他过滤 with
+  「在选行层之后，列出自 <表>，不是该表上的过滤」; JOIN ON conditions are unchanged. Separately, `date_filters` only
+  collects a date column compared with a value (a literal, a parameter, the current date, a day computed from
+  them, a subquery); `a.end_dt >= b.start_dt` stays a 4.2 filter rule and is no longer a fixed-start cutoff. **Packets
+  of tables with such filters, and of their sources' readers, get a new `packet_digest`**: re-review where a document
+  says a column is unused or a filter acts only on an intermediate result. Table cards' consumer usage counts and the
+  catalog's observed roles can gain a `filter` for such columns.
 - **Fix (parse): repeated lines in a script's header comment are kept; UNION branch columns are no longer renamed
   into duplicates.** Two lines of the same comment group with the same text (a separator line written twice, a
   repeated `--` line) were merged into one, so `header_comments` lost lines and a bracketed note could come out

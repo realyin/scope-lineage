@@ -53,6 +53,7 @@ from .lineage_fact_gaps import (
 from .passthrough_resolution import _propagate_passthrough_expression_resolution
 from .constant_row_filters import row_filter_of, row_filtered_expression, without_excluded_rows
 from .logic_block import _populate_logic_blocks, _populate_merge_root_logic_blocks  # noqa: F401
+from ..row_selection import selects_rows_by_others
 
 
 # The FRONT resolution segment used to be hand-unrolled (P I O, P I O, P I); full
@@ -188,6 +189,7 @@ def _finalize_facts(result: ScopeLineageResult, schema: dict | None) -> None:
     _populate_union_output_branch_mappings(result)
     _normalize_scope_expression_resolutions(result)
     _refresh_join_relation_physical_fields(result)
+    _refresh_filter_physical_fields(result)
     _populate_window_filter_links(result)
     # Before the gaps: what the guard cost is decided once, and the gap pass reads the
     # same predicate rather than a second opinion about the same output.
@@ -1815,6 +1817,116 @@ def _refresh_join_relation_physical_fields(result: ScopeLineageResult) -> None:
                 if "missing_join_key_pairs" not in missing_reasons:
                     missing_reasons.append("missing_join_key_pairs")
             detail["missing_reasons"] = _unique_ordered(missing_reasons)
+
+
+def _direct_chain(result, scope_id, column, depth, crossed=False) -> tuple[bool, bool]:
+    """``(reaches a physical column unchanged, some layer on the way selects rows by others)``.
+
+    The walk behind :func:`_direct_pass_through`, which stops at a row-selecting layer: h3-subq (review-v2 I1)
+    answers two questions with it. Whose filter a condition is stops at a layer that
+    selects rows by others; whether a physical column is referenced by a condition at
+    all does not -- ``WHERE rn = 1 AND recd_stat = 0`` above a ranking still reads
+    ``recd_stat``.
+    """
+    if depth > 32:
+        return False, crossed
+    scope_data = result.scopes.get(scope_id)
+    if scope_data is None:
+        return False, crossed
+    crossed = crossed or _selects_rows_by_others(scope_data)
+    match = next((c for c in scope_data.columns if c.name == column), None)
+    if match is None:
+        match = next((c for c in scope_data.columns if str(c.name or "").lower() == column.lower()), None)
+    if match is None or match.transform != "DIRECT" or len(match.sources) != 1:
+        return False, crossed
+    source = match.sources[0]
+    if source.column == "*":
+        return False, crossed
+    if not _is_internal_scope_id(source.scope):
+        return True, crossed
+    return _direct_chain(result, source.scope, source.column, depth + 1, crossed)
+
+
+def _direct_pass_through(result, scope_id, column, depth) -> bool:
+    """Whether ``column`` of ``scope_id`` is a physical column handed up unchanged.
+
+    mapping_markdown._pierce_direct_source's rule (DIRECT, one source, not ``*``, down to
+    a physical table), plus one more: every layer on the way must keep or drop each row
+    on that row alone (:func:`_selects_rows_by_others`). A filter above such a layer then
+    selects the very rows it would select on the table, so it is the table's filter; above
+    a window, a LIMIT or a sample it is not -- the layer read rows the filter later drops.
+    One walk (:func:`_direct_chain`) answers both this and the reference question.
+    """
+    return _direct_chain(result, scope_id, column, depth) == (True, False)
+
+
+def _selects_rows_by_others(scope_data) -> bool:
+    """The shared rule (``scope_lineage.row_selection``) on one scope of this result."""
+    return selects_rows_by_others(
+        (column.transform for column in scope_data.columns),
+        (block.logic_type for block in scope_data.logic_blocks),
+        scope_data.raw_sql,
+        bool(scope_data.raw_sql_available),
+        qualify=bool(scope_data.qualify),
+    )
+
+
+def _refresh_filter_physical_fields(result: ScopeLineageResult) -> None:
+    """h3-subq (trial): a filter conjunct is resolved when its block is built, before the
+    scopes it reads have outputs, so a reference to a subquery / CTE alias pierced to
+    nothing. Pierce it now, the way the join key pairs are, and drop the alias reason of
+    every qualifier whose references all pierced."""
+    for scope_id, scope_data in result.scopes.items():
+        for block in scope_data.logic_blocks:
+            detail = block.filter_predicate_detail
+            if not detail:
+                continue
+            items = list(detail.get("conjuncts") or [])
+            for item in [*items, detail]:
+                resolution = item.get("expression_resolution")
+                if not isinstance(resolution, dict):
+                    continue
+                refs = [r for r in (_source_ref_from_dict(f) for f in item.get("fields") or []) if r is not None]
+                # One walk per reference, two outcomes (review-v3 minor 2): a column handed up
+                # unchanged with no row-selecting layer on the way is the table's filter
+                # (`internal`); through such a layer (window, LIMIT, sample, unreadable SQL)
+                # it is still referenced by this condition, though the condition is not the
+                # table's filter -- published apart, never in physical_source_fields.
+                chains = [(r, _direct_chain(result, r.scope, r.column, 0)) for r in refs if _is_internal_scope_id(r.scope)]
+                internal = [r for r, chain in chains if chain == (True, False)]
+                after = [r for r, chain in chains if chain == (True, True)]
+                if after:
+                    behind = _physical_source_fields_for_refs(result, after)
+                    if behind:
+                        resolution["after_row_selection_fields"] = _dedupe_physical_field_dicts(behind)
+                if not internal:
+                    continue
+                pierced = _physical_source_fields_for_refs(result, internal)
+                if not pierced:
+                    continue
+                fields = _dedupe_physical_field_dicts([*(resolution.get("physical_source_fields") or []), *pierced])
+                resolved_quals = set()
+                for f in item.get("fields") or []:
+                    q = f.get("qualifier")
+                    if not q:
+                        continue
+                    same = [r for r in (_source_ref_from_dict(g) for g in item.get("fields") or [] if g.get("qualifier") == q) if r is not None]
+                    if all((not _is_internal_scope_id(r.scope)) or (_direct_pass_through(result, r.scope, r.column, 0) and _physical_source_fields_for_refs(result, [r])) for r in same):
+                        resolved_quals.add(q)
+                reasons = [
+                    reason for reason in resolution.get("missing_reasons") or []
+                    if not (reason.startswith("alias_not_bound_to_input_source:") and reason.split(":", 1)[1] in resolved_quals)
+                    and not (reason == "no_physical_source_fields" and fields)
+                ]
+                unresolved = [q for q in resolution.get("unresolved_qualifiers") or [] if q not in resolved_quals]
+                resolution["physical_source_fields"] = fields
+                resolution["missing_reasons"] = reasons
+                if unresolved:
+                    resolution["unresolved_qualifiers"] = unresolved
+                else:
+                    resolution.pop("unresolved_qualifiers", None)
+                resolution["status"] = "partially_resolved" if reasons else "resolved"
+                resolution["source_kind"] = _source_kind_for_resolution(fields, resolution.get("generated_sources") or [])
 
 
 # Substitution can put a qualifier back into the text it just produced, so expansion is

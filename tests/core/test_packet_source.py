@@ -280,7 +280,8 @@ GROUP BY f.cust_no, CASE WHEN f.verify_flag = '1' THEN 'verified' ELSE 'other' E
 
 def test_a_reader_through_a_cte_keeps_its_own_filters_and_says_what_it_computes(tmp_path) -> None:
     """The CTE's filters on the source are the source's rows (dt is a partition filter);
-    the outer filter reads the CTE, not the table; a CASE over a source column is computed."""
+    the outer filter reads a column the CTE passes through unchanged, so it filters the
+    source's rows too; a CASE over a source column is computed."""
     from .table_semantics_demo import write_json
 
     corpus = copy_corpus(tmp_path / "corpus")
@@ -295,7 +296,8 @@ def test_a_reader_through_a_cte_keeps_its_own_filters_and_says_what_it_computes(
     by_expression = {rule["expression"].replace("`", ""): rule for rule in reader["rules"]}
     assert by_expression["ods_core_customer_df.dt = '${bizdate}'"]["partition_filter"] is True
     assert by_expression["ods_core_customer_df.gender = 'F'"]["partition_filter"] is False
-    assert not any("IN (" in text for text in by_expression)
+    outer = [rule for text, rule in by_expression.items() if "IN (" in text]
+    assert len(outer) == 1 and outer[0]["columns"] == ["demo_ods.ods_core_customer_df.verify_flag"]
     transforms = {item["column"].rsplit(".", 1)[1]: item["transform"] for item in reader["columns"]}
     assert transforms["customer_id"] == "DIRECT"
     assert transforms["seg"] == "CONDITIONAL"
