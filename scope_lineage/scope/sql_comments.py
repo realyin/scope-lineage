@@ -244,7 +244,11 @@ def merge_comments(*groups: Iterable[str]) -> list[str]:
     """
     merged: list[str] = []
     for group in groups:
+        earlier = set(merged)
         for text in group:
-            if text not in merged:
+            # H3-8: a repeat is judged against the *earlier groups* only. Inside one
+            # group a line written twice (a `-- )` closing a commented DDL whose first
+            # `-- )` came twenty lines up) is two lines of one quotation.
+            if text not in earlier:
                 merged.append(text)
     return merged

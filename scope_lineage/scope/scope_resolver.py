@@ -471,6 +471,7 @@ def _resolve_union_scope(
 
     n_cols = len(branch_cols[0]) if branch_cols else 0
     used_names: set[str] = set()
+    branch_seen: list[set[str]] = [set() for _ in branch_cols]
     for i in range(n_cols):
         # Collect sources and branches from each branch's corresponding column
         sources = []
@@ -486,11 +487,18 @@ def _resolve_union_scope(
                 # Rename unnamed or duplicate positional names to match the resolved
                 # UNION output name. This preserves positional columns when one branch
                 # repeats a name (for example SELECT mobile_no, mobile_no).
+                # H3-14: "repeats a name" is judged against this branch's own earlier
+                # names, never against the union's output names -- a branch that merely
+                # lists the same columns in another order must keep its names, or two of
+                # its positions end up sharing one and every (scope, name) lookup
+                # downstream picks the wrong position.
+                seen = branch_seen[j]
                 if (
                     branch_col.name.startswith("_col_")
-                    or branch_col.name in used_names
+                    or branch_col.name in seen
                 ) and not col_name.startswith("_col_"):
-                    branch_col.name = col_name
+                    branch_col.name = _unique_branch_name(col_name, seen)
+                seen.add(branch_col.name)
                 sources.append(SourceRef(scope=bid, column=branch_col.name))
                 branches.append({"branch": bid, "from_column": branch_col.name})
 
@@ -502,6 +510,15 @@ def _resolve_union_scope(
             branches=branches,
         ))
         used_names.add(col_name)
+
+
+def _unique_branch_name(name: str, seen: set[str]) -> str:
+    if name not in seen:
+        return name
+    index = 2
+    while f"{name}_{index}" in seen:
+        index += 1
+    return f"{name}_{index}"
 
 
 def _union_output_name_for_position(
