@@ -31,6 +31,9 @@ scope-lineage tables --lineage /path/to/corpus --out /path/to/tables --format js
 scope-lineage tables --lineage /path/to/corpus --out /path/to/tables \
   --samples /path/to/samples.csv --samples-top 5
 
+# 带上 schema：消费侧的「分区过滤」按材料包的判法记（与 semantic packet --schema 一致）
+scope-lineage tables --lineage /path/to/corpus --out /path/to/tables --schema /path/to/schema
+
 # 跨语料：把别的语料已经算好的 tables.json 合进来（可重复）
 scope-lineage tables --merge /path/to/a/tables.json --merge /path/to/b/tables.json \
   --out /path/to/tables
@@ -64,6 +67,11 @@ card = render_table_card_markdown(cards["tables"][0])
 - `--format` 取 `json`、`md` 或两者（默认 `json,md`）；其他值直接报参数错误（退出码 2）。
 - `--samples` 接一份**别人导出的**样例值文件（见下文「样例值」）；`--samples-top` 是每列最多
   发布几个不同的值（默认 5）。没传 `--samples` 时产物与该功能上线之前逐字节一致。
+- `--schema`（可再加 `--schema-fallback`，可重复）接与 `parse --schema` 同样的元数据。给了它，读者在这张表上的
+  `partition_filter` 用法按 `semantic packet --schema` 的判法记：逐个条件判断、元数据声明的分区列优先、JOIN 的
+  ON 里取分区的条件也算，与材料包第 3 节、4.2 和源表材料包「读它的任务」一致。没传 `--schema` 时产物与该功能上线
+  之前逐字节一致，见下文 `consumer_usage_counts` 的口径。只给 `--merge`（不给 `--lineage`）时没有读者语句可判，
+  `--schema` 被忽略，合并进来的每张表卡保持它生成时的口径。
 - 确定性：同一份语料无论以什么顺序被扫描，产出字节一致。
 
 ## 增量运行：`--incremental` / `--no-cache` / `--cache-from`
@@ -241,6 +249,11 @@ merged = merge_table_cards(first_tables_json, second_tables_json)
   没有任何文档声明过这张表时 `columns_declared` 为 `null`（不是 0）。
 - `consumer_usage_counts` 的取值来自 `filter`、`partition_filter`、`join_key`、`join_condition`（JOIN 的附加 ON 条件按原名读到的物理列；派生列的输入不算）、`group_by`、
   `window_partition`、`window_order`、`output`，按这个顺序输出，计数为 0 的键不出现。
+- `partition_filter` 的口径：传了 `--schema` 时按材料包的判法记（见上文 `--schema`）；没传时只按血缘的整块名单规则记——
+  整个 WHERE 只引用 `dt`、`ds`、`pt`、`bizdate`、`biz_date` 才算，所以 `dt = x AND st = 0`、名单之外的分区列、
+  JOIN 的 ON 里取分区的条件都记成 `filter` / `join_condition`，而名单内但元数据说不是分区列的列照样记；
+  所以可能与材料包标的「分区过滤」不同：通常是少，后一种情况是多。第 3 节「消费侧用法」
+  一栏和第 5 节「怎么用」一栏读的都是这份用法。
 
 ### 表名归一
 

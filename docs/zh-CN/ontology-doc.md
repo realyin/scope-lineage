@@ -91,7 +91,9 @@ card = render_ontology_table_card_markdown(cards["tables"][0], ontology)
 - `--lineage` 与 `tables` / `glossary` 完全一致：一个 `lineage.json` 或一棵递归查找它的目录树；
   版本不认识的文档在目录模式下跳过并计数。
 - `--tables` / `--glossary` 只是省一次重算：给与不给产出字节一致。给了 `--tables` 时，表卡
-  以它为底本追加本体节；不给就在内存里按同一份语料构建同样的表卡。
+  以它为底本追加本体节；不给就在内存里按同一份语料构建同样的表卡。例外：表卡是 `tables --schema` 写的，
+  读者的「分区过滤」按材料包的判法记，`observed_roles` 的 `partition_filter` 可能与不给 `--tables`（内存里不带 schema）不同：通常是多出，
+  名单内的列（如 `dt`）而元数据说它不是分区列时会少。
 - `--tables` **可重复**：多份先按[表卡的合并规则](tables-doc.md#跨语料合并--merge)合成一份，
   再交给本体构建——于是别的语料里已经证明的键，可以为这份语料里的一条关系作证。见下文
   「跨语料证据」。
@@ -345,7 +347,7 @@ scope-lineage ontology --lineage /path/to/corpus --out /path/to/ontology --incre
 | `tables[].identity.partition_columns` | 列名列表 | 生产任务写入时的分区列（元数据事实） |
 | `tables[].attributes[].type`、`comment` | 元数据 | 表卡里的列类型与列注释，原样透传 |
 | `tables[].attributes[]` | 每个元数据声明的列一条 | 属性覆盖整张表，不只是语料读写过的那几列；表卡的 `columns[]` 是什么顺序，属性就是什么顺序 |
-| `tables[].attributes[].observed_roles` | `filter`、`partition_filter`、`join_key`、`join_condition`（JOIN 的附加 ON 条件按原名读到的物理列；派生列的输入不算）、`group_by`、`window_partition`、`window_order`、`output` | 表卡记录的消费用法，没人读过的列是空列表 |
+| `tables[].attributes[].observed_roles` | `filter`、`partition_filter`、`join_key`、`join_condition`（JOIN 的附加 ON 条件按原名读到的物理列；派生列的输入不算）、`group_by`、`window_partition`、`window_order`、`output` | 表卡记录的消费用法，没人读过的列是空列表。`partition_filter` 按表卡的口径：`tables --schema` 生成的表卡按材料包的判法记；没带 `--schema` 时只按血缘的整块名单规则记，可能与材料包标的「分区过滤」不同——通常是少，名单内的列（如 `dt`）而元数据说它不是分区列时是多（见 [tables-doc.md](tables-doc.md) 的 `consumer_usage_counts`） |
 | `tables[].attributes[].used_in_corpus` | `true` / `false` | 本语料有没有写过或读过这一列；`false` 配空 `observed_roles`，读作「元数据声明了、语料没碰过」 |
 | `tables[].attributes[].not_null_observed` | `true` / `false` | 语料里有任务用 `NOT x IS NULL` 过滤过这一列 |
 | `tables[].attributes[].synonyms[].via` | `direct_rename` / `union_alignment` | O5：同一个值的两个列名 |
@@ -1215,7 +1217,8 @@ scope-lineage ontology --lineage /path/to/b --out /path/to/onto \
 三个语料级产物层层叠加，回答三个不同的问题，不要互相替代：
 
 - [`tables`](tables-doc.md) 回答「**这张表是什么**」：谁写它、一行代表什么、谁读它读了哪些列。
-  本体的实体、属性、候选键、分区列全部来自表卡，所以 `--tables` 给与不给结果一致。
+  本体的实体、属性、候选键、分区列全部来自表卡，所以 `--tables` 给与不给结果一致（表卡由 `tables --schema` 写时，
+  `observed_roles` 的 `partition_filter` 按材料包的判法，见上）。
 - [`glossary`](glossary-doc.md) 回答「**这个取值是什么意思**」：注释跨表归并、常量值域观察、
   已被证明封闭的枚举。本体的 `in_set` 约束就是词典的可枚举 code，`completeness` 直接沿用词典
   的 `closed_set` 判定，所以 `--glossary` 给与不给结果也一致。

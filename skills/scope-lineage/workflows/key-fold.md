@@ -27,7 +27,8 @@ The run writes `ontology.json` (machine, `ontology-json/2`),
 *represent* them and `table_relations[]` the JOINs that are the **evidence** (0.4.0 renamed
 the old `entities[]` and `relations[]`; `--legacy-keys` writes the old names for one
 release). `--tables` / `--glossary` only save
-a recomputation — the bytes are identical without them. Add `--export linkml,shacl` when
+a recomputation — the bytes are identical without them, unless the cards were written by `tables --schema`
+(then a consumer's `partition_filter` in `observed_roles` follows the packet's judgment, which can add or drop it). Add `--export linkml,shacl` when
 the user wants the candidate in an RDF toolchain: it writes `ontology.linkml.yaml` and
 `ontology.shacl.ttl` beside the JSON, each element still carrying its tier.
 

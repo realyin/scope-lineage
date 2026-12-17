@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+- **New (tables): `scope-lineage tables --schema` counts a consumer's 「分区过滤」 the way a packet marks it.**
+  A table card's `consumer_usage_counts` (and so the key-fold ontology's `observed_roles`, tables.md's consumer-usage
+  column and the 「怎么用」 column of 「谁消费」) took `partition_filter` from the lineage's whole-WHERE name rule:
+  `dt = '…' AND st = 0`, a partition column the metadata declares outside the name list, and an ON condition that
+  picks the right table's partitions were counted as `filter` / `join_condition`, while `semantic packet --schema`
+  marked them 「分区过滤」. With `--schema` (and `--schema-fallback`, as `semantic packet` takes them) the card now
+  applies the packet's own judgment to each consumer statement -- the same rules and the same walk a source packet's
+  readers use -- so a card marks the columns the consumer's own packet marks in 第 3 节. Without `--schema` the output is byte-identical to before,
+  and the docs (tables-doc, ontology-doc) now say what `partition_filter` counts then. The incremental cache
+  keys on the schema files' names and contents and on which option named them. The runbook's S2 and
+  `build_run.sh` pass the run's `SCHEMA`.
+  **Upgrading:** rebuild the cards with `--schema`. Packets built with `--tables` take only the cards' consumers and
+  usages they already re-judged, so their content does not change.
+
 ## 0.29.0
 - **Upgrading: rebuild packets, then re-stamp what turns `packet_stale`.** 第 3 节 now marks a partition read the
   way 4.2 does, so packets whose §3 gains 「分区过滤」 (and a few whose type-comparison findings drop a partition

@@ -90,6 +90,19 @@ def add_tables_parser(subcommands) -> None:
         default="json,md",
         help="Comma-separated output formats: json, md (default: json,md)",
     )
+    tables_cmd.add_argument(
+        "--schema",
+        help=(
+            "Schema metadata, as `parse --schema` reads it. With it, a consumer's "
+            "`partition_filter` usage is judged the way `semantic packet --schema` judges "
+            "it: per condition, metadata first, a JOIN's ON included. Without it, the "
+            "lineage's whole-WHERE name rule stands"
+        ),
+    )
+    tables_cmd.add_argument(
+        "--schema-fallback", action="append", default=[],
+        help="Additional schema source for tables absent from --schema; repeatable",
+    )
     add_incremental_arguments(tables_cmd)
 
 
@@ -97,16 +110,25 @@ def formats(value: str | None) -> set[str]:
     return {name.strip() for name in (value or "json,md").split(",") if name.strip()}
 
 
-def _facts(item) -> dict:
+def _facts(item, metadata=None) -> dict:
     """What one task contributes to the cards: its profile, cut to what they read.
 
     P2. The builder is handed the projection whether it came from the fact cache or from
     this run, so a reused task and a recomputed one are the same shape by construction
     rather than by a comparison somebody remembered to make.
+
+    h5-cards: with ``metadata`` (``--schema``) each consumer's ``partition_filter`` usage
+    is the packet's judgment (:func:`packet_facts.judge_partition_usages`), so a card
+    counts the partition reads a packet's §3 marks. Without it the profile stands.
     """
     from .render.semantic_profile import build_semantic_profile
 
     profile = build_semantic_profile(item.document, item.diagnostics)
+    if metadata is not None:
+        from .semantics.packet_facts import judge_partition_usages
+
+        for statement in profile.get("statements") or []:
+            judge_partition_usages(str(profile.get("task_id") or ""), statement, metadata)
     return {"profile": project_profile(profile, PROFILE_FIELDS_READ)}
 
 
@@ -156,6 +178,9 @@ def _run_corpus(args: argparse.Namespace, merged: list) -> int:
     except ColumnSamplesError as error:
         print(error, file=sys.stderr)
         return 2
+    metadata = _metadata(args)
+    if isinstance(metadata, int):
+        return metadata
     found = _discover_lineage_documents(args.lineage)
     if isinstance(found, int):
         return found
@@ -169,12 +194,15 @@ def _run_corpus(args: argparse.Namespace, merged: list) -> int:
     # index for the same reason a changed samples file does. The corpus path is not in
     # the digest (Q7): the same task carded from another directory is the same task.
     options = [args.format, _samples_digest(args), args.samples_top, merged]
+    if metadata is not None:
+        # The schema steers the per-task facts; a run without one keeps its old digest.
+        options.append(_schema_digest(args))
     # Read before ``--no-cache`` drops the index and before this run rewrites tables.json.
     previous = _previously_written(out_dir)
     cache = open_cache(
         args, out_dir, found[1], "tables", options, fields=[PROFILE_FIELDS_READ]
     )
-    profiles = _profiles(documents, cache)
+    profiles = _profiles(documents, cache, metadata)
     if isinstance(profiles, int):
         return profiles
     cards = build_table_cards(profiles, artifact_root=root, samples=samples)
@@ -195,12 +223,44 @@ def _run_corpus(args: argparse.Namespace, merged: list) -> int:
     return 0
 
 
-def _profiles(documents, cache):
+def _metadata(args: argparse.Namespace):
+    """The ``--schema`` lookup ``semantic packet`` uses, None without one, or the exit code."""
+    if not getattr(args, "schema", None) and not getattr(args, "schema_fallback", None):
+        return None
+    from .cli_semantic import metadata_lookup
+
+    return metadata_lookup(args)
+
+
+def _schema_digest(args: argparse.Namespace) -> list[list[str | None]]:
+    """The schema files for the options digest (as :func:`_samples_digest`): which option
+    named each file (``--schema`` wins over each ``--schema-fallback`` in turn), its path
+    under that root -- a metadata directory is read by file name -- and its contents."""
+    from .corpus_cache import file_digest
+
+    digests = []
+    for index, source in enumerate([args.schema, *args.schema_fallback]):
+        if not source:
+            continue
+        origin = "schema" if index == 0 else f"schema-fallback:{index}"
+        root = Path(source)
+        files = sorted(root.rglob("*")) if root.is_dir() else [root]
+        digests += [
+            [origin, (path.relative_to(root) if root.is_dir() else Path(path.name)).as_posix(),
+             file_digest(path)]
+            for path in files
+            if path.is_file()
+        ]
+    return digests
+
+
+def _profiles(documents, cache, metadata=None):
     """One projected profile per task, or the exit code of the document that failed."""
     profiles = []
     for item in documents:
         try:
-            profiles.append(cache.facts(item, lambda item=item: _facts(item))["profile"])
+            profiles.append(
+                cache.facts(item, lambda item=item: _facts(item, metadata))["profile"])
         except ValueError as error:
             print(f"{item.path}: {error}", file=sys.stderr)
             return 1

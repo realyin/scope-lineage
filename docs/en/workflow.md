@@ -205,7 +205,8 @@ id, an `影响` score, the number of items it holds and a write-back pattern tha
 table name as `<table>`, ranked by impact (a relation groups by its far side, so ten tasks
 joining one dimension are one row); the item-by-item list is in `open_items[]` in
 `ontology.json`. `--tables` / `--glossary` only save a recomputation — the bytes are
-identical without them.
+identical without them, unless the cards were written by `tables --schema` (then `observed_roles` follows the
+packet's partition judgment, which can add or drop `partition_filter`).
 
 ### 5. The second run: `--incremental`
 
