@@ -249,3 +249,33 @@ def test_the_new_fields_do_not_reach_task_meta(tmp_path) -> None:
     parsed = _template(TEMPLATE, PARAMETERS, tmp_path=tmp_path)
 
     assert not {"task_sql", "task_parameters"} & set(parsed["lineage"].get("task_meta") or {})
+
+
+# ------------------------------------------------------------------ h3-param (trial)
+
+def test_a_dotted_value_in_a_table_name_is_bound(tmp_path) -> None:
+    sql = "INSERT OVERWRITE TABLE ${db}.out SELECT s.id FROM ${db}.src s JOIN cat.demo_mart.o o ON s.id = o.id"
+
+    parsed = _template(sql, {"db": "cat.demo_mart"}, tmp_path=tmp_path)
+
+    assert _tables(parsed["lineage"]) == {"cat.demo_mart.out", "cat.demo_mart.src", "cat.demo_mart.o"}
+    assert _warning(parsed["diagnostics"], "input_incomplete") == []
+    [disclosure] = _warning(parsed["diagnostics"], "task_template_sql_used")
+    assert disclosure["bound_parameters"] == {"db": 2}
+
+
+def test_a_dotted_value_lands_where_the_other_spelling_of_the_template_lands(tmp_path) -> None:
+    dotted = _template("INSERT OVERWRITE TABLE ${db}.out SELECT id FROM ${db}.src",
+                       {"db": "cat.demo_mart"}, tmp_path=tmp_path / "a")
+    plain = _template("INSERT OVERWRITE TABLE cat.${db}.out SELECT id FROM cat.${db}.src",
+                      {"db": "demo_mart"}, tmp_path=tmp_path / "b")
+
+    assert dotted["lineage"]["statement_lineage"] == plain["lineage"]["statement_lineage"]
+
+
+def test_a_dotted_value_that_would_make_a_four_part_name_is_not_bound(tmp_path) -> None:
+    parsed = _template("INSERT OVERWRITE TABLE cat.${db}.out SELECT id FROM demo.src",
+                       {"db": "demo.mart"}, tmp_path=tmp_path)
+
+    assert "cat.${db}.out" in _tables(parsed["lineage"])
+    assert len(_warning(parsed["diagnostics"], "input_incomplete")) == 1

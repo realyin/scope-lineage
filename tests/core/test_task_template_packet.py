@@ -231,3 +231,18 @@ def test_a_template_with_no_parameter_left_says_it_is_a_template(tmp_path) -> No
     assert "SQL 里没有 `${…}` 参数" not in text
     for words in OFFSET_WORDS:
         assert words not in text
+
+
+# ------------------------------------------------------------------ h3-param (trial)
+
+def test_a_dotted_table_parameter_packs_under_the_metadata_name(tmp_path) -> None:
+    parameters = [dict(item) for item in PARAMETERS]
+    for item in parameters:
+        if item["paramKey"] == "db":
+            item["paramValue"] = "cat.demo_mart"
+    packets = _build(tmp_path, {**TEMPLATE_META, "task_parameters": parameters})
+
+    assert sorted(path.name for path in packets.iterdir() if path.is_dir()) == [TABLE]
+    packet = read_json(packets / TABLE / "packet.json")
+    assert "${" not in json.dumps(packet["target"], ensure_ascii=False)
+    assert "元数据来源：schema" in _markdown(packets)

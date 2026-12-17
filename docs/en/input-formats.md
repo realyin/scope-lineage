@@ -152,13 +152,14 @@ fields beside it:
   expression is the scheduler's own). It is read only when `meta.task_sql` is there.
 
 Only a parameter the **parser** finds in a table name is bound: the template is parsed as written;
-for each `${name}` in a table id whose value in the list is a plain identifier
-(`^[A-Za-z_][A-Za-z0-9_]*$`), the parameter is replaced on the token stream -- the same parameter in
+for each `${name}` in a table id whose value in the list is a plain or dotted identifier
+(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$`, e.g. `dwd` or `cat.dwd`), the parameter is replaced on the token stream -- the same parameter in
 a string literal or a comment is left alone, one inside backticks is replaced -- and the script is
 parsed again. The binding is kept only when every table that held the parameter now appears under
 the bound name and the syntax status got no worse; otherwise it is undone and reported as incomplete
-input, as before ([diagnostics-json.md](diagnostics-json.md)). A value with a dot, all digits, missing,
-or a reserved word (the table would drop out or the parse degrade) is not bound. Parameter names are
+input, as before ([diagnostics-json.md](diagnostics-json.md)); a dotted value that would leave a name of
+more than three parts (`catalog.db.table`, e.g. `cat.${db}.t` with `db=a.b`) is undone there. A value that
+is all digits, missing, or a reserved word (the table would drop out or the parse degrade) is not bound. Parameter names are
 case-sensitive. A parameter in no table id (`'${bizdate}'` in a value, `t.${col}`,
 `extract(day from ${d})`) is never touched.
 
