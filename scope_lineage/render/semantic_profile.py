@@ -2321,6 +2321,43 @@ def outer_branches(document: dict, scope_id: str, block: dict) -> dict | None:
     }
 
 
+# The one-sided outer joins, and which side each pads with NULLs.
+_PADDED_ALIAS = {"LEFT_OUTER": "right_alias", "RIGHT_OUTER": "left_alias"}
+
+
+def unmatched_dropped(document: dict, scope_id: str, block: dict) -> bool:
+    """Whether the WHERE of a LEFT (RIGHT) JOIN's own scope drops every row the join
+    padded with NULLs -- the row of the preserved side that matched nothing.
+
+    Such a row has every column of the padded side NULL; the WHERE is read in three-valued
+    logic (:func:`_truth`) with only that known, and the answer is yes only when it can
+    never be TRUE (``t.c = 'x'``, ``t.c IN ('x')``, ``t.c IS NOT NULL``). A column the
+    contract does not bind to the padded side is unknown, so ``COALESCE(t.c, '') <> 'x'``
+    or ``t.c IS NULL`` (an anti-join, which keeps those rows) are never yes. "Dropped"
+    means by this WHERE; a HAVING or a later scope is not read.
+    """
+    detail = block.get("join_relation_detail") or {}
+    key = _PADDED_ALIAS.get(str(detail.get("join_type") or "").upper())
+    alias = str(detail.get(key) or "").lower() if key else ""
+    if not alias:
+        return False
+    conjuncts = [
+        conjunct
+        for item in (_scopes(document).get(str(scope_id)) or {}).get("logic_blocks") or []
+        if str(item.get("logic_type")) in _PREDICATE_LOGIC_TYPES and not _is_merge_when(item)
+        and (item.get("filter_predicate_detail") or {}).get("predicate_type") != "having"
+        for conjunct in _predicate_conjuncts(item)
+    ]
+    if not conjuncts:
+        return False
+    node = semantic_text.parse_expression(" AND ".join(
+        f"({_without_comments(conjunct.get('expression'))})" for conjunct in conjuncts))
+    if node is None:
+        return False
+    side_of = _column_sides(document, scope_id, conjuncts)
+    return _verdict(_truth(node, side_of, {alias}, set())) == "dropped"
+
+
 def _outer_join_sides(document: dict, scope_id, left_input: str, right_input: str):
     """``(left alias, right alias)`` of a join, or ``None`` when they cannot be proven.
 
@@ -2441,6 +2478,11 @@ def _truth(node, side_of, null_side: set[str],
         return frozenset({_TRUE, _FALSE})
     if isinstance(node, (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)):
         if any(absent(item) for item in (node.this, node.expression)):
+            return frozenset({_NULL})
+    # A NULL tested against a literal list, a pattern or a range is NULL; IN (subquery)
+    # is not read (an empty subquery makes it FALSE, and NOT of that TRUE).
+    if isinstance(node, (exp.In, exp.Like, exp.ILike, exp.Between)) and absent(node.this):
+        if not node.args.get("query") and not node.args.get("unnest"):
             return frozenset({_NULL})
     return _ANY
 
@@ -2608,7 +2650,8 @@ def _join_rule(document: dict, scope_id: str, block: dict) -> dict:
         # WI-1f: what this join does to the rows it cannot match. It is a fact of the
         # join type, so it is published beside `join_type` rather than folded into a
         # sentence the JSON does not otherwise carry.
-        "null_semantics": semantic_text.join_null_semantics(detail.get("join_type")),
+        "null_semantics": semantic_text.join_null_semantics(
+            detail.get("join_type"), unmatched_dropped(document, scope_id, block)),
         "left_input": detail.get("left_input"),
         "right_input": detail.get("right_input"),
         "key_pairs": _dedupe(pairs),
@@ -3436,6 +3479,8 @@ def _nullable_join_inputs(document: dict) -> dict[str, list[str]]:
             sides.append(detail.get("right_input"))
         if join_type in semantic_text.NULLABLE_LEFT_JOIN_TYPES:
             sides.append(detail.get("left_input"))
+        if unmatched_dropped(document, scope_id, block):
+            sides = []
         for side in sides:
             if side:
                 nullable.setdefault(str(side), []).append(scope_id)
@@ -4613,9 +4658,11 @@ def _key_block(
         ),
         None,
     )
+    below = _scopes_below_grain(grain) if str(grain.get("basis")) in _PROVEN_BASES else None
     confidence = _capped_confidence(
         _key_confidence(grain, keys, unexposed, walked, rolled_up=rolled_up),
-        [level for risk, level in decided if str(risk.get("path")) == METRIC_PATH_GRAIN],
+        [level for risk, level in decided if str(risk.get("path")) == METRIC_PATH_GRAIN
+         and (below is None or str(risk.get("scope_id")) in below)],
     )
     if rolled_up and confidence != KEY_CONFIDENCE_NONE:
         evidence = [
@@ -6166,7 +6213,7 @@ def _fan_out_verdict(
     listed = _values_key_claim(document, right, detail, columns)
     if listed is not None:
         return "safe", _values_reason(listed), None, None, []
-    subset = _row_subset_of_table(document, right, columns)
+    subset = _row_subset_of_table(document, right, columns, detail)
     if subset is not None:
         # G6 first: a validity window answers a MERGE-written table, whose key claim the
         # card can only defeat.
@@ -6190,7 +6237,7 @@ def _unproven_reason(document: dict, right: str) -> str:
 
 
 def _row_subset_of_table(
-    document: dict, right: str, columns: Sequence[str]
+    document: dict, right: str, columns: Sequence[str], detail: dict | None = None
 ) -> tuple[str, list[str]] | None:
     """``(table, its pinned columns)`` when ``right`` is one physical table's rows (G5a-2).
 
@@ -6213,7 +6260,8 @@ def _row_subset_of_table(
         return None
     if not all(_carried_through(document, chain, str(column).lower()) for column in columns):
         return None
-    return inputs[0], list(_pinned_columns(document, right))
+    pins = [*_pinned_columns(document, right), *_on_clause_pins(document, detail or {}, right, chain)]
+    return inputs[0], _dedupe(pins)
 
 
 def _fan_out_claim(
@@ -6251,7 +6299,7 @@ def _fan_out_claim(
     listed = ranked or _values_key_claim(document, right, detail, columns)
     if listed is not None or card_lookup is None:
         return listed
-    subset = _row_subset_of_table(document, right, columns)
+    subset = _row_subset_of_table(document, right, columns, detail)
     if subset is None:
         return None
     window = _validity_read(document, detail, right, subset[0], card_lookup)
@@ -6483,12 +6531,14 @@ def _read_claim(
         return replace(table, subject=subject, rule=rule)
     free = [key for key in keys if key not in partition]
     if partition and columns and _comparable(free) <= _comparable(columns):
+        held = _comparable([*columns, *pinned])
+        unpinned = [name for name in partition if not _comparable([name]) <= held]
         return replace(
             table,
             subject=subject,
             rule="R-READ-PIN",
             content=tuple(free),
-            conditions=(("partition_columns_pinned", tuple(partition)),),
+            conditions=(("partition_columns_pinned", tuple(unpinned)),),
         ).weakened_to(claims.CONDITIONAL)
     return None
 
@@ -6608,17 +6658,17 @@ def _right_table_pins(document: dict, block_id: str, right: str) -> list[str]:
     per partition is unique in what this JOIN sees. Only an AND-level equality against
     a literal or a parameter whose one column belongs to ``right`` counts.
     """
-    owner = next(
+    owner, join = next(
         (
-            scope_id
+            (scope_id, block)
             for scope_id, block in _logic_blocks(document)
             if str(block.get("logic_block_id")) == block_id
         ),
-        None,
+        (None, None),
     )
     if owner is None:
         return []
-    pins: list[str] = []
+    pins: list[str] = _on_clause_pins(document, join.get("join_relation_detail") or {}, right)
     for block in _blocks_of_type(document, owner, "filter"):
         detail = block.get("filter_predicate_detail") or {}
         for conjunct in detail.get("conjuncts") or []:
@@ -6628,6 +6678,35 @@ def _right_table_pins(document: dict, block_id: str, right: str) -> list[str]:
             parsed = semantic_text.equality_conjunct(conjunct.get("expression"))
             if parsed and parsed[2] in _PINNING_VALUE_KINDS:
                 pins.append(str(fields[0].get("column")))
+    return _dedupe(pins)
+
+
+def _on_clause_pins(
+    document: dict, detail: dict, right: str, chain: Sequence[str] | None = None
+) -> list[str]:
+    """Columns of ``right`` the JOIN's own ON clause pins to one value (``AND d.dt = '1'``).
+
+    Read from the contract's ``condition_filters``, the conjuncts of the ON clause that
+    are not key pairs: one counts only when its single field is bound to ``right``
+    *through the right side's own qualifier* -- a self-join's other side, or a left
+    alias spelled like the right table's name, is bound elsewhere -- and the value is a
+    literal or a ``${...}`` (either side; :func:`semantic_text.pinned_by_conjuncts`).
+    When ``right`` is a derived scope, ``chain`` is its single-input path down to the
+    table, and the column must reach the table as that very column (B9: a rename or a
+    rewrite ends the descent), exactly as a WHERE pin inside the subquery does.
+    """
+    alias = str(detail.get("right_alias") or "").lower() or right.rsplit(".", 1)[-1].lower()
+    pins: list[str] = []
+    for item in detail.get("condition_filters") or []:
+        fields = item.get("fields") or []
+        if len(fields) != 1 or str(fields[0].get("scope")) != right:
+            continue
+        column = str(fields[0].get("column") or "")
+        if column.lower() not in semantic_text.pinned_by_conjuncts(item.get("expression"), [alias]):
+            continue
+        if chain is not None and not _carried_through(document, chain, column.lower()):
+            continue
+        pins.append(column)
     return _dedupe(pins)
 
 
@@ -7804,6 +7883,7 @@ def _join_action(document: dict, scope_id: str, block: dict) -> dict:
             _dedupe(pairs),
             _extra_conditions(detail),
             outer_branches(document, scope_id, block),
+            unmatched_dropped(document, scope_id, block),
         ),
         expression=detail.get("condition_expression"),
         fields=_join_condition_physical_fields(document, detail),

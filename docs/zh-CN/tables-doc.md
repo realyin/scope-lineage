@@ -380,7 +380,7 @@ scope-lineage describe --lineage /path/to/corpus/one_task/lineage.json \
 | 条件 | 结果 |
 | --- | --- |
 | JOIN 右侧是物理表，其表卡的 `key_confidence` 是 `proven`，且 `candidate_keys` ⊆ 该 JOIN 右侧连接键列名 | 该条风险改判 `safe`，`reason` 写「生产任务 `<task>` 已证明 `<keys>` 唯一（表卡）」，并加 `basis: "table_card"` |
-| 同上但表卡的 `key_confidence` 是 `candidate` | 同样改判 `safe`，但 `reason` 注明「表卡候选键，未证唯一」，且整条语句的 `key_confidence` 上限压到 `candidate` |
+| 同上但表卡的 `key_confidence` 是 `candidate` | 同样改判 `safe`，但 `reason` 注明「表卡候选键，未证唯一」，且整条语句的 `key_confidence` 上限压到 `candidate`——只在这个 JOIN 位于 GROUP BY / DISTINCT / 排名去重**之后**（粒度的下游）时；在其之前时，分组照样证明输出键唯一（B12），`proven` 不封顶 |
 | 表卡 `key_confidence` 是 `proven_unexposed` 或 `none`，或连接键没盖住候选键 | 不改判，仍是原来的结论 |
 | 表卡上有键，但该 JOIN 根本没有可用的连接键对（例如 ON 用 OR 连接） | 不改判，仍是 `unknown`；`reason` 写「该 JOIN 无可证明的连接键，右侧唯一性无从判定」，而不是「物理表无主键事实」——表上有键事实，缺的是这次 JOIN 的键 |
 | 有生产任务以追加（`INSERT INTO`）或合并（`MERGE`）方式写这张表，或多个生产任务给出的候选键不一致 | 改判 `unknown`，`reason` 说明原因：键只在单批写入内唯一 / 读到哪一版取决于调度顺序（F2） |

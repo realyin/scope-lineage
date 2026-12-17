@@ -828,7 +828,8 @@ def test_a_card_the_on_clause_does_not_cover_leaves_the_join_unknown() -> None:
 
 
 def test_a_candidate_only_card_says_so_and_caps_the_confidence() -> None:
-    """A candidate key is the corpus's best guess, so the claim it lends is capped."""
+    """A candidate key is the corpus's best guess, so the join verdict it lends says so; the
+    JOIN feeds the GROUP BY, so (B12) the grouping keeps its key whatever the card offered."""
     cards = build_table_cards(
         [
             _statement_profile(CARD_PRODUCER_SQL, "producer_task"),
@@ -847,8 +848,27 @@ def test_a_candidate_only_card_says_so_and_caps_the_confidence() -> None:
     risk = enriched["output_shape"]["fan_out_risks"][0]
     assert risk["status"] == "safe"
     assert "未证唯一" in risk["reason"]
-    assert enriched["output_shape"]["key_confidence"] == "candidate"
+    assert enriched["output_shape"]["key_confidence"] == "proven"
     assert enriched["output_shape"]["candidate_keys"] == ["event_code"]
+
+
+def test_a_candidate_card_behind_the_grouping_still_caps_the_key() -> None:
+    """The nearest case the B12 scoping must leave alone: the JOIN runs *after* the
+    grouping, so the card is what protects the key -- and a candidate card caps it."""
+    cards = build_table_cards(
+        [
+            _statement_profile(CARD_PRODUCER_SQL, "producer_task"),
+            _statement_profile(CARDED_DOWNSTREAM_JOIN_SQL, "downstream_task", schema=CARD_JOIN_SCHEMA),
+        ]
+    )
+    _card(cards, "mart.customer_daily")["produced_by"][0]["key_confidence"] = "candidate"
+    document = to_lineage_dict(
+        parse_scope_lineage(CARDED_DOWNSTREAM_JOIN_SQL, "downstream_task", schema=CARD_JOIN_SCHEMA)
+    )
+    enriched = apply_table_cards(build_semantic_profile(document, table_cards=cards), cards)
+
+    assert enriched["output_shape"]["fan_out_risks"][0]["status"] == "safe"
+    assert enriched["output_shape"]["key_confidence"] == "candidate"
 
 
 def test_a_proven_unexposed_card_is_not_a_proof_of_anything() -> None:
