@@ -460,6 +460,9 @@ EXTRA_CONDITIONS = "_extra_conditions"
 PROFILE_RULE = "_profile_rule"
 LOGIC_BLOCK = "_logic_block"
 INTENT = "_intent"
+# The column an ON partition read compares; read by `partition_read_columns`, dropped
+# before the packet is written.
+READ_COLUMN = "_column"
 WINDOW = "window"
 _QUALIFIED = re.compile(r"^([a-z_][a-z0-9_]*)\.([a-z0-9_]+)((?:=|<=|>=|<|>|between).*)$")
 
@@ -483,14 +486,43 @@ def mark_partition_filters(rules: list[dict], metadata) -> None:
             if reads:
                 rule["partition_reads"] = reads
             continue
-        if rule["kind"] != "filter" or not rule.get("columns"):
+        if rule["kind"] != "filter":
             continue
-        decided = [partition_column(ref, rule["expression"], metadata) for ref in rule["columns"]]
-        if any(verdict is None for verdict, _ in decided):
-            continue
-        rule["partition_filter"] = all(verdict for verdict, _ in decided)
-        bases = {basis for _, basis in decided}
-        rule["partition_basis"] = "metadata" if bases == {"metadata"} else "partition_name"
+        verdict, basis = judged_partition_filter(rule["columns"], rule["expression"], metadata)
+        if verdict is not None:
+            rule["partition_filter"], rule["partition_basis"] = verdict, basis
+
+
+def judged_partition_filter(columns, expression, metadata) -> tuple:
+    """``(is a partition filter, basis)`` of one filter conjunct reading ``columns``
+    (``db.table.column``); ``(None, "lineage")`` when the metadata does not decide every
+    column, and the lineage's flag stands.
+
+    The one judgment the packet makes: :func:`mark_partition_filters` applies it to the
+    packet's rules, :func:`profile_partition_verdict` to the profile rules whose findings
+    the packet quotes, so 4.2 and a finding never give one condition two answers.
+    """
+    decided = [partition_column(ref, expression, metadata) for ref in columns or []]
+    if not decided or any(verdict is None for verdict, _ in decided):
+        return None, "lineage"
+    bases = {basis for _, basis in decided}
+    return (all(verdict for verdict, _ in decided),
+            "metadata" if bases == {"metadata"} else "partition_name")
+
+
+def profile_partition_verdict(metadata):
+    """A profile rule -> the packet's partition verdict for it, or ``None`` to keep the
+    lineage's flag (``semantic_profile`` ``partition_verdict``).
+
+    Only a rule the packet judges, a filter (WHERE or HAVING conjunct), gets one, read
+    from the same columns the packet's rule lists (``_columns_of``).
+    """
+    def verdict(rule: Mapping) -> bool | None:
+        if _RULE_KINDS.get(str(rule.get("kind"))) != "filter":
+            return None
+        return judged_partition_filter(
+            _columns_of(rule.get("fields")), rule.get("expression"), metadata)[0]
+    return verdict
 
 
 def _join_partition_reads(rule: dict, metadata) -> list[dict]:
@@ -520,7 +552,8 @@ def _join_partition_reads(rule: dict, metadata) -> list[dict]:
             continue
         verdict, basis = partition_column(f"{table}.{match.group(2)}", expression, metadata)
         if verdict:
-            reads.append({"table": table, "expression": expression, "basis": basis})
+            reads.append({"table": table, "expression": expression, "basis": basis,
+                          READ_COLUMN: match.group(2)})
     return reads
 
 
@@ -529,6 +562,8 @@ def drop_private(rules: list[dict]) -> None:
     for rule in rules:
         for key in (EXTRA_CONDITIONS, PROFILE_RULE, LOGIC_BLOCK, INTENT):
             rule.pop(key, None)
+        for read in rule.get("partition_reads") or []:
+            read.pop(READ_COLUMN, None)
 
 
 def partition_column(reference: str, expression, metadata) -> tuple:
@@ -554,15 +589,53 @@ def partition_filter_rules(table: str, rules: list[dict]) -> list[tuple[str, dic
     right table. ``partition_filters`` is the expressions; ``packet.md`` also names the
     rules, so one condition written in several subqueries is listed once (C-P5).
     """
-    found = [(rule["expression"], rule) for rule in rules
-             if rule["partition_filter"] and table in rule["tables"]]
-    found += [
-        (read["expression"], rule)
-        for rule in rules
-        for read in rule.get("partition_reads") or []
-        if read["table"] == table
-    ]
-    return found
+    return [(expression, rule) for expression, rule, _ in _partition_reads_of(table, rules)]
+
+
+def _partition_reads_of(table: str, rules: list[dict]):
+    """``(expression, rule, columns of table it reads partitions by)`` -- the one walk
+    behind :func:`partition_filter_rules` (4.2's ``partition_filters``) and
+    :func:`partition_read_columns` (§3's ``partition_filter`` usage), so the two select
+    the same conditions by construction (review-v1 I4)."""
+    for rule in rules:
+        if rule["partition_filter"] and table in rule["tables"]:
+            yield rule["expression"], rule, [
+                column.rsplit(".", 1)[1] for column in rule.get("columns") or []
+                if column.rsplit(".", 1)[0] == table]
+    for rule in rules:
+        for read in rule.get("partition_reads") or []:
+            if read["table"] == table:
+                yield read["expression"], rule, [read[READ_COLUMN]] if read.get(READ_COLUMN) else []
+
+
+def partition_read_columns(table: str, rules: list[dict]) -> set[str]:
+    """The columns of ``table`` a condition reads its partitions by (h4-usage).
+
+    Read from the conditions :func:`partition_filter_rules` lists, after
+    :func:`mark_partition_filters`: a partition filter's own columns of ``table``, and the
+    column an ON's partition read compares. §3 marks these, and only these, with the
+    ``partition_filter`` usage, so it says what 4.2 and ``partition_filters`` say -- the
+    profile's usage is the lineage's whole-WHERE name rule, which ``dt = x AND st = 0``
+    fails and which knows no metadata.
+    """
+    return {column for _, _, columns in _partition_reads_of(table, rules) for column in columns}
+
+
+PARTITION_USAGE = "partition_filter"
+
+
+def with_partition_usages(used: Mapping[str, list], columns: set[str]) -> dict[str, list]:
+    """``used`` (column -> usages) with ``partition_filter`` on exactly ``columns``
+    (:func:`partition_read_columns`), placed where the usage order puts it: after
+    ``filter``, before the rest. Every other usage is kept as it was."""
+    result = {}
+    for name in [*used, *sorted(set(columns) - set(used))]:
+        usages = [usage for usage in used.get(name) or [] if usage != PARTITION_USAGE]
+        if name in columns:
+            at = usages.index("filter") + 1 if "filter" in usages else 0
+            usages.insert(at, PARTITION_USAGE)
+        result[name] = usages
+    return result
 
 
 def input_time_facts(

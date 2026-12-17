@@ -253,7 +253,22 @@ Each filter rule carries `partition_filter` and the `partition_basis` it rests o
 | `partition_name` | the metadata marks the table partitioned (`is_partition`) without naming the column, and the filter compares a `dt` / `ds` / `pt` / `p_date` column with a constant or a `${...}` parameter |
 | `lineage` | neither: the lineage's flag stands |
 
-The same facts mark `partition` on the target's and the inputs' columns.
+The `lineage` basis is taken in two cases: the metadata has no entry for the table (no
+`--schema`, or the table is not in it), and the metadata says the table is **not**
+partitioned (`partitioned: false`) without naming partition columns. The lineage's flag is
+then still the name rule over the whole `WHERE`: `dt = x AND status = 0` reads no partition
+(`partition_read` `none`), while `dt = x` alone reads one (even when the metadata says the
+table is unpartitioned).
+
+The same facts mark `partition` on the target's and the inputs' columns. The
+`partition_filter` usage (「分区过滤」) of an input column in 第 3 节 follows the same judgment:
+only the columns compared by the conditions `partition_filters` lists (the table's own
+partition filter rules, and the ON conditions that pick its partitions) carry it, so 第 3 节,
+4.2's 分区过滤 and `partition_filters` never disagree; so do a source packet's readers'
+`read_columns`. The profile's findings `numeric_compare_on_string` and
+`string_compare_on_numeric` leave a partition filter out; in a packet they tell one by the
+same judgment (a `describe` profile on its own has no packet judgment and keeps the
+lineage's flag).
 
 Every rule row is made first and numbered once; every note naming a `pN` comes after, and
 no note adds or drops a rule. A window that does not dedup (a ranking never filtered to

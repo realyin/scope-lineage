@@ -188,7 +188,15 @@ scope-lineage catalog render out/catalog/ontology.json --out out/pages \
 | `partition_name` | 元数据标明表是分区表（`is_partition`）但没有指出哪一列，且过滤把 `dt` / `ds` / `pt` / `p_date` 列与常量或 `${...}` 参数比较 |
 | `lineage` | 两者都没有：沿用血缘的标记 |
 
-目标表和输入表各列的 `partition` 也按同样的事实标注。
+`lineage` 依据在两种情况下出现：元数据里查不到这张表（没带 `--schema`，或表不在元数据里），以及元数据写明表
+**不分区**（`partitioned: false`）却没有分区列。这时血缘的标记仍是整个 `WHERE` 的列名规则：`dt = x AND status = 0`
+读成不取分区（`partition_read` 为 `none`），只写 `dt = x` 则读成取一个分区（即使元数据说表不分区）。
+
+目标表和输入表各列的 `partition` 也按同样的事实标注。第 3 节输入列用法里的 `partition_filter`（「分区过滤」）
+也按这一判断标注：只标 `partition_filters` 列出的条件（本表自己的分区过滤规则，及 ON 里取本表分区的条件）
+所比较的列，所以第 3 节、4.2 的「分区过滤」与 `partition_filters` 不会两说；源表材料包「读它的任务」的
+`read_columns` 也一样。画像的治理线索 `numeric_compare_on_string`、`string_compare_on_numeric` 不报分区过滤，
+进材料包的这两类线索也按这一判断认分区过滤（单独的 `describe` 画像没有材料包的判断，仍按血缘的标记）。
 
 规则先全部出行、只编号一次，之后才做所有引用 `pN` 的标注，标注不增删规则。不去重的窗口（没有 `= 1` 过滤的
 排名、LEAD 等）也出一行，`kind` 为 `window`，「说明」是画像的原话（如「仅组内排名，未见 = 1 过滤」）。位于某个

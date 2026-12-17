@@ -196,6 +196,9 @@ NO_CLAUSE_PARTITION_MODE = "no_clause"
 _CLAUSE_FREE_WRITES = frozenset({"INSERT", "INSERT_OVERWRITE"})
 # The caller's lookup: a target table -> its partition columns per the metadata.
 TargetPartitions = Callable[[str], "Sequence[str] | None"]
+# The caller's partition judgment of one rule: ``True`` / ``False``, or ``None`` to keep
+# the contract's ``is_partition_filter`` (:func:`_is_partition_rule`).
+PartitionVerdict = Callable[[dict], "bool | None"]
 
 _ACTION_KEY_ORDER = (
     "type",
@@ -416,6 +419,7 @@ def build_semantic_profile(
     *,
     table_cards: Mapping | None = None,
     target_partitions: TargetPartitions | None = None,
+    partition_verdict: PartitionVerdict | None = None,
 ) -> dict:
     """Build the semantic profile of one statement document or one task document.
 
@@ -437,6 +441,13 @@ def build_semantic_profile(
     names no partition column for a write without a PARTITION clause; with the lookup
     such a write is read as mode ``no_clause`` once its fields were bound to the target
     (:func:`_with_clause_free_partitions`). Without it the profile is unchanged.
+
+    ``partition_verdict`` is the caller's per-rule partition judgment (``semantic
+    packet``: metadata first, :func:`packet_facts.profile_partition_verdict`). The type
+    comparison findings, which leave a partition filter out, read it instead of the
+    contract's block-level flag, so a finding the packet quotes agrees with the packet's
+    4.2 (h4-usage, review-v1 I1). The published rules keep the contract's flag. Without
+    it the profile is unchanged.
     """
     version = lineage_document.get("schema_version")
     if (
@@ -444,7 +455,8 @@ def build_semantic_profile(
         and lineage_document.get("artifact_kind") == TASK_ARTIFACT_KIND
     ):
         return _build_task_profile(
-            lineage_document, diagnostics_document, table_cards, target_partitions)
+            lineage_document, diagnostics_document, table_cards, target_partitions,
+            partition_verdict)
     if version != SUPPORTED_SCHEMA_VERSION:
         raise ValueError(
             f"semantic profile builder supports schema_version "
@@ -455,7 +467,7 @@ def build_semantic_profile(
     # top-level fact, and the statement it wraps cannot supply one.
     profile = _build_statement_profile(
         lineage_document, diagnostics_document, table_cards=table_cards,
-        target_partitions=target_partitions,
+        target_partitions=target_partitions, partition_verdict=partition_verdict,
     )
     _add_writer_facts(
         lineage_document, profile, [], table_cards, str(lineage_document.get("task_id") or "")
@@ -471,6 +483,7 @@ def _build_task_profile(
     diagnostics_document: dict | None,
     table_cards: Mapping | None = None,
     target_partitions: TargetPartitions | None = None,
+    partition_verdict: PartitionVerdict | None = None,
 ) -> dict:
     statement_lineage = task_document.get("statement_lineage") or {}
     ordered_ids = [
@@ -508,6 +521,7 @@ def _build_task_profile(
                 task_meta=task_document.get("task_meta"),
                 table_cards=table_cards,
                 target_partitions=target_partitions,
+                partition_verdict=partition_verdict,
             )
             for sid in ordered_ids
         ],
@@ -1019,6 +1033,7 @@ def _build_statement_profile(
     task_meta: dict | None = None,
     table_cards: Mapping | None = None,
     target_partitions: TargetPartitions | None = None,
+    partition_verdict: PartitionVerdict | None = None,
 ) -> dict:
     # The digest is the lineage document's own, before the clause-free reading below.
     lineage_digest = lineage_document_digest(document)
@@ -1060,7 +1075,8 @@ def _build_statement_profile(
         "rules": rules,
         "fields": fields,
         "confidence": _build_confidence(
-            document, diagnostics, fields, output_shape, stages, rules, values
+            document, diagnostics, fields, output_shape, stages, rules, values,
+            partition_verdict,
         ),
     }
     keys = [
@@ -8197,6 +8213,7 @@ def _build_confidence(
     stages: Sequence[dict],
     rules: Sequence[dict] = (),
     values: Sequence[dict] = (),
+    partition_verdict: PartitionVerdict | None = None,
 ) -> dict:
     # WI-1f: a task-level diagnostics document keeps script-scoped facts at the top and
     # everything one statement produced under `statement_diagnostics.<id>`. Reading only
@@ -8226,7 +8243,7 @@ def _build_confidence(
         "warning_counts": _counted(warning.get("type") for warning in warnings)
         if available
         else None,
-        "findings": _build_findings(document, diagnostics, rules, fields),
+        "findings": _build_findings(document, diagnostics, rules, fields, partition_verdict),
         # Q4. Only when the contract says this statement had no binding to make, and only
         # the token it said it with. It is not a finding -- nobody acts on a CTAS defining
         # its own columns -- but section 6 gives target binding its own line, and that line
@@ -9275,6 +9292,7 @@ def _build_findings(
     diagnostics: dict | None,
     rules: Sequence[dict],
     fields: Sequence[dict] = (),
+    partition_verdict: PartitionVerdict | None = None,
 ) -> list[dict]:
     """Governance leads the contract already proves, in ``FINDING_KINDS`` order.
 
@@ -9288,8 +9306,8 @@ def _build_findings(
         *alias_mismatch,
         *_duplicate_alias_findings(document),
         *_empty_string_findings(document, rules),
-        *_numeric_compare_findings(document, rules),
-        *_string_compare_findings(document, rules),
+        *_numeric_compare_findings(document, rules, partition_verdict),
+        *_string_compare_findings(document, rules, partition_verdict),
         *_comment_code_findings(document, rules),
         *_partition_mismatch_findings(comparisons, fields),
         *_nondeterministic_findings(rules, fields),
@@ -9410,7 +9428,16 @@ def _empty_string_findings(document: dict, rules: Sequence[dict]) -> list[dict]:
     return found
 
 
-def _numeric_compare_findings(document: dict, rules: Sequence[dict]) -> list[dict]:
+def _is_partition_rule(rule: dict, partition_verdict: PartitionVerdict | None) -> bool:
+    """Whether ``rule`` selects partitions: the caller's verdict where it gives one, else
+    the contract's ``is_partition_filter`` (a name rule over the whole WHERE)."""
+    verdict = partition_verdict(rule) if partition_verdict is not None else None
+    return bool(rule.get("is_partition_filter")) if verdict is None else verdict
+
+
+def _numeric_compare_findings(
+    document: dict, rules: Sequence[dict], partition_verdict: PartitionVerdict | None = None
+) -> list[dict]:
     """A string column compared with a number (G1a), one finding per input table.
 
     ``if(ts > 0, …)`` on a ``string`` column leaves the engine to cast one side; a value
@@ -9418,14 +9445,15 @@ def _numeric_compare_findings(document: dict, rules: Sequence[dict]) -> list[dic
     NULL. Whether it does is not decided here (no engine ran), so the text says the
     types disagree and asks whether the test works as meant. A partition filter is left
     out: an unquoted date against a string partition column decides which partitions
-    are read, not what a value means. The column must be one physical column of the
-    rule by name, with a declared type, as for ``empty_string_on_non_string``.
+    are read, not what a value means -- by :func:`_is_partition_rule`, so in a packet by
+    the packet's own judgment. The column must be one physical column of the rule by
+    name, with a declared type, as for ``empty_string_on_non_string``.
     """
     by_table: dict[str, dict] = {}
     for rule in rules:
         if str(rule.get("kind")) not in ("filter", "join_condition", "case_branch"):
             continue
-        if rule.get("is_partition_filter"):
+        if _is_partition_rule(rule, partition_verdict):
             continue
         for column, literal in semantic_text.numeric_literal_comparisons(rule.get("expression")):
             typed = _physical_column_type(document, rule, column)
@@ -9458,7 +9486,9 @@ def _is_numeric_type(declared: str) -> bool:
     return bool(_NUMERIC_TYPE.match(str(declared or "").strip()))
 
 
-def _string_compare_findings(document: dict, rules: Sequence[dict]) -> list[dict]:
+def _string_compare_findings(
+    document: dict, rules: Sequence[dict], partition_verdict: PartitionVerdict | None = None
+) -> list[dict]:
     """A numeric column compared with a string literal (W8), one finding per input table.
 
     The reverse of :func:`_numeric_compare_findings`: ``n = 'x1'`` on a ``bigint`` column
@@ -9471,7 +9501,7 @@ def _string_compare_findings(document: dict, rules: Sequence[dict]) -> list[dict
     for rule in rules:
         if str(rule.get("kind")) not in ("filter", "join_condition", "case_branch"):
             continue
-        if rule.get("is_partition_filter"):
+        if _is_partition_rule(rule, partition_verdict):
             continue
         for column, literal in semantic_text.quoted_literal_comparisons(rule.get("expression")):
             typed = _physical_column_type(document, rule, column)
