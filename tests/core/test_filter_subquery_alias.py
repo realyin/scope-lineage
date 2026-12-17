@@ -178,24 +178,90 @@ def test_mapping_md_and_the_packet_give_the_condition_one_owner(sql, owned) -> N
         assert any("选行层之后" in note for note in left["notes"])
 
 
-def test_a_join_on_condition_above_a_ranking_is_still_listed_under_the_table_known_limitation() -> None:
-    """review-v3 minor 1, pinned as it is: the stop at a row-selecting layer covers WHERE
-    only. A JOIN ON condition on a ranked subquery's pass-through column is still listed
-    under the physical table in mapping.md (as on 3904d6b2), while the packet does not read
-    it as a partition read of that table -- a known inconsistency (plan-v3 §7), not a
-    choice. Change both sides together if it is ever taken up."""
+_DIM_SCHEMA = {**_STATE_SCHEMA, "demo_ods.t_dim": ["k", "dt"]}
+_RANKED_SRC = ("(SELECT k, status, dt, ROW_NUMBER() OVER (PARTITION BY k ORDER BY d DESC) AS rn "
+               "FROM demo_ods.t_src) h")
+_PLAIN_SRC = "(SELECT k, status, dt FROM demo_ods.t_src) h"
+
+
+def _join_on(sql: str) -> tuple[dict, list[dict], dict]:
     from scope_lineage.render.mapping_markdown import _source_table_filters
 
-    schema = {**_STATE_SCHEMA, "demo_ods.t_dim": ["k", "dt"]}
-    sql = (_HEAD + "SELECT b.k FROM demo_ods.t_dim b JOIN (SELECT k, dt, ROW_NUMBER() OVER "
-           "(PARTITION BY k ORDER BY d DESC) AS rn FROM demo_ods.t_src) h "
-           "ON b.k = h.k AND h.dt = '20260101' WHERE b.dt = '20260101' AND h.rn = 1")
-    document = to_lineage_dict(parse_scope_lineage(sql, "t", schema=schema))
-    per_table, _ = _source_table_filters(document, ["demo_ods.t_src", "demo_ods.t_dim"])
-    assert any("h`.`dt` = '20260101'" in e["expression"] and any("JOIN ON" in n for n in e["notes"])
-               for e in per_table.get("demo_ods.t_src") or [])
+    document = to_lineage_dict(parse_scope_lineage(sql, "t", schema=_DIM_SCHEMA))
+    per_table, leftovers = _source_table_filters(document, ["demo_ods.t_src", "demo_ods.t_dim"])
     meta = {table: {"columns": [{"name": n, "type": "string"} for n in columns],
-                    "partitioned": True, "partition_columns": ["dt"]} for table, columns in schema.items()}
+                    "partitioned": True, "partition_columns": ["dt"]} for table, columns in _DIM_SCHEMA.items()}
     (packet,) = build_packets([(document, None)], metadata=meta.get)
+    return per_table, leftovers, packet
+
+
+def test_a_join_on_condition_above_a_ranking_is_not_the_tables_filter_in_mapping_md_either() -> None:
+    """h4-on: an ON condition on a ranked subquery's pass-through column filters the rows the
+    ranking already chose, as a WHERE there does; mapping.md and the packet now agree it is
+    not the table's filter (the packet never read it as a partition read)."""
+    sql = (_HEAD + f"SELECT b.k FROM demo_ods.t_dim b JOIN {_RANKED_SRC} "
+           "ON b.k = h.k AND h.dt = '20260101' WHERE b.dt = '20260101' AND h.rn = 1")
+    per_table, leftovers, packet = _join_on(sql)
+    assert not any("h`.`dt`" in e["expression"] for e in per_table.get("demo_ods.t_src") or [])
+    (left,) = [e for e in leftovers if "h`.`dt` = '20260101'" in e["expression"]]
+    assert any("选行层之后" in note and "demo_ods.t_src" in note for note in left["notes"])
+    assert any("JOIN ON" in note for note in left["notes"])
     reads = {i["table"]: i["partition_read"] for i in packet["inputs"]}
     assert reads == {"demo_ods.t_src": "none", "demo_ods.t_dim": "equality"}
+
+
+def test_a_join_on_condition_on_a_plain_pass_through_is_still_the_tables_filter() -> None:
+    # Guard: the nearest case that satisfies "a JOIN ON condition on a derived alias" but
+    # whose layer keeps each row on its own -- mapping.md still lists it under the table.
+    sql = (_HEAD + f"SELECT b.k FROM demo_ods.t_dim b JOIN {_PLAIN_SRC} "
+           "ON b.k = h.k AND h.status = 0 WHERE b.dt = '20260101'")
+    per_table, leftovers, _ = _join_on(sql)
+    (entry,) = [e for e in per_table.get("demo_ods.t_src") or [] if "status" in e["expression"]]
+    assert "JOIN ON @ ROOT" in entry["notes"] and "经 subq:h.status 直传" in entry["notes"]
+    assert not any("status" in e["expression"] for e in leftovers)
+
+
+def test_a_join_on_condition_across_a_ranked_and_a_plain_side_keeps_only_the_plain_table() -> None:
+    """The shape the real corpus has: ``COALESCE(b.x, CONCAT(b.y, …)) = h.x`` with ``h`` ranked. The
+    plain side is still that table's condition; the ranked side is named as read after the
+    ranking, not as a second table the condition filters."""
+    sql = (_HEAD + f"SELECT b.k FROM demo_ods.t_dim b JOIN {_RANKED_SRC} "
+           "ON COALESCE(b.k, CONCAT(b.dt, 'x')) = h.k WHERE b.dt = '20260101' AND h.rn = 1")
+    per_table, _, _ = _join_on(sql)
+    assert not any("COALESCE" in e["expression"] for e in per_table.get("demo_ods.t_src") or [])
+    (entry,) = [e for e in per_table.get("demo_ods.t_dim") or [] if "COALESCE" in e["expression"]]
+    assert any(note.startswith("另涉及 subq:h.k（在选行层之后，列出自 demo_ods.t_src") for note in entry["notes"])
+
+
+def _on_owner(document: dict) -> tuple[list[dict], list[dict]]:
+    from scope_lineage.render.mapping_markdown import _source_table_filters
+
+    per_table, leftovers = _source_table_filters(document, ["demo_ods.t_src", "demo_ods.t_dim"])
+    return ([e for e in per_table.get("demo_ods.t_src") or [] if "status" in e["expression"]],
+            [e for e in leftovers if "status" in e["expression"]])
+
+
+_ON_STATUS = "SELECT b.k FROM demo_ods.t_dim b JOIN {src} ON b.k = h.k AND h.status = 0 WHERE b.dt = '20260101'"
+
+
+def test_a_join_on_condition_above_a_limit_is_not_the_tables_filter() -> None:
+    # The other row-selecting layer the rule names: LIMIT picks rows by position, so the ON
+    # chooses among the rows the LIMIT kept (the real corpus has only rankings; review-v1 m6).
+    src = "(SELECT k, status, dt FROM demo_ods.t_src LIMIT 10) h"
+    sql = _HEAD + _ON_STATUS.format(src=src)
+    owned, left = _on_owner(to_lineage_dict(parse_scope_lineage(sql, "t", schema=_DIM_SCHEMA)))
+    assert owned == []
+    (entry,) = left
+    assert any("选行层之后" in note and "demo_ods.t_src" in note for note in entry["notes"])
+
+
+def test_a_join_on_condition_above_a_layer_whose_sql_is_not_held_is_not_the_tables_filter() -> None:
+    # A layer whose SQL is not held is not read as row-wise (row_selection): the same plain
+    # pass-through the guard above lists under the table, once its SQL is gone, is not.
+    sql = _HEAD + _ON_STATUS.format(src=_PLAIN_SRC)
+    document = to_lineage_dict(parse_scope_lineage(sql, "t", schema=_DIM_SCHEMA))
+    assert _on_owner(document)[0] != []
+    document["scopes"]["subq:h"]["raw_sql_available"] = False
+    owned, left = _on_owner(document)
+    assert owned == []
+    assert len(left) == 1

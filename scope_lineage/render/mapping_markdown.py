@@ -449,10 +449,9 @@ def _source_table_filters(
         ]
         if not expression or not fields:
             continue
-        # the contract stops a WHERE conjunct at a ranking / LIMIT layer (h3-subq); a JOIN
-        # ON condition is resolved by the join refresh, which does not, and keeps its walk
-        attributed, via, unpierced = _attribute_fields(
-            document, fields, physical, stop_at_row_selection=position == "WHERE")
+        # A condition above a ranking / LIMIT layer filters the rows that layer already
+        # chose, not the table's rows (h3-subq): a WHERE and a JOIN ON alike (h4-on).
+        attributed, via, unpierced = _attribute_fields(document, fields, physical)
         if not attributed:
             record("", expression, position, ["、".join(unpierced)], scope_id)
             continue
@@ -502,9 +501,12 @@ def _filter_conjuncts(document: dict) -> Iterable[tuple[str, str, dict]]:
 
 
 def _attribute_fields(
-    document: dict, fields: list[dict], physical: set[str], *, stop_at_row_selection: bool = False,
+    document: dict, fields: list[dict], physical: set[str],
 ) -> tuple[list[str], dict[str, list[str]], list[str]]:
     """Map a predicate's column refs to physical tables.
+
+    The walk stops at a layer that selects rows by other rows: a condition above it
+    filters what that layer chose, not the table (h3-subq for a WHERE, h4-on for an ON).
 
     Returns ``(tables, via, unpierced)``: the tables in first-seen order, per table the
     pass-through hops that reached it (``经 <scope>.<column> 直传``), and the
@@ -520,12 +522,11 @@ def _attribute_fields(
             table: str | None = ref_scope
             hop = None
         else:
-            table = _pierce_direct_source(document, ref_scope, column, physical,
-                                          through_row_selection=not stop_at_row_selection)
+            table = _pierce_direct_source(document, ref_scope, column, physical)
             hop = f"经 {ref_scope}.{column} 直传"
         if table is None:
             label = f"{ref_scope}.{column}"
-            behind = None if ref_scope in physical or not stop_at_row_selection else _pierce_direct_source(
+            behind = None if ref_scope in physical else _pierce_direct_source(
                 document, ref_scope, column, physical, through_row_selection=True)
             if behind:
                 # the contract's after_row_selection_fields: read, but not behind's filter

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+- **Fix (mapping.md): a JOIN ON condition above a ranking or LIMIT layer is no longer listed as the table's filter.**
+  `ON a.k = h.k AND h.dt = '…'` where `h` is a subquery that ranks (`ROW_NUMBER() OVER …`), limits, samples or has
+  no SQL to read chooses among the rows that layer already kept, not among the table's rows. mapping.md's source
+  table filters stopped a WHERE condition there (h3-subq) but let an ON condition pierce to the table; both now stop
+  at the same layer and the ON condition is listed under 「其他过滤」 with 「在选行层之后，列出自 <表>，不是该表上的过滤」.
+  mapping.md and the material packet now agree on who owns such a condition. Material packets are unchanged.
+
 ## 0.28.0
 - **Upgrading: rebuild packets, then re-review what turns `packet_stale`.** Many fixes in this release change what a
   material packet says (partition reads, filters on subquery aliases, date filters, session relations, join notes,
