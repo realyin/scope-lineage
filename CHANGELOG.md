@@ -14,6 +14,14 @@
   `build_run.sh` pass the run's `SCHEMA`.
   **Upgrading:** rebuild the cards with `--schema`. Packets built with `--tables` take only the cards' consumers and
   usages they already re-judged, so their content does not change.
+- **Fix (packet): a source packet's readers list the condition they put above a ranking or LIMIT layer.**
+  `WHERE rn = 1 AND st = 0` over a ranked subquery reads the source table's `st` after the ranking has chosen its
+  rows. The reader's card calls `st` a filter, so 第 6 节 「读到的列」 said 「过滤」, but the rule itself was dropped (it
+  names no table: it is no filter on the table), leaving a filter with no rule. The rule is now listed with
+  `columns_after_row_selection`, 「—（见说明）」 in its column cell and the note 4.2 gives it in the reader's own packet;
+  it never says 「分区过滤：是」, since it picks none of the table's partitions.
+  **Upgrading:** only source packets with such a reader get a new `packet_digest`; re-stamp their documents after
+  reading the added rule.
 
 ## 0.29.0
 - **Upgrading: rebuild packets, then re-stamp what turns `packet_stale`.** 第 3 节 now marks a partition read the

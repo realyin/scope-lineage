@@ -116,8 +116,8 @@ def _readers(readers: list[dict]) -> list[str]:
             "| 规则 | 表达式 | 本表的列 | 分区过滤 | 说明 |",
             "| --- | --- | --- | --- | --- |",
             *[f"| {_text(rule['kind'])} | {_code(rule['expression'])} | "
-              f"{_names(rule['columns']) if rule['columns'] else '（未拆出，见表达式与说明）'} | "
-              f"{'是' if rule['partition_filter'] else '—'} | {_text(rule.get('text') or '—')} |"
+              f"{_reader_rule_columns(rule)} | "
+              f"{'是' if rule['partition_filter'] else '—'} | {_reader_rule_text(rule)} |"
               for rule in reader["rules"]],
             *(["| — | — | — | — | — |"] if not reader["rules"] else []),
             "",
@@ -128,6 +128,21 @@ def _readers(readers: list[dict]) -> list[str]:
             "",
         ]
     return lines
+
+
+def _reader_rule_columns(rule: dict) -> str:
+    if rule["columns"]:
+        return _names(rule["columns"])
+    # h5-srcrule: read above a row-selecting layer -- not a column this rule filters on.
+    return "—（见说明）" if rule.get("columns_after_row_selection") else "（未拆出，见表达式与说明）"
+
+
+def _reader_rule_text(rule: dict) -> str:
+    """The rule's words, then -- for a condition above a ranking / LIMIT layer -- the same
+    note 4.2 gives it in the reader's own packet (:func:`_note_after_row_selection`)."""
+    said = [str(rule["text"])] if rule.get("text") else []
+    said += _note_after_row_selection(rule, {})
+    return _text("；".join(said) or "—")
 
 
 def _reader_column_rows(columns: list[dict]) -> list[str]:

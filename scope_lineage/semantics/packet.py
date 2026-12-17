@@ -502,7 +502,14 @@ def source_readers(table: str, reading: list[tuple[str, dict]], corpus: _Corpus)
             statement_rules = facts.judged_statement_rules(task, statement, corpus.metadata)
             partitions |= facts.partition_read_columns(table, statement_rules)
             for rule in statement_rules:
-                if table not in {bare_table(name) for name in rule.get("tables") or []}:
+                # h5-srcrule: a condition above a ranking / LIMIT layer reads this table's
+                # column but is no filter on the table (its `tables` is empty, review-v2
+                # I1). It is listed, with the columns it reads there and nothing in
+                # `columns`, so the reader's usage `filter` has its rule and its caveat.
+                after = sorted(c for c in rule.get("columns_after_row_selection") or []
+                               if bare_table(c.rsplit(".", 1)[0]) == table)
+                on_table = table in {bare_table(name) for name in rule.get("tables") or []}
+                if not on_table and not after:
                     continue
                 reads_partition = any(bare_table(read["table"]) == table
                                       for read in rule.get("partition_reads") or [])
@@ -510,7 +517,11 @@ def source_readers(table: str, reading: list[tuple[str, dict]], corpus: _Corpus)
                     "kind": rule["kind"], "expression": rule.get("expression"),
                     "columns": sorted(c for c in rule.get("columns") or []
                                       if bare_table(c.rsplit(".", 1)[0]) == table),
-                    "partition_filter": bool(rule.get("partition_filter")) or reads_partition,
+                    # Listed only for what it reads above the row-selecting layer, it picks
+                    # none of this table's partitions (and `read_columns` says so), whatever
+                    # the lineage's whole-WHERE name rule flagged on its empty `columns`.
+                    "partition_filter": on_table and (bool(rule.get("partition_filter")) or reads_partition),
+                    **({"columns_after_row_selection": after} if after else {}),
                     **({"join_type": rule["join_type"]} if rule.get("join_type") else {}),
                     # A dedup / window / union step says what it does in words; a DISTINCT
                     # has no expression, and only the words say a ranking keeps row 1.
