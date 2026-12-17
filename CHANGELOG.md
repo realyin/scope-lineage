@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.28.0
+- **Upgrading: rebuild packets, then re-review what turns `packet_stale`.** Many fixes in this release change what a
+  material packet says (partition reads, filters on subquery aliases, date filters, session relations, join notes,
+  UNION branches, header comments, two-day reads, FULL OUTER JOINs), so a run directory made with 0.27.0 gets new
+  `packet_digest` values for the tables those touch. Rebuild its packets; every document whose packet changed is then
+  `packet_stale` and is reviewed again (runbook S3 and S4). Where only quoted header lines were added the text needs
+  no change, only a new stamp. A corpus whose task templates bind a dotted parameter value (`${db}.t` with
+  `db = cat.db`) gets real table names, so those packets are renamed.
+- **Changed (service): requires `scope-lineage>=0.28`.** The question board's catalog view no longer stalls on a large
+  catalog with a pending file; that fix is in the core package.
 - **Fix (profile): a fan-out note no longer calls a fixed partition column unaligned; a LEFT JOIN its own WHERE turns
   into an inner join is said to be one; a card's candidate key behind a GROUP BY no longer caps its proven key.** A
   join's conditional claim listed every partition column of the right table as unaligned (「连接没有按分区列 dt、…
