@@ -62,7 +62,7 @@ cd "$D" || fail "cd"
 if [ $PE -gt 1 ] || ! grep -q 'tasks=[0-9]' parse.log; then tail -3 parse.log >&2; fail "the parse exited $PE without a summary"; fi
 # packet failures: recorded in inputs.json (packet_exit) and stopped on by classify. Draft 15 (review-v14 minor 4, Rf):
 # a failed packet does not replace an existing run (a first build with one is still built, as before)
-"${SL[@]}" tables --lineage artifacts --out corpus > /dev/null 2>&1
+"${SL[@]}" tables --lineage artifacts --schema $SC --out corpus > /dev/null 2>&1
 "${SL[@]}" glossary --lineage artifacts ${OV:+--overrides $OV} --out corpus > /dev/null 2>&1
 "${SL[@]}" semantic packet --lineage artifacts --tasks tasks --schema $SC --tables corpus/tables.json --glossary corpus/glossary.json ${PA:+--metadata-patch $PA} --out packets --only $T > packet.log 2>&1; PX=$?; echo "  packet exit=$PX"
 if [ $PX != 0 ] && [ -z "$PACKET_FAIL_OK" ] && [ -e "$FINAL" ]; then tail -2 packet.log >&2; fail "the packet step exited $PX; set PACKET_FAIL_OK=1 to replace $N anyway"; fi

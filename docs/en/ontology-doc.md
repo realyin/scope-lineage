@@ -108,7 +108,10 @@ card = render_ontology_table_card_markdown(cards["tables"][0], ontology)
 - `--lineage` behaves exactly as it does for `tables` / `glossary`: one `lineage.json`, or
   a directory tree searched recursively for them; a document of an unknown version is
   skipped and counted in directory mode.
-- `--tables` / `--glossary` only save a recomputation: the bytes are identical either way.
+- `--tables` / `--glossary` only save a recomputation: the bytes are identical either way,
+  except that cards written by `tables --schema` judge a consumer's partition reads as a packet does, so
+  `observed_roles` may differ in `partition_filter` from a run without `--tables` (whose in-memory cards have no
+  schema): usually gaining it, and losing it on a listed name such as `dt` that the metadata says is no partition column.
   With `--tables`, the cards in that file are the base the ontology sections are appended
   to; without it the same cards are built in memory over the same corpus.
 - `--tables` **repeats**: several documents are folded into one with the
@@ -381,7 +384,7 @@ Slot by slot (every slot `ontology-json/2` publishes):
 | `tables[].identity.partition_columns` | a list of column names | the partition columns a producing task writes (a metadata fact) |
 | `tables[].attributes[].type`, `comment` | metadata | the column type and comment from the table card, carried over verbatim |
 | `tables[].attributes[]` | one per column the metadata declares | attributes cover the whole table, not only the columns the corpus read or wrote, and follow the order of the table card's `columns[]` |
-| `tables[].attributes[].observed_roles` | `filter`, `partition_filter`, `join_key`, `join_condition` (a physical column a JOIN's extra ON condition reads under its own name; a derived column's inputs do not count), `group_by`, `window_partition`, `window_order`, `output` | the consumer usages the table card recorded; a column nobody read carries an empty list |
+| `tables[].attributes[].observed_roles` | `filter`, `partition_filter`, `join_key`, `join_condition` (a physical column a JOIN's extra ON condition reads under its own name; a derived column's inputs do not count), `group_by`, `window_partition`, `window_order`, `output` | the consumer usages the table card recorded; a column nobody read carries an empty list. `partition_filter` follows the card: cards built by `tables --schema` judge it as a packet does; without `--schema` only the lineage's whole-WHERE name rule counts, so it can differ from the partition reads a packet marks -- usually fewer, and more where the metadata says a listed name such as `dt` is no partition column (see `consumer_usage_counts` in [tables-doc.md](tables-doc.md)) |
 | `tables[].attributes[].used_in_corpus` | `true` / `false` | whether any task in this corpus wrote or read the column; `false` alongside an empty `observed_roles` reads as "the metadata declares it and this corpus never went near it" |
 | `tables[].attributes[].not_null_observed` | `true` / `false` | some task in the corpus filtered this column with `NOT x IS NULL` |
 | `tables[].attributes[].synonyms[].via` | `direct_rename` / `union_alignment` | O5: two column names for one value |
@@ -1398,7 +1401,8 @@ for one another:
 - [`tables`](tables-doc.md) answers "**what is this table**": who writes it, what one row
   means, who reads it and which columns. The ontology's entities, attributes, candidate
   keys and partition columns all come from the cards, which is why `--tables` changes
-  nothing but the runtime.
+  nothing but the runtime (cards written by `tables --schema` aside: their `observed_roles` follow the packet's
+  partition judgment, see above).
 - [`glossary`](glossary-doc.md) answers "**what does this value mean**": comments merged
   across tables, observed constant values, the enums the SQL proved closed. The ontology's
   `in_set` constraints *are* the dictionary's enumerable codes, and `completeness` is the

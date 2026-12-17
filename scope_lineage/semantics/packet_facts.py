@@ -624,6 +624,35 @@ def partition_read_columns(table: str, rules: list[dict]) -> set[str]:
 PARTITION_USAGE = "partition_filter"
 
 
+def judged_statement_rules(task: str, statement: dict, metadata) -> list[dict]:
+    """One profile statement's rules (:func:`statement_rules`) with the packet's partition
+    judgment (:func:`mark_partition_filters`) applied: what a source table's readers and
+    ``tables --schema`` read, so neither judges a partition read a second way."""
+    rules = statement_rules(task, statement)
+    mark_partition_filters(rules, metadata)
+    return rules
+
+
+def judge_partition_usages(task: str, statement: dict, metadata) -> None:
+    """h5-cards: each input's ``used_columns`` with ``partition_filter`` on exactly the
+    columns the statement's judged rules read that input's partitions by
+    (:func:`partition_read_columns`), as a packet's §3 marks them; every other usage is
+    kept. Rewrites ``statement`` in place; a column only a partition read names is added.
+    """
+    rules = judged_statement_rules(task, statement, metadata)
+    for item in statement.get("inputs") or []:
+        used = [column for column in item.get("used_columns") or [] if isinstance(column, dict)]
+        judged = with_partition_usages(
+            {str(column.get("name")): list(column.get("usages") or []) for column in used},
+            partition_read_columns(bare_table(item.get("table")), rules),
+        )
+        by_name = {str(column.get("name")): column for column in used}
+        item["used_columns"] = [
+            {**(by_name.get(name) or {"name": name}), "usages": usages}
+            for name, usages in judged.items()
+        ]
+
+
 def with_partition_usages(used: Mapping[str, list], columns: set[str]) -> dict[str, list]:
     """``used`` (column -> usages) with ``partition_filter`` on exactly ``columns``
     (:func:`partition_read_columns`), placed where the usage order puts it: after

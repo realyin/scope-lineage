@@ -177,7 +177,8 @@ Modelled 12 concept(s), 9 relation(s), 31 table(s), 21 table relation(s), 20 con
 概念关系被读出来的证据，不是模型本身。清单每组一行，带一个稳定的 `open:group:` id、
 `影响`、组内条数和一个把表名留成 `<table>` 的回写模式，按 `影响` 降序排好（关系按对端归组，
 所以十个任务关联同一张维表是一行）；逐条的清单在 `ontology.json` 的 `open_items[]` 里。
-`--tables` / `--glossary` 只是省一次重算，不传时产物逐字节相同。
+`--tables` / `--glossary` 只是省一次重算，不传时产物逐字节相同；表卡由 `tables --schema` 写时例外，
+`observed_roles` 的「分区过滤」按材料包的判法（可能多出，也可能少）。
 
 ### 5. 第二次跑：`--incremental`
 

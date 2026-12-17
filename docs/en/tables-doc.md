@@ -37,6 +37,9 @@ scope-lineage tables --lineage /path/to/corpus --out /path/to/tables --format js
 scope-lineage tables --lineage /path/to/corpus --out /path/to/tables \
   --samples /path/to/samples.csv --samples-top 5
 
+# With the schema: a consumer's partition reads judged as semantic packet --schema judges them
+scope-lineage tables --lineage /path/to/corpus --out /path/to/tables --schema /path/to/schema
+
 # Across corpora: fold in a tables.json another corpus already produced (repeatable)
 scope-lineage tables --merge /path/to/a/tables.json --merge /path/to/b/tables.json \
   --out /path/to/tables
@@ -77,6 +80,15 @@ card = render_table_card_markdown(cards["tables"][0])
   below); `--samples-top` is how many distinct values each column publishes (default 5).
   Without `--samples` the artifacts are byte-identical to what they were before this
   feature existed.
+- `--schema` (plus `--schema-fallback`, repeatable) takes the same metadata as `parse --schema`.
+  With it, a consumer's `partition_filter` usage of the table is judged the way
+  `semantic packet --schema` judges it: one condition at a time, the metadata's partition
+  columns first, and a JOIN's ON that picks partitions counts too -- the same answer as a
+  packet's section 3, its 4.2 and a source packet's readers. Without `--schema` the
+  artifacts are byte-identical to what they were before this option existed; see what
+  `consumer_usage_counts` then counts, below. With `--merge` alone (no `--lineage`) there
+  is no consumer statement to judge: `--schema` is ignored, and each merged card keeps the
+  counts it was written with.
 - Deterministic: the same corpus produces the same bytes whatever order it was walked in.
 
 ## Incremental runs: `--incremental` / `--no-cache` / `--cache-from`
@@ -298,6 +310,15 @@ merged = merge_table_cards(first_tables_json, second_tables_json)
 - `consumer_usage_counts` uses `filter`, `partition_filter`, `join_key`, `join_condition` (a physical column a JOIN's extra ON condition reads under its own name; a derived column's inputs do not count), `group_by`,
   `window_partition`, `window_order` and `output`, published in that order; a key whose
   count is zero is not published.
+- What `partition_filter` counts: with `--schema`, the packet's judgment (see `--schema`
+  above). Without it, only the lineage's whole-WHERE name rule -- a WHERE that reads nothing
+  but `dt`, `ds`, `pt`, `bizdate`, `biz_date` -- so `dt = x AND st = 0`, a partition column
+  outside that list and a JOIN's ON that picks partitions are counted as `filter` /
+  `join_condition`, while a listed name the metadata says is no partition column is counted;
+  so the count can differ from the partition reads a packet marks -- usually lower, higher in
+  that last case.
+  Section 3's consumer-usage column and section 5's "how it is used" column read these
+  same usages.
 
 ### Table-name normalization
 
