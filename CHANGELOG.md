@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased
+- **Fix (parse): a scheduler parameter whose value is a dotted name now binds in a table name.** With
+  `meta.task_sql` and `meta.task_parameters`, `INSERT … ${db}.t` and `FROM ${db}.src` were bound only when the
+  value was a plain identifier, so a value such as `cat.db` left the table id as `${db}.t`: no metadata, an
+  `input_incomplete` result, and a packet named `${db}.t`. A dotted identifier is now bound like a plain one; the
+  existing check still undoes a binding that leaves a name of more than three parts, a number, a reserved word or a
+  worse parse. **Tables read or written through such a parameter get their real names, so packets of templates with
+  dotted values are renamed and their neighbours' packets change**; a corpus whose task SQL already has the values
+  substituted is unchanged.
 - **New (packet): a column summary says which part is the metadata comment; an intermediate write's FULL JOIN is
   explained where the table is read through it.** A table card's column summary is 「<注释>：<写法>」, and packet.md
   printed it unlabelled in 「生产任务怎么写这些列」 and in a source table's reader columns, so a metadata comment read

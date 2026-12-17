@@ -51,7 +51,7 @@ __all__ = [
 ]
 
 TEMPLATE_WARNING = "task_template_sql_used"
-IDENTIFIER_VALUE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+IDENTIFIER_VALUE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$")
 _SYNTAX_RANK = {"strict_ok": 0, "recovered": 1}
 
 
