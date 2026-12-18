@@ -181,7 +181,7 @@ scope-lineage catalog render out/catalog/ontology.json --out out/pages \
 不知道。输入分区列上的条件是读分区，不算业务日期过滤，即使它在 IN 子查询或 OR 里。只有 `window` 算按批次日逐日
 筛选，检查 9 只对它怀疑 `snapshot`；`parameter_equality` 和其余形状一样不算（只认旧取值的读者会把不认识的形状
 当成 `window`，要按新取值更新）。只收把日期列和值（字面量、运行参数、当前日期、由它们算出的日期，或子查询）比较的条件；
-日期列与另一列比较（`a.end_dt >= b.start_dt`）不是日期过滤，不进 `date_filters`，仍作为过滤规则出现在 4.2。
+日期列与另一列比较（`a.end_dt >= b.start_dt`）不是日期过滤，不进 `date_filters`，仍作为过滤规则出现在 4.2。经子查询 / CTE 改了名的日期列（`biz_dt AS d`），按条件里写它的那个名字判（画像 `scope_fields[].renamed_from`，h7-casecutoff）：`CASE WHEN m.p = 'x' THEN m.d < c.cur_d ELSE TRUE END` 里 `d` 与另一列比较，不因同一条件里 `m.p = 'x'` 比的是值就算日期过滤。只认原样交出、换了名字的列：对日期列开窗或计数（`ROW_NUMBER() … ORDER BY biz_dt`、`COUNT(DISTINCT biz_dt)`）得到的不是这一列，它与值比较不替日期列作判断；没有这个键的旧画像仍按整条条件判。
 
 过滤是否在取分区，逐个合取项判断，因为血缘自己的标记是对整个 `WHERE` 子句的列名规则（`dt = x AND status = 0`
 两半都不会被标记）。每条过滤规则带 `partition_filter` 与它依据的 `partition_basis`：

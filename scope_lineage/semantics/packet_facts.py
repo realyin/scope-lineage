@@ -218,6 +218,14 @@ def _profile_rule(task: str, statement: dict, rule: dict) -> dict:
         "tables": _tables_of(rule.get("fields")),
         "columns": _columns_of(rule.get("fields")),
     }
+    written_as: dict[str, list[str]] = {}
+    for item in rule.get("scope_fields") or []:
+        for reference in _columns_of(item.get("renamed_from")):
+            names = written_as.setdefault(reference, [])
+            if str(item.get("column")) not in names:
+                names.append(str(item.get("column")))
+    if written_as:
+        entry[WRITTEN_AS] = written_as
     if entry["kind"] == "filter" and _on_no_table(rule):
         entry[ON_NO_TABLE] = True
     if rule.get("after_row_selection_fields"):
@@ -491,6 +499,9 @@ NO_TABLE = "no_table"
 # The column an ON partition read compares; read by `partition_read_columns`, dropped
 # before the packet is written.
 READ_COLUMN = "_column"
+# h7-casecutoff: per input column ``table.column``, the names a filter writes it under
+# through a renaming subquery or CTE (the profile's ``scope_fields[].renamed_from``).
+WRITTEN_AS = "_written_as"
 WINDOW = "window"
 _QUALIFIED = re.compile(r"^([a-z_][a-z0-9_]*)\.([a-z0-9_]+)((?:=|<=|>=|<|>|between).*)$")
 
@@ -601,7 +612,7 @@ def _join_partition_reads(rule: dict, metadata) -> list[dict]:
 def drop_private(rules: list[dict]) -> None:
     """Take out what the rules carried for this package only."""
     for rule in rules:
-        for key in (EXTRA_CONDITIONS, PROFILE_RULE, LOGIC_BLOCK, INTENT, ON_NO_TABLE):
+        for key in (EXTRA_CONDITIONS, PROFILE_RULE, LOGIC_BLOCK, INTENT, ON_NO_TABLE, WRITTEN_AS):
             rule.pop(key, None)
         for read in rule.get("partition_reads") or []:
             read.pop(READ_COLUMN, None)
@@ -776,7 +787,8 @@ def read_facts(
         # A condition on a partition column reads partitions -- inside an IN subquery or an
         # OR the partition rule cannot split it off, but it is no business-date filter.
         and not (by_name.get(name) or {}).get("partition")
-        and _compared_with_a_value(rule["expression"], name)
+        and _compared_with_a_value(
+            rule["expression"], name, (rule.get(WRITTEN_AS) or {}).get(f"{table}.{name}"))
     ]
     days = date_partition_columns(columns)
     _mark_date_shapes(dated, _batch_values(partition, days), parameter_equality=not partition_known)
@@ -791,7 +803,7 @@ _PREDICATES = (exp.EQ, exp.NEQ, exp.NullSafeEQ, exp.LT, exp.LTE, exp.GT, exp.GTE
                exp.Between, exp.In, exp.Like, exp.ILike, exp.RegexpLike, exp.Is)
 
 
-def _compared_with_a_value(expression, column: str) -> bool:
+def _compared_with_a_value(expression, column: str, written_as=None) -> bool:
     """Whether the condition holds ``column`` against a value: a literal, a run parameter,
     the current date, a day computed from those, or a subquery -- not against another
     column. ``a.start_dt = b.end_dt``, ``a.finish_dt > a.start_dt`` or two row hashes
@@ -801,14 +813,19 @@ def _compared_with_a_value(expression, column: str) -> bool:
     an operand that reads no column outside a subquery, or under no comparison at all
     (``IS NULL``, a bare flag), it is held against a value. A condition that does not
     parse keeps its date filter.
+
+    ``written_as`` are the names the condition writes ``column`` under through a renaming
+    subquery or CTE (h7-casecutoff): those places are judged as the column's own. Before,
+    a renamed column was judged by the whole condition, so ``CASE WHEN t.code IN (…) THEN
+    t.d < c.d …`` took ``code``'s comparison with a list for the renamed date's.
     """
     tree = _condition(expression)
     if tree is None:
         return True
-    wanted = str(column).lower()
-    written = [node for node in tree.find_all(exp.Column) if node.name.lower() == wanted]
-    # Read through a renaming subquery the column is written under another name: the
-    # condition as a whole is judged then.
+    wanted = {str(column).lower(), *(str(name).lower() for name in written_as or [])}
+    written = [node for node in tree.find_all(exp.Column) if node.name.lower() in wanted]
+    # Read through a renaming subquery the profile does not name (an older profile), the
+    # column is written under another name: the condition as a whole is judged then.
     return any(_held_against_a_value(node) for node in written or tree.find_all(exp.Column))
 
 

@@ -26,6 +26,15 @@
   and source packets read the new tables.
   **Upgrading:** re-parse; the `lineage.json` of tasks with such a condition changes, and so do the packets and table
   cards that read them -- re-stamp the documents that turn `packet_stale` after reading the added tables.
+- **Fix (packet): a renamed date column is judged where the condition writes it.** A filter on a date column a subquery
+  or CTE renames (`biz_dt AS d`) was judged by the whole condition, so in `CASE WHEN m.code IN (…) THEN m.d < c.d
+  ELSE TRUE END` the code's comparison with a list made the date a date filter, listed in 第 3 节 with a fixed bound
+  (`cutoff`). The semantic profile's filter rules now name, per scope reference, the table columns it hands up
+  unchanged under another name (`scope_fields[].renamed_from`, `[{table, column, comment}]` like `fields`; an additive
+  key present only when not empty; a window, aggregate or expression column gets none), and the packet judges the
+  date column at those places, as it judges one written under its own name.
+  **Upgrading:** packets and domain-profile evidence with such a condition change; re-stamp the documents that turn
+  `packet_stale`. `describe` output gains the key.
 
 ## 0.30.0
 - **Upgrading: rebuild table cards with `--schema`, rebuild packets, then re-stamp what turns `packet_stale`.** A few

@@ -52,7 +52,7 @@ from sqlglot import exp
 from .. import table_identity
 from . import claims, glossary_values, semantic_text, values_rows
 from .diagnostics_view import all_warnings, fact_gaps_for, warnings_for
-from .mapping_markdown import lineage_document_digest
+from .mapping_markdown import lineage_document_digest, pass_through_columns
 from .sequences import unique_ordered
 
 
@@ -2584,7 +2584,8 @@ def _filter_rules(document: dict, scope_id: str, block: dict) -> list[dict]:
                 **({"after_row_selection_fields": _rule_fields(document, after)}
                    if (after := _after_row_selection_fields(conjunct.get("expression_resolution")))
                    else {}),
-                "scope_fields": _scope_fields(document, conjunct.get("fields"), generated=True),
+                "scope_fields": _scope_fields(
+                    document, conjunct.get("fields"), generated=True, renamed=True),
                 # C-P1: a conjunct's own comments, then the whole condition's. Handing
                 # every conjunct the block's list (WI-2.2) published a note written beside
                 # one predicate as the explanation of its siblings.
@@ -2960,7 +2961,8 @@ def _rule_fields(document: dict, pairs: Sequence[tuple[str, str]]) -> list[dict]
 
 
 def _scope_fields(
-    document: dict, refs: Sequence[dict] | None, *, generated: bool = False
+    document: dict, refs: Sequence[dict] | None, *, generated: bool = False,
+    renamed: bool = False,
 ) -> list[dict]:
     """Scope-level references that do not pierce to a physical field.
 
@@ -2970,15 +2972,39 @@ def _scope_fields(
     ``generated`` (a filter conjunct's references, h7-cteconst): a reference to a column
     the contract resolves to generated values alone (:func:`_generated_column`) carries
     ``generated: true`` -- the condition compares no table's column there.
+
+    ``renamed`` (a filter conjunct's references, h7-casecutoff): a reference whose column
+    hands a table column of another name up unchanged (``biz_dt AS d``) lists it as
+    ``renamed_from`` (``[{table, column, comment}]``, the shape of the rule's ``fields``),
+    so a reader of the condition knows which written name stands for which table column.
     """
     tables = set(document.get("source_tables") or [])
-    return _dedupe(
-        {"scope": str(ref.get("scope")), "column": str(ref.get("column")),
-         **({"generated": True} if generated and _generated_column(
-             document, str(ref.get("scope")), str(ref.get("column"))) else {})}
-        for ref in refs or []
-        if ref.get("scope") not in tables
-    )
+    found = []
+    for ref in refs or []:
+        if ref.get("scope") in tables:
+            continue
+        scope, column = str(ref.get("scope")), str(ref.get("column"))
+        item: dict = {"scope": scope, "column": column}
+        if generated and _generated_column(document, scope, column):
+            item["generated"] = True
+        if renamed and (pairs := _renamed_from(document, scope, column)):
+            item["renamed_from"] = _rule_fields(document, pairs)
+        found.append(item)
+    return _dedupe(found)
+
+
+def _renamed_from(document: dict, scope_id: str, column: str) -> list[tuple[str, str]]:
+    """``(table, column)`` of each table column ``scope_id.column`` is that column renamed:
+    reached by a verbatim pass-through (``DIRECT``, one source, not ``*``; a UNION column
+    branch by branch -- mapping.md's walk), through a row-selecting layer or not (the
+    question is whether it is the same column, not whose filter the condition is), and
+    named other than ``column``. A window, aggregate or expression column reads table
+    columns but is none of them renamed (review-part-v3 K1)."""
+    physical = set(document.get("source_tables") or [])
+    return [
+        (table, source) for table, source in pass_through_columns(document, scope_id, column, physical)
+        if source.lower() != column.lower()
+    ]
 
 
 def _generated_column(document: dict, scope_id: str, column: str) -> bool:
