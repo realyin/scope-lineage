@@ -642,6 +642,9 @@ identifier (the demo's installment loan lists `id:loan_no`).
 | `observed_grain_duplicates` | a `grain` observation found a grain key on more than one row of one partition (the message also counts the keys that repeat only across partitions read whole) |
 | `observed_grain_repeats_across_partitions` | a `grain` observation found grain keys that repeat across the partitions of a column read whole (`reads_all`) and never inside one. A grain leaves partition columns out, so this is no contradiction by itself: either the grain lacks that column or the identifier is unique only per its value (`scope.by`) |
 | `observed_code_unlisted` | a `code_values` observation holds a value none of the column's code sets lists -- judged only for a column whose values are the codes (`holds` absent or `[code]`, no `code_map`) of code sets that list their values (no `lookup`); NULL is no value |
+| `observed_spellings_disjoint` | an `overlap` observation found keys in a column bound as an identifier and keys in the reference tables that spell the identifier another way, read the same day, and none of them match: the two columns are bound to one identifier and share no value. This alone is no contradiction: either one of the bindings is wrong, or the tables hold disjoint instances of the identifier (two sources, say) |
+| `observed_code_not_in_lookup` | a `lookup` observation found values of the column that are no code of its dictionary tables (filter applied, every partition up to the day read): looking them up finds nothing. Judged only for a column holding the codes (`holds` absent or `[code]`, no `code_map`) of code sets that all have a `lookup`, the column and the code column of one type family. The dictionary read so holds every code only when each of its partitions is whole or none has been removed: a dictionary loading each day's changes whose old partitions were removed lacks old codes, and the warning then fires on a catalog the data agrees with |
+| `observed_attribute_values_disagree` | an `agreement` observation found the two columns bound to one `descriptive` or `time` attribute equal on none of the instances read in both, and different on some. The category stands in for "does not move with the day", and only roughly: `measure` and `state` attributes are compared and recorded, never judged, as two tables loaded hours apart may disagree on every instance's balance or state; a `time` attribute that moves every day (a last-update time) may too, and is judged |
 | `observation_stale` | an observation's probe no longer fits the catalog (the inputs that decided its SQL changed); it is kept and not read. Not reported once a current observation of the same check (kind, table, column) is recorded; `catalog probes drop-stale` removes such entries |
 
 Semantic completeness — places where the catalog says less than its own shape asks for:
@@ -918,6 +921,9 @@ scope-lineage catalog probes drop-stale catalog/
 | `reference` | a `foreign_identifier` column against the keys of the snapshot tables that bind its identifier as their own (the first non-empty of: core tables with it in the grain, tables with it in the grain, core tables, any), read the same day | `rows, non_null, keys, matched_keys, matched_rows, ref_keys` |
 | `fanout` | a `foreign_identifier` column whose carried relation says one holder per key: keys held by more than one instance of the table's concept, counted by its identifier column | `keys, shared_keys` |
 | `grain` | a representation's grain columns (an identifier `scope.per` another concept adds that concept's column; `scope.by` columns are added) | `rows, null_key_rows, keys, duplicate_keys, partition_duplicate_keys` |
+| `overlap` | a column bound as its table's own identifier under another name than the reference tables of that identifier (chosen as for `reference`) give it: its keys against the keys of those tables spelling it otherwise, read the same day | as `reference` |
+| `lookup` | a column holding the codes of code sets that all have a `lookup`: its distinct values against the codes of the dictionary tables, each `filter` applied, every partition up to the day (`<=` on each date partition: a code any partition still held counts). Skipped when the column and a code column are of different type families (no cast: one value missing is reported) | as `reference` (values for keys) |
+| `agreement` | a column bound to an attribute another table binds too, joined on the instance's identifier: `to: attribute` in a table holding one row per instance (a snapshot keeping no history, its grain one own identifier and nothing else) against the first other such table keyed alike (core first, then by name); `to: foreign_attribute` against the first such table keyed by the identifier its `via` column holds. A key on more than one row of that table is not compared | `rows, both_null, one_null, equal, differ` |
 
 Each partitioned table is read for one day: every `--date-partition` column is filtered on its own
 placeholder (`dt = '${dt}'`; `COLUMN=NAME` names it), the other partition columns are read whole
@@ -928,14 +934,41 @@ not known); an input entry's `partition_columns`, or `partitioned: false`. The c
 `time_role: partition` bindings are never read for it (they need not name every partition
 column). Keys compare only as integer or text (`string`, `varchar(n)`; the integer side cast to
 text when they differ); any other type -- `char(n)`, which pads, included -- or an unknown one, is
-skipped. An identifier unique only per another concept is not compared on its own; one whose
-`scope.by` entries all name other tables is skipped. A `fanout` is not generated on a table that
+skipped. An identifier unique only per another concept (`scope.per`) is not compared on its own:
+a `reference` or `overlap` adds, on both sides, the column naming the parent instance -- the one
+column bound to another identifier of the parent (the one in the grain when several are), and
+the same identifier of the parent on both sides --, a `fanout` and a `grain` add their table's;
+with no such column, or a parent that is itself unique only per another, the probe is skipped, and so is a column of a table binding two or more columns to that identifier (roles: the row's parent can be the parent of one of them at most). A key is read only when it and its parent columns are non-null, and `non_null` counts those rows.
+An identifier whose `scope.by` entries all name other tables is skipped. In an `agreement`,
+values compare when both are numbers (integers and decimals, by value: `1.5` equals `1.50`),
+both text (as written), both dates, timestamps or booleans; `float`, `double` and any other
+pair are skipped, and two bindings storing the column another way (`holds`, `code_map`,
+`code_sets`, `lang`) are not compared. NULL is no value: NULL on both sides counts in
+`both_null`, on one side in `one_null`, never in `equal` or `differ`. A `fanout` is not generated on a table that
 keeps the history of its instances (`time: zipper`, `kind: state_history`): a key passing from
 one instance to the next is no contradiction there. NULL is never a key. Every target not
-generated is listed in `skipped` with its reason.
+generated is listed in `skipped` with its reason, and so are three things no probe reads:
+`unique` constraints (`identifier_read_by_grain`: on an identifier that is alone the grain of a
+table with a `grain` probe, which reads it; `identifier_not_a_grain_alone`: on an identifier no
+probe reads alone -- only in grains with other columns, or in none; `no_key_columns`: on anything
+else, which names no columns a query can group by), attributes
+sharing a name on different concepts (different attributes by the catalog: their values
+contradict nothing), and `reference` probes whose identifier has no snapshot table (one day of
+an incremental or zipper table is not every instance, and the catalog does not say that no
+partition was ever dropped). `--kind unique` lists the first alone.
 
 A probe's `id` hashes its kind and its `about` -- the catalog inputs that decide its SQL (tables,
 columns, reference tables, scope columns), never a claim such as a cardinality or a code list.
+A partition read up to the day is written with `"op": "<="` in the probe's `partitions` and in
+the observation's. Such a read scans every partition of the dictionary up to the day; where a
+platform limits the partitions one query reads, point the code set's `lookup.table` at an
+unpartitioned view of the dictionary.
+
+`agreement` probes come last, those of one table pair next to each other, so a pair can be run
+as one batch; run `overlap`, `lookup` and the `reference` and `fanout` probes with `per` first.
+`generate` counts the `agreement` probes of `measure` and `state` attributes apart (recorded,
+never warned on); `--attribute-category descriptive --attribute-category time` keeps only those
+validation judges (other kinds are kept).
 `record` adds a result only when `sql_executed` is the probe's SQL with its placeholders filled,
 every date placeholder the same day, the columns the probe's, no cell of a contact shape and the
 counts consistent (`ref_keys` 0, an empty read, is refused); the same probe, partitions and run

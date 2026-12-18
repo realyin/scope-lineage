@@ -157,3 +157,53 @@ def run(sql: str, tables: dict[str, tuple[dict[str, str], list[tuple]]],
     cursor = connection.execute(lite)
     names = [d[0] for d in cursor.description]
     return [dict(zip(names, row)) for row in cursor.fetchall()]
+
+
+# ------------------------------------------------------------------ the second version's kinds
+
+
+def v2_change(found: dict) -> None:
+    """The catalog of the second version's tests: ``t_a3`` (another table of ``c_a``) spells
+    ``a_no`` as ``a_key`` and binds ``status`` (descriptive) and ``bal`` (a measure) as
+    ``t_a`` does; ``t_b`` holds ``c_no`` (unique only per ``c_a``), carrying ``rel:b_of_c``
+    (one ``c_b`` per ``c_c``), and repeats ``status`` of the ``c_a`` its ``a_no`` names;
+    ``code:dict`` picks its rows of ``t_dict`` by ``grp``; two ``unique`` constraints."""
+    concept = next(c for c in found["concepts/d.json"]["concepts"] if c["id"] == "concept:c_a")
+    concept["attributes"][0]["category"] = "descriptive"
+    concept["attributes"].append(_attribute("c_a", "bal", category="measure"))
+    found["code_sets.json"]["code_sets"][2]["lookup"]["filter"] = {"grp": "G1"}
+    found["relations.json"]["relations"].append(
+        {"id": "rel:b_of_c", "kind": "association", "from": "concept:c_b", "to": "concept:c_c",
+         "name": "of", "cardinality": {"from": "0..1", "to": "1"}})
+    found["constraints.json"] = {"constraints": [
+        {"id": "cons:a_unique", "kind": "unique", "on": "id:a_no", "expression": "one a per a_no",
+         "strength": "hard"},
+        {"id": "cons:status_unique", "kind": "unique", "on": "attr:c_a.status",
+         "expression": "no two share a status", "strength": "soft"}]}
+    t_a = representation(found, "demo_dwd.t_a")
+    t_a["bindings"].append({"column": "bal", "to": "attribute", "ref": "attr:c_a.bal"})
+    t_b = representation(found, "demo_dwd.t_b")
+    t_b["bindings"] += [
+        {"column": "c_no", "to": "foreign_identifier", "ref": "id:c_no"},
+        {"column": "a_status", "to": "foreign_attribute", "ref": "attr:c_a.status", "via": "a_no"}]
+    found["mapping/d.json"]["representations"].append(
+        {"table": "demo_dwd.t_a3", "concept": "concept:c_a", "kind": "extension",
+         "grain": {"identifiers": ["id:a_no"], "source": "inferred"}, "time": "snapshot",
+         "table_status": "active", "bindings": [
+             {"column": "a_key", "to": "identifier", "ref": "id:a_no"},
+             {"column": "status", "to": "attribute", "ref": "attr:c_a.status"},
+             {"column": "bal", "to": "attribute", "ref": "attr:c_a.bal"},
+             {"column": "dt", "to": "technical"}]})
+
+
+V2_FACTS = {
+    **FACTS,
+    "demo_dwd.t_a": TableFacts({**FACTS["demo_dwd.t_a"].columns, "bal": "decimal(12,4)"},
+                               frozenset({"dt"})),
+    "demo_dwd.t_b": TableFacts({**FACTS["demo_dwd.t_b"].columns, "c_no": "string",
+                                "a_status": "string"}, frozenset({"dt"})),
+    "demo_dwd.t_a3": TableFacts({"a_key": "bigint", "status": "string", "bal": "decimal(10,2)",
+                                 "dt": "string"}, frozenset({"dt"})),
+    "demo_dwd.t_dict": TableFacts({"cd": "string", "nm": "string", "grp": "string",
+                                   "dt": "string"}, frozenset({"dt"})),
+}

@@ -10,8 +10,8 @@ resolves its ``about`` to the same SQL inputs (``probes.resolve``).
 
 ``catalog build`` carries the entries into ``ontology.json`` (``observations``, each with its
 ``state``); ``catalog validate`` reads the latest current entry of each probe against the
-catalog as it is now and warns on a logical contradiction only -- never on a share or a
-threshold:
+catalog as it is now and warns on all or nothing -- never on a share or a threshold. Most
+warnings are a contradiction; those that may also mean something else say what:
 
 - ``observed_no_match``: a reference found keys and reference keys, and none of them match;
 - ``observed_cardinality_contradicted``: a fanout found a key held by more than one instance
@@ -23,6 +23,16 @@ threshold:
   so this is no contradiction by itself;
 - ``observed_code_unlisted``: a column whose values are the codes of listed code sets holds
   a value none of them lists;
+- ``observed_spellings_disjoint``: an overlap found keys in a column bound as an identifier
+  and keys in the tables that spell it another way, and none of them match -- a wrong
+  binding, or tables holding disjoint instances of the identifier;
+- ``observed_code_not_in_lookup``: a column whose values are the codes of looked-up code sets
+  holds a value no row of the dictionary tables (filter applied, every partition up to the
+  day) has as its code -- or the dictionary lost old codes with partitions removed;
+- ``observed_attribute_values_disagree``: two columns bound to one ``descriptive`` or
+  ``time`` attribute of the same instances hold equal values on none of the instances read in
+  both, and different ones on some -- or the two tables hold values of different moments
+  (the category is a rough proxy for values that do not move with the day);
 - ``observation_stale``: the catalog resolves the probe differently now, and no current
   observation of the same check (kind, table, column) has been recorded since.
 
@@ -38,7 +48,7 @@ import re
 from collections.abc import Mapping
 
 from .model import OBSERVATIONS_FILE, OBSERVATIONS_SCHEMA, Catalog, Finding
-from .probes import COLUMNS, VALUE_ROWS, _View, resolve
+from .probes import COLUMNS, VALUE_ROWS, WARNING_CATEGORIES, _View, resolve
 
 __all__ = ["OBSERVATIONS_FILE", "OBSERVATIONS_SCHEMA", "add_observation", "dump", "entries",
            "observation_findings", "result_of", "splits_partitions", "with_states"]
@@ -138,7 +148,16 @@ def _grain(c: Mapping) -> str | None:
     return None
 
 
-_CONSISTENT = {"reference": _reference, "fanout": _fanout, "grain": _grain}
+def _agreement(c: Mapping) -> str | None:
+    if c["rows"] < 1:
+        return "rows must be at least 1: no instance read in both tables proves nothing"
+    if c["both_null"] + c["one_null"] + c["equal"] + c["differ"] != c["rows"]:
+        return "both_null, one_null, equal and differ do not add up to rows"
+    return None
+
+
+_CONSISTENT = {"reference": _reference, "fanout": _fanout, "grain": _grain,
+               "overlap": _reference, "lookup": _reference, "agreement": _agreement}
 
 
 def _values(rows: list) -> dict | str:
@@ -281,7 +300,8 @@ def _where(observation: Mapping) -> str:
 
 
 def _partitions_text(observation: Mapping) -> str:
-    read = [f"{p['table']}.{p['column']}={p['value']}" for p in observation["partitions"]]
+    read = [f"{p['table']}.{p['column']}{p.get('op', '=')}{p['value']}"
+            for p in observation["partitions"]]
     return ", ".join(read) if read else "every partition"
 
 
@@ -309,8 +329,17 @@ def _no_match(view, observation) -> list[Finding]:
     return [Finding(
         "observed_no_match", None, f"{about['table']}.{about['column']}",
         f"none of its {r['keys']} key(s) is among the {r['ref_keys']} key(s) of "
-        f"{references} ({_where(observation)}{_whole(observation)}): the column may not "
-        f"hold {about['identifier']}; read its binding")]
+        f"{references} ({_where(observation)}{_whole(observation)}{_per_text(about)}): the "
+        f"column may not hold {about['identifier']}; read its binding")]
+
+
+def _per_text(about: Mapping) -> str:
+    """How a key of an identifier unique only per another was compared (none without)."""
+    if not about.get("per"):
+        return ""
+    own = ", ".join(f"{about['table']}.{c}" for c in about["per"])
+    return (f"; each key compared with its parent {own} alongside: a key naming an instance "
+            "under another parent than the row's does not match either")
 
 
 def _contradicted(view, observation) -> list[Finding]:
@@ -413,9 +442,68 @@ def _unlisted(view, observation) -> list[Finding]:
         f"{shown}{more} ({_where(observation)}{_whole(observation)}{partial})")]
 
 
+def _disjoint(view, observation) -> list[Finding]:
+    r, about = observation["result"], observation["about"]
+    if not (r["keys"] > 0 and r["ref_keys"] > 0 and r["matched_keys"] == 0):
+        return []
+    references = ", ".join(f"{e['table']}.{e['column']}" for e in about["reference"])
+    return [Finding(
+        "observed_spellings_disjoint", None, f"{about['table']}.{about['column']}",
+        f"none of its {r['keys']} key(s) is among the {r['ref_keys']} key(s) of {references} "
+        f"({_where(observation)}{_whole(observation)}{_per_text(about)}), which bind "
+        f"{about['identifier']} under another name: the two columns are bound to one "
+        "identifier and share no value. Either one of the bindings is wrong, or the tables "
+        "hold disjoint instances of it (two sources, say); this alone is no contradiction")]
+
+
+def _not_in_lookup(view, observation) -> list[Finding]:
+    r, about = observation["result"], observation["about"]
+    if not (r["keys"] > 0 and r["ref_keys"] > 0 and r["matched_keys"] < r["keys"]):
+        return []
+    dictionaries = "; ".join(
+        f"{e['table']}.{e['column']}"
+        + (f" where {', '.join(f'{k} = {v!r}' for k, v in e['filter'].items())}"
+           if e["filter"] else "")
+        for e in about["lookup"])
+    missing = r["keys"] - r["matched_keys"]
+    return [Finding(
+        "observed_code_not_in_lookup", None, f"{about['table']}.{about['column']}",
+        f"{missing} of its {r['keys']} value(s) ({r['non_null'] - r['matched_rows']} row(s)) "
+        f"are no code of {dictionaries} ({r['ref_keys']} code(s); {_where(observation)}"
+        f"{_whole(observation)}): looking them up finds nothing; the column's code_values "
+        "probe lists its values. The dictionary was read up to the day: it holds every code "
+        "only when each partition is whole or none has been removed; a dictionary loading "
+        "each day's changes with old partitions removed lacks old codes")]
+
+
+def _disagree(view, observation) -> list[Finding]:
+    """Only descriptive and time attributes: the category is a proxy for "does not move with
+    the day". Two tables loaded at different hours can disagree on every instance's balance
+    or state; a time attribute that moves every day (a last-update time) can too, so this
+    may also fire on a catalog the data agrees with."""
+    r, about = observation["result"], observation["about"]
+    if not (r["equal"] == 0 and r["differ"] > 0):
+        return []
+    entry = view.index.get(about["attribute"])
+    if entry is None or entry.type != "attribute" or entry.obj.get("category") not in WARNING_CATEGORIES:
+        return []
+    against = about["against"]
+    return [Finding(
+        "observed_attribute_values_disagree", None, f"{about['table']}.{about['column']}",
+        f"equals {against['table']}.{against['column']} on none of the {r['rows']} row(s) "
+        f"joined on ({', '.join(about['key'])}) = ({', '.join(against['key'])}): "
+        f"{r['differ']} differ, {r['one_null']} NULL on one side, {r['both_null']} on both "
+        f"({_where(observation)}{_whole(observation)}); both are bound to "
+        f"{about['attribute']} ({entry.obj['category']}) of one instance: one may hold another "
+        "format or meaning, or the two tables hold values of different moments")]
+
+
 _RULES = {
     "reference": _no_match,
     "fanout": _contradicted,
     "grain": _duplicates,
     "code_values": _unlisted,
+    "overlap": _disjoint,
+    "lookup": _not_in_lookup,
+    "agreement": _disagree,
 }
