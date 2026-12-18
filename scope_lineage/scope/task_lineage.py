@@ -385,6 +385,34 @@ def _gaps_marked_for_recovered_syntax(
     return gaps
 
 
+def _apply_use_database(trees: list) -> None:
+    """Qualify unqualified relation names with the script's current ``USE`` database.
+
+    Spark/Hive ``USE db`` changes the session database for later statements. Without
+    applying it here, ``USE tmp; CREATE TABLE t ...`` and a later ``FROM tmp.t`` are
+    two different table states, and ``source_state`` cannot connect them. ``USE``
+    itself stays an ignored control statement; only later statements inherit the db.
+    CTE references (which are also ``exp.Table`` nodes) must stay unqualified.
+    """
+    current_db: str | None = None
+    for tree in trees:
+        if tree is None:
+            continue
+        if isinstance(tree, exp.Use):
+            if tree.args.get("kind") is None and isinstance(tree.this, exp.Table):
+                current_db = _qualified_table(tree.this)
+            continue
+        if not current_db:
+            continue
+        cte_names = {cte.alias_or_name.lower() for cte in tree.find_all(exp.CTE)}
+        for table in tree.find_all(exp.Table):
+            if table.args.get("db") is not None or table.args.get("catalog") is not None:
+                continue
+            if table.name.lower() in cte_names:
+                continue
+            table.set("db", exp.to_identifier(current_db))
+
+
 def _parse_script_trees(
     sql: str, *, strip_comments: bool = False, redact_comments: bool = True
 ) -> tuple[list, list[str], list[str]]:
@@ -401,6 +429,7 @@ def _parse_script_trees(
     )
     normalized, quoted_identifiers = repair_keyword_identifiers(ctas_repaired_sql)
     trees = sqlglot.parse(normalized, dialect=DIALECT, **PARSE_OPTS)
+    _apply_use_database(trees)
     for parsed in trees:
         if strip_comments:
             strip_sql_comments(parsed)
