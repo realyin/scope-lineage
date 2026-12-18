@@ -22,6 +22,8 @@ from .scope_types import (
     ScopeLineageResult,
 )
 from .ctas_missing_as import repair_ctas_missing_as
+from .hive_variables import substitute_hive_variables
+from .hive_window_functions import repair_two_arg_window_functions
 from .keyword_identifiers import repair_keyword_identifiers
 from .spliced_parameters import quote_spliced_parameters
 from .multi_insert import MultiTableInsert, split_multi_table_inserts
@@ -385,32 +387,64 @@ def _gaps_marked_for_recovered_syntax(
     return gaps
 
 
+def _apply_use_database(trees: list) -> None:
+    """Qualify unqualified relation names with the script's current ``USE`` database.
+
+    Spark/Hive ``USE db`` changes the session database for later statements. Without
+    applying it here, ``USE tmp; CREATE TABLE t ...`` and a later ``FROM tmp.t`` are
+    two different table states, and ``source_state`` cannot connect them. ``USE``
+    itself stays an ignored control statement; only later statements inherit the db.
+    CTE references (which are also ``exp.Table`` nodes) must stay unqualified.
+    """
+    current_db: str | None = None
+    for tree in trees:
+        if tree is None:
+            continue
+        if isinstance(tree, exp.Use):
+            if tree.args.get("kind") is None and isinstance(tree.this, exp.Table):
+                current_db = _qualified_table(tree.this)
+            continue
+        if not current_db:
+            continue
+        cte_names = {cte.alias_or_name.lower() for cte in tree.find_all(exp.CTE)}
+        for table in tree.find_all(exp.Table):
+            if table.args.get("db") is not None or table.args.get("catalog") is not None:
+                continue
+            if table.name.lower() in cte_names:
+                continue
+            table.set("db", exp.to_identifier(current_db))
+
+
 def _parse_script_trees(
     sql: str, *, strip_comments: bool = False, redact_comments: bool = True
-) -> tuple[list, list[str], list[str]]:
+) -> tuple[list, list[str], list[str], tuple[str, ...], tuple[str, ...]]:
     """The script's statement ASTs, plus what had to be repaired to get them.
 
-    Both repairs are text-level and are disclosed to the caller rather than applied
-    silently; neither costs the script its comments, which is why the strip below is the
+    Repairs are text-level and are disclosed to the caller rather than applied
+    silently; none costs the script its comments, which is why the strip below is the
     only thing that removes them. Stripping happens here, once, on trees this module owns:
     ``parse_scope_lineage`` deliberately leaves a caller-supplied tree alone, so a tree
     handed to it later must already be clean.
     """
+    sql, session_variables = substitute_hive_variables(sql)
+    sql, window_repairs = repair_two_arg_window_functions(sql)
     ctas_repaired_sql, ctas_repairs = repair_ctas_missing_as(
         _normalize_directory_insert_sql(sql)
     )
     normalized, quoted_identifiers = repair_keyword_identifiers(ctas_repaired_sql)
     trees = sqlglot.parse(normalized, dialect=DIALECT, **PARSE_OPTS)
+    _apply_use_database(trees)
     for parsed in trees:
         if strip_comments:
             strip_sql_comments(parsed)
         elif redact_comments:
             redact_sql_comments(parsed)
-    return trees, ctas_repairs, quoted_identifiers
+    return trees, ctas_repairs, quoted_identifiers, session_variables, window_repairs
 
 
 def _repair_disclosure_warnings(
-    ctas_repairs: list[str], quoted_identifiers: list[str], parameter_names=()
+    ctas_repairs: list[str], quoted_identifiers: list[str], parameter_names=(),
+    session_variables=(), window_repairs=(),
 ) -> list[dict]:
     """Declare each text-level repair `_parse_script_trees` had to make.
 
@@ -444,6 +478,24 @@ def _repair_disclosure_warnings(
             "msg": (
                 "quoted names with a run parameter spliced into them to parse the script: "
                 + ", ".join(parameter_names)
+            ),
+        })
+    if session_variables:
+        warnings.append({
+            "type": "hive_variables_substituted",
+            "scope": "TASK",
+            "msg": (
+                "substituted Hive SET variables to resolve table/expression names: "
+                + ", ".join(session_variables)
+            ),
+        })
+    if window_repairs:
+        warnings.append({
+            "type": "hive_window_arguments_normalized_for_parse",
+            "scope": "TASK",
+            "msg": (
+                "removed the legacy second boolean argument from Hive window functions "
+                "for parsing: " + ", ".join(window_repairs)
             ),
         })
     return warnings
@@ -549,7 +601,7 @@ def _parse_task_lineage(
     redact_comments: bool = True,
 ) -> TaskLineageResult:
     """The script walk itself, inside whatever expansion allowance the caller set."""
-    trees, ctas_repairs, quoted_identifiers = _parse_script_trees(
+    trees, ctas_repairs, quoted_identifiers, session_variables, window_repairs = _parse_script_trees(
         sql, strip_comments=strip_comments, redact_comments=redact_comments
     )
     syntax_status, syntax_errors = _syntax_status(sql)
@@ -557,7 +609,8 @@ def _parse_task_lineage(
     statements: list[dict] = []
     statement_lineage: dict[str, object] = {}
     warnings: list[dict] = _repair_disclosure_warnings(
-        ctas_repairs, quoted_identifiers, quote_spliced_parameters(sql)[1]
+        ctas_repairs, quoted_identifiers, quote_spliced_parameters(sql)[1],
+        session_variables=session_variables, window_repairs=window_repairs,
     )
     gaps: list[dict] = []
     multi_inserts = split_multi_table_inserts(sql)[1]
@@ -879,7 +932,7 @@ def _statement_record(
         category = (
             "relation_mutation"
             if _is_modeled_drop(tree)
-            else _statement_category(kind)
+            else _statement_category(kind, tree)
         )
     return {
         "statement_id": statement_id,

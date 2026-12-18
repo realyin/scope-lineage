@@ -55,12 +55,50 @@ def _name_part(part: exp.Expression) -> str:
     return part.name
 
 
-UNBOUND_PARAMETER = re.compile(r"\$\{(\w+)\}")
-
-
 def unbound_table_parameters(table: str) -> list[str]:
-    """The run parameters a table id still holds, in order."""
-    return list(dict.fromkeys(UNBOUND_PARAMETER.findall(table or "")))
+    """The run parameters a table id still holds, in order.
+
+    A parameter name may be a simple name or a scheduler expression such as
+    ``${clock.format("yyyyMMdd")}``; scan balanced braces rather than matching ``\\w+``,
+    so the whole expression is reported and two different expressions do not collapse
+    into one parameter.
+    """
+    text = table or ""
+    found: list[str] = []
+    cursor = 0
+    while True:
+        start = text.find("${", cursor)
+        if start < 0:
+            break
+        depth = 1
+        quote: str | None = None
+        escaped = False
+        end = start + 2
+        while end < len(text):
+            ch = text[end]
+            if quote is not None:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == quote:
+                    quote = None
+            elif ch in ("'", '"'):
+                quote = ch
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            end += 1
+        if end >= len(text):
+            break
+        inner = text[start + 2 : end]
+        if inner and inner not in found:
+            found.append(inner)
+        cursor = end + 1
+    return found
 
 
 def _qualified_table(t: exp.Table) -> str:
