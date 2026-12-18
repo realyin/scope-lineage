@@ -109,6 +109,10 @@ packet with `"kind": "source"` and `readers` in `packet.json`, and a `packet.md`
 - section 1 is its metadata, sections 2, 3 and 4.1–4.3 are empty, and 4.4 lists the tasks that read it;
 - section 6, "tasks that read it", lists per reader the columns it reads, the reader's filter / join / dedup rules on
   this table, and the columns the reader writes from it (traced through subqueries and CTEs to the source column).
+  A task that reads the table in several statements is one reader: its 读到的列 (`read_columns`) are the columns
+  every one of those statements reads, their usages merged the way 第 3 节 merges statements (first seen first, each
+  usage once), and its 读法 (`role_in_task`) is the most specific role any of them gives the table, in the order of
+  the profile's `inputs[].role_in_task` (4.4's `roles` lists them all).
   These are the reader's own conditions, not the source table's scope. A condition the reader puts on one of this
   table's columns only above a ranking / LIMIT layer (its own packet's 4.2 notes 「作用于选行层之后的中间结果」) is
   listed too: its 本表的列 cell reads 「—（见说明）」, `readers[].rules[]` carries `columns_after_row_selection`, and
