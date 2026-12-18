@@ -63,6 +63,21 @@
   `observations.json` holding an observation of a new kind needs this version or later: an earlier tool reports it
   as a schema error, so everyone recording into or building one catalog upgrades together. A catalog with no
   `observations.json` builds and validates exactly as before.
+- **New (catalog): readers show the recorded data checks.** The pages, `catalog context`, `catalog query` (JSON)
+  and the browsing service now show the latest current observation of each probe -- the one `catalog validate`
+  judges -- with the partitions read and the run date: a table's grain (keys repeating inside a partition, or
+  only across a partition column read whole), each carrying column's keys found in the reference tables and keys
+  held by several holders, a code column's values with 「清单没有」 on a value no listed set has (validate's own
+  judgement), each foreign key on the identifier page. Facts and their strict consequences only (rows an INNER
+  JOIN cannot meet, keys meeting several rows), never what SQL to write. A stale observation, a kind no reader
+  knows and a malformed result are never shown; `governance.md` counts them. `fk_without_relation` ends with the
+  observed share of a column a reference probe checked.
+  The new kinds (`overlap`, `lookup`, `agreement`) are counted on `governance.md`, not shown yet; a key compared
+  with its parent's column says so.
+  **Upgrading:** a catalog with recorded observations (`observations.json`) gets new lines and `observed` keys in
+  its pages, query answers and the service pages after upgrade, and **`catalog context` -- the pack the ask agent
+  reads -- shows the observations** (facts and where they were read, no advice); `fk_without_relation` messages
+  gain a tail. A catalog with none renders, packs, answers and validates byte for byte as before.
 
 ## 0.30.0
 - **Upgrading: rebuild table cards with `--schema`, rebuild packets, then re-stamp what turns `packet_stale`.** A few

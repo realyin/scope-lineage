@@ -50,8 +50,9 @@ from collections.abc import Mapping
 from .model import OBSERVATIONS_FILE, OBSERVATIONS_SCHEMA, Catalog, Finding
 from .probes import COLUMNS, VALUE_ROWS, WARNING_CATEGORIES, _View, resolve
 
-__all__ = ["OBSERVATIONS_FILE", "OBSERVATIONS_SCHEMA", "add_observation", "dump", "entries",
-           "observation_findings", "result_of", "splits_partitions", "with_states"]
+__all__ = ["OBSERVATIONS_FILE", "OBSERVATIONS_SCHEMA", "add_observation", "code_judge", "dump",
+           "entries", "latest_current", "observation_findings", "result_of", "splits_partitions",
+           "unlisted_values", "with_states"]
 LIST_KEY = "observations"
 MAX_VALUES = VALUE_ROWS - 1
 _SHOWN = 10
@@ -253,6 +254,17 @@ def with_states(document: Mapping, observations: list[dict]) -> list[dict]:
     return found
 
 
+def latest_current(stated: list[dict]) -> dict[str, dict]:
+    """``{probe: its latest current observation}`` -- the one observation of a probe that
+    ``catalog validate`` judges and every reader shows (``catalog.observed``): latest by the
+    day its partitions hold, then by run date (``_order``)."""
+    latest: dict[str, dict] = {}
+    for observation in sorted(stated, key=_order):
+        if observation.get("state") == "current":
+            latest[observation["probe"]] = observation  # oldest first: the last one is the latest
+    return latest
+
+
 def check_of(observation: Mapping) -> tuple:
     """What an observation checks whatever its SQL inputs: kind, table and column. A stale
     observation is superseded once a current one of the same check is recorded."""
@@ -278,17 +290,15 @@ def observation_findings(catalog: Catalog) -> list[Finding]:
     from .build import _lists
 
     view = _View(_lists(catalog))
-    latest: dict[str, dict] = {}
     findings = []
     stale = set()
     checked = {check_of(o) for o in stated if o["state"] == "current"}
     for observation in stated:
-        if observation["state"] == "stale":
-            if observation["probe"] not in stale and check_of(observation) not in checked:
-                stale.add(observation["probe"])
-                findings.append(_stale(observation))
-            continue
-        latest[observation["probe"]] = observation  # sorted: the last one is the latest
+        if observation["state"] == "stale" and observation["probe"] not in stale \
+                and check_of(observation) not in checked:
+            stale.add(observation["probe"])
+            findings.append(_stale(observation))
+    latest = latest_current(stated)
     for probe in sorted(latest):
         observation = latest[probe]
         findings += _RULES[observation["kind"]](view, observation)
@@ -424,13 +434,28 @@ def judged_code_sets(view, table: str, column: str) -> list[dict] | None:
     return sets
 
 
+def unlisted_values(view, table: str, column: str, values: list) -> list | None:
+    """The values read (``{value, cnt}``) that no code set of the column lists, in the order
+    read, or None when the column is not judged (``judged_code_sets``). ``catalog validate``
+    and every reader judge with this one function."""
+    sets = judged_code_sets(view, table, column)
+    if sets is None:
+        return None
+    listed = {str(v["value"]) for s in sets for v in s["values"]}
+    return [v for v in values if v["value"] not in listed]
+
+
+def code_judge(document: Mapping):
+    """``(table, column, values) -> unlisted_values`` over a built document's lists."""
+    view = _View(document)
+    return lambda table, column, values: unlisted_values(view, table, column, values)
+
+
 def _unlisted(view, observation) -> list[Finding]:
     about = observation["about"]
+    unlisted = unlisted_values(view, about["table"], about["column"],
+                               observation["result"]["values"])
     sets = judged_code_sets(view, about["table"], about["column"])
-    if sets is None:
-        return []
-    listed = {str(v["value"]) for s in sets for v in s["values"]}
-    unlisted = [v for v in observation["result"]["values"] if v["value"] not in listed]
     if not unlisted:
         return []
     shown = ", ".join(f"{v['value']!r} ({v['cnt']} row(s))" for v in unlisted[:_SHOWN])

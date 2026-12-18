@@ -559,7 +559,7 @@ scope-lineage catalog validate examples/catalog-demo --json
 | `grain_identifier_unbound` | 表现表的 grain 写了一个本表没有任何列绑定的标识（`identifier` 或 `foreign_identifier`）；不检查它是谁的标识，汇总表的粒度本来就可能是别的概念的标识 |
 | `self_reference_relation_unnamed` | 自关联列没写 `relation`，而该概念有两条或更多自关联——说不清它实现哪一条，会被归给每一条 |
 | `relation_cardinality_reversed` | 关系（association / composition，非自关联）的基数与承载它的外部标识正好相反：A 的表绑了 B 的标识、B 的表没绑 A 的，说明每个 A 只对应一个 B，基数却写 A 端「1 / 0..1」、B 端「0..* / 1..*」。绑定写了 `relation` 时只看指名这条关系的绑定。外部标识只在「一」那侧（宽表里的「最近一条某某」）时也会报，读定义判 |
-| `fk_without_relation` | 某列持有另一个概念的标识（`foreign_identifier`，没写 `relation`），两个概念都有表，却没有任何关系（含事件的参与）连着它们——它能承载的关系一条都没有（角色的表可绑承担者的标识，标识也指名以其概念为承担者的角色）。一对概念一条，列出这些列。指向本概念另一实例的列、事件表的列（`catalog_check` 管：指向实体 / 角色的是 `missing_participant`，指向另一个事件的是 `event_reference_without_relation`）不报。该不该建关系由起草者判断 |
+| `fk_without_relation` | 某列持有另一个概念的标识（`foreign_identifier`，没写 `relation`），两个概念都有表，却没有任何关系（含事件的参与）连着它们——它能承载的关系一条都没有（角色的表可绑承担者的标识，标识也指名以其概念为承担者的角色）。一对概念一条，列出这些列。指向本概念另一实例的列、事件表的列（`catalog_check` 管：指向实体 / 角色的是 `missing_participant`，指向另一个事件的是 `event_reference_without_relation`）不报。该不该建关系由起草者判断。某列有 current 的 `reference` 观测时，消息末尾附「; observed: 表.列: m of k key(s) found in …, u of n row(s) read not found (分区, run 执行日)」——只是数字，不是结论；没有观测时文字不变 |
 | `duplicate_attribute_name` | 同一概念有两个以上属性名称相同（NFKC、去首尾空白后完全相同）。一组一条，列出 id、绑定的表、定义是否相同。只报，不建议合并或改名 |
 | `unknown_file` | 布局里没有的文件；已忽略 |
 | `observed_no_match` | `reference` 观测里该列有键、同一天读的参照表也有键，却一个都对不上：这一列可能不是所绑的那个标识 |
@@ -850,6 +850,34 @@ scope-lineage catalog probes drop-stale catalog/
 （validate 读剩下的），手工加或改条目就绕过了 `record` 的检查；不符合 schema 的文件是目录错误，会挡住
 `build`。备注或 `--by` 有联系方式形状时 `record` 拒收。有观测时 `ontology.json` 带着从数据读来的行数和
 取值——它和目录一样是私有的。
+
+### 观测在哪里给读者看
+
+读者（页面、`catalog context`、`catalog query`、浏览服务）对每个探针只看**最新一条 current** 观测，
+与 `catalog validate` 判的是同一条（同一个函数 `latest_current` 选出）；每处都写出读的分区与执行日
+（「dt=20240131，2024-02-01 执行」，整读的分区列另写「整读 src」）。**stale 观测一律不显示**：它的 SQL
+已不是目录现在会生成的那条，数字回答的是另一个问题；只在 `governance.md` 末尾「数据核对」一节数出当前几条、
+涉及几个核对、其中几个页面还不显示、过期几条。
+
+只写事实、出处，和只由数字本身就成立的后果，**不写该怎么写 SQL**。所有数字只说读到的那部分（「读到的 N 行」）：
+找不到、重复、被共用是事实；没有找不到、没有重复只说明那一次读取，文字里写明。
+
+| 位置 | 显示什么 |
+| --- | --- |
+| 概念页表现表的「粒度」 | 末尾加「；数据核对：按（键列）有 p/k 个键在读到的一个分区里不止一行」，或「出现在整读的 X 的不止一个取值下，读到的一个分区里不重复」，或「都只有一行（只说明读到的分区）」；拉链表、状态历史表与其他表写法相同 |
+| 概念页关系之后「承载列的数据核对」 | 每条关系、每个有核对的承载列一行：键在参照表里找得到几个（比例向下取一位小数：没全找到不会写成 100%，找到一个以上不会写成 0.0%，写「不到 0.1%」）、读到的行里几行找不到（其中键为空几行）；参照表不止一张时写「（合起来）」；一个都找不到时写「这一列可能不是这个标识」（与 validate 的 observed_no_match 同一判断）；全部找得到时写「（只说明读到的分区）」；一个键被几个持有方持有；键连同父列（`per`）或范围列（`by`）一起比时写「连同父列 p 一起比」，INNER JOIN 一句也带上 |
+| `code_sets.md`「数据中的取值」 | 每个存该码值集的码、有核对的列：取值与行数、空值行数；清单里没有的取值标「清单没有」，判据就是 `catalog validate` 的 observed_code_unlisted 用的那个函数；不判的列（存含义、经 `code_map`、查表、多个绑定）注明不逐个对照；只读了前 50 个取值时写明 |
+| `identifiers.md`「数据核对」 | 该标识每个外部标识列的参照命中 |
+| `catalog context` | 表的 `grain.observed`、每个关联列的 `observed.reference` / `observed.fanout`（JSON 只给数字，每类一个列表）；文字版在粒度行、关联列下各加一行「数据核对：…（核对读的是 …）」，只写严格成立的后果：在读到的分区里，找不到的那些行与参照表做 INNER JOIN 连不上（参照表不止一张时：与其中任何一张都连不上，只连一张时连不上的至少这么多）；可关联的表里没核对的那几张写明没核对；被多个持有方共用的键从对端连过来各对上不止一行；分区里就重复的键，按粒度当作一行一个键会重复。两表关联的「每个关联键一行」后面，若那一侧的粒度核对读到重复，附「（数据核对：有 p/k 个键不止一行，见上）」 |
+| `catalog query`（JSON） | 表的 `observed.grain`；列的 `observed.reference` / `fanout` / `code_values`（判的列带 `unlisted`）。文字版不变 |
+| 浏览服务 | 关系详情的外键列（持有方写概念名）、表页「关联」、概览的「粒度」、列表的「含义」列用同样的文字（`static/checks.js`，与 Python 一侧用同一份用例文件测）显示上面这些 |
+
+没有观测、观测为空、只有 stale 观测、或只有读者还不认识的核对类时，以上输出（除 `governance.md` 的计数一节外）
+与以前逐字节相同（测试拿 0.30.0 的输出摘要比）；有观测时只增加（JSON 多 `observed` 键、文字多行或行末多一段）。
+例外一处：问数 Agent 的工具结果超过 20 万字符会被截断，多表的大取数包加上核对行后可能越线，截断处随之移动。
+读者能显示什么按类登记（`catalog.observed.KINDS`：结果的键、文字交代了的 `about` 键与分区过滤写法）。
+没登记的类（`overlap`、`lookup`、`agreement` 列为暂不显示）、带别的 `about` 键或分区过滤的、数字互相矛盾的记录，
+只在治理页计数，不显示，不报错。读到当天为止的分区照记录写（`dt<=20240131`）。
 
 ## 页面：`catalog render`
 

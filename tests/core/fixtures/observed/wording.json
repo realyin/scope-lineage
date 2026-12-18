@@ -1,0 +1,515 @@
+{
+ "about": "Input summary -> expected words, for scope_lineage.catalog.observed (Python) and service static/checks.js (JS); tests on both sides read this file.",
+ "cases": [
+  {
+   "words": "rate",
+   "summary": {
+    "part": 6,
+    "whole": 8
+   },
+   "text": "75.0%"
+  },
+  {
+   "words": "rate",
+   "summary": {
+    "part": 1999,
+    "whole": 2000
+   },
+   "text": "99.9%"
+  },
+  {
+   "words": "rate",
+   "summary": {
+    "part": 2000,
+    "whole": 2000
+   },
+   "text": "100%"
+  },
+  {
+   "words": "rate",
+   "summary": {
+    "part": 1,
+    "whole": 45000
+   },
+   "text": "不到 0.1%"
+  },
+  {
+   "words": "rate",
+   "summary": {
+    "part": 0,
+    "whole": 3
+   },
+   "text": "0.0%"
+  },
+  {
+   "words": "rate",
+   "summary": {
+    "part": 0,
+    "whole": 0
+   },
+   "text": "—"
+  },
+  {
+   "words": "when",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ]
+   },
+   "text": "dt=20240131，2024-02-01 执行"
+  },
+  {
+   "words": "when",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [],
+    "read_whole": [
+     "src"
+    ]
+   },
+   "text": "不分区，2024-02-01 执行，整读 src"
+  },
+  {
+   "words": "reference",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "found_in": [
+     "demo_dwd.t_a.a_no"
+    ],
+    "rows": 10,
+    "null_rows": 1,
+    "keys": 8,
+    "matched_keys": 6,
+    "matched_rows": 7,
+    "ref_keys": 20,
+    "unmatched_rows": 3
+   },
+   "text": "6/8 个键在 demo_dwd.t_a.a_no 里找得到（75.0%）；读到的 10 行里 3 行找不到（其中键为空 1 行）"
+  },
+  {
+   "words": "reference",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "found_in": [
+     "demo_dwd.t_a.a_no"
+    ],
+    "rows": 10,
+    "null_rows": 0,
+    "keys": 8,
+    "matched_keys": 6,
+    "matched_rows": 10,
+    "ref_keys": 20,
+    "unmatched_rows": 0
+   },
+   "text": "6/8 个键在 demo_dwd.t_a.a_no 里找得到（75.0%）；读到的 10 行全部找得到（只说明读到的分区）"
+  },
+  {
+   "words": "reference",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "found_in": [
+     "demo_dwd.t_a.a_no",
+     "demo_dwd.t_a2.a_no"
+    ],
+    "rows": 10,
+    "null_rows": 1,
+    "keys": 8,
+    "matched_keys": 6,
+    "matched_rows": 7,
+    "ref_keys": 20,
+    "unmatched_rows": 3
+   },
+   "text": "6/8 个键在 demo_dwd.t_a.a_no、demo_dwd.t_a2.a_no（合起来）里找得到（75.0%）；读到的 10 行里 3 行找不到（其中键为空 1 行）"
+  },
+  {
+   "words": "reference",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "found_in": [
+     "demo_dwd.t_a.a_no"
+    ],
+    "rows": 10,
+    "null_rows": 1,
+    "keys": 8,
+    "matched_keys": 0,
+    "matched_rows": 0,
+    "ref_keys": 20,
+    "unmatched_rows": 10
+   },
+   "text": "读到的 10 行、8 个键在 demo_dwd.t_a.a_no 里一个都找不到：这一列可能不是这个标识（catalog validate 报 observed_no_match）"
+  },
+  {
+   "words": "reference",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "found_in": [
+     "demo_dwd.t_a.a_no"
+    ],
+    "rows": 10,
+    "null_rows": 1,
+    "keys": 8,
+    "matched_keys": 6,
+    "matched_rows": 7,
+    "ref_keys": 20,
+    "unmatched_rows": 3,
+    "by": [
+     "org_cd"
+    ]
+   },
+   "text": "6/8 个键（连同 org_cd 一起比）在 demo_dwd.t_a.a_no 里找得到（75.0%）；读到的 10 行里 3 行找不到（其中键为空 1 行）"
+  },
+  {
+   "words": "reference",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "found_in": [
+     "demo_dwd.t_a.a_no"
+    ],
+    "rows": 10,
+    "null_rows": 10,
+    "keys": 0,
+    "matched_keys": 0,
+    "matched_rows": 0,
+    "ref_keys": 20,
+    "unmatched_rows": 10
+   },
+   "text": "读到的 10 行这一列都为空，没有键可比"
+  },
+  {
+   "words": "reference",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "found_in": [
+     "demo_dwd.t_a.a_no"
+    ],
+    "rows": 10,
+    "null_rows": 1,
+    "keys": 8,
+    "matched_keys": 6,
+    "matched_rows": 7,
+    "ref_keys": 20,
+    "unmatched_rows": 3,
+    "per": [
+     "p_no"
+    ]
+   },
+   "text": "6/8 个键（连同父列 p_no 一起比）在 demo_dwd.t_a.a_no 里找得到（75.0%）；读到的 10 行里 3 行找不到（其中键为空 1 行）"
+  },
+  {
+   "words": "reference",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "found_in": [
+     "demo_dwd.t_a.a_no"
+    ],
+    "rows": 10,
+    "null_rows": 1,
+    "keys": 8,
+    "matched_keys": 6,
+    "matched_rows": 7,
+    "ref_keys": 20,
+    "unmatched_rows": 3,
+    "per": [
+     "p_no"
+    ],
+    "by": [
+     "org_cd"
+    ]
+   },
+   "text": "6/8 个键（连同父列 p_no、org_cd 一起比）在 demo_dwd.t_a.a_no 里找得到（75.0%）；读到的 10 行里 3 行找不到（其中键为空 1 行）"
+  },
+  {
+   "words": "when",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt<=20240131"
+    ]
+   },
+   "text": "dt<=20240131，2024-02-01 执行"
+  },
+  {
+   "words": "reference",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "found_in": [
+     "demo_dwd.t_a.a_no"
+    ],
+    "rows": 45000,
+    "null_rows": 0,
+    "keys": 45000,
+    "matched_keys": 1,
+    "matched_rows": 1,
+    "ref_keys": 20,
+    "unmatched_rows": 44999
+   },
+   "text": "1/45000 个键在 demo_dwd.t_a.a_no 里找得到（不到 0.1%）；读到的 45000 行里 44999 行找不到"
+  },
+  {
+   "words": "fanout",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "holder": [
+     "b_no"
+    ],
+    "keys": 8,
+    "shared_keys": 1
+   },
+   "holder": "b",
+   "text": "1/8 个键被不止一个b（按 b_no 计）持有"
+  },
+  {
+   "words": "fanout",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "holder": [
+     "b_no"
+    ],
+    "keys": 8,
+    "shared_keys": 1
+   },
+   "holder": null,
+   "text": "1/8 个键被不止一个 b_no 持有"
+  },
+  {
+   "words": "fanout",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "holder": [
+     "b_no"
+    ],
+    "keys": 4,
+    "shared_keys": 0
+   },
+   "holder": null,
+   "text": "4 个键各只被一个 b_no 持有（只说明读到的分区）"
+  },
+  {
+   "words": "fanout",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "holder": [],
+    "keys": 4,
+    "shared_keys": 0,
+    "by": [
+     "org_cd"
+    ]
+   },
+   "holder": null,
+   "text": "4 个键（连同 org_cd 一起比）各只被一个持有方持有（只说明读到的分区）"
+  },
+  {
+   "words": "fanout",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "holder": [
+     "b_no"
+    ],
+    "keys": 8,
+    "shared_keys": 1,
+    "per": [
+     "p_no"
+    ]
+   },
+   "holder": "b",
+   "text": "1/8 个键（连同父列 p_no 一起比）被不止一个b（按 b_no 计）持有"
+  },
+  {
+   "words": "grain",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "columns": [
+     "a_no"
+    ],
+    "rows": 12,
+    "null_key_rows": 0,
+    "keys": 10,
+    "duplicate_keys": 2,
+    "partition_duplicate_keys": 2
+   },
+   "text": "按（a_no）有 2/10 个键在读到的一个分区里不止一行"
+  },
+  {
+   "words": "grain",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "columns": [
+     "a_no"
+    ],
+    "rows": 12,
+    "null_key_rows": 0,
+    "keys": 10,
+    "duplicate_keys": 3,
+    "partition_duplicate_keys": 2,
+    "read_whole": [
+     "src"
+    ]
+   },
+   "text": "按（a_no）有 2/10 个键在读到的一个分区里不止一行，另 1 个只在整读的分区之间重复"
+  },
+  {
+   "words": "grain",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "columns": [
+     "b_no",
+     "seq"
+    ],
+    "rows": 10,
+    "null_key_rows": 0,
+    "keys": 9,
+    "duplicate_keys": 1,
+    "partition_duplicate_keys": 0,
+    "read_whole": [
+     "src"
+    ]
+   },
+   "text": "按（b_no、seq）有 1/9 个键出现在整读的 src 的不止一个取值下，读到的一个分区里不重复"
+  },
+  {
+   "words": "grain",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "columns": [
+     "a_no"
+    ],
+    "rows": 12,
+    "null_key_rows": 0,
+    "keys": 10,
+    "duplicate_keys": 1,
+    "partition_duplicate_keys": 0
+   },
+   "text": "按（a_no）有 1/10 个键出现在整读的不止一个分区里，读到的一个分区里不重复"
+  },
+  {
+   "words": "grain",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "columns": [
+     "a_no"
+    ],
+    "rows": 12,
+    "null_key_rows": 2,
+    "keys": 10,
+    "duplicate_keys": 0,
+    "partition_duplicate_keys": 0
+   },
+   "text": "按（a_no）10 个键在读到的分区里都只有一行（只说明读到的分区）；键为空 2 行"
+  },
+  {
+   "words": "values",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "values": [
+     {
+      "value": "K1",
+      "cnt": 10
+     },
+     {
+      "value": "K9",
+      "cnt": 7
+     }
+    ],
+    "nulls": 3,
+    "complete": true,
+    "unlisted": [
+     "K9"
+    ]
+   },
+   "text": "K1（10 行）、K9（7 行，清单没有）、空值（3 行）"
+  },
+  {
+   "words": "values",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "values": [
+     {
+      "value": "K1",
+      "cnt": 10
+     }
+    ],
+    "nulls": null,
+    "complete": false,
+    "limit": 50
+   },
+   "text": "K1（10 行）；只读了行数最多的 50 个取值"
+  },
+  {
+   "words": "values",
+   "summary": {
+    "on": "2024-02-01",
+    "partitions": [
+     "dt=20240131"
+    ],
+    "values": [],
+    "nulls": 0,
+    "complete": true
+   },
+   "text": "（没有取值）"
+  }
+ ]
+}
