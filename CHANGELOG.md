@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.30.0
+- **Upgrading: rebuild table cards with `--schema`, rebuild packets, then re-stamp what turns `packet_stale`.** A few
+  source packets (readers with several statements, or a condition above a ranking or LIMIT layer) and a few packets
+  with a 4.2 rule on no table get a new `packet_digest`; review the packet change and re-stamp them (runbook S3 and
+  S4). `catalog probes` is new and optional: a catalog with no `observations.json` builds and validates exactly as
+  before.
 - **Fix (packet): a source packet's reader that reads the table in several statements lists what every statement reads.**
   第 6 节 「读到的列」 (`readers[].read_columns`) and 「读法」 (`role_in_task`) were taken from the reader's last statement
   only: the table card has one consumer entry per statement and the packet kept one per task. A column only an earlier
