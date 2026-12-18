@@ -108,6 +108,8 @@ PRODUCERS: dict[str, tuple[str, ...]] = {
 
 # Functions that only report, compare or render a strength decided elsewhere.
 READERS: frozenset[str] = frozenset({
+    # a grain the catalog says SQL proves gets no data probe
+    "catalog/probes.py:_grain",
     "render/catalog_evidence.py:_grain",
     "render/catalog_evidence.py:grain_conflicts",
     "render/catalog_gaps.py:conflict_text",

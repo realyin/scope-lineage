@@ -19,6 +19,25 @@
   Type-comparison findings in a packet follow the same judgment.
   **Upgrading:** only packets with such a rule get a new `packet_digest`; re-stamp their documents after checking
   that none said the condition reads a partition.
+- **New (catalog): `catalog probes` -- read-only data checks of a built catalog, and what they showed.**
+  `catalog probes generate` writes `catalog-probes/1`: one SELECT per code column (`code_values`), per foreign
+  identifier against the tables that own its identifier (`reference`, with the reference's own key count so an
+  empty reference proves nothing), per foreign identifier whose relation says one holder per key (`fanout`, holders
+  counted by the table concept's identifier, not by rows) and per grain (`grain`, NULL keys apart, repeats inside
+  one partition apart from repeats across partitions read whole). Only metadata says a table's partitions: a table
+  whose partitions are not known is skipped, and so is a fanout on a table keeping its instances' history. Each query
+  passes the same checks `semantic probes check` applies (now `semantics.probes.check_query`, shared) before it is written; a target that
+  cannot be checked is listed in `skipped` with its reason. The tool runs nothing. `catalog probes record` adds a
+  platform result to the catalog's `observations.json` only when it ran the generated SQL unchanged, every date
+  placeholder on one day, with consistent counts. `catalog build` carries them as `observations` (each `current` or
+  `stale`) and `catalog validate` warns on what the data showed: `observed_no_match`,
+  `observed_cardinality_contradicted`, `observed_grain_duplicates` (a repeat inside one partition),
+  `observed_grain_repeats_across_partitions` (only across partitions read whole: no contradiction by itself, the
+  message says what it may mean), `observed_code_unlisted`, `observation_stale` (silent once the same check has a
+  current observation; `catalog probes drop-stale` removes stale entries).
+  New schemas `catalog-probes` and `catalog-observations`; `ontology-json/3` registers the optional
+  `observations` list. Without `observations.json` (or with an empty one) build and validate are byte-identical
+  to before.
 - **New (tables): `scope-lineage tables --schema` counts a consumer's 「分区过滤」 the way a packet marks it.**
   A table card's `consumer_usage_counts` (and so the key-fold ontology's `observed_roles`, tables.md's consumer-usage
   column and the 「怎么用」 column of 「谁消费」) took `partition_filter` from the lineage's whole-WHERE name rule:

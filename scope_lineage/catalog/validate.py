@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections import Counter
 
 from .model import Catalog, ValidationReport
+from .observations import observation_findings
 from .references import check_references
 from .soft_checks import soft_checks, status_counts, unknown_file_warnings
 from .structure import check_structure
@@ -21,7 +22,7 @@ def validate_catalog(catalog: Catalog) -> ValidationReport:
     references_checked = not errors
     if references_checked:
         errors += check_references(catalog)
-        warnings = soft_checks(catalog) + warnings
+        warnings = soft_checks(catalog) + observation_findings(catalog) + warnings
     return ValidationReport(
         catalog=catalog.name,
         errors=errors,

@@ -4,7 +4,9 @@ The layout is fixed (see ``FILE_KINDS``): one file per kind at the top level, an
 kinds that grow per domain -- ``concepts/`` and ``mapping/`` -- as directories. Any file
 may be ``.yaml``, ``.yml`` or ``.json``; files of the same kind are concatenated in path
 order. A file the layout does not name is reported, never silently skipped, because a
-misspelt ``domain.yaml`` would otherwise look like an empty catalog.
+misspelt ``domain.yaml`` would otherwise look like an empty catalog. ``observations.json``
+at the top level is the one file of no kind: the tool writes it (``catalog probes record``),
+only as JSON, and it holds what the data showed, not what the catalog says.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from pathlib import Path
 
 from .model import (
     FILE_KINDS,
+    OBSERVATIONS_FILE,
     MANIFEST_STEM,
     Catalog,
     CatalogError,
@@ -43,6 +46,11 @@ def load_catalog(root: str | Path) -> Catalog:
         data = _parse_into(catalog, path)
         if data is not _UNPARSED:
             catalog.documents.append(Document(kind, _relative(root, path), data))
+    observations = root / OBSERVATIONS_FILE
+    if observations.is_file():
+        data = _parse_into(catalog, observations)
+        if data is not _UNPARSED:
+            catalog.observations = Document("observations", OBSERVATIONS_FILE, data)
     return catalog
 
 
@@ -69,6 +77,8 @@ def _classify(root: Path, manifest: Path) -> tuple[dict[Path, str], list[str]]:
     unknown: list[str] = []
     for path in sorted(root.rglob("*")):
         if not path.is_file() or path == manifest or _hidden(root, path):
+            continue
+        if path == root / OBSERVATIONS_FILE:
             continue
         kind = _kind_of(root, path)
         if kind is None:

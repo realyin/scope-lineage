@@ -11,6 +11,8 @@ ONTOLOGY_FORMAT = "ontology-json/3"
 REPORT_FORMAT = "catalog-report/1"
 
 MANIFEST_STEM = "catalog"
+OBSERVATIONS_FILE = "observations.json"
+OBSERVATIONS_SCHEMA = "catalog-observations"
 MANIFEST_SCHEMA = "catalog-manifest"
 ONTOLOGY_SCHEMA = "ontology-v3"
 
@@ -90,6 +92,8 @@ class Catalog:
     documents: list[Document] = field(default_factory=list)
     problems: list[Finding] = field(default_factory=list)
     unknown_files: list[str] = field(default_factory=list)
+    # observations.json, written by `catalog probes record`; None when there is none
+    observations: Optional[Document] = None
 
     @property
     def name(self) -> str:

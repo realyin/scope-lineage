@@ -45,6 +45,7 @@ A data item without ``engine`` warns: a platform may route a query to another en
 from __future__ import annotations
 
 import re
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 import sqlglot
@@ -110,7 +111,10 @@ class Sensitive:
 
 
 @dataclass
-class _Item:
+class QueryItem:
+    """One query under check: its fields (``sql``, ``partitions``, ``full_scan``, ``shape``
+    and, for a question-probes item, the rest) and the findings the checks add."""
+
     data: dict
     findings: list[dict] = field(default_factory=list)
 
@@ -158,7 +162,7 @@ def check_probes(
         return _report([], errors, warnings, checks, 0)
     identifiers = _identifiers(documents or {})
     placeholders = document.get("placeholders") or {}
-    items = [_Item(item) for item in document["items"]]
+    items = [QueryItem(item) for item in document["items"]]
     seen: dict[str, int] = {}
     full_scans = 0
     for item in items:
@@ -220,7 +224,7 @@ def _identifiers(documents: dict[str, dict]) -> dict[str, str]:
 # ------------------------------------------------------------------ C7, C8
 
 
-def _shape_of_class(item: _Item) -> bool:
+def _shape_of_class(item: QueryItem) -> bool:
     """C8: what the item's class needs; False when the query checks cannot run."""
     data, ok = item.data, True
     if data["class"] == "data":
@@ -240,7 +244,7 @@ def _shape_of_class(item: _Item) -> bool:
     return False
 
 
-def _question(item: _Item, documents: dict[str, dict]) -> None:
+def _question(item: QueryItem, documents: dict[str, dict]) -> None:
     table = bare_table(item.data["table"])
     document = documents.get(table)
     if document is None:
@@ -262,49 +266,76 @@ def _question(item: _Item, documents: dict[str, dict]) -> None:
 # ------------------------------------------------------------------ the query: C1-C6, C9
 
 
-def _query(item: _Item, placeholders: dict, packets: dict, documents, sensitive: Sensitive,
+def _query(item: QueryItem, placeholders: dict, packets: dict, documents, sensitive: Sensitive,
            identifiers: dict[str, str]) -> int:
     """Run C1-C6 and C9 on a data item's query; 1 when it is a flagged full scan."""
+    target = bare_table(item.data["table"])
+    packet = packets.get(target)
+    tables = (_packet_tables(packet) if packet is not None
+              else f"no packet for {target} under --packets")
+    root, full_scan = check_query(
+        item, placeholders, tables, sensitive, identifiers,
+        lambda outside: f"{', '.join(outside)} is neither {target} nor one of its inputs in "
+                        "the packet")
+    if root is not None and item.data.get("lands"):
+        _lands(item, root, packet, documents)
+    return full_scan
+
+
+def check_query(
+    item: QueryItem,
+    placeholders: Mapping[str, str],
+    tables: Mapping[str, tuple[Mapping[str, str], frozenset[str]]] | str,
+    sensitive: Sensitive,
+    identifiers: Mapping[str, str],
+    outside: Callable[[list[str]], str],
+) -> tuple[Scope | None, int]:
+    """C1-C6 on ``item.data["sql"]``, findings added to ``item``; ``(the query's root scope,
+    or None when a check stopped it, 1 when it is a flagged full scan else 0)``.
+
+    ``tables`` is every table the query may read -- bare ``db.table`` -> ``({column: type},
+    partition columns)`` -- or, when they are not known, the C3 failure to report;
+    ``outside(names)`` is the C3 failure for tables read that are not in it. The item's
+    ``partitions``, ``full_scan`` and ``shape`` (``value_set`` allows ``LIMIT 51``) are read
+    from ``item.data``. ``semantic probes check`` passes a packet's target and inputs;
+    ``catalog probes generate`` the tables a catalog probe reads.
+    """
     data = item.data
     sql = data["sql"]
     missing = sorted(set(_PLACEHOLDER.findall(sql)) - set(placeholders))
     if missing:
         item.fail("C1", f"placeholder(s) {', '.join(missing)} have no example value in "
                         "placeholders")
-        return 0
+        return None, 0
     for name, value in placeholders.items():
         sql = sql.replace(name, value)
     try:
         statements = [s for s in sqlglot.parse(sql, read="spark") if s is not None]
     except SqlglotError as error:
         item.fail("C1", f"does not parse as Spark SQL: {_first_line(error)}")
-        return 0
+        return None, 0
     if len(statements) != 1:
         item.fail("C2", f"{len(statements)} statements; one SELECT only")
-        return 0
+        return None, 0
     tree = statements[0]
     if not isinstance(tree, (exp.Select, _SET_OPERATION)):
         item.fail("C2", f"the statement is {type(tree).__name__}, not a SELECT")
-        return 0
+        return None, 0
     forbidden = sorted({type(node).__name__ for node in tree.walk()
                         if isinstance(node, _FORBIDDEN)})
     if forbidden:
         item.fail("C2", f"{', '.join(forbidden)} inside the query; read-only SELECT only")
-        return 0
+        return None, 0
     if _star_output(tree):
         item.fail("C5", "SELECT * in the output: name the columns (counts, not detail rows)")
-    target = bare_table(data["table"])
-    packet = packets.get(target)
-    if packet is None:
-        item.fail("C3", f"no packet for {target} under --packets")
-        return 0
-    tables = _packet_tables(packet)
+    if isinstance(tables, str):
+        item.fail("C3", tables)
+        return None, 0
     read = _tables_read(tree)
-    outside = sorted(name for name in read if name not in tables)
-    if outside:
-        item.fail("C3", f"{', '.join(outside)} is neither {target} nor one of its inputs in "
-                        "the packet")
-        return 0
+    unknown = sorted(name for name in read if name not in tables)
+    if unknown:
+        item.fail("C3", outside(unknown))
+        return None, 0
     for table in tree.find_all(exp.Table):
         table.set("catalog", None)
     try:
@@ -314,16 +345,14 @@ def _query(item: _Item, placeholders: dict, packets: dict, documents, sensitive:
         root = build_scope(tree)
     except (OptimizeError, SqlglotError) as error:
         item.fail("C3", f"{_first_line(error)} against the packet's tables")
-        return 0
+        return None, 0
     if root is None:
         item.fail("C3", "the query reads nothing the packet knows")
-        return 0
+        return None, 0
     full_scan = _partitions(item, root, tables)
     _outputs(item, root, sensitive, identifiers)
     _bounded(item, root)
-    if data.get("lands"):
-        _lands(item, root, packet, documents)
-    return full_scan
+    return root, full_scan
 
 
 def _first_line(error: Exception) -> str:
@@ -378,7 +407,7 @@ def _tables_read(tree: exp.Expression) -> set[str]:
             if table.db or table.name.lower() not in ctes}
 
 
-def _partitions(item: _Item, root: Scope, tables: dict) -> int:
+def _partitions(item: QueryItem, root: Scope, tables: dict) -> int:
     """C4; 1 when the item is a full scan it flagged."""
     filtered, unfiltered = set(), set()
     for scope in root.traverse():
@@ -431,7 +460,7 @@ def _filters(select: exp.Expression, alias: str, columns: frozenset[str]) -> boo
     )
 
 
-def _outputs(item: _Item, root: Scope, sensitive: Sensitive, identifiers: dict) -> None:
+def _outputs(item: QueryItem, root: Scope, sensitive: Sensitive, identifiers: dict) -> None:
     """C5: the base columns whose values a top-level output column shows."""
     reported = set()
     for scope in _top_scopes(root):
@@ -499,7 +528,7 @@ def _nested(node: exp.Expression, root: exp.Expression) -> bool:
     return False
 
 
-def _bounded(item: _Item, root: Scope) -> None:
+def _bounded(item: QueryItem, root: Scope) -> None:
     """C6: more than one row back needs a LIMIT of at most 50 (51 for a value set)."""
     cap = VALUE_SET_LIMIT if item.data.get("shape") == "value_set" else LIMIT
     outer = root.expression.args.get("limit") if isinstance(root.expression, _SET_OPERATION) \
@@ -528,7 +557,7 @@ def _limit(limit) -> int | None:
         return None
 
 
-def _lands(item: _Item, root: Scope, packet: dict, documents) -> None:
+def _lands(item: QueryItem, root: Scope, packet: dict, documents) -> None:
     """C9: the fixed output columns of a query whose result may become an observation."""
     data = item.data
     lands, shape, table = data["lands"], data.get("shape"), bare_table(data["table"])
@@ -561,7 +590,7 @@ def _lands(item: _Item, root: Scope, packet: dict, documents) -> None:
         _narrower_than_grain(item, keys, documents.get(table) or {})
 
 
-def _read_conditions(item: _Item, root: Scope, packet: dict) -> None:
+def _read_conditions(item: QueryItem, root: Scope, packet: dict) -> None:
     """C9: a landing query that keeps only some rows of a partition -- a predicate on a
     column that is not a partition column, or a QUALIFY (a row-number dedup reads as a
     window column filtered in an outer WHERE) -- says so in ``filter``; the observation
@@ -589,7 +618,7 @@ def _read_conditions(item: _Item, root: Scope, packet: dict) -> None:
                         "filter (one line), so the observation carries them")
 
 
-def _narrower_than_grain(item: _Item, keys: tuple[str, ...], document: dict) -> None:
+def _narrower_than_grain(item: QueryItem, keys: tuple[str, ...], document: dict) -> None:
     grain = [str(c).lower() for c in ((document.get("summary") or {}).get("row") or {}).get(
         "grain_columns") or []]
     if grain and len(set(keys)) < len(set(grain)):
@@ -598,7 +627,7 @@ def _narrower_than_grain(item: _Item, keys: tuple[str, ...], document: dict) -> 
                         "positive count says nothing about it")
 
 
-def _names(item: _Item, select: exp.Select, wanted: tuple[str, ...]) -> bool:
+def _names(item: QueryItem, select: exp.Select, wanted: tuple[str, ...]) -> bool:
     names = output_names(select)
     if sorted(names) != sorted(wanted):
         item.fail("C9", f"the output columns are {', '.join(names)}; this shape outputs "
@@ -607,7 +636,7 @@ def _names(item: _Item, select: exp.Select, wanted: tuple[str, ...]) -> bool:
     return True
 
 
-def _uniqueness(item: _Item, root: Scope, counted: str) -> tuple[str, ...] | None:
+def _uniqueness(item: QueryItem, root: Scope, counted: str) -> tuple[str, ...] | None:
     """The key columns counted, or None when the forms do not hold."""
     select = root.expression
     if not _names(item, select, UNIQUENESS):
@@ -637,7 +666,7 @@ def _uniqueness(item: _Item, root: Scope, counted: str) -> tuple[str, ...] | Non
     return forms["keys"].keys
 
 
-def _value_set(item: _Item, root: Scope, table: str, column: str, packet: dict) -> None:
+def _value_set(item: QueryItem, root: Scope, table: str, column: str, packet: dict) -> None:
     select = root.expression
     target_columns = {str(c["name"]).lower() for c in (packet.get("target") or {}).get(
         "columns") or []}
