@@ -34,6 +34,7 @@ catalog/
   metrics.yaml          # metrics: [...]
   terms.yaml            # terms: [...]
   mapping/*.yaml        # representations: [...]   通常每个域一个文件
+  observations.json     # observations: [...]   只由 `catalog probes record` 写入
 ```
 
 - 任一文件都可以是 `.yaml`、`.yml` 或 `.json`，可以混用。读 YAML 需要可选依赖 PyYAML：
@@ -561,6 +562,12 @@ scope-lineage catalog validate examples/catalog-demo --json
 | `fk_without_relation` | 某列持有另一个概念的标识（`foreign_identifier`，没写 `relation`），两个概念都有表，却没有任何关系（含事件的参与）连着它们——它能承载的关系一条都没有（角色的表可绑承担者的标识，标识也指名以其概念为承担者的角色）。一对概念一条，列出这些列。指向本概念另一实例的列、事件表的列（`catalog_check` 管：指向实体 / 角色的是 `missing_participant`，指向另一个事件的是 `event_reference_without_relation`）不报。该不该建关系由起草者判断 |
 | `duplicate_attribute_name` | 同一概念有两个以上属性名称相同（NFKC、去首尾空白后完全相同）。一组一条，列出 id、绑定的表、定义是否相同。只报，不建议合并或改名 |
 | `unknown_file` | 布局里没有的文件；已忽略 |
+| `observed_no_match` | `reference` 观测里该列有键、同一天读的参照表也有键，却一个都对不上：这一列可能不是所绑的那个标识 |
+| `observed_cardinality_contradicted` | `fanout` 观测里有键被本表概念的多个实例（按其标识计数）共用，而该列承载的某条关系在这一端写的是每个键一个 |
+| `observed_grain_duplicates` | `grain` 观测里粒度键在一个分区内出现多行（消息另数出只在整读分区之间重复的键） |
+| `observed_grain_repeats_across_partitions` | `grain` 观测里有粒度键只在某个整读分区列（`reads_all`）的不同分区之间重复、分区内从不重复。粒度不含分区列，所以这本身不是矛盾：要么粒度少了这一列，要么标识只在该列每个取值内唯一（`scope.by`） |
+| `observed_code_unlisted` | `code_values` 观测里出现该列码值集都没列出的取值——只判列里存的就是码（`holds` 缺省或 `[code]`、无 `code_map`）、且码值集都列出取值（无 `lookup`）的列；NULL 不算取值 |
+| `observation_stale` | 观测对应的核对已与目录不符（决定其 SQL 的输入变了）；保留但不读。同一核对（类、表、列）记了 current 观测后不再报；`catalog probes drop-stale` 删掉这类条目 |
 
 语义完整性——目录说得比它自己的结构要求的少：
 
@@ -774,6 +781,51 @@ scope-lineage catalog build examples/catalog-demo --out out/ \
   只由一列算出的键（`TRIM`、`CAST`、`COALESCE(x, '')`）报告为那一列。由多列算出的键
   （`IF(a.id = '' AND b.phone IS NOT NULL, b.id, a.id)`）不是其中任何一列——只在条件里读到的列绝不会被报告为键——
   它以 ON 子句写的列名、落在该 ON 引用所指作用域的表上。
+
+## 数据核对：`catalog probes`
+
+目录里的结论，在有人跑查询之前都没有用数据核过。`catalog probes generate` 写出这些查询——只读 SELECT，
+按 `semantic probes check` 检查问题查询的同一套规则（C1–C6：一条只读 SELECT、只读自己的表、分区表都过滤、
+输出不含标识列和敏感列、有上限）——`catalog probes record` 把平台结果收进目录的 `observations.json`。
+工具从不执行查询，也从不连数据库。
+
+```text
+scope-lineage catalog probes generate onto/ontology.json --packets packets/ \
+    --date-partition dt [--date-partition pt_dt] [--kind grain] [--table db.t] \
+    [--relation rel:x] [--table-prefix cat] [--sensitive sensitive-columns.txt] --out probes.json
+scope-lineage catalog probes record catalog/ --probes probes.json --by NAME result.json [...]
+scope-lineage catalog probes drop-stale catalog/
+```
+
+| 类 | 读什么 | 输出列 |
+| --- | --- | --- |
+| `code_values` | 绑了码值集的列（不是标识列）的取值 | `value, cnt`（至多 51 行） |
+| `reference` | `foreign_identifier` 列，对照把该标识绑成自己标识的快照表（取第一个非空层：粒度含它的核心表、粒度含它的表、核心表、任意表），同一天读 | `rows, non_null, keys, matched_keys, matched_rows, ref_keys` |
+| `fanout` | 承载的关系写了「每个键一个持有者」的 `foreign_identifier` 列：被本表概念多个实例（按其标识列计数）持有的键 | `keys, shared_keys` |
+| `grain` | 表现的粒度列（`scope.per` 另一概念的标识加上该概念的列；`scope.by` 列一并加上） | `rows, null_key_rows, keys, duplicate_keys, partition_duplicate_keys` |
+
+分区表都只读一天：每个 `--date-partition` 列按自己的占位符过滤（`dt = '${dt}'`；`COLUMN=NAME` 指定名字），
+其余分区列整读，写在 `reads_all` 里。没有日期分区的表跳过，分区情况不明的表也跳过：分区只认元数据——
+材料包目标表的分区列，或其 schema 说没有分区（只从血缘或字段读出列、又没有分区列的目标表算不明）；
+输入项的 `partition_columns`，或 `partitioned: false`。目录的 `time_role: partition` 绑定从不用来定分区
+（它不必列全分区列）。键只按整数或文本（`string`、`varchar(n)`）比较（两边不同时整数一侧转成文本）；
+其他类型——含会补空格的 `char(n)`——或类型未知，跳过。只在另一概念内唯一的标识不单独比较；`scope.by`
+各项都写给别的表的标识，跳过。保留实例历史的表（`time: zipper`、`kind: state_history`）不生成 `fanout`：
+一个键先后属于两个实例在那里不是矛盾。NULL 永远不算键。没生成的对象都列在 `skipped` 里并写原因。
+
+核对的 `id` 由类和 `about` 哈希而来——`about` 只放决定其 SQL 的目录输入（表、列、参照表、范围列），
+不放基数、码值清单这类目录的说法。`record` 只在 `sql_executed` 就是核对的 SQL 只填了占位符、各日期占位符是
+同一天、列与核对一致、没有联系方式形状的单元格、计数自洽（`ref_keys` 为 0 即参照读空，拒收）时才收；
+同一核对、同一分区、同一执行日只收一次，同一组合交来不同结果则拒收。`catalog build` 把记录带成
+`observations`，每条 `current` 或 `stale`；`catalog validate` 读每个核对最新一条 current 观测，按分区
+取值所表示的日期、再按执行日取最新（`observed_*` 与 `observation_stale` 警告）。没有 `observations.json`
+或文件为空时，两者输出都不变。码值按原文比较：空串、大小写不同、带空格都算另一个取值。
+
+记录写进 `catalog build` 读的那个目录。该目录由 `catalog merge --out` 生成时，写进基目录：merge 会把它的
+`observations.json` 拷过去，而只写在会被重新生成的目录里的记录会丢。这个文件归工具管：手工删条目是安全的
+（validate 读剩下的），手工加或改条目就绕过了 `record` 的检查；不符合 schema 的文件是目录错误，会挡住
+`build`。备注或 `--by` 有联系方式形状时 `record` 拒收。有观测时 `ontology.json` 带着从数据读来的行数和
+取值——它和目录一样是私有的。
 
 ## 页面：`catalog render`
 

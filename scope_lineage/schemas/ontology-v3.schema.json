@@ -161,6 +161,13 @@
     },
     "evidence": {
       "$ref": "#/definitions/evidence"
+    },
+    "observations": {
+      "description": "What the data showed when a person ran a catalog probe (the catalog's observations.json, written by catalog probes record); absent when there is none",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/observation"
+      }
     }
   },
   "definitions": {
@@ -1672,6 +1679,261 @@
         "notes": {
           "type": "string"
         }
+      }
+    },
+    "observation": {
+      "type": "object",
+      "required": [
+        "probe",
+        "kind",
+        "about",
+        "sql",
+        "partitions",
+        "reads_all",
+        "on",
+        "by",
+        "tool",
+        "result",
+        "note",
+        "state"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "probe": {
+          "type": "string",
+          "pattern": "^(cv|ref|fan|grn)_[0-9a-f]{12}$"
+        },
+        "kind": {
+          "enum": [
+            "code_values",
+            "reference",
+            "fanout",
+            "grain"
+          ]
+        },
+        "about": {
+          "description": "The catalog inputs that decided the probe's SQL, copied from the probe",
+          "type": "object",
+          "required": [
+            "table"
+          ],
+          "properties": {
+            "table": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]+\\.[a-z0-9_]+$"
+            }
+          }
+        },
+        "sql": {
+          "description": "The query exactly as it ran (whitespace folded)",
+          "type": "string",
+          "minLength": 1
+        },
+        "partitions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "table",
+              "column",
+              "value"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "table": {
+                "type": "string"
+              },
+              "column": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "reads_all": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "table",
+              "column"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "table": {
+                "type": "string"
+              },
+              "column": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "on": {
+          "description": "The date the query ran",
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "by": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tool": {
+          "description": "The tool that generated the probe",
+          "type": "string"
+        },
+        "result": {
+          "type": "object"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "description": "current: the catalog still resolves the probe's about the same; stale: it does not (stale_because says why) and validation does not read it",
+          "enum": [
+            "current",
+            "stale"
+          ]
+        },
+        "stale_because": {
+          "type": "string"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "code_values"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "type": "object",
+                "required": [
+                  "values",
+                  "nulls",
+                  "complete"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "values": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "value",
+                        "cnt"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "value": {
+                          "type": "string"
+                        },
+                        "cnt": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  },
+                  "nulls": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0
+                  },
+                  "complete": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "reference"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "$ref": "#/definitions/observation_counts",
+                "required": [
+                  "rows",
+                  "non_null",
+                  "keys",
+                  "matched_keys",
+                  "matched_rows",
+                  "ref_keys"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "fanout"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "$ref": "#/definitions/observation_counts",
+                "required": [
+                  "keys",
+                  "shared_keys"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "grain"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "$ref": "#/definitions/observation_counts",
+                "required": [
+                  "rows",
+                  "null_key_rows",
+                  "keys",
+                  "duplicate_keys",
+                  "partition_duplicate_keys"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "observation_counts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
       }
     }
   }

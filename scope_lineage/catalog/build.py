@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from .index import Index, build_index, derived_relation_id
 from .model import CATALOG_FORMAT, ONTOLOGY_FORMAT, ONTOLOGY_SCHEMA, Catalog, CatalogError, Finding
+from .observations import entries, with_states
 from .validate import validate_catalog
 
 UNCONFIRMED = "待确认"  # a code meaning that starts so is a guess, not a fact
@@ -37,12 +38,18 @@ def build_ontology(catalog: Catalog) -> dict:
         more = f" (and {len(report.errors) - 5} more)" if len(report.errors) > 5 else ""
         raise CatalogError(f"{len(report.errors)} error(s) in the catalog: {shown}{more}")
     lists = _lists(catalog)
-    return {
+    document = {
         "doc_format": ONTOLOGY_FORMAT,
         "catalog": _catalog_header(catalog),
         "counts": _counts(lists),
         **lists,
     }
+    observations = entries(catalog)
+    if observations:
+        # what the data showed (catalog probes record), each current or stale; no file, or
+        # an empty one, adds no key
+        document["observations"] = with_states(lists, observations)
+    return document
 
 
 def validate_ontology_document(document: dict) -> dict:

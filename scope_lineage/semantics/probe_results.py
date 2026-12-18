@@ -200,7 +200,7 @@ def _checked(item: dict, result: dict):
         return f"status is {result['status']!r}: only an ok result says anything"
     if item.get("class") != "data" or not item.get("sql"):
         return "the item has no query"
-    values = _placeholders(item["sql"], result["sql_executed"])
+    values = filled_placeholders(item["sql"], result["sql_executed"])
     if values is None:
         return ("sql_executed is not this item's SQL with its placeholders filled in: the query "
                 "that ran is not the one checked")
@@ -210,7 +210,7 @@ def _checked(item: dict, result: dict):
                 return ("a cell has a contact shape: a result carries counts and codes, no "
                         "personal data")
     try:
-        statements = [s for s in sqlglot.parse(_normal(result["sql_executed"]), read="spark")
+        statements = [s for s in sqlglot.parse(normal_sql(result["sql_executed"]), read="spark")
                       if s is not None]
     except SqlglotError as error:
         return f"sql_executed does not parse ({str(error).strip().splitlines()[0]})"
@@ -224,15 +224,16 @@ def _checked(item: dict, result: dict):
     return tree, values
 
 
-def _normal(sql: str) -> str:
+def normal_sql(sql: str) -> str:
+    """Whitespace runs folded to one space, a trailing ``;`` dropped."""
     return re.sub(r"\s+", " ", sql).strip().rstrip(";").strip()
 
 
-def _placeholders(template: str, executed: str) -> dict[str, str] | None:
+def filled_placeholders(template: str, executed: str) -> dict[str, str] | None:
     """``{"${name}": value}`` when ``executed`` is ``template`` with its placeholders
     filled in, whitespace aside; None otherwise."""
     pattern, seen, position = [], set(), 0
-    text = _normal(template)
+    text = normal_sql(template)
     for match in _PLACEHOLDER.finditer(text):
         pattern.append(re.escape(text[position:match.start()]))
         name = match.group(1)
@@ -242,7 +243,7 @@ def _placeholders(template: str, executed: str) -> dict[str, str] | None:
     pattern.append(re.escape(text[position:]))
     # the template's own spaces match any run of whitespace in what ran
     regex = "".join(pattern).replace(r"\ ", r"\s+")
-    found = re.fullmatch(regex, _normal(executed))
+    found = re.fullmatch(regex, normal_sql(executed))
     if found is None:
         return None
     return {f"${{{name}}}": value for name, value in found.groupdict().items()}

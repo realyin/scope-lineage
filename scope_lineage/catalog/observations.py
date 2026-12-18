@@ -1,0 +1,421 @@
+"""``observations.json``: what the data showed when a person ran a catalog probe.
+
+The file sits in the catalog directory next to ``catalog.yaml`` and only the tool writes it
+(``catalog probes record``): JSON, entries sorted by probe, partition and run date. Each
+entry is one result of one probe -- its ``about`` copied from the probe, the SQL exactly as
+it ran, the partitions it read, the counts or values it returned. An observation is a fact
+about the data, not a claim of the catalog: fixing the catalog after it (listing the value,
+correcting a cardinality) leaves it current. It goes stale only when the catalog no longer
+resolves its ``about`` to the same SQL inputs (``probes.resolve``).
+
+``catalog build`` carries the entries into ``ontology.json`` (``observations``, each with its
+``state``); ``catalog validate`` reads the latest current entry of each probe against the
+catalog as it is now and warns on a logical contradiction only -- never on a share or a
+threshold:
+
+- ``observed_no_match``: a reference found keys and reference keys, and none of them match;
+- ``observed_cardinality_contradicted``: a fanout found a key held by more than one instance
+  of the table's concept while a relation the column carries says one per key;
+- ``observed_grain_duplicates``: a grain key repeats inside one partition read;
+- ``observed_grain_repeats_across_partitions``: a grain key repeats, but only across the
+  partitions of a column read whole -- the grain may lack that column, or the identifier be
+  unique per its value (``scope.by``); the catalog's own grain leaves partition columns out,
+  so this is no contradiction by itself;
+- ``observed_code_unlisted``: a column whose values are the codes of listed code sets holds
+  a value none of them lists;
+- ``observation_stale``: the catalog resolves the probe differently now, and no current
+  observation of the same check (kind, table, column) has been recorded since.
+
+``catalog probes drop-stale`` removes the stale entries; removing an entry by hand is safe
+too (validation reads what is left), adding or changing one by hand bypasses ``record``.
+No file, or a file with no entry, changes no output of either command.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping
+
+from .model import OBSERVATIONS_FILE, OBSERVATIONS_SCHEMA, Catalog, Finding
+from .probes import COLUMNS, VALUE_ROWS, _View, resolve
+
+__all__ = ["OBSERVATIONS_FILE", "OBSERVATIONS_SCHEMA", "add_observation", "dump", "entries",
+           "observation_findings", "result_of", "splits_partitions", "with_states"]
+LIST_KEY = "observations"
+MAX_VALUES = VALUE_ROWS - 1
+_SHOWN = 10
+_INTEGER = re.compile(r"-?[0-9]+")
+_NOT_DIGIT = re.compile(r"[^0-9]")
+
+
+# ------------------------------------------------------------------ recording
+
+
+def splits_partitions(about: Mapping, reads_all) -> bool:
+    """Whether a grain probe reads a partition column of its table whole that is not a grain
+    column: only then can a key repeat across partitions and not inside one."""
+    return any(r["table"] == about["table"] and r["column"] not in about.get("columns", ())
+               for r in reads_all or [])
+
+
+def result_of(kind: str, rows: list, *, split: bool = False) -> dict | str:
+    """The ``result`` of an observation from the rows a probe returned, or why they cannot
+    be one: every count a non-negative integer, and the counts consistent with each other.
+    ``split``: a grain probe reads a partition column whole (``splits_partitions``); when it
+    does not, a key repeating at all repeats inside one partition."""
+    if kind == "code_values":
+        return _values(rows)
+    if len(rows) != 1:
+        return f"a {kind} probe returns one row, not {len(rows)}"
+    counts = {}
+    for name, cell in zip(COLUMNS[kind], rows[0]):
+        number = _count(cell)
+        if isinstance(number, str):
+            return f"{name} {number}"
+        counts[name] = number
+    problem = _CONSISTENT[kind](counts)
+    if not problem and kind == "grain" and not split and \
+            counts["partition_duplicate_keys"] != counts["duplicate_keys"]:
+        problem = ("partition_duplicate_keys differs from duplicate_keys, and no partition "
+                   "column is read whole: every repeat is inside the partition read")
+    return problem if problem else counts
+
+
+def _count(cell) -> int | str:
+    if cell is None or cell == "null":
+        return "is null: a count over nothing proves nothing"
+    if isinstance(cell, bool):
+        return "is not an integer"
+    if isinstance(cell, str) and _INTEGER.fullmatch(cell.strip()):
+        cell = int(cell.strip())
+    if not isinstance(cell, int):
+        return f"is not an integer ({cell!r})"
+    return cell if cell >= 0 else "is negative"
+
+
+def _reference(c: Mapping) -> str | None:
+    if c["rows"] < 1:
+        return "rows must be at least 1: a table read empty proves nothing"
+    if c["ref_keys"] < 1:
+        return ("ref_keys is 0: the reference tables read empty that day (not loaded yet, or "
+                "another date format); nothing is proven")
+    if not c["non_null"] <= c["rows"]:
+        return "non_null is more than rows"
+    if not c["keys"] <= c["non_null"] or (c["keys"] == 0) != (c["non_null"] == 0):
+        return "keys does not fit non_null"
+    if not c["matched_keys"] <= min(c["keys"], c["ref_keys"]):
+        return "matched_keys is more than keys or ref_keys"
+    if not c["matched_keys"] <= c["matched_rows"] <= c["non_null"]:
+        return "matched_rows does not fit matched_keys and non_null"
+    if (c["matched_keys"] == 0) != (c["matched_rows"] == 0):
+        return "matched_rows does not fit matched_keys"
+    return None
+
+
+def _fanout(c: Mapping) -> str | None:
+    if c["keys"] < 1:
+        return "keys must be at least 1: no key held proves nothing"
+    if c["shared_keys"] > c["keys"]:
+        return "shared_keys is more than keys"
+    return None
+
+
+def _grain(c: Mapping) -> str | None:
+    if c["rows"] < 1:
+        return "rows must be at least 1: a table read empty proves nothing"
+    keyed = c["rows"] - c["null_key_rows"]
+    if keyed < 0:
+        return "null_key_rows is more than rows"
+    if c["keys"] > keyed or (c["keys"] == 0) != (keyed == 0):
+        return "keys does not fit the rows with a key"
+    if c["duplicate_keys"] > c["keys"]:
+        return "duplicate_keys is more than keys"
+    if (c["duplicate_keys"] == 0) != (c["keys"] == keyed):
+        return "duplicate_keys does not fit: no key repeats exactly when keys equals keyed rows"
+    if c["partition_duplicate_keys"] > c["duplicate_keys"]:
+        return "partition_duplicate_keys is more than duplicate_keys"
+    return None
+
+
+_CONSISTENT = {"reference": _reference, "fanout": _fanout, "grain": _grain}
+
+
+def _values(rows: list) -> dict | str:
+    if not rows:
+        return "no row back: a value list over nothing proves nothing"
+    if len(rows) > VALUE_ROWS:
+        return f"a value list returns at most {VALUE_ROWS} rows, not {len(rows)}"
+    seen, values, nulls = set(), [], None
+    for at, row in enumerate(rows):
+        if len(row) != 2:
+            return "a value row has two cells, value and cnt"
+        value, cell = row
+        count = _count(cell)
+        if isinstance(count, str):
+            return f"cnt {count}"
+        null = value is None or value == "null"
+        if not null and (isinstance(value, bool) or not isinstance(value, (str, int))):
+            return f"a value is not text ({value!r})"
+        key = None if null else str(value)
+        if key in seen:
+            return f"the value {'NULL' if null else repr(key)} is listed twice"
+        seen.add(key)
+        if at >= MAX_VALUES:
+            continue  # the 51st row only says the list is not complete
+        if null:
+            nulls = count
+        else:
+            values.append({"value": key, "cnt": count})
+    return {"values": values, "nulls": nulls, "complete": len(rows) < VALUE_ROWS}
+
+
+def _same(observation: Mapping) -> tuple:
+    """One observation: the same probe on the same partition values run the same day."""
+    return (observation["probe"],
+            tuple(p["value"] for p in observation["partitions"]), observation["on"])
+
+
+def _day(value: str) -> tuple:
+    """A partition value as a day to sort by: its digits as a number (``2026-11-30`` and
+    ``20261130`` are one day), then the text; no digit sorts first."""
+    digits = _NOT_DIGIT.sub("", value)
+    return (int(digits) if digits else -1, value)
+
+
+def _order(observation: Mapping) -> tuple:
+    """Oldest first within a probe: by the day the partitions hold, then the run date."""
+    return (observation["probe"],
+            tuple(_day(p["value"]) for p in observation["partitions"]), observation["on"])
+
+
+def add_observation(observations: list[dict], new: dict) -> tuple[list[dict], bool]:
+    """``(the entries with new in its place, whether it was added)``. The same probe on the
+    same partitions run the same day is one observation: the same result again is not added;
+    another result is refused (``ValueError``) -- neither kept nor overwritten silently."""
+    for old in observations:
+        if _same(old) == _same(new):
+            if old["result"] == new["result"]:
+                return observations, False
+            raise ValueError(
+                f"{new['probe']} on {_partitions_text(new)} run {new['on']} is already recorded "
+                "with another result; the data changed or another query ran -- record it under "
+                "another run date only if it really ran then")
+    return sorted([*observations, new], key=_order), True
+
+
+def dump(observations: list[dict]) -> str:
+    return json.dumps({LIST_KEY: sorted(observations, key=_order)}, ensure_ascii=False,
+                      indent=2) + "\n"
+
+
+# ------------------------------------------------------------------ reading
+
+
+def entries(catalog: Catalog) -> list[dict]:
+    data = catalog.observations.data if catalog.observations is not None else None
+    items = data.get(LIST_KEY) if isinstance(data, dict) else None
+    return [item for item in items or [] if isinstance(item, dict)]
+
+
+def with_states(document: Mapping, observations: list[dict]) -> list[dict]:
+    """Each observation with ``state`` -- ``current``, or ``stale`` with ``stale_because`` --
+    resolved against the built lists of ``document``, in file order."""
+    found, cache, view = [], {}, _View(document)
+    for observation in sorted(observations, key=_order):
+        key = observation["probe"]
+        if key not in cache:
+            now = resolve(document, observation["kind"], observation["about"], view)
+            cache[key] = None if now == observation["about"] else (
+                now if isinstance(now, str) else "about_changed")
+        stale = cache[key]
+        found.append({**observation, "state": "current" if stale is None else "stale",
+                      **({"stale_because": stale} if stale else {})})
+    return found
+
+
+def check_of(observation: Mapping) -> tuple:
+    """What an observation checks whatever its SQL inputs: kind, table and column. A stale
+    observation is superseded once a current one of the same check is recorded."""
+    about = observation["about"]
+    return (observation["kind"], about.get("table"), about.get("column"))
+
+
+def stated_observations(catalog: Catalog) -> list[dict]:
+    """The catalog's observations with their states (``with_states``); [] when it has none."""
+    observations = entries(catalog)
+    if not observations:
+        return []
+    from .build import _lists  # build imports validate, which imports this module
+
+    return with_states(_lists(catalog), observations)
+
+
+def observation_findings(catalog: Catalog) -> list[Finding]:
+    """The warnings of a catalog's observations; [] when it has none."""
+    stated = stated_observations(catalog)
+    if not stated:
+        return []
+    from .build import _lists
+
+    view = _View(_lists(catalog))
+    latest: dict[str, dict] = {}
+    findings = []
+    stale = set()
+    checked = {check_of(o) for o in stated if o["state"] == "current"}
+    for observation in stated:
+        if observation["state"] == "stale":
+            if observation["probe"] not in stale and check_of(observation) not in checked:
+                stale.add(observation["probe"])
+                findings.append(_stale(observation))
+            continue
+        latest[observation["probe"]] = observation  # sorted: the last one is the latest
+    for probe in sorted(latest):
+        observation = latest[probe]
+        findings += _RULES[observation["kind"]](view, observation)
+    return findings
+
+
+def _where(observation: Mapping) -> str:
+    return f"{_partitions_text(observation)}, run {observation['on']}"
+
+
+def _partitions_text(observation: Mapping) -> str:
+    read = [f"{p['table']}.{p['column']}={p['value']}" for p in observation["partitions"]]
+    return ", ".join(read) if read else "every partition"
+
+
+def _whole(observation: Mapping) -> str:
+    whole = sorted({f"{r['table']}.{r['column']}" for r in observation.get("reads_all") or []})
+    return f"; read whole: {', '.join(whole)}" if whole else ""
+
+
+def _stale(observation: Mapping) -> Finding:
+    about = observation["about"]
+    what = ".".join(part for part in (about.get("table"), about.get("column")) if part)
+    return Finding(
+        "observation_stale", None, observation["probe"],
+        f"the {observation['kind']} probe on {what} no longer fits the catalog "
+        f"({observation['stale_because']}): its observations are kept but not read; "
+        "generate the probes again and record the new one (this warning then goes), or "
+        "remove them with `catalog probes drop-stale`")
+
+
+def _no_match(view, observation) -> list[Finding]:
+    r, about = observation["result"], observation["about"]
+    if not (r["keys"] > 0 and r["ref_keys"] > 0 and r["matched_keys"] == 0):
+        return []
+    references = ", ".join(f"{e['table']}.{e['column']}" for e in about["reference"])
+    return [Finding(
+        "observed_no_match", None, f"{about['table']}.{about['column']}",
+        f"none of its {r['keys']} key(s) is among the {r['ref_keys']} key(s) of "
+        f"{references} ({_where(observation)}{_whole(observation)}): the column may not "
+        f"hold {about['identifier']}; read its binding")]
+
+
+def _contradicted(view, observation) -> list[Finding]:
+    r, about = observation["result"], observation["about"]
+    if r["shared_keys"] == 0:
+        return []
+    representation = next((x for x in view.representations if x["table"] == about["table"]), None)
+    binding = next((b for b in (representation or {}).get("bindings") or []
+                    if b["column"].lower() == about["column"]
+                    and b.get("to") == "foreign_identifier"), None)
+    if binding is None:
+        return []
+    findings = []
+    carried = view.carried(representation, binding)
+    for relation in carried:
+        end = view.holder_end(representation, relation)
+        said = relation["cardinality"].get(end or "")
+        if said not in ("1", "0..1"):
+            continue
+        others = [_said(view, representation, o) for o in carried if o is not relation]
+        # the column names no relation and fits several: which one it carries is not written
+        also = (f"; the column names no relation and may carry {', '.join(others)} instead"
+                if others else "")
+        findings.append(Finding(
+            "observed_cardinality_contradicted", None, relation["id"],
+            f"{r['shared_keys']} of {r['keys']} key(s) of {about['table']}.{about['column']} "
+            f"are held by more than one {relation[end]} (counted by "
+            f"{', '.join(about['holder']['columns'])}; {_where(observation)}"
+            f"{_whole(observation)}), and the cardinality says {relation[end]}: {said} per one "
+            f"{relation['to' if end == 'from' else 'from']}{also}"))
+    return findings
+
+
+def _said(view, representation: dict, relation: dict) -> str:
+    """``rel:x (concept: 0..*)``: a relation and what it says on the table concept's end."""
+    end = view.holder_end(representation, relation)
+    if end is None:
+        return f"{relation['id']} (the table's end unclear)"
+    return f"{relation['id']} ({relation[end]}: {relation['cardinality'].get(end, '?')})"
+
+
+def _duplicates(view, observation) -> list[Finding]:
+    r, about = observation["result"], observation["about"]
+    columns = ", ".join(about["columns"])
+    if r["partition_duplicate_keys"]:
+        across = r["duplicate_keys"] - r["partition_duplicate_keys"]
+        more = f"; {across} more repeat only across partitions read whole" if across > 0 else ""
+        return [Finding(
+            "observed_grain_duplicates", None, about["table"],
+            f"{r['partition_duplicate_keys']} of {r['keys']} key(s) of ({columns}) are on more "
+            f"than one row of one partition ({_where(observation)}{_whole(observation)}{more})")]
+    if r["duplicate_keys"] == 0:
+        return []
+    whole = sorted({x["column"] for x in observation.get("reads_all") or []
+                    if x["table"] == about["table"] and x["column"] not in about["columns"]})
+    return [Finding(
+        "observed_grain_repeats_across_partitions", None, about["table"],
+        f"{r['duplicate_keys']} of {r['keys']} key(s) of ({columns}) repeat across the "
+        f"partitions of {', '.join(whole) or 'a column read whole'} and never inside one "
+        f"({_where(observation)}{_whole(observation)}): either the grain lacks "
+        f"{', '.join(whole) or 'that column'}, or the identifier is unique only per its value "
+        "(scope.by); partition columns are left out of a grain, so this alone is no "
+        "contradiction")]
+
+
+def judged_code_sets(view, table: str, column: str) -> list[dict] | None:
+    """The code sets a column's values are checked against, or None when they are not:
+    the one binding of the column with code sets holds the codes themselves (``holds``
+    absent or ``[code]``), maps nothing (``code_map``), and each of its code sets lists its
+    values (no ``lookup``, at least one value)."""
+    representation = next((x for x in view.representations if x["table"] == table), None)
+    bindings = [b for b in (representation or {}).get("bindings") or []
+                if b["column"].lower() == column and view.index.held_code_sets(b)]
+    if len(bindings) != 1:
+        return None
+    binding = bindings[0]
+    if binding.get("holds", ["code"]) != ["code"] or binding.get("code_map"):
+        return None
+    sets = [view.code_set(ref) for ref in view.index.held_code_sets(binding)]
+    if any(s is None or s.get("lookup") or not s.get("values") for s in sets):
+        return None
+    return sets
+
+
+def _unlisted(view, observation) -> list[Finding]:
+    about = observation["about"]
+    sets = judged_code_sets(view, about["table"], about["column"])
+    if sets is None:
+        return []
+    listed = {str(v["value"]) for s in sets for v in s["values"]}
+    unlisted = [v for v in observation["result"]["values"] if v["value"] not in listed]
+    if not unlisted:
+        return []
+    shown = ", ".join(f"{v['value']!r} ({v['cnt']} row(s))" for v in unlisted[:_SHOWN])
+    more = f" and {len(unlisted) - _SHOWN} more" if len(unlisted) > _SHOWN else ""
+    partial = "" if observation["result"]["complete"] else "; only the 50 most frequent values were read"
+    return [Finding(
+        "observed_code_unlisted", None, f"{about['table']}.{about['column']}",
+        f"holds {len(unlisted)} value(s) not listed in {', '.join(s['id'] for s in sets)}: "
+        f"{shown}{more} ({_where(observation)}{_whole(observation)}{partial})")]
+
+
+_RULES = {
+    "reference": _no_match,
+    "fanout": _contradicted,
+    "grain": _duplicates,
+    "code_values": _unlisted,
+}

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from importlib import resources
 
-from .model import FILE_KINDS, MANIFEST_SCHEMA, Catalog, Finding
+from .model import FILE_KINDS, MANIFEST_SCHEMA, OBSERVATIONS_SCHEMA, Catalog, Finding
 
 _schemas: dict[str, dict] = {}
 
@@ -25,6 +25,9 @@ def check_structure(catalog: Catalog) -> list[Finding]:
     for document in catalog.documents:
         schema = FILE_KINDS[document.kind].schema
         findings += schema_findings(schema, document.data, document.file)
+    if catalog.observations is not None:
+        findings += schema_findings(OBSERVATIONS_SCHEMA, catalog.observations.data,
+                                    catalog.observations.file)
     return findings
 
 

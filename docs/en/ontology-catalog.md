@@ -43,6 +43,7 @@ catalog/
   metrics.yaml          # metrics: [...]
   terms.yaml            # terms: [...]
   mapping/*.yaml        # representations: [...]   one file per domain is usual
+  observations.json     # observations: [...]   written by `catalog probes record` only
 ```
 
 - Any file may be `.yaml`, `.yml` or `.json`, and the formats may be mixed. Reading YAML
@@ -636,6 +637,12 @@ identifier (the demo's installment loan lists `id:loan_no`).
 | `fk_without_relation` | a column holds another concept's identifier (`foreign_identifier`, no `relation`), both concepts have tables, and no relation of any kind -- an event's participation included -- is one it could carry (a role's table binds its player's identifiers; an identifier names the roles its concept plays). One warning per pair of concepts, listing the columns. A column naming another instance of its own concept and an event's table (`catalog_check`'s: `missing_participant` for an entity or a role, `event_reference_without_relation` for another event) are not warned. Whether to draft the relation is the drafter's call |
 | `duplicate_attribute_name` | two or more attributes of one concept have the same name (after NFKC and trimming). One warning per group, with ids, tables and whether the definitions are the same. Reported only |
 | `unknown_file` | a file the layout does not name; it was ignored |
+| `observed_no_match` | a `reference` observation found keys in the column and keys in the reference tables read the same day, and none of them match: the column may not hold the identifier it is bound to |
+| `observed_cardinality_contradicted` | a `fanout` observation found a key held by more than one instance of the table's concept (counted by its identifier), and a relation the column carries says one per key on that end |
+| `observed_grain_duplicates` | a `grain` observation found a grain key on more than one row of one partition (the message also counts the keys that repeat only across partitions read whole) |
+| `observed_grain_repeats_across_partitions` | a `grain` observation found grain keys that repeat across the partitions of a column read whole (`reads_all`) and never inside one. A grain leaves partition columns out, so this is no contradiction by itself: either the grain lacks that column or the identifier is unique only per its value (`scope.by`) |
+| `observed_code_unlisted` | a `code_values` observation holds a value none of the column's code sets lists -- judged only for a column whose values are the codes (`holds` absent or `[code]`, no `code_map`) of code sets that list their values (no `lookup`); NULL is no value |
+| `observation_stale` | an observation's probe no longer fits the catalog (the inputs that decided its SQL changed); it is kept and not read. Not reported once a current observation of the same check (kind, table, column) is recorded; `catalog probes drop-stale` removes such entries |
 
 Semantic completeness — places where the catalog says less than its own shape asks for:
 
@@ -887,6 +894,65 @@ entry at all unless it has `source_joins`). A JOIN
   (`IF(a.id = '' AND b.phone IS NOT NULL, b.id, a.id)`) is none of them — a column its
   condition only reads is never reported as a key — and stands under the name the ON clause
   wrote, on the table of the scope that ON reference names.
+
+## Data probes: `catalog probes`
+
+Nothing in a catalog has been checked against the data until someone runs a query. `catalog
+probes generate` writes those queries -- read-only SELECTs, checked like `semantic probes check`
+checks a question's (C1-C6: one read-only SELECT, only its own tables, every partitioned table
+filtered, no identifier or sensitive column in the output, bounded) -- and `catalog probes
+record` takes the platform's results back into the catalog's `observations.json`. The tool never
+runs a query and never connects to a database.
+
+```text
+scope-lineage catalog probes generate onto/ontology.json --packets packets/ \
+    --date-partition dt [--date-partition pt_dt] [--kind grain] [--table db.t] \
+    [--relation rel:x] [--table-prefix cat] [--sensitive sensitive-columns.txt] --out probes.json
+scope-lineage catalog probes record catalog/ --probes probes.json --by NAME result.json [...]
+scope-lineage catalog probes drop-stale catalog/
+```
+
+| Kind | What it reads | Columns |
+| --- | --- | --- |
+| `code_values` | the values of a column bound to a code set (not an identifier column) | `value, cnt` (at most 51 rows) |
+| `reference` | a `foreign_identifier` column against the keys of the snapshot tables that bind its identifier as their own (the first non-empty of: core tables with it in the grain, tables with it in the grain, core tables, any), read the same day | `rows, non_null, keys, matched_keys, matched_rows, ref_keys` |
+| `fanout` | a `foreign_identifier` column whose carried relation says one holder per key: keys held by more than one instance of the table's concept, counted by its identifier column | `keys, shared_keys` |
+| `grain` | a representation's grain columns (an identifier `scope.per` another concept adds that concept's column; `scope.by` columns are added) | `rows, null_key_rows, keys, duplicate_keys, partition_duplicate_keys` |
+
+Each partitioned table is read for one day: every `--date-partition` column is filtered on its own
+placeholder (`dt = '${dt}'`; `COLUMN=NAME` names it), the other partition columns are read whole
+and listed in `reads_all`. A table with no date partition is skipped, and so is one whose partitions
+are not known: only metadata tells them -- a packet target's partition columns, or its schema
+saying it has none (a target read from lineage or fields alone, with no partition column, is
+not known); an input entry's `partition_columns`, or `partitioned: false`. The catalog's
+`time_role: partition` bindings are never read for it (they need not name every partition
+column). Keys compare only as integer or text (`string`, `varchar(n)`; the integer side cast to
+text when they differ); any other type -- `char(n)`, which pads, included -- or an unknown one, is
+skipped. An identifier unique only per another concept is not compared on its own; one whose
+`scope.by` entries all name other tables is skipped. A `fanout` is not generated on a table that
+keeps the history of its instances (`time: zipper`, `kind: state_history`): a key passing from
+one instance to the next is no contradiction there. NULL is never a key. Every target not
+generated is listed in `skipped` with its reason.
+
+A probe's `id` hashes its kind and its `about` -- the catalog inputs that decide its SQL (tables,
+columns, reference tables, scope columns), never a claim such as a cardinality or a code list.
+`record` adds a result only when `sql_executed` is the probe's SQL with its placeholders filled,
+every date placeholder the same day, the columns the probe's, no cell of a contact shape and the
+counts consistent (`ref_keys` 0, an empty read, is refused); the same probe, partitions and run
+date is kept once, and another result for them is refused. `catalog build` carries the entries as
+`observations`, each `current` or `stale`, and `catalog validate` reads the latest current one of
+each probe, latest by the day its partitions hold, then by run date (the `observed_*` and
+`observation_stale` warnings). Without `observations.json`, or with an empty one, neither output
+changes. Code values compare as written: an empty string, another case or padding is a value of
+its own.
+
+Record into the directory `catalog build` reads. When that directory is written by `catalog
+merge --out`, record into the base directory: merge copies its `observations.json`, and a
+directory written again loses what was recorded only there. The file is the tool's: removing an
+entry by hand is safe (validation reads what is left), adding or changing one bypasses `record`'s
+checks; a file that does not fit its schema is a catalog error and stops `build`. `record`
+refuses a note or a `--by` of a contact shape. With observations, `ontology.json` carries row
+counts and values read from the data -- it stays as private as the catalog.
 
 ## Pages: `catalog render`
 

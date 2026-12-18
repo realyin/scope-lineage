@@ -35,6 +35,7 @@ from .catalog import (
 )
 from .cli_catalog_draft import add_draft_parsers, run_digest, run_merge
 from .cli_catalog_pending import add_pending_parser, run_pending
+from .cli_catalog_probes import add_probes_parser, run_probes
 
 ONTOLOGY_FILENAME = "ontology.json"
 
@@ -66,6 +67,7 @@ def add_catalog_parser(subcommands) -> None:
     _add_search_parser(actions)
     _add_check_sql_parser(actions)
     add_pending_parser(actions)
+    add_probes_parser(actions)
     add_draft_parsers(actions)
 
 
@@ -298,6 +300,8 @@ def run_catalog(args: argparse.Namespace) -> int:
         return _run_check_sql(args)
     if args.catalog_action == "pending":
         return run_pending(args)
+    if args.catalog_action == "probes":
+        return run_probes(args)
     if args.catalog_action == "digest":
         return run_digest(args)
     if args.catalog_action == "merge":
