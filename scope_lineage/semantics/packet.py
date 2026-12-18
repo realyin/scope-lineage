@@ -491,7 +491,11 @@ def source_readers(table: str, reading: list[tuple[str, dict]], corpus: _Corpus)
     by_task: dict[str, list[dict]] = {}
     for task, statement in reading:
         by_task.setdefault(task, []).append(statement)
-    usage = {str(item.get("task")): item for item in corpus.card(table).get("consumed_by") or []}
+    # The card has one `consumed_by` entry per statement (h6-readcols): a task reading the
+    # table in two statements has two, and every one of them is how the task reads it.
+    usage: dict[str, list[dict]] = {}
+    for item in corpus.card(table).get("consumed_by") or []:
+        usage.setdefault(str(item.get("task")), []).append(item)
     readers = []
     for task in sorted(by_task):
         rules, columns, partitions = [], [], set()
@@ -546,7 +550,7 @@ def source_readers(table: str, reading: list[tuple[str, dict]], corpus: _Corpus)
                                 if field.get("target_comment") else {})}
                     if entry not in columns:
                         columns.append(entry)
-        card = usage.get(task) or {}
+        read = _read_columns(usage.get(task) or [])
         # A task the reader's schedule waits on, named after this table (the usual sign of
         # the task that lands it), whose SQL the corpus does not have: a lead, not a write.
         registered = sorted({
@@ -557,20 +561,38 @@ def source_readers(table: str, reading: list[tuple[str, dict]], corpus: _Corpus)
         readers.append({
             "task": task,
             "tables": corpus.tables_written_by(task),
-            "role_in_task": card.get("role_in_task"),
+            "role_in_task": _role_in_task(usage.get(task) or []),
             # h4-usage: `partition_filter` as these rules judge it, as an input's §3 does.
             "read_columns": [
                 {"name": name, "usages": usages}
-                for name, usages in facts.with_partition_usages(
-                    {str(c.get("name")): list(c.get("usages") or []) for c in card.get("columns") or []},
-                    partitions & {str(c.get("name")) for c in card.get("columns") or []},
-                ).items()
+                for name, usages in facts.with_partition_usages(read, partitions & set(read)).items()
             ],
             "rules": rules,
             "columns": columns,
             **({"registered_writers": registered} if registered else {}),
         })
     return readers
+
+
+def _read_columns(entries: list[dict]) -> dict[str, list]:
+    """Column -> usages over every statement's card entry of one reader, merged as an
+    input's §3 merges its statements (``_merge_used``): first seen first, each usage once."""
+    read: dict[str, list] = {}
+    for entry in entries:
+        for column in entry.get("columns") or []:
+            usages = read.setdefault(str(column.get("name")), [])
+            usages.extend(u for u in column.get("usages") or [] if u not in usages)
+    return read
+
+
+def _role_in_task(entries: list[dict]):
+    """The most specific role any of the reader's statements gives the table, as a
+    profile input's ``role_in_task`` is the most specific of its ``roles`` (R7)."""
+    from ..render.semantic_profile import ROLE_PRIORITY
+
+    roles = [entry.get("role_in_task") for entry in entries if entry.get("role_in_task")]
+    ranked = [role for role in ROLE_PRIORITY if role in roles]
+    return (ranked or roles or [None])[0]
 
 
 def _packet(table: str, statements: list[tuple[str, dict]], corpus: _Corpus,

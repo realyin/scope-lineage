@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased
+- **Fix (packet): a source packet's reader that reads the table in several statements lists what every statement reads.**
+  第 6 节 「读到的列」 (`readers[].read_columns`) and 「读法」 (`role_in_task`) were taken from the reader's last statement
+  only: the table card has one consumer entry per statement and the packet kept one per task. A column only an earlier
+  statement read -- even the partition column whose filter the same reader's rule table listed as 「分区过滤：是」 --
+  was missing. The reader now merges every statement's columns the way 第 3 节 merges an input's statements, and
+  takes the most specific role among them. A reader with one statement is unchanged.
+  **Upgrading:** only source packets with such a reader get a new `packet_digest`; re-stamp their documents after
+  reading the added columns.
 - **New (tables): `scope-lineage tables --schema` counts a consumer's 「分区过滤」 the way a packet marks it.**
   A table card's `consumer_usage_counts` (and so the key-fold ontology's `observed_roles`, tables.md's consumer-usage
   column and the 「怎么用」 column of 「谁消费」) took `partition_filter` from the lineage's whole-WHERE name rule:
