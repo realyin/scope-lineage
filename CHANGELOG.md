@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+- **Fix (packet): 4.2 no longer says 「分区过滤：是」 for a filter on a column a subquery or CTE fills with constants.**
+  `WITH c AS (SELECT '20260101' AS dt, k FROM t) … WHERE c.dt = '…'` compares no table's column, yet the lineage's
+  whole-`WHERE` name rule marked it, and 4.2 said 「是」 while 第 3 节 and `partition_filters` said no partition was
+  read. The semantic profile now marks such a reference: a filter rule's `scope_fields[]` item carries
+  `generated: true` when the lineage resolves that column to generated values alone (`source_kind: generated`:
+  literals, quoted run parameters, system values; an additive key, present only when true). A filter whose every
+  reference is so marked is on no table (`partition_basis: "no_table"`), as `1 = 1` is. A column one UNION branch
+  takes from a table, an aggregate, and a rule the flag already denied keep what they had.
+  **Upgrading:** only packets with such a rule get a new `packet_digest`; re-stamp their documents after checking
+  that none said the condition reads a partition. `describe` output gains the key on such references.
+
 ## 0.30.0
 - **Upgrading: rebuild table cards with `--schema`, rebuild packets, then re-stamp what turns `packet_stale`.** A few
   source packets (readers with several statements, or a condition above a ranking or LIMIT layer) and a few packets

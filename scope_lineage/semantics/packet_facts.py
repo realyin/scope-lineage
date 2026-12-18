@@ -262,19 +262,22 @@ def _profile_rule(task: str, statement: dict, rule: dict) -> dict:
 
 def _on_no_table(rule: Mapping) -> bool:
     """Whether a profile filter conjunct is shown to be on no table: it names no column at
-    all (`1 = 1`, `'${flag}' = '1'`), or it names one column, of a subquery or CTE, that
-    the lineage reads above a ranking / LIMIT layer (`after_row_selection_fields` is only
-    ever written for such a reference, so with one reference it is that one).
+    all (`1 = 1`, `'${flag}' = '1'`); every column it names is one the lineage resolves to
+    generated values alone, a subquery's or CTE's `'20260101' AS dt` (the profile's
+    ``scope_fields[].generated``, h7-cteconst); or it names
+    one column, of a subquery or CTE, that the lineage reads above a ranking / LIMIT layer
+    (`after_row_selection_fields` is only ever written for such a reference, so with one
+    reference it is that one).
 
     Anything else keeps the lineage's flag: a column the lineage could not trace (a
-    UNION's or a ``SELECT *``'s output, an unqualified name two tables have, a constant
-    a subquery selects), and a conjunct with several references, which the lineage does
-    not say one by one.
+    UNION's or a ``SELECT *``'s output, an unqualified name two tables have), and a
+    conjunct with several references, which the lineage does not say one by one.
     """
     if rule.get("fields"):
         return False
-    scoped = {(str(item.get("scope")), str(item.get("column"))) for item in rule.get("scope_fields") or []}
-    if not scoped:
+    items = rule.get("scope_fields") or []
+    scoped = {(str(item.get("scope")), str(item.get("column"))) for item in items}
+    if not scoped or all(item.get("generated") for item in items):
         return True
     return len(scoped) == 1 and bool(rule.get("after_row_selection_fields"))
 

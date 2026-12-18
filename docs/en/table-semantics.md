@@ -259,7 +259,7 @@ Each filter rule carries `partition_filter` and the `partition_basis` it rests o
 | `metadata` | every column of the filter has a partition fact in the schema metadata (`isPartition` on the column, or the DDL's `PARTITIONED BY`); a column flagged there is a partition column whatever its name |
 | `partition_name` | the metadata marks the table partitioned (`is_partition`) without naming the column, and the filter compares a `dt` / `ds` / `pt` / `p_date` column with a constant or a `${...}` parameter |
 | `lineage` | neither: the lineage's flag stands |
-| `no_table` | the filter is shown to be on no table: it reads no column at all (`1 = 1`, a comparison of run parameters), or it reads one column of a subquery or CTE that the lineage reads above a ranking / LIMIT layer: it picks no table's partitions and `partition_filter` is false. Written only where the lineage's flag said yes; a rule the flag already denied keeps `lineage` |
+| `no_table` | the filter is shown to be on no table: it reads no column at all (`1 = 1`, a comparison of run parameters); every column it reads is a subquery's or CTE's column the lineage resolves to generated values alone (`'20260101' AS dt`, a quoted run parameter, an expression of literals: the semantic profile's `scope_fields[].generated`); or it reads one column of a subquery or CTE that the lineage reads above a ranking / LIMIT layer: it picks no table's partitions and `partition_filter` is false. Written only where the lineage's flag said yes; a rule the flag already denied keeps `lineage` |
 
 The `lineage` basis is taken in two cases: the metadata has no entry for the table (no
 `--schema`, or the table is not in it), and the metadata says the table is **not**
@@ -267,8 +267,8 @@ partitioned (`partitioned: false`) without naming partition columns. The lineage
 then still the name rule over the whole `WHERE`: `dt = x AND status = 0` reads no partition
 (`partition_read` `none`), while `dt = x` alone reads one (even when the metadata says the
 table is unpartitioned).
-The lineage's flag sits on the whole `WHERE`, so the `1 = 1` of `1 = 1 AND dt = x` and the
-condition of `(… LIMIT 10) h WHERE h.dt = x` carried it too; they are on no table, 第 3 节
+The lineage's flag sits on the whole `WHERE`, so the `1 = 1` of `1 = 1 AND dt = x`, the
+condition of `(… LIMIT 10) h WHERE h.dt = x` and `c.dt = x` on a CTE's `'20260101' AS dt` carried it too; they are on no table, 第 3 节
 and `partition_filters` cannot list them, and 4.2 no longer says they read partitions
 (`no_table`). A column the lineage could not trace to a table (a UNION's or a
 `SELECT *`'s output, an unqualified name two tables have) is not shown to be on no table,

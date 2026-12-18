@@ -2584,7 +2584,7 @@ def _filter_rules(document: dict, scope_id: str, block: dict) -> list[dict]:
                 **({"after_row_selection_fields": _rule_fields(document, after)}
                    if (after := _after_row_selection_fields(conjunct.get("expression_resolution")))
                    else {}),
-                "scope_fields": _scope_fields(document, conjunct.get("fields")),
+                "scope_fields": _scope_fields(document, conjunct.get("fields"), generated=True),
                 # C-P1: a conjunct's own comments, then the whole condition's. Handing
                 # every conjunct the block's list (WI-2.2) published a note written beside
                 # one predicate as the explanation of its siblings.
@@ -2959,18 +2959,42 @@ def _rule_fields(document: dict, pairs: Sequence[tuple[str, str]]) -> list[dict]
     ]
 
 
-def _scope_fields(document: dict, refs: Sequence[dict] | None) -> list[dict]:
+def _scope_fields(
+    document: dict, refs: Sequence[dict] | None, *, generated: bool = False
+) -> list[dict]:
     """Scope-level references that do not pierce to a physical field.
 
     They keep a ``scope`` key rather than a ``table`` key on purpose: a CTE id is not a
     table, and publishing it under ``table`` would fabricate one.
+
+    ``generated`` (a filter conjunct's references, h7-cteconst): a reference to a column
+    the contract resolves to generated values alone (:func:`_generated_column`) carries
+    ``generated: true`` -- the condition compares no table's column there.
     """
     tables = set(document.get("source_tables") or [])
     return _dedupe(
-        {"scope": str(ref.get("scope")), "column": str(ref.get("column"))}
+        {"scope": str(ref.get("scope")), "column": str(ref.get("column")),
+         **({"generated": True} if generated and _generated_column(
+             document, str(ref.get("scope")), str(ref.get("column"))) else {})}
         for ref in refs or []
         if ref.get("scope") not in tables
     )
+
+
+def _generated_column(document: dict, scope_id: str, column: str) -> bool:
+    """Whether the contract resolves ``scope_id.column`` to generated values alone: its
+    output's ``expression_resolution`` is ``resolved`` with ``source_kind`` ``generated``
+    -- no physical column, no row set; literals (``'20260101' AS dt``, a quoted run
+    parameter, an expression of them), system values (``CURRENT_DATE()``). A COUNT (a
+    row set) or a column one UNION branch takes from a table (``mixed``) is not one."""
+    scope = (document.get("scopes") or {}).get(scope_id)
+    if not isinstance(scope, dict):
+        return False
+    outputs = [item for item in scope.get("outputs") or [] if isinstance(item, dict)]
+    output = next((item for item in outputs if item.get("name") == column), None) or next(
+        (item for item in outputs if str(item.get("name") or "").lower() == column.lower()), None)
+    resolution = (output or {}).get("expression_resolution") or {}
+    return resolution.get("status") == "resolved" and resolution.get("source_kind") == "generated"
 
 
 # --------------------------------------------------------------------- fields (R4, R5)
