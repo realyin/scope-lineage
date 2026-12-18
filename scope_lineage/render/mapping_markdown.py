@@ -25,7 +25,7 @@ import re
 from collections import Counter, OrderedDict
 from typing import Iterable
 
-from ..row_selection import scope_dict_selects_rows_by_others
+from ..row_selection import scope_dict_selects_rows_by_others, union_column_followed
 from .diagnostics_view import fact_gaps_for, located_warnings, warnings_for
 from .markdown_text import cell as _cell
 from .markdown_text import expr_span as _expr_span
@@ -451,13 +451,24 @@ def _source_table_filters(
             continue
         # A condition above a ranking / LIMIT layer filters the rows that layer already
         # chose, not the table's rows (h3-subq): a WHERE and a JOIN ON alike (h4-on).
-        attributed, via, unpierced = _attribute_fields(document, fields, physical)
+        # Only a WHERE conjunct follows a UNION column into its branches: that is the
+        # contract's filter resolution (h7-untracedread), which does not cover JOIN ON.
+        attributed, via, unpierced, reached_by = _attribute_fields(
+            document, fields, physical, follow_union=position == "WHERE")
         if not attributed:
             record("", expression, position, ["、".join(unpierced)], scope_id)
             continue
         for table in attributed:
             extra: list[str] = []
-            others = sorted(other for other in attributed if other != table)
+            # Another table is 跨表 when one row of the condition reads both: reached by two
+            # different references through two different inputs (`a.dt > b.dt`, even when
+            # `a` and `b` read one UNION: review-part-v3 U8), or through one input whose ways
+            # down do not part at a UNION into different branches (h7-untracedread). The
+            # branch tables of one column of one input, or of two columns of one input
+            # (`h.st <> h.dt`), are never read on one row.
+            others = sorted(other for other in attributed if other != table and any(
+                mine[0] != theirs[0] and (mine[1] != theirs[1] or _same_row(mine[2], theirs[2]))
+                for mine in reached_by[table] for theirs in reached_by[other]))
             if others:
                 extra.append("跨表 " + "、".join(others))
             extra.extend(via.get(table) or [])
@@ -501,64 +512,118 @@ def _filter_conjuncts(document: dict) -> Iterable[tuple[str, str, dict]]:
 
 
 def _attribute_fields(
-    document: dict, fields: list[dict], physical: set[str],
-) -> tuple[list[str], dict[str, list[str]], list[str]]:
+    document: dict, fields: list[dict], physical: set[str], *, follow_union: bool = True,
+) -> tuple[list[str], dict[str, list[str]], list[str], dict[str, list[tuple[int, str, tuple]]]]:
     """Map a predicate's column refs to physical tables.
 
     The walk stops at a layer that selects rows by other rows: a condition above it
     filters what that layer chose, not the table (h3-subq for a WHERE, h4-on for an ON).
+    A UNION column is followed into every branch, each branch on its own (h7-untracedread,
+    the contract's rule): a branch that hands a table column up unchanged makes the
+    condition that table's filter. ``follow_union=False`` (a JOIN ON) stops at a UNION
+    column as before.
 
-    Returns ``(tables, via, unpierced)``: the tables in first-seen order, per table the
+    Returns ``(tables, via, unpierced, reached_by)``: the tables in first-seen order, per table the
     pass-through hops that reached it (``经 <scope>.<column> 直传``), and the
-    ``<scope>.<column>`` refs that could not be attributed to any table.
+    ``<scope>.<column>`` refs that could not be attributed to any table -- or, over a
+    UNION, not on every branch -- and per table ``(position, input, path)`` of the refs
+    reaching it: the ref's place in ``fields``, the input it reads, the way down.
     """
     attributed: list[str] = []
     via: dict[str, list[str]] = {}
     unpierced: list[str] = []
-    for ref in fields:
+    reached_by: dict[str, list[tuple[int, str, tuple]]] = {}
+    for position, ref in enumerate(fields):
         ref_scope = str(ref.get("scope") or "")
         column = str(ref.get("column") or "")
+        # which input of the layer the reference reads (its alias)
+        read = ref.get("input_ref_id") or ref.get("qualifier") or ref_scope
         if ref_scope in physical:
-            table: str | None = ref_scope
+            tables: list[str] = [ref_scope]
+            paths: list[tuple[str | None, tuple]] = [(ref_scope, ())]
             hop = None
+            missed = False
         else:
-            table = _pierce_direct_source(document, ref_scope, column, physical)
-            hop = f"经 {ref_scope}.{column} 直传"
-        if table is None:
+            paths = _pierce_paths(document, ref_scope, column, physical,
+                                  follow_union=follow_union)
+            leaves = [leaf for leaf, _path in paths]
+            tables = _dedupe_names(leaf for leaf in leaves if leaf)
+            missed = any(leaf is None for leaf in leaves)
+            hop = f"经 {ref_scope}.{column} 直传" + ("（UNION 分支）" if len(leaves) > 1 else "")
+        if missed or not tables:
             label = f"{ref_scope}.{column}"
-            behind = None if ref_scope in physical else _pierce_direct_source(
-                document, ref_scope, column, physical, through_row_selection=True)
+            behind = [] if ref_scope in physical else [
+                table for table in _dedupe_names(
+                    leaf for leaf in _pierce_leaves(
+                        document, ref_scope, column, physical, through_row_selection=True,
+                        follow_union=follow_union)
+                    if leaf)
+                if table not in tables]
             if behind:
                 # the contract's after_row_selection_fields: read, but not behind's filter
-                label += f"（在选行层之后，列出自 {behind}，不是该表上的过滤）"
+                label += f"（在选行层之后，列出自 {'、'.join(behind)}，不是该表上的过滤）"
             if label not in unpierced:
                 unpierced.append(label)
-            continue
-        if table not in attributed:
-            attributed.append(table)
-        if hop and hop not in via.setdefault(table, []):
-            via[table].append(hop)
-    return attributed, via, unpierced
+        for table in tables:
+            if table not in attributed:
+                attributed.append(table)
+            reached_by.setdefault(table, []).extend(
+                (position, read, path) for leaf, path in paths if leaf == table)
+            if hop and hop not in via.setdefault(table, []):
+                via[table].append(hop)
+    return attributed, via, unpierced, reached_by
 
 
-def _pierce_direct_source(
+def _dedupe_names(names: Iterable[str]) -> list[str]:
+    found: list[str] = []
+    for name in names:
+        if name not in found:
+            found.append(name)
+    return found
+
+
+def _same_row(one: tuple, other: tuple) -> bool:
+    """Whether two ways down (``(union scope, branch scope)`` hops) can meet on one row:
+    not when they enter one UNION through different branches."""
+    branches = dict(one)
+    return all(branches.get(union, branch) == branch for union, branch in other)
+
+
+def _pierce_leaves(
+    document: dict, scope_id: str, column: str, physical: set[str],
+    *, through_row_selection: bool = False, follow_union: bool = True,
+) -> list[str | None]:
+    """The tables of :func:`_pierce_paths`, one entry per branch."""
+    return [leaf for leaf, _path in _pierce_paths(
+        document, scope_id, column, physical,
+        through_row_selection=through_row_selection, follow_union=follow_union)]
+
+
+def _pierce_paths(
     document: dict, scope_id: str, column: str, physical: set[str], _depth: int = 0,
-    *, through_row_selection: bool = False,
-) -> str | None:
-    """Follow ``scope_id.column`` down DIRECT single-source projections to a physical table.
+    *, through_row_selection: bool = False, _judged_above: bool = False,
+    follow_union: bool = True, _path: tuple = (),
+) -> list[tuple[str | None, tuple]]:
+    """``(table, path)`` per branch: the physical table the branch hands ``scope_id.column``
+    up from (``None`` for a branch that does not) and the ``(union scope, branch scope)``
+    hops the way down took; one entry when the walk meets no UNION.
 
     Only an exact pass-through is followed: a column that is renamed but otherwise
-    untouched keeps its predicate meaning, whereas a window/aggregate/union/expression
-    column does not, so the walk stops there and returns ``None``. A layer that selects
-    rows by other rows (a ranking, a LIMIT: ``row_selection``, the rule the contract's
-    filter resolution applies -- h3-subq, review-v2 I2) stops it too, unless
-    ``through_row_selection`` asks only whether the column reaches a table at all.
+    untouched keeps its predicate meaning, whereas a window/aggregate/expression column
+    does not, so the walk stops there. A layer that selects rows by other rows (a ranking,
+    a LIMIT: ``row_selection``, the rule the contract's filter resolution applies --
+    h3-subq, review-v2 I2) stops it too, unless ``through_row_selection`` asks only
+    whether the column reaches a table at all. A UNION [ALL] column is followed into every branch, as the contract's
+    filter resolution follows it (``scope_facts._chain_leaves``): the layer whose SQL is
+    the UNION is judged on the way down, the ``union`` scope under it (no SQL of its own)
+    is not judged again. INTERSECT and EXCEPT are not followed.
     """
     if _depth > 32:
-        return None
+        return [(None, _path)]
     scope = (document.get("scopes") or {}).get(scope_id) or {}
-    if not through_row_selection and scope_dict_selects_rows_by_others(scope):
-        return None
+    if (not through_row_selection and not _judged_above
+            and scope_dict_selects_rows_by_others(scope)):
+        return [(None, _path)]
     columns = scope.get("columns") or []
     match = next((item for item in columns if item.get("name") == column), None)
     if match is None:
@@ -566,20 +631,42 @@ def _pierce_direct_source(
             (item for item in columns if str(item.get("name") or "").lower() == column.lower()),
             None,
         )
-    if match is None or match.get("transform") != "DIRECT":
-        return None
+    if match is None:
+        return [(None, _path)]
     sources = match.get("sources") or []
-    if len(sources) != 1:
-        return None
+    if match.get("transform") == "UNION":
+        if not follow_union:
+            return [(None, _path)]
+        held = union_column_followed(
+            scope.get("kind"), scope.get("raw_sql") if scope.get("raw_sql_available") else None)
+        if not held or not sources or any(
+            source.get("rowset") or source.get("column") == "*"
+            or str(source.get("scope") or "") in physical
+            for source in sources
+        ):
+            return [(None, _path)]
+        leaves: list[tuple[str | None, tuple]] = []
+        for source in sources:
+            branch = str(source.get("scope") or "")
+            below = (document.get("scopes") or {}).get(branch) or {}
+            leaves.extend(_pierce_paths(
+                document, branch, str(source.get("column") or ""),
+                physical, _depth + 1, through_row_selection=through_row_selection,
+                follow_union=follow_union, _path=(*_path, (scope_id, branch)),
+                _judged_above=below.get("kind") == "union" and not below.get("raw_sql_available")))
+        return leaves
+    if match.get("transform") != "DIRECT" or len(sources) != 1:
+        return [(None, _path)]
     source = sources[0]
     if source.get("rowset") or source.get("column") == "*":
-        return None
+        return [(None, _path)]
     source_scope = str(source.get("scope") or "")
     source_column = str(source.get("column") or "")
     if source_scope in physical:
-        return source_scope
-    return _pierce_direct_source(document, source_scope, source_column, physical, _depth + 1,
-                                 through_row_selection=through_row_selection)
+        return [(source_scope, _path)]
+    return _pierce_paths(document, source_scope, source_column, physical, _depth + 1,
+                         through_row_selection=through_row_selection,
+                         follow_union=follow_union, _path=_path)
 
 
 def _join_blocks(document: dict) -> list[tuple[str, dict]]:

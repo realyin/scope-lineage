@@ -20,10 +20,15 @@ HEAD = "INSERT OVERWRITE TABLE demo_dwd.t_out PARTITION (dt = '20260101') "
 LIMIT = HEAD + "SELECT h.k FROM (SELECT k, dt FROM demo_ods.t_src LIMIT 10) h WHERE h.dt = '20260101'"
 CONSTANT = HEAD + "SELECT k FROM demo_ods.t_src WHERE 1 = 1 AND dt = '20260101'"
 PARAMETER = HEAD + "SELECT k FROM demo_ods.t_src WHERE '${flag}' = '1' AND dt = '20260101'"
-UNION = (HEAD + "SELECT h.k FROM (SELECT k, dt FROM demo_ods.t_src UNION ALL SELECT k, dt FROM demo_ods.t_dim) h "
-         "WHERE h.dt = '20260101'")
+# h7-untracedread: a UNION whose branches hand `dt` up unchanged is now each branch table's
+# filter (test_union_filter_piercing); one whose branches compute it is still untraced.
+UNION_COMPUTED = (HEAD + "SELECT h.k FROM (SELECT k, SUBSTR(dt, 1, 8) AS dt FROM demo_ods.t_src UNION ALL "
+                  "SELECT k, SUBSTR(dt, 1, 8) AS dt FROM demo_ods.t_dim) h WHERE h.dt = '20260101'")
+# h7-untracedread: a UNION of pass-throughs is pierced now, so `u` computes its `dt` to
+# stay a column the lineage cannot trace.
 TWO_REFERENCES = (HEAD + "SELECT h.k FROM (SELECT k, dt FROM demo_ods.t_src LIMIT 10) h "
-                  "JOIN (SELECT k, dt FROM demo_ods.t_src UNION ALL SELECT k, dt FROM demo_ods.t_dim) u "
+                  "JOIN (SELECT k, SUBSTR(dt, 1, 8) AS dt FROM demo_ods.t_src UNION ALL "
+                  "SELECT k, SUBSTR(dt, 1, 8) AS dt FROM demo_ods.t_dim) u "
                   "ON h.k = u.k WHERE h.dt = u.dt")
 CTE_PASSED = "WITH c AS (SELECT k, dt FROM demo_ods.t_src) " + HEAD + "SELECT k FROM c WHERE dt = '20260101'"
 
@@ -76,17 +81,17 @@ def test_a_filter_on_no_table_is_no_partition_filter(sql: str, expression: str) 
 
 
 @pytest.mark.parametrize("sql, expression, metadata", [
-    (UNION, "`h`.`dt` = '20260101'", _metadata),
+    (UNION_COMPUTED, "`h`.`dt` = '20260101'", _metadata),
     (HEAD + "SELECT h.k FROM (SELECT * FROM demo_x.t_u) h WHERE h.dt = '20260101'",
      "`h`.`dt` = '20260101'", lambda table: None),
     (HEAD + "SELECT a.k FROM demo_x.t_u a JOIN demo_x.t_v b ON a.k = b.k WHERE dt = '20260101'",
      "`dt` = '20260101'", lambda table: None),
     (TWO_REFERENCES, "`h`.`dt` = `u`.`dt`", _metadata),
-], ids=["a_union_output", "a_star_output", "an_unqualified_name", "two_references"])
+], ids=["a_computed_union_output", "a_star_output", "an_unqualified_name", "two_references"])
 def test_a_column_the_lineage_could_not_trace_keeps_the_flag(sql: str, expression: str, metadata) -> None:
     # Guard, the nearest cases: `columns` and `tables` are empty here too, but the lineage
-    # did not show the condition is on no table -- a UNION's `dt` does pick both tables'
-    # partitions. The lineage's flag stands, as before.
+    # did not show the condition is on no table -- a UNION's computed `dt` may still be
+    # read from both tables' partitions. The lineage's flag stands, as before.
     rule = _rule(_packet(sql, metadata=metadata), expression)
     assert rule["columns"] == [] and rule["tables"] == []
     assert rule["partition_filter"] is True and rule["partition_basis"] == "lineage"

@@ -270,9 +270,10 @@ table is unpartitioned).
 The lineage's flag sits on the whole `WHERE`, so the `1 = 1` of `1 = 1 AND dt = x`, the
 condition of `(… LIMIT 10) h WHERE h.dt = x` and `c.dt = x` on a CTE's `'20260101' AS dt` carried it too; they are on no table, 第 3 节
 and `partition_filters` cannot list them, and 4.2 no longer says they read partitions
-(`no_table`). A column the lineage could not trace to a table (a UNION's or a
-`SELECT *`'s output, an unqualified name two tables have) is not shown to be on no table,
-and keeps the flag.
+(`no_table`). A column the lineage could not trace to a table (a UNION column a branch
+computes from a table column, a `SELECT *`'s output, an unqualified name two tables have) is not shown to be on
+no table, and keeps the flag; a UNION column whose branches hand a table column up unchanged
+is pierced to each branch's table by the lineage and judged by the metadata (h7-untracedread).
 
 The same facts mark `partition` on the target's and the inputs' columns. The
 `partition_filter` usage (「分区过滤」) of an input column in 第 3 节 follows the same judgment:

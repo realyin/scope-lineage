@@ -53,7 +53,7 @@ from .lineage_fact_gaps import (
 from .passthrough_resolution import _propagate_passthrough_expression_resolution
 from .constant_row_filters import row_filter_of, row_filtered_expression, without_excluded_rows
 from .logic_block import _populate_logic_blocks, _populate_merge_root_logic_blocks  # noqa: F401
-from ..row_selection import selects_rows_by_others
+from ..row_selection import selects_rows_by_others, union_column_followed
 
 
 # The FRONT resolution segment used to be hand-unrolled (P I O, P I O, P I); full
@@ -1827,30 +1827,71 @@ def _direct_chain(result, scope_id, column, depth, crossed=False) -> tuple[bool,
     selects rows by others; whether a physical column is referenced by a condition at
     all does not -- ``WHERE rn = 1 AND recd_stat = 0`` above a ranking still reads
     ``recd_stat``.
+
+    Over a UNION: every branch reaches one, and some layer on some branch selects rows
+    (:func:`_chain_leaves`).
+    """
+    leaves = _chain_leaves(result, scope_id, column, depth, crossed)
+    return (all(leaf is not None for leaf, _ in leaves),
+            any(crossed_here for _, crossed_here in leaves))
+
+
+def _chain_leaves(result, scope_id, column, depth, crossed=False, *, judged_above=False) -> list:
+    """``[(physical column reached unchanged or None, crossed a row-selecting layer)]``,
+    one entry per UNION branch the walk went down (one entry when it met no UNION).
+
+    h7-untracedread: a UNION [ALL] column is its branches' columns. The set operation
+    keeps or drops each row on that row alone (``row_selection``), so a filter on the
+    column is, branch by branch, the filter of the table that branch hands up unchanged.
+    It sits in a ``union`` scope with no SQL of its own, under the layer whose SQL is the
+    UNION: that layer is judged on the way down (``judged_above``), the ``union`` scope
+    is not judged again (with no SQL it would read as unreadable). INTERSECT and EXCEPT
+    are not followed.
     """
     if depth > 32:
-        return False, crossed
+        return [(None, crossed)]
     scope_data = result.scopes.get(scope_id)
     if scope_data is None:
-        return False, crossed
-    crossed = crossed or _selects_rows_by_others(scope_data)
+        return [(None, crossed)]
+    if not judged_above:
+        crossed = crossed or _selects_rows_by_others(scope_data)
     match = next((c for c in scope_data.columns if c.name == column), None)
     if match is None:
         match = next((c for c in scope_data.columns if str(c.name or "").lower() == column.lower()), None)
+    if match is not None and match.transform == "UNION":
+        return _union_leaves(result, scope_data, match, depth, crossed)
     if match is None or match.transform != "DIRECT" or len(match.sources) != 1:
-        return False, crossed
+        return [(None, crossed)]
     source = match.sources[0]
     if source.column == "*":
-        return False, crossed
+        return [(None, crossed)]
     if not _is_internal_scope_id(source.scope):
-        return True, crossed
-    return _direct_chain(result, source.scope, source.column, depth + 1, crossed)
+        return [(source, crossed)]
+    return _chain_leaves(result, source.scope, source.column, depth + 1, crossed)
+
+
+def _union_leaves(result, scope_data, match, depth, crossed) -> list:
+    """:func:`_chain_leaves` of every branch of a UNION column (see there)."""
+    sources = list(match.sources or [])
+    union_held = union_column_followed(
+        scope_data.kind, scope_data.raw_sql if scope_data.raw_sql_available else None)
+    if not union_held or not sources or any(
+        source.column == "*" or not _is_internal_scope_id(source.scope) for source in sources
+    ):
+        return [(None, crossed)]
+    leaves = []
+    for source in sources:
+        below = result.scopes.get(source.scope)
+        judged = below is not None and below.kind == "union" and not below.raw_sql_available
+        leaves.extend(_chain_leaves(
+            result, source.scope, source.column, depth + 1, crossed, judged_above=judged))
+    return leaves
 
 
 def _direct_pass_through(result, scope_id, column, depth) -> bool:
     """Whether ``column`` of ``scope_id`` is a physical column handed up unchanged.
 
-    mapping_markdown._pierce_direct_source's rule (DIRECT, one source, not ``*``, down to
+    mapping_markdown._pierce_leaves's rule (DIRECT, one source, not ``*``, down to
     a physical table), plus one more: every layer on the way must keep or drop each row
     on that row alone (:func:`_selects_rows_by_others`). A filter above such a layer then
     selects the very rows it would select on the table, so it is the table's filter; above
@@ -1892,9 +1933,13 @@ def _refresh_filter_physical_fields(result: ScopeLineageResult) -> None:
                 # (`internal`); through such a layer (window, LIMIT, sample, unreadable SQL)
                 # it is still referenced by this condition, though the condition is not the
                 # table's filter -- published apart, never in physical_source_fields.
-                chains = [(r, _direct_chain(result, r.scope, r.column, 0)) for r in refs if _is_internal_scope_id(r.scope)]
-                internal = [r for r, chain in chains if chain == (True, False)]
-                after = [r for r, chain in chains if chain == (True, True)]
+                chains = [(r, _chain_leaves(result, r.scope, r.column, 0)) for r in refs if _is_internal_scope_id(r.scope)]
+                # h7-untracedread: over a UNION a reference has one leaf per branch, each
+                # judged alone -- the branch's table column (internal or after), or none.
+                internal = [r if len(leaves) == 1 else leaf for r, leaves in chains
+                            for leaf, crossed in leaves if leaf is not None and not crossed]
+                after = [r if len(leaves) == 1 else leaf for r, leaves in chains
+                         for leaf, crossed in leaves if leaf is not None and crossed]
                 if after:
                     behind = _physical_source_fields_for_refs(result, after)
                     if behind:
