@@ -35,6 +35,14 @@
   date column at those places, as it judges one written under its own name.
   **Upgrading:** packets and domain-profile evidence with such a condition change; re-stamp the documents that turn
   `packet_stale`. `describe` output gains the key.
+- **Fix (lineage): a filter conjunct reading a subquery's or CTE's constant column is resolved.** In
+  `WITH c AS (SELECT '${dt}' AS dt …) … WHERE c.dt = '…'` the conjunct's `expression_resolution` stayed `unresolved` with
+  `no_physical_source_fields` and `alias_not_bound_to_input_source:c`, although `c` is bound and its `dt` resolved to a
+  generated value: the refresh after the scopes have outputs only pierced pass-throughs to tables. A reference whose
+  column the lineage resolves to generated values alone now adds those values to the conjunct's `generated_sources` and
+  counts as bound, as a literal in the condition does: such a conjunct is `resolved` / `generated`, or `mixed` beside a
+  table column (also on the WHERE's own `expression_resolution`). Which tables a condition filters is unchanged.
+  **Upgrading:** re-parse; the `lineage.json` (and `lineage_digest`) of tasks with such a condition changes.
 
 ## 0.30.0
 - **Upgrading: rebuild table cards with `--schema`, rebuild packets, then re-stamp what turns `packet_stale`.** A few
