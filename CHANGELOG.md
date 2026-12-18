@@ -9,6 +9,16 @@
   takes the most specific role among them. A reader with one statement is unchanged.
   **Upgrading:** only source packets with such a reader get a new `packet_digest`; re-stamp their documents after
   reading the added columns.
+- **Fix (packet): 4.2 no longer says 「分区过滤：是」 for a filter shown to be on no table.**
+  The lineage's partition flag is a name rule over a whole `WHERE`, and the packet re-judged only the conjuncts that
+  read a table's column. A constant conjunct beside a partition condition (`1 = 1 AND dt = '…'`), or a condition on
+  one partition-named column of a subquery read above a ranking or LIMIT layer, kept the flag, so 4.2 said 「是」
+  while 第 3 节 and `partition_filters` (which list only conditions on a table) said no partition was read. Such a
+  filter is now no partition filter, with `partition_basis: "no_table"` (a new value). A rule the flag already
+  denied keeps `lineage`, and a column the lineage could not trace to a table keeps the flag, as before.
+  Type-comparison findings in a packet follow the same judgment.
+  **Upgrading:** only packets with such a rule get a new `packet_digest`; re-stamp their documents after checking
+  that none said the condition reads a partition.
 - **New (tables): `scope-lineage tables --schema` counts a consumer's 「分区过滤」 the way a packet marks it.**
   A table card's `consumer_usage_counts` (and so the key-fold ontology's `observed_roles`, tables.md's consumer-usage
   column and the 「怎么用」 column of 「谁消费」) took `partition_filter` from the lineage's whole-WHERE name rule:

@@ -218,6 +218,8 @@ def _profile_rule(task: str, statement: dict, rule: dict) -> dict:
         "tables": _tables_of(rule.get("fields")),
         "columns": _columns_of(rule.get("fields")),
     }
+    if entry["kind"] == "filter" and _on_no_table(rule):
+        entry[ON_NO_TABLE] = True
     if rule.get("after_row_selection_fields"):
         # review-v2 I1: what the condition reads of a table through a row-selecting
         # layer; `tables` stays empty, for the condition is not that table's filter.
@@ -256,6 +258,25 @@ def _profile_rule(task: str, statement: dict, rule: dict) -> dict:
                 set(_tables_of(rule.get("extra_condition_fields"))) | set(entry["right_tables"])
             )
     return entry
+
+
+def _on_no_table(rule: Mapping) -> bool:
+    """Whether a profile filter conjunct is shown to be on no table: it names no column at
+    all (`1 = 1`, `'${flag}' = '1'`), or it names one column, of a subquery or CTE, that
+    the lineage reads above a ranking / LIMIT layer (`after_row_selection_fields` is only
+    ever written for such a reference, so with one reference it is that one).
+
+    Anything else keeps the lineage's flag: a column the lineage could not trace (a
+    UNION's or a ``SELECT *``'s output, an unqualified name two tables have, a constant
+    a subquery selects), and a conjunct with several references, which the lineage does
+    not say one by one.
+    """
+    if rule.get("fields"):
+        return False
+    scoped = {(str(item.get("scope")), str(item.get("column"))) for item in rule.get("scope_fields") or []}
+    if not scoped:
+        return True
+    return len(scoped) == 1 and bool(rule.get("after_row_selection_fields"))
 
 
 def _stage_rule(task: str, statement: dict, stage: dict, action: dict, kind: str) -> dict:
@@ -460,6 +481,10 @@ EXTRA_CONDITIONS = "_extra_conditions"
 PROFILE_RULE = "_profile_rule"
 LOGIC_BLOCK = "_logic_block"
 INTENT = "_intent"
+# h6-srcrule42: set on a filter conjunct shown to be on no table (:func:`_on_no_table`).
+ON_NO_TABLE = "_on_no_table"
+# `partition_basis` of such a conjunct.
+NO_TABLE = "no_table"
 # The column an ON partition read compares; read by `partition_read_columns`, dropped
 # before the packet is written.
 READ_COLUMN = "_column"
@@ -475,7 +500,9 @@ def mark_partition_filters(rules: list[dict], metadata) -> None:
     whose columns are all partition columns the metadata states (``isPartition``,
     ``PARTITIONED BY``) is a partition filter; failing that, a comparison with a constant
     on a ``dt``/``ds``/``pt``/``p_date`` column of a table the metadata marks partitioned
-    is one; with neither, the lineage's flag stands. ``partition_basis`` says which.
+    is one; with neither, the lineage's flag stands. A conjunct shown to be on no table
+    (:func:`_on_no_table`) is none (``no_table``), recorded only where the lineage's flag
+    said it was. ``partition_basis`` says which.
 
     A JOIN's ON reads partitions too (:func:`_join_partition_reads`); what it reads is
     published on the rule as ``partition_reads``, only when there is some.
@@ -487,6 +514,15 @@ def mark_partition_filters(rules: list[dict], metadata) -> None:
                 rule["partition_reads"] = reads
             continue
         if rule["kind"] != "filter":
+            continue
+        if rule.get(ON_NO_TABLE):
+            # h6-srcrule42: the lineage's flag is a name rule over the whole WHERE, so
+            # `1 = 1 AND dt = x`, and `h.dt = x` over `(… LIMIT 10) h`, carried it. Such a
+            # conjunct picks no table's partitions; no input's 第 3 节 or
+            # `partition_filters` lists it, and 4.2 says what they say. A rule the flag
+            # already denied is left as it was.
+            if rule["partition_filter"]:
+                rule["partition_filter"], rule["partition_basis"] = False, NO_TABLE
             continue
         verdict, basis = judged_partition_filter(rule["columns"], rule["expression"], metadata)
         if verdict is not None:
@@ -520,6 +556,8 @@ def profile_partition_verdict(metadata):
     def verdict(rule: Mapping) -> bool | None:
         if _RULE_KINDS.get(str(rule.get("kind"))) != "filter":
             return None
+        if _on_no_table(rule):
+            return False
         return judged_partition_filter(
             _columns_of(rule.get("fields")), rule.get("expression"), metadata)[0]
     return verdict
@@ -560,7 +598,7 @@ def _join_partition_reads(rule: dict, metadata) -> list[dict]:
 def drop_private(rules: list[dict]) -> None:
     """Take out what the rules carried for this package only."""
     for rule in rules:
-        for key in (EXTRA_CONDITIONS, PROFILE_RULE, LOGIC_BLOCK, INTENT):
+        for key in (EXTRA_CONDITIONS, PROFILE_RULE, LOGIC_BLOCK, INTENT, ON_NO_TABLE):
             rule.pop(key, None)
         for read in rule.get("partition_reads") or []:
             read.pop(READ_COLUMN, None)
