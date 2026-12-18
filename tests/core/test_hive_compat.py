@@ -1,4 +1,4 @@
-"""Hive compatibility repairs exercised by real Zeuss/BI scripts."""
+"""Hive compatibility repairs exercised by real scripts."""
 
 from __future__ import annotations
 
