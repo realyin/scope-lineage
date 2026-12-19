@@ -191,12 +191,12 @@ scope-lineage catalog render out/catalog/ontology.json --out out/pages \
 | `metadata` | 过滤涉及的每一列在元数据里都有分区事实（列上的 `isPartition`，或 DDL 的 `PARTITIONED BY`）；在那里被标为分区的列，不论叫什么都算分区列 |
 | `partition_name` | 元数据标明表是分区表（`is_partition`）但没有指出哪一列，且过滤把 `dt` / `ds` / `pt` / `p_date` 列与常量或 `${...}` 参数比较 |
 | `lineage` | 两者都没有：沿用血缘的标记 |
-| `no_table` | 过滤可证不在任何表上：一列都没读（`1 = 1`、只比较调度参数），或只读一个子查询 / CTE 的列、而血缘说这一列是在排名 / LIMIT 一类选行层之上读到的：不取任何表的分区，`partition_filter` 为假。只在血缘的标记说「是」时写这个依据；标记本来就是「否」的，规则原样保留 `lineage` |
+| `no_table` | 过滤可证不在任何表上：一列都没读（`1 = 1`、只比较调度参数）；读到的每一列都是血缘解析为只由生成值构成的子查询 / CTE 列（`'20260101' AS dt`、加引号的调度参数、只由常量算出的表达式，语义画像 `scope_fields[].generated`）；或只读一个子查询 / CTE 的列、而血缘说这一列是在排名 / LIMIT 一类选行层之上读到的：不取任何表的分区，`partition_filter` 为假。只在血缘的标记说「是」时写这个依据；标记本来就是「否」的，规则原样保留 `lineage` |
 
 `lineage` 依据在两种情况下出现：元数据里查不到这张表（没带 `--schema`，或表不在元数据里），以及元数据写明表
 **不分区**（`partitioned: false`）却没有分区列。这时血缘的标记仍是整个 `WHERE` 的列名规则：`dt = x AND status = 0`
 读成不取分区（`partition_read` 为 `none`），只写 `dt = x` 则读成取一个分区（即使元数据说表不分区）。
-血缘的标记写在整个 `WHERE` 上，`1 = 1 AND dt = x` 的 `1 = 1`、`(… LIMIT 10) h WHERE h.dt = x` 的条件也带着它；这些条件不在任何一张表上，第 3 节和 `partition_filters` 都列不进去，所以 4.2 也不说它们取分区（`no_table`）。血缘追不到表的列（UNION 或 `SELECT *` 的输出列、两张表都有的未限定列名）不算可证，仍沿用标记。
+血缘的标记写在整个 `WHERE` 上，`1 = 1 AND dt = x` 的 `1 = 1`、`(… LIMIT 10) h WHERE h.dt = x` 的条件、CTE 里 `'20260101' AS dt` 那一列上的 `c.dt = x` 也带着它；这些条件不在任何一张表上，第 3 节和 `partition_filters` 都列不进去，所以 4.2 也不说它们取分区（`no_table`）。血缘追不到表的列（UNION 或 `SELECT *` 的输出列、两张表都有的未限定列名）不算可证，仍沿用标记。
 
 目标表和输入表各列的 `partition` 也按同样的事实标注。第 3 节输入列用法里的 `partition_filter`（「分区过滤」）
 也按这一判断标注：只标 `partition_filters` 列出的条件（本表自己的分区过滤规则，及 ON 里取本表分区的条件）
