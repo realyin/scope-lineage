@@ -11,6 +11,21 @@
   takes from a table, an aggregate, and a rule the flag already denied keep what they had.
   **Upgrading:** only packets with such a rule get a new `packet_digest`; re-stamp their documents after checking
   that none said the condition reads a partition. `describe` output gains the key on such references.
+- **Fix (lineage, mapping.md, packet): a filter on a UNION's column is each branch table's filter.**
+  `(SELECT k, dt FROM a UNION ALL SELECT k, dt FROM b) h WHERE h.dt = '…'` named no table: a WHERE / HAVING
+  conjunct's reference to a subquery or CTE was pierced only down exact pass-throughs, and a UNION column stopped it.
+  4.2 kept the lineage's whole-`WHERE` flag 「是」 while 第 3 节 and `partition_filters` of both inputs said no
+  partition was read, the inputs' columns lacked their `filter` usage, and mapping.md listed the condition under
+  「其他过滤」. The contract now follows a UNION [ALL] column branch by branch: a branch that hands a table column up
+  unchanged makes the condition that table's filter (`physical_source_fields`), a branch through a ranking or LIMIT
+  goes to `after_row_selection_fields`, a branch that computes the column adds nothing (`partially_resolved`). A
+  LIMIT / OFFSET on the UNION itself selects rows; INTERSECT and EXCEPT, nested in a UNION or not, are not followed,
+  nor is a UNION with a LIMIT / OFFSET on a UNION nested in it. mapping.md files a WHERE condition the same way
+  (`经 … 直传（UNION 分支）`; a JOIN ON condition is not followed, as before; branch tables of one UNION read through
+  one alias are not `跨表` to each other, through two aliases -- a self-join -- they are), and the packet, table cards
+  and source packets read the new tables.
+  **Upgrading:** re-parse; the `lineage.json` of tasks with such a condition changes, and so do the packets and table
+  cards that read them -- re-stamp the documents that turn `packet_stale` after reading the added tables.
 
 ## 0.30.0
 - **Upgrading: rebuild table cards with `--schema`, rebuild packets, then re-stamp what turns `packet_stale`.** A few

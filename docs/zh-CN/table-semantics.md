@@ -196,7 +196,7 @@ scope-lineage catalog render out/catalog/ontology.json --out out/pages \
 `lineage` 依据在两种情况下出现：元数据里查不到这张表（没带 `--schema`，或表不在元数据里），以及元数据写明表
 **不分区**（`partitioned: false`）却没有分区列。这时血缘的标记仍是整个 `WHERE` 的列名规则：`dt = x AND status = 0`
 读成不取分区（`partition_read` 为 `none`），只写 `dt = x` 则读成取一个分区（即使元数据说表不分区）。
-血缘的标记写在整个 `WHERE` 上，`1 = 1 AND dt = x` 的 `1 = 1`、`(… LIMIT 10) h WHERE h.dt = x` 的条件、CTE 里 `'20260101' AS dt` 那一列上的 `c.dt = x` 也带着它；这些条件不在任何一张表上，第 3 节和 `partition_filters` 都列不进去，所以 4.2 也不说它们取分区（`no_table`）。血缘追不到表的列（UNION 或 `SELECT *` 的输出列、两张表都有的未限定列名）不算可证，仍沿用标记。
+血缘的标记写在整个 `WHERE` 上，`1 = 1 AND dt = x` 的 `1 = 1`、`(… LIMIT 10) h WHERE h.dt = x` 的条件、CTE 里 `'20260101' AS dt` 那一列上的 `c.dt = x` 也带着它；这些条件不在任何一张表上，第 3 节和 `partition_filters` 都列不进去，所以 4.2 也不说它们取分区（`no_table`）。血缘追不到表的列（分支由表列算出来（不是原样交出）的 UNION 列、`SELECT *` 的输出列、两张表都有的未限定列名）不算可证，仍沿用标记；分支原样交出表列的 UNION 列，血缘已穿到各分支的表，按元数据判（h7-untracedread）。
 
 目标表和输入表各列的 `partition` 也按同样的事实标注。第 3 节输入列用法里的 `partition_filter`（「分区过滤」）
 也按这一判断标注：只标 `partition_filters` 列出的条件（本表自己的分区过滤规则，及 ON 里取本表分区的条件）

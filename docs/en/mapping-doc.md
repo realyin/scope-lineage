@@ -163,8 +163,18 @@ source with `scope_lineage.render.mapping_markdown.STEP_LINE_PATTERN`):
   same condition repeated in every UNION branch is one fact): up to three occurrences are all
   listed (`@ a、b、c`), more collapse to `@ <first scope> 等 N 处` ("and N places in total").
   A column of an intermediate result is followed to a physical table only through a **DIRECT
-  single-source pass-through** (annotated `经 … 直传`, "via … pass-through"); window, aggregate,
-  UNION and expression columns are never guessed — such predicates are listed separately under
+  single-source pass-through** (annotated `经 … 直传`, "via … pass-through"). In a WHERE condition a
+  UNION [ALL] column is followed branch by branch under the same rule: a branch that hands a
+  physical column up unchanged files the condition under that table (`经 … 直传（UNION 分支）`,
+  "via … pass-through, UNION branch"; different branch tables of one UNION read through one alias are not `跨表` to each
+  other -- a row comes from one branch, even when the condition reads two of the UNION's
+  columns; one UNION read through two aliases (a self-join, `u a JOIN u b … a.dt > b.dt`) is,
+  as the two rows may come from different branches -- while a table reached other than through that UNION is, even a branch table; a UNION column in a
+  JOIN ON condition is not followed, as before), and a branch that
+  does not adds `另涉及 <scope>.<column>`; a LIMIT / OFFSET on the UNION itself is a row-selecting
+  layer, INTERSECT / EXCEPT are not followed (nested in a UNION or not), and neither is a UNION
+  with a LIMIT / OFFSET on a UNION nested in it (the contract's `filter_predicate_detail` judgment).
+  Window, aggregate and expression columns are never guessed — such predicates are listed separately under
   `- 其他过滤（作用于中间结果列，未直传到物理表）：` ("other filters, on intermediate-result
   columns"). A WHERE or JOIN ON condition whose pass-through crosses a layer that selects rows by
   other rows (a window function, QUALIFY included, LIMIT, OFFSET, TABLESAMPLE, or a layer with no
