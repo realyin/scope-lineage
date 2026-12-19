@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.31.0
+- **Upgrading: re-parse, rebuild packets, then re-stamp what turns `packet_stale`.** A few tasks' `lineage.json`
+  change (filters on a UNION's column, conjuncts reading a CTE or subquery constant column), and a few packets get a
+  new `packet_digest`; review the packet change and re-stamp them (runbook S3 and S4). An `observations.json` holding
+  the new probe kinds needs this version or later, so everyone sharing a catalog upgrades together. A catalog with
+  recorded observations shows them in its pages and in `catalog context` (facts only); without observations every
+  output is as before.
+- **Changed (service): requires `scope-lineage>=0.31`.** The browse service shows recorded data checks the core now
+  returns.
 - **Fix (packet): 4.2 no longer says 「分区过滤：是」 for a filter on a column a subquery or CTE fills with constants.**
   `WITH c AS (SELECT '20260101' AS dt, k FROM t) … WHERE c.dt = '…'` compares no table's column, yet the lineage's
   whole-`WHERE` name rule marked it, and 4.2 said 「是」 while 第 3 节 and `partition_filters` said no partition was
