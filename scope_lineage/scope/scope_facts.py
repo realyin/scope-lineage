@@ -1944,27 +1944,37 @@ def _refresh_filter_physical_fields(result: ScopeLineageResult) -> None:
                     behind = _physical_source_fields_for_refs(result, after)
                     if behind:
                         resolution["after_row_selection_fields"] = _dedupe_physical_field_dicts(behind)
-                if not internal:
-                    continue
-                pierced = _physical_source_fields_for_refs(result, internal)
-                if not pierced:
+                # h7-conjstatus: a reference to a subquery / CTE column the lineage resolves to
+                # generated values alone ('20260101' AS dt) is bound and resolved too: its
+                # values join the conjunct's generated_sources, as a literal's do.
+                generated = {
+                    (r.scope, r.column): sources for r in refs if _is_internal_scope_id(r.scope)
+                    and (sources := _generated_output_sources(result, r.scope, r.column)) is not None}
+                pierced = _physical_source_fields_for_refs(result, internal) if internal else []
+                if not pierced and not generated:
                     continue
                 fields = _dedupe_physical_field_dicts([*(resolution.get("physical_source_fields") or []), *pierced])
+                values = _dedupe_generated_source_dicts([
+                    *(resolution.get("generated_sources") or []),
+                    *(source for sources in generated.values() for source in sources)])
                 resolved_quals = set()
                 for f in item.get("fields") or []:
                     q = f.get("qualifier")
                     if not q:
                         continue
                     same = [r for r in (_source_ref_from_dict(g) for g in item.get("fields") or [] if g.get("qualifier") == q) if r is not None]
-                    if all((not _is_internal_scope_id(r.scope)) or (_direct_pass_through(result, r.scope, r.column, 0) and _physical_source_fields_for_refs(result, [r])) for r in same):
+                    if all((not _is_internal_scope_id(r.scope)) or (r.scope, r.column) in generated
+                           or (_direct_pass_through(result, r.scope, r.column, 0) and _physical_source_fields_for_refs(result, [r])) for r in same):
                         resolved_quals.add(q)
                 reasons = [
                     reason for reason in resolution.get("missing_reasons") or []
                     if not (reason.startswith("alias_not_bound_to_input_source:") and reason.split(":", 1)[1] in resolved_quals)
-                    and not (reason == "no_physical_source_fields" and fields)
+                    and not (reason == "no_physical_source_fields" and (fields or values))
                 ]
                 unresolved = [q for q in resolution.get("unresolved_qualifiers") or [] if q not in resolved_quals]
                 resolution["physical_source_fields"] = fields
+                if values:
+                    resolution["generated_sources"] = values
                 resolution["missing_reasons"] = reasons
                 if unresolved:
                     resolution["unresolved_qualifiers"] = unresolved
@@ -1972,6 +1982,21 @@ def _refresh_filter_physical_fields(result: ScopeLineageResult) -> None:
                     resolution.pop("unresolved_qualifiers", None)
                 resolution["status"] = "partially_resolved" if reasons else "resolved"
                 resolution["source_kind"] = _source_kind_for_resolution(fields, resolution.get("generated_sources") or [])
+
+
+def _generated_output_sources(result, scope_id, column):
+    """The generated sources of ``scope_id.column`` when the lineage resolves that output to
+    generated values alone (h7-conjstatus), else ``None``."""
+    scope_data = result.scopes.get(scope_id)
+    if scope_data is None:
+        return None
+    outputs = list(scope_data.outputs or [])
+    output = next((o for o in outputs if o.name == column), None) or next(
+        (o for o in outputs if str(o.name or "").lower() == str(column).lower()), None)
+    resolution = (output.expression_resolution if output is not None else None) or {}
+    if resolution.get("status") != "resolved" or resolution.get("source_kind") != "generated":
+        return None
+    return [dict(item) for item in resolution.get("generated_sources") or [] if isinstance(item, dict)]
 
 
 # Substitution can put a qualifier back into the text it just produced, so expansion is
