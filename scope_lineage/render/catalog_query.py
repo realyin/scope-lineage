@@ -52,6 +52,7 @@ from collections.abc import Mapping
 from typing import Optional
 
 from .catalog_concept_page import reading_text
+from .catalog_observed import column_observed
 from .catalog_overview import concept_overview
 from .catalog_query_text import render_query_text
 from .catalog_scopes import query_scopes, rules_citing
@@ -359,6 +360,9 @@ def _table_matches(view: CatalogView, term: str) -> list[dict]:
         answer["evidence"] = evidence
     if sources:
         answer["code_sets"] = sources
+    grain = view.observed.get("grain", rep["table"]) if view.observed else None
+    if grain:
+        answer["observed"] = {"grain": grain}
     return [answer]
 
 
@@ -426,6 +430,9 @@ def _column(view: CatalogView, rep: dict, binding: dict) -> dict:
     evidence = view.binding_evidence(rep["table"], binding["column"])
     if evidence:
         answer["evidence"] = evidence
+    observed = column_observed(view, rep["table"], binding["column"])
+    if observed is not None:
+        answer["observed"] = observed
     return answer
 
 

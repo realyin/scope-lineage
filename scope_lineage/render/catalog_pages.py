@@ -39,6 +39,7 @@ from .catalog_concept_page import (
 )
 from .catalog_gaps import concept_gaps, conflict_text, share_text
 from .catalog_index_tables import by_table_lines, summary_rows
+from .catalog_observed import code_set_check, governance_lines, identifier_check
 from .catalog_scopes import SCOPES_FILENAME, cited_rules, render_scopes
 from .catalog_units import material_documents
 from .catalog_view import (
@@ -288,6 +289,9 @@ def _code_set_block(view: CatalogView, code_set: dict) -> list[str]:
         ("查它的列", _translated_columns(view, code_set["id"])),
         ("状态", status_text(code_set)),
     ]
+    checked = code_set_check(view, code_set)
+    if checked:
+        rows.append(("数据中的取值", checked))
     if code_set.get("notes"):
         rows.append(("备注", cell(code_set["notes"])))
     return lines + [table_row(name, text) for name, text in rows]
@@ -327,6 +331,9 @@ def _identifier_block(view: CatalogView, identifier: dict) -> list[str]:
         ("绑定列", _bound_columns(view, identifier["id"])),
         ("状态", status_text(identifier)),
     ]
+    checked = identifier_check(view, identifier)
+    if checked:
+        rows.append(("数据核对", checked))
     if identifier.get("notes"):
         rows.append(("备注", cell(identifier["notes"])))
     return lines + [table_row(name, text) for name, text in rows]
@@ -361,6 +368,7 @@ def render_governance(view: CatalogView) -> str:
     lines += _gap_lists(view, gaps)
     lines += _unconfirmed_code_lines(view)
     lines += _foreign_attribute_tables(view)
+    lines += governance_lines(view)
     return "\n".join(lines) + "\n"
 
 

@@ -24,6 +24,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from .catalog_gaps import concept_gaps, conflict_text, share_text
+from .catalog_observed import grain_note, relation_check_lines
 from .catalog_overview import concept_overview, overview_lines
 from .catalog_scopes import constraint_tables
 from .catalog_view import (
@@ -295,7 +296,7 @@ def grain_text(view: CatalogView, rep: dict) -> str:
     if proof:
         keys = "、".join(expr_span(k) for k in proof["keys"]) or "无键"
         text += f"；血缘{CONFIDENCE_TEXT[proof['confidence']]} {keys}"
-    return text
+    return text + grain_note(view, rep)
 
 
 def _refresh_text(rep: dict, evidence: dict) -> str:
@@ -460,6 +461,7 @@ def _relations(view: CatalogView, concept: dict) -> list[str]:
         lines.append("（无）")
     lines += _participations(view, concept)
     lines += _roles(view, concept)
+    lines += relation_check_lines(view, view.relations_of(concept_id))
     return lines
 
 

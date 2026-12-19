@@ -412,7 +412,10 @@ def _foreign_identifiers_without_relation(catalog: Catalog) -> list[Finding]:
     reports -- ``missing_participant`` for an entity or a role it points at,
     ``event_reference_without_relation`` for another event. One warning per pair, listing
     the columns.
-    Whether a relation should be drafted is the drafter's call.
+    Whether a relation should be drafted is the drafter's call. A column a reference probe
+    checked adds what the latest current observation read (``_observed_tail``): how many of
+    its keys the identifier's tables hold -- a figure, never a verdict. Without an
+    observation the text is what it always was.
     """
     index = build_index(catalog)
     tabled = {representation["concept"] for _file, representation in catalog.records("mapping")}
@@ -443,15 +446,40 @@ def _foreign_identifiers_without_relation(catalog: Catalog) -> list[Finding]:
             pair = tuple(sorted((holder, target)))
             pairs[pair].append(f"{representation['table']}.{binding['column']}")
             files.setdefault(pair, file)
+    tail = _observed_tail(catalog) if pairs else (lambda columns: "")
     return [
         Finding(
             "fk_without_relation", files[pair], f"{pair[0]} ↔ {pair[1]}",
             f"{len(columns)} column(s) hold one concept's identifier in the other's table "
             f"({', '.join(columns)}), and no relation or participation joins {pair[0]} and "
-            f"{pair[1]}; draft the relation, or leave it if the column is not one",
+            f"{pair[1]}; draft the relation, or leave it if the column is not one"
+            f"{tail(columns)}",
         )
         for pair, columns in sorted(pairs.items())
     ]
+
+
+def _observed_tail(catalog: Catalog):
+    """``columns -> text``: 「; observed: …」 for the columns a current reference observation
+    checked, empty for the others and for a catalog with no observation."""
+    from .observations import stated_observations
+
+    stated = stated_observations(catalog)
+    if not stated:
+        return lambda columns: ""
+    from .observed import Observed, reference_words
+
+    observed = Observed(stated)
+
+    def tail(columns: list[str]) -> str:
+        found = []
+        for qualified in columns:
+            table, _, column = qualified.rpartition(".")
+            for summary in observed.get("reference", table, column):
+                found.append(f"{qualified}: {reference_words(summary)}")
+        return f"; observed: {'; '.join(found)}" if found else ""
+
+    return tail
 
 
 def _duplicate_attribute_names(catalog: Catalog) -> list[Finding]:

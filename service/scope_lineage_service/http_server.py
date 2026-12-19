@@ -125,6 +125,7 @@ STATIC_FILES = {
     "/map.js": ("map.js", "text/javascript; charset=utf-8"),
     "/ask.js": ("ask.js", "text/javascript; charset=utf-8"),
     "/askview.js": ("askview.js", "text/javascript; charset=utf-8"),
+    "/checks.js": ("checks.js", "text/javascript; charset=utf-8"),
     # the pages rebuilt in the redesign, one module each (views.js re-exports them)
     **{f"/views/{name}.js": (f"views/{name}.js", "text/javascript; charset=utf-8")
        for name in ("shared", "home", "domain", "concept", "table", "metric", "map", "lists",

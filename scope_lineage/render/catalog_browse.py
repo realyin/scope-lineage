@@ -657,8 +657,14 @@ def _key(view: CatalogView, column: str, binding: Mapping, identifier: str, keye
         f"{other}.{key}" for other, key in keyed
         if other != table or binding.get("self_reference")
     ]
-    return {"column": column, "identifier": _ref(view, identifier), "to": to[:KEYS_SHOWN],
-            "to_total": len(to)}
+    key = {"column": column, "identifier": _ref(view, identifier), "to": to[:KEYS_SHOWN],
+           "to_total": len(to)}
+    observed = view.observed.join(table, column.rpartition(".")[2]) if view.observed else None
+    if observed is not None:
+        # the holder's concept names who holds a key in the fanout words (``holder``)
+        holder = view.name((view.representation(table) or {}).get("concept") or "")
+        key["observed"] = {**observed, **({"holder": holder} if holder else {})}
+    return key
 
 
 # ------------------------------------------------------------------ semantics

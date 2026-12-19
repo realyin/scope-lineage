@@ -2,6 +2,7 @@
 // the tables' readable names (fetched once a minute at most), chips, tabs, relation
 // wording and the page scaffolding. Catalog text only ever becomes text nodes (dom.js).
 
+import { joinCheckLines } from "../checks.js";
 import { answer, domainClass, emptyState, h, href, icon, loadInto } from "../dom.js";
 
 const FRESH_MS = 60_000;
@@ -386,6 +387,9 @@ export function relationItem(group, nodes, byId, { detail = false } = {}) {
     (rel.keys || []).length ? h("div", { class: "rel-card" }, "外键列：",
       rel.keys.map((key, i) => [i ? "；" : "", h("span", { class: "mono" }, key.column),
         key.to && key.to.length ? ` → ${key.to.join("、")}` : ""])) : null,
+    // only when the catalog recorded a data check of a key column (catalog probes record)
+    ...(rel.keys || []).filter((key) => key.observed).map((key) => h("div", { class: "rel-card" },
+      "数据核对 ", h("span", { class: "mono" }, key.column), "：", joinCheckLines(key.observed).join("；"))),
     h("div", { class: "copy-line" }, copyable(rel.id))))) : null;
   return h("li", { class: "row-link" }, h("div", { class: "row-main" },
     h("div", { class: "rel-sentence" }, conceptChipOf(nodes, byId, group.from),

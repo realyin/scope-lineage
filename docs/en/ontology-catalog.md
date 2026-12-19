@@ -634,7 +634,7 @@ identifier (the demo's installment loan lists `id:loan_no`).
 | `grain_identifier_unbound` | a representation's grain names an identifier that no column of the table binds (`identifier` or `foreign_identifier`); whose identifier it is is not checked, a summary table's grain may be another concept's |
 | `self_reference_relation_unnamed` | a self-referencing column names no `relation` while its concept has two or more self relations — which one it realises cannot be told, so it is attributed to each |
 | `relation_cardinality_reversed` | a relation's cardinality (association or composition, not a self relation) is exactly the reverse of the foreign identifiers that carry it: A's tables bind B's identifier and B's bind none of A's, so each A has one B, yet A's end says `1` / `0..1` and B's `0..*` / `1..*`. Bindings that name the relation with `relation` decide alone. A foreign identifier held only on the "one" side (a wide table's "latest such-and-such") warns too; read the definition |
-| `fk_without_relation` | a column holds another concept's identifier (`foreign_identifier`, no `relation`), both concepts have tables, and no relation of any kind -- an event's participation included -- is one it could carry (a role's table binds its player's identifiers; an identifier names the roles its concept plays). One warning per pair of concepts, listing the columns. A column naming another instance of its own concept and an event's table (`catalog_check`'s: `missing_participant` for an entity or a role, `event_reference_without_relation` for another event) are not warned. Whether to draft the relation is the drafter's call |
+| `fk_without_relation` | a column holds another concept's identifier (`foreign_identifier`, no `relation`), both concepts have tables, and no relation of any kind -- an event's participation included -- is one it could carry (a role's table binds its player's identifiers; an identifier names the roles its concept plays). One warning per pair of concepts, listing the columns. A column naming another instance of its own concept and an event's table (`catalog_check`'s: `missing_participant` for an entity or a role, `event_reference_without_relation` for another event) are not warned. Whether to draft the relation is the drafter's call. A column with a current `reference` observation adds 「; observed: table.column: m of k key(s) found in …, u of n row(s) read not found (partitions, run date)」 -- a figure, not a verdict; without one the text is unchanged |
 | `duplicate_attribute_name` | two or more attributes of one concept have the same name (after NFKC and trimming). One warning per group, with ids, tables and whether the definitions are the same. Reported only |
 | `unknown_file` | a file the layout does not name; it was ignored |
 | `observed_no_match` | a `reference` observation found keys in the column and keys in the reference tables read the same day, and none of them match: the column may not hold the identifier it is bound to |
@@ -986,6 +986,41 @@ entry by hand is safe (validation reads what is left), adding or changing one by
 checks; a file that does not fit its schema is a catalog error and stops `build`. `record`
 refuses a note or a `--by` of a contact shape. With observations, `ontology.json` carries row
 counts and values read from the data -- it stays as private as the catalog.
+
+### Where readers see the observations
+
+Readers (the pages, `catalog context`, `catalog query`, the browsing service) show the **latest
+current** observation of each probe, the one `catalog validate` judges (picked by the same function,
+`latest_current`), always with the partitions read and the run date (「dt=20240131，2024-02-01 执行」,
+a partition column read whole as 「整读 src」). **A stale observation is never shown**: its SQL is no
+longer the one the catalog would write, so its figures answer another question; `governance.md` ends
+with a 「数据核对」 section counting the current observations, the checks, those no page shows yet, and
+the stale ones.
+
+They give facts, where they were read, and only consequences that follow from the figures alone --
+**never what SQL to write**. Every figure is about what was read (「读到的 N 行」): keys not found,
+repeated or shared are facts; none of them says only that the read held none, and the words say so.
+
+| Where | What |
+| --- | --- |
+| a concept page's table 「粒度」 | a tail 「；数据核对：…」: keys on more than one row of one partition read, or found under more than one value of a partition column read whole but once per partition read, or one row each (in what was read) -- the same words on any table, zipper and state-history tables included |
+| a concept page's 「承载列的数据核对」, after the relations | one row per relation and checked carrying column: the keys found in the reference tables (a share rounded down to a tenth: short of all never reads 100%, some never reads 0.0% but 「不到 0.1%」), the rows read not found (of which null keys); several reference tables are 「（合起来）」; none found reads 「这一列可能不是这个标识」 (validate's `observed_no_match`); all found says 「只说明读到的分区」; how many keys more than one holder holds; a key compared together with its parent's column (`per`) or scope columns (`by`) says so (「连同父列 p 一起比」), and so does the INNER JOIN sentence |
+| `code_sets.md` 「数据中的取值」 | per checked column holding the set's codes: values with rows, null rows; a value no set lists is marked 「清单没有」 by the very function `catalog validate`'s `observed_code_unlisted` uses; a column not judged (meanings, a `code_map`, a lookup, several bindings) says so; a read capped at 50 values says so |
+| `identifiers.md` 「数据核对」 | the reference figures of each foreign-key column of the identifier |
+| `catalog context` | a table's `grain.observed`, each join column's `observed.reference` / `observed.fanout` (figures only in JSON, a list per kind); the text adds 「数据核对：…（核对读的是 …）」 under the grain and under a join column, with only the strict consequences: in the partitions read, the rows not found meet no row of the reference table in an INNER JOIN (several tables: none of them, and joining one of them loses at least these); joinable tables left unchecked are named; keys several holders share meet more than one row when joined from the other end; keys repeating inside a partition repeat when the grain is taken as one row a key. After a link side's 「每个关联键一行」, a grain check that read repeats adds 「（数据核对：有 p/k 个键不止一行，见上）」 |
+| `catalog query` (JSON) | a table's `observed.grain`; a column's `observed.reference` / `fanout` / `code_values` (`unlisted` on a judged column). The text is unchanged |
+| the browsing service | the same words (`static/checks.js`, tested on the same cases file as the Python side) on a relation's key columns (the holder named by its concept), a table's 「关联」 tab, its 「粒度」 and its columns' meanings |
+
+With no observation, an empty file, only stale ones, or only kinds no reader knows, every output
+above (but `governance.md`'s count) is byte for byte what it was (a test compares digests of the
+0.30.0 outputs); with observations the outputs only gain (an `observed` key, a line, a line's tail).
+One exception: the ask agent's tool results are cut at 200,000 characters, and a large multi-table
+pack with check lines may cross it, moving where it is cut. What readers show is registered per kind
+(`catalog.observed.KINDS`: the result keys, the `about` keys and partition filters the words say); an
+entry of a kind not registered (`overlap`, `lookup` and `agreement` are listed as not shown yet), with
+another `about` key or partition filter, or with figures contradicting one another, is counted on the
+governance page and not shown, never raised on. A partition read up to the day is written as recorded
+(`dt<=20240131`).
 
 ## Pages: `catalog render`
 

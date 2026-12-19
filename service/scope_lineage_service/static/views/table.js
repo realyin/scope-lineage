@@ -13,6 +13,7 @@ import {
   RULE_KIND_WORDS, TABLE_KIND_WORDS, TIME_WORDS, clamped, copyable, crumbs, detailActions, domainsById,
   factCard, lastSegment, railCard, statusBadge, tableName, tableNameMap, tabs, techCard,
 } from "./shared.js";
+import { checkWhenText, grainCheckText, joinCheckLines, valuesCheckText } from "../checks.js";
 
 const BOUND = new Set(["attribute", "identifier", "foreign_identifier", "foreign_attribute"]);
 // width classes (app.css): the name never wraps; the meaning and the binding (with the
@@ -98,7 +99,9 @@ function columnsTab(table, columns, units, marks) {
         mark ? h("div", {}, h("span", { class: "badge warn" }, `未写回：${mark}`)) : null),
       h("td", { class: COLUMN_CLASSES[1] }, meaning || h("span", { class: "muted" }, "表语义没写"),
         codes.length ? h("div", { class: "muted small" }, `码值：${codes.join("；")}`) : null,
-        c.catalog && c.catalog.derivation ? h("div", { class: "muted small" }, `口径：${c.catalog.derivation}`) : null),
+        c.catalog && c.catalog.derivation ? h("div", { class: "muted small" }, `口径：${c.catalog.derivation}`) : null,
+        ((c.catalog && c.catalog.observed && c.catalog.observed.code_values) || []).map((s) => h("div", { class: "muted small" },
+          `数据核对取值：${valuesCheckText(s)}（${checkWhenText(s)}）`))),
       h("td", { class: COLUMN_CLASSES[2] }, boundTo(c.catalog, unit),
         c.catalog && c.catalog.evidence && c.catalog.evidence.expression
           ? h("div", { class: "lineage mono small", title: c.catalog.evidence.expression }, `血缘 ${c.catalog.evidence.expression}`) : null),
@@ -163,6 +166,7 @@ function columnsTab(table, columns, units, marks) {
 }
 
 function joinsTab(entry, names) {
+  const holder = entry.concept ? entry.concept.name : null;
   return h("div", { class: "card" }, h("ul", { class: "list" }, entry.joins.map((join) => h("li", { class: "row-link" },
     h("div", { class: "row-main" },
       h("div", { class: "title" }, h("span", { class: "mono" }, join.column), " 是",
@@ -171,6 +175,7 @@ function joinsTab(entry, names) {
       h("div", { class: "line" }, join.to.length ? ["可以关联到 ", join.to.map((t, i) => [i ? "、" : "",
         h("a", { href: href("table", t.table) }, tableName(names, t.table)), " 的 ", h("span", { class: "mono" }, t.column)])]
         : h("span", { class: "muted" }, "目录里没有以这个标识为主键的表")),
+      joinCheckLines(join.observed, holder).map((line) => h("div", { class: "line" }, `数据核对：${line}`)),
       join.seen.length ? h("details", { class: "rel-more" }, h("summary", {}, "加工 SQL 里见过的关联"),
         join.seen.map((s) => h("div", { class: "rel-one" },
           h("div", { class: "rel-card" }, `${s.where === "inside_producing_task" ? "产出任务内部" : "目录表之间"} ${s.count} 次`),
@@ -265,7 +270,8 @@ function overviewTab(match, entry, doc, marks) {
   const others = SUMMARY_LABELS.filter(([key]) => !shown.has(key) && key in summary)
     .concat(Object.keys(summary).filter((key) => !SUMMARY_LABELS.some(([k]) => k === key)).map((key) => [key, key]));
   const structure = [
-    ["粒度", grain && grain.columns.length ? `${grain.columns.join("、")}（${({ declared: "声明", inferred: "推断", proven: "已证明", observed: "观测" })[grain.source] || grain.source}）` : null],
+    ["粒度", grain && grain.columns.length ? `${grain.columns.join("、")}（${({ declared: "声明", inferred: "推断", proven: "已证明", observed: "观测" })[grain.source] || grain.source}）`
+      + (grain.observed || []).map((s) => `；数据核对：${grainCheckText(s)}（${checkWhenText(s)}）`).join("") : null],
     ["时间列", entry && entry.time_columns.length ? entry.time_columns.map((c) => `${c.column}（${c.role}）`).join("、") : null],
     ["刷新", match && match.refresh ? REFRESH_WORDS[match.refresh] || match.refresh : null],
     ["备注", match && match.notes],

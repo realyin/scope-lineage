@@ -303,6 +303,18 @@ class CatalogView:
         # code set id -> what names it, built on first use (see ``_reverse_code_sets``)
         self._translated_by: Optional[dict[str, list]] = None
         self._coded_by: Optional[dict[str, list]] = None
+        # the recorded data checks, read on first use (see ``observed``)
+        self._observed = None
+
+    @property
+    def observed(self):
+        """The document's recorded data checks for readers (``catalog.observed.Observed``),
+        read once; false when there is none to show."""
+        if self._observed is None:
+            from ..catalog.observed import Observed
+
+            self._observed = Observed.of(self.document)
+        return self._observed
 
     # ------------------------------------------------------------------ names
 

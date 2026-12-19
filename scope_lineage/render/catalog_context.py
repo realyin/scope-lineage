@@ -78,6 +78,7 @@ from ..catalog.soft_checks import UNIT_LEFT_TO_OWNER
 from ..observation_words import observed_input_text, observed_row_text, observed_values_text
 
 from .catalog_gaps import conflict_text
+from .catalog_observed import context_grain_lines, context_join_lines, link_side_note
 from .catalog_joins import (
     PARTITION_BATCH,
     PARTITION_FULL,
@@ -594,6 +595,11 @@ def _link(view: CatalogView, rep_a: Mapping, rep_b: Mapping) -> dict:
         _link_side(rep, [_column_of(pairs[i][key]) for i in on])
         for rep, key in ((rep_a, "left"), (rep_b, "right"))
     ]
+    if view.observed:
+        for side in sides:
+            grain = view.observed.get("grain", side["table"])
+            if grain and side["grain"] is not None:
+                side["observed"] = grain
     link: dict = {
         "tables": [rep_a["table"], rep_b["table"]],
         "pairs": [{**_link_pair(view, pair), "in_skeleton": i in on} for i, pair in enumerate(pairs)],
@@ -877,6 +883,9 @@ def _table(
         **({"partition": _partition(rep, document)} if partition_reading(rep) else {}),
         "joins": _joins(view, rep, brief=brief),
     }
+    observed = view.observed.get("grain", rep["table"]) if view.observed else None
+    if observed:
+        answer["grain"]["observed"] = observed
     answer["constraints"], unbound, formulas = _table_constraints(view, rep)
     if unbound:
         answer["constraints_unbound"] = unbound
@@ -986,6 +995,9 @@ def _joins(view: CatalogView, rep: Mapping, *, brief: bool = False) -> list[dict
                 join["seen_outside_catalog"] = outside
         if binding.get("derivation"):
             join["derivation"] = binding["derivation"]
+        observed = view.observed.join(rep["table"], binding["column"]) if view.observed else None
+        if observed is not None:
+            join["observed"] = observed
         found.append(join)
     return found
 
@@ -1724,6 +1736,7 @@ def _table_text(table: Mapping, brief: bool = False) -> list[str]:
     grain = table["grain"]
     if grain["columns"]:
         lines.append(f"- 粒度：{'、'.join(grain['columns'])}（{grain.get('source') or '未说明'}）")
+    lines += context_grain_lines(table)
     for conflict in table.get("conflicts") or []:
         lines.append(f"- 证据与目录矛盾：{conflict['text']}")
     lines += _refresh_line(table)
@@ -1734,7 +1747,7 @@ def _table_text(table: Mapping, brief: bool = False) -> list[str]:
     for line in table["scope"]:
         lines.append(f"- 范围：{line}")
     for join in table["joins"]:
-        lines += _join_lines(table["table"], join)
+        lines += _join_lines(table["table"], join, concept["name"])
     lines += _table_constraint_lines(table)
     if table["metrics"]:
         lines.append(
@@ -1861,7 +1874,8 @@ def _link_text(link: Mapping) -> list[str]:
             f"{'、'.join(still)} 仍敞开）" if side["pinned_by_filters"] and still else ""
         )
         rows = _ROWS_TEXT[side["rows_per_key"]]
-        lines.append(f"{head}；{rows.format(open='、'.join(side['open']), pinned=pinned)}")
+        lines.append(f"{head}；{rows.format(open='、'.join(side['open']), pinned=pinned)}"
+                     f"{link_side_note(side)}")
     if link.get("same_source"):
         lines.append(f"- 同源：两表都读 {'、'.join(link['same_source'])}（血缘证据）")
     names = {"partition": "分区列", "window": "拉链有效期列"}
@@ -1876,7 +1890,7 @@ def _link_text(link: Mapping) -> list[str]:
     return lines + [""]
 
 
-def _join_lines(table: str, join: Mapping) -> list[str]:
+def _join_lines(table: str, join: Mapping, holder: Optional[str] = None) -> list[str]:
     concept = join.get("concept")
     target = f"→ {concept['name']}" if concept else ""
     lines = [f"- 关联列 {join['column']}：{join['identifier']['name']} {target}".rstrip()]
@@ -1886,6 +1900,7 @@ def _join_lines(table: str, join: Mapping) -> list[str]:
         lines.append("  - 目录里没有以这个标识为主键的表")
     if join.get("derivation"):
         lines.append(f"  - 取值：{join['derivation']}")
+    lines += context_join_lines(table, join, holder)
     places = {"between_catalog_tables": "目录表之间", "inside_producing_task": "产出任务内部"}
     for seen in join["seen"]:
         lines.append(_seen_line(seen, places[seen["where"]]))
