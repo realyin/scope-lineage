@@ -92,7 +92,10 @@ def test_an_identifier_unique_only_per_another_concept_is_not_compared_alone(tmp
     facts = dict(FACTS, **{"demo_dwd.t_b": TableFacts(
         {**FACTS["demo_dwd.t_b"].columns, "c_no": "string"}, frozenset({"dt"}))})
     probes, skipped = _probes(built(tmp_path, files(per)), facts)
-    assert _reasons(skipped)[("reference", "demo_dwd.t_b", "c_no")] == "identifier_scoped_per"
+    # a reference on it compares it with its parent's column on both sides (second version;
+    # the first skipped it as identifier_scoped_per)
+    about = probes[("reference", "demo_dwd.t_b", "c_no")].target.about
+    assert about["per"] == ["a_no"] and about["reference"][0]["per"] == ["a_no"]
     # a grain on it takes its parent's column
     assert probes[("grain", "demo_dwd.t_c", None)].target.about["columns"] == ["a_no", "c_no"]
 

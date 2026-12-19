@@ -39,7 +39,8 @@ from .catalog.observations import (
     splits_partitions,
     stated_observations,
 )
-from .catalog.probes import KINDS, PROBES_FORMAT, TableFacts, generate, identifier_columns, \
+from .catalog.probes import ATTRIBUTE_CATEGORIES, KINDS, PROBES_FORMAT, SKIPPED_ONLY, \
+    WARNING_CATEGORIES, TableFacts, _View, attribute_category, generate, identifier_columns, \
     tables_read
 from .catalog.structure import schema_findings
 from .catalog.validate import validate_catalog
@@ -62,8 +63,9 @@ def add_probes_parser(actions) -> None:
     steps = probes.add_subparsers(dest="probes_action", required=True)
     gen = steps.add_parser(
         "generate",
-        help="Write catalog-probes/1: one checked SELECT per code column, foreign identifier "
-             "and grain the data can check (nothing is run)",
+        help="Write catalog-probes/1: one checked SELECT per code column, foreign identifier, "
+             "grain, identifier spelled another way, looked-up code column and attribute bound "
+             "twice the data can check (nothing is run)",
     )
     gen.add_argument("ontology", help="An ontology.json written by `catalog build`")
     gen.add_argument("--packets", required=True,
@@ -73,10 +75,14 @@ def add_probes_parser(actions) -> None:
         help="A partition column holding the load date, read for one day; filtered on "
              "'${COLUMN}' (or '${PLACEHOLDER}'). Repeat per column; other partition columns "
              "are read whole")
-    gen.add_argument("--kind", action="append", choices=KINDS, help="Only these kinds")
+    gen.add_argument("--kind", action="append", choices=KINDS + SKIPPED_ONLY,
+                     help="Only these kinds (unique: listed in skipped only)")
     gen.add_argument("--table", action="append", help="Only probes about these tables")
     gen.add_argument("--relation", action="append",
                      help="Only reference and fanout probes of columns carrying these relations")
+    gen.add_argument("--attribute-category", action="append", choices=ATTRIBUTE_CATEGORIES,
+                     help="Only agreement probes of attributes of these categories (other kinds "
+                          "kept); validation warns on descriptive and time only")
     gen.add_argument("--table-prefix", help="Written before every table name (a platform catalog)")
     gen.add_argument("--sensitive", help="A sensitive-column list (one name or db.table.column "
                                          "per line): never output")
@@ -139,8 +145,9 @@ def _generate(args: argparse.Namespace) -> int:
     facts, sources = table_facts(packets, document)
     try:
         probes, skipped = generate(
-            document, facts, dates, kinds=args.kind or KINDS, tables=args.table,
-            relations=args.relation, prefix=args.table_prefix)
+            document, facts, dates, kinds=args.kind or KINDS + SKIPPED_ONLY, tables=args.table,
+            relations=args.relation, prefix=args.table_prefix,
+            categories=args.attribute_category)
     except ValueError as error:
         print(f"catalog probes: {error}", file=sys.stderr)
         return 1
@@ -169,7 +176,13 @@ def _generate(args: argparse.Namespace) -> int:
     counts: dict[str, int] = {}
     for item in items:
         counts[item["kind"]] = counts.get(item["kind"], 0) + 1
-    shown = ", ".join(f"{kind} {counts.get(kind, 0)}" for kind in KINDS)
+    view = _View(document)
+    unjudged = sum(1 for item in items if item["kind"] == "agreement"
+                   and attribute_category(view, item["about"]) not in WARNING_CATEGORIES)
+    shown = ", ".join(f"{kind} {counts.get(kind, 0)}"
+                      + (f" ({unjudged} recorded only, never warned on)"
+                         if kind == "agreement" and unjudged else "")
+                      for kind in KINDS)
     print(f"Wrote {len(items)} probe(s) ({shown}), {len(skipped)} skipped -> {args.out}")
     return 0
 
@@ -347,7 +360,8 @@ def observation_of(items: dict[str, dict], result: dict, tool: str, by: str) -> 
     if isinstance(body, str):
         return body
     partitions = [{"table": p["table"], "column": p["column"],
-                   "value": values.get(p["want"], p["want"])} for p in item["partitions"]]
+                   "value": values.get(p["want"], p["want"]),
+                   **({"op": p["op"]} if p.get("op") else {})} for p in item["partitions"]]
     return {
         "probe": item["id"], "kind": item["kind"], "about": item["about"],
         "sql": normal_sql(result["sql_executed"]), "partitions": partitions,

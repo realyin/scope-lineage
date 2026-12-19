@@ -43,6 +43,26 @@
   counts as bound, as a literal in the condition does: such a conjunct is `resolved` / `generated`, or `mixed` beside a
   table column (also on the WHERE's own `expression_resolution`). Which tables a condition filters is unchanged.
   **Upgrading:** re-parse; the `lineage.json` (and `lineage_digest`) of tasks with such a condition changes.
+- **New (catalog): `catalog probes` checks more of the catalog.** Three new kinds: `overlap` (a column bound as
+  its table's own identifier under another name than the identifier's reference tables give it, against the keys of
+  those tables), `lookup` (a column holding the codes of looked-up code sets, against the codes of the dictionary
+  tables with their `filter`, every partition up to the day: a partition read so carries `"op": "<="`) and
+  `agreement` (two columns bound to one attribute of one instance, joined on its identifier; numbers compare by
+  value, text as written, NULL counts apart). `reference` and `fanout` now read an identifier unique only per
+  another concept (`scope.per`) together with the column naming its parent instead of skipping it; they skip it when
+  no such column is bound, on both sides to one same identifier of the parent, or when the table binds two or more
+  columns to the identifier. New warnings, each stating what it may also mean: `observed_spellings_disjoint` (no
+  key shared: a wrong binding, or tables holding disjoint instances), `observed_code_not_in_lookup` (a value the
+  lookup finds nothing for, assuming the dictionary kept its old codes) and `observed_attribute_values_disagree`
+  (equal on no instance, judged for `descriptive` and `time` attributes only). `generate` counts the `agreement`
+  probes never warned on apart, and `--attribute-category` keeps the agreements of the categories named.
+  `unique` constraints, attributes sharing a name and references to identifiers with no snapshot table are listed
+  in `skipped` with their reason; no probe reads them.
+  **Upgrading:** probes and observations of the first version keep their ids and SQL; `catalog-probes/1` and
+  `observations.json` keep their format names and gain the new kinds and the optional `op`. An
+  `observations.json` holding an observation of a new kind needs this version or later: an earlier tool reports it
+  as a schema error, so everyone recording into or building one catalog upgrades together. A catalog with no
+  `observations.json` builds and validates exactly as before.
 
 ## 0.30.0
 - **Upgrading: rebuild table cards with `--schema`, rebuild packets, then re-stamp what turns `packet_stale`.** A few

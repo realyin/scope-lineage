@@ -35,14 +35,17 @@
       "properties": {
         "probe": {
           "type": "string",
-          "pattern": "^(cv|ref|fan|grn)_[0-9a-f]{12}$"
+          "pattern": "^(cv|ref|fan|grn|ovl|lkp|agr)_[0-9a-f]{12}$"
         },
         "kind": {
           "enum": [
             "code_values",
             "reference",
             "fanout",
-            "grain"
+            "grain",
+            "overlap",
+            "lookup",
+            "agreement"
           ]
         },
         "about": {
@@ -82,6 +85,12 @@
               },
               "value": {
                 "type": "string"
+              },
+              "op": {
+                "description": "<=: read every partition up to this value (absent: this value only)",
+                "enum": [
+                  "<="
+                ]
               }
             }
           }
@@ -246,6 +255,77 @@
                   "keys",
                   "duplicate_keys",
                   "partition_duplicate_keys"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "overlap"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "$ref": "#/definitions/counts",
+                "required": [
+                  "rows",
+                  "non_null",
+                  "keys",
+                  "matched_keys",
+                  "matched_rows",
+                  "ref_keys"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "lookup"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "$ref": "#/definitions/counts",
+                "required": [
+                  "rows",
+                  "non_null",
+                  "keys",
+                  "matched_keys",
+                  "matched_rows",
+                  "ref_keys"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "agreement"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "$ref": "#/definitions/counts",
+                "required": [
+                  "rows",
+                  "both_null",
+                  "one_null",
+                  "equal",
+                  "differ"
                 ]
               }
             }

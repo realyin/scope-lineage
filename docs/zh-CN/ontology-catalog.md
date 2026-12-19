@@ -567,6 +567,9 @@ scope-lineage catalog validate examples/catalog-demo --json
 | `observed_grain_duplicates` | `grain` 观测里粒度键在一个分区内出现多行（消息另数出只在整读分区之间重复的键） |
 | `observed_grain_repeats_across_partitions` | `grain` 观测里有粒度键只在某个整读分区列（`reads_all`）的不同分区之间重复、分区内从不重复。粒度不含分区列，所以这本身不是矛盾：要么粒度少了这一列，要么标识只在该列每个取值内唯一（`scope.by`） |
 | `observed_code_unlisted` | `code_values` 观测里出现该列码值集都没列出的取值——只判列里存的就是码（`holds` 缺省或 `[code]`、无 `code_map`）、且码值集都列出取值（无 `lookup`）的列；NULL 不算取值 |
+| `observed_spellings_disjoint` | `overlap` 观测里一列（绑成本表自己的标识）有键、同一天读的、把该标识写成另一个列名的参照表也有键，却一个都对不上：两列绑的是同一个标识，却没有一个共同取值。单凭这一条不算矛盾：要么其中一个绑定错了，要么两张表各存这一标识不相交的实例（比如来自两个源系统） |
+| `observed_code_not_in_lookup` | `lookup` 观测里该列有取值不是字典表里的码（套上 `filter`、读到当天为止的全部分区）：按它查不到任何一行。只判列里存的就是码（`holds` 缺省或 `[code]`、无 `code_map`）、码值集都有 `lookup`、且该列与码列类型族相同的列。这样读到的字典只有在每个分区都是全量、或从没删过分区时才含全部的码：按天落变动、老分区又被清掉的字典缺旧码，目录与数据一致时也会报 |
+| `observed_attribute_values_disagree` | `agreement` 观测里绑到同一个 `descriptive` 或 `time` 属性的两列，在两边都读到的实例上一个相等的都没有、且有不相等的。类别只是「不随天变」的粗略代理：`measure`、`state` 属性比较、记录，但不判——两张表相隔几小时加载，每个实例的余额或状态都可能对不上；每天都变的 `time` 属性（如最后更新时间）也可能这样，仍会判 |
 | `observation_stale` | 观测对应的核对已与目录不符（决定其 SQL 的输入变了）；保留但不读。同一核对（类、表、列）记了 current 观测后不再报；`catalog probes drop-stale` 删掉这类条目 |
 
 语义完整性——目录说得比它自己的结构要求的少：
@@ -803,15 +806,36 @@ scope-lineage catalog probes drop-stale catalog/
 | `reference` | `foreign_identifier` 列，对照把该标识绑成自己标识的快照表（取第一个非空层：粒度含它的核心表、粒度含它的表、核心表、任意表），同一天读 | `rows, non_null, keys, matched_keys, matched_rows, ref_keys` |
 | `fanout` | 承载的关系写了「每个键一个持有者」的 `foreign_identifier` 列：被本表概念多个实例（按其标识列计数）持有的键 | `keys, shared_keys` |
 | `grain` | 表现的粒度列（`scope.per` 另一概念的标识加上该概念的列；`scope.by` 列一并加上） | `rows, null_key_rows, keys, duplicate_keys, partition_duplicate_keys` |
+| `overlap` | 绑成本表自己标识、列名却与该标识参照表（按 `reference` 的规则选）不同的列：对照把它写成别的列名的那些参照表，同一天读 | 同 `reference` |
+| `lookup` | 码值集都有 `lookup` 的列（列里存的就是码）：其不同取值对照字典表的码，套上各自的 `filter`，读到当天为止的全部分区（每个日期分区列 `<=`：任一现存分区有过的码都算）。该列与码列类型族不同时跳过（不转换：缺一个取值就报） | 同 `reference`（键换成取值） |
+| `agreement` | 绑到一个属性、另一张表也绑了的列，按实例的标识连接：`to: attribute` 且本表每个实例一行（快照、不留历史、粒度只有一个本概念标识），对照第一张同样键的这类表（核心表优先，再按表名）；`to: foreign_attribute` 对照第一张按其 `via` 列所存标识为键的这类表。对照表里出现多行的键不比较 | `rows, both_null, one_null, equal, differ` |
 
 分区表都只读一天：每个 `--date-partition` 列按自己的占位符过滤（`dt = '${dt}'`；`COLUMN=NAME` 指定名字），
 其余分区列整读，写在 `reads_all` 里。没有日期分区的表跳过，分区情况不明的表也跳过：分区只认元数据——
 材料包目标表的分区列，或其 schema 说没有分区（只从血缘或字段读出列、又没有分区列的目标表算不明）；
 输入项的 `partition_columns`，或 `partitioned: false`。目录的 `time_role: partition` 绑定从不用来定分区
 （它不必列全分区列）。键只按整数或文本（`string`、`varchar(n)`）比较（两边不同时整数一侧转成文本）；
-其他类型——含会补空格的 `char(n)`——或类型未知，跳过。只在另一概念内唯一的标识不单独比较；`scope.by`
-各项都写给别的表的标识，跳过。保留实例历史的表（`time: zipper`、`kind: state_history`）不生成 `fanout`：
-一个键先后属于两个实例在那里不是矛盾。NULL 永远不算键。没生成的对象都列在 `skipped` 里并写原因。
+其他类型——含会补空格的 `char(n)`——或类型未知，跳过。只在另一概念内唯一的标识（`scope.per`）不单独比较：
+`reference`、`overlap` 两边都加上指明父实例的列——绑到父概念另一个标识的那一列（不止一列时取在粒度里的），
+且两边是父概念的同一个标识——，`fanout`、`grain` 加本表的；没有这样的列、或父标识本身也只在别的概念内唯一，
+跳过；表里有两列以上绑到这个标识时（角色），这些列也跳过（本行的父实例至多是其中一列的父实例）。键和父列都非空
+才算键，`non_null` 数的就是这些行。`scope.by` 各项都写给别的表的标识，跳过。`agreement` 里两边都是数（整数与小数按值比：`1.5` 等于
+`1.50`）、都是文本（按原文）、都是日期、时间戳或布尔才比较；`float`、`double` 和其他组合跳过；两边绑定
+存法不同（`holds`、`code_map`、`code_sets`、`lang`）不比较。NULL 不算取值：两边都 NULL 计入 `both_null`，
+一边 NULL 计入 `one_null`，都不进 `equal`、`differ`。保留实例历史的表（`time: zipper`、`kind: state_history`）不生成 `fanout`：
+一个键先后属于两个实例在那里不是矛盾。NULL 永远不算键。没生成的对象都列在 `skipped` 里并写原因；另有三样不生成查询、也列进去：
+`unique` 约束（`identifier_read_by_grain`：写在某张有 `grain` 核对的表单独作粒度的标识上，`grain` 已经读了；
+`identifier_not_a_grain_alone`：写在没有核对单独读它的标识上——只在含别的列的粒度里，或不在任何粒度里；
+`no_key_columns`：写在别处的，没有查询能分组的列）、
+不同概念上同名的属性（目录说它们是不同属性，取值同不同都不矛盾）、标识没有快照表的 `reference`（增量表
+或拉链表读一天不是全部实例，目录也没说从没删过分区）。`--kind unique` 只列第一种。
+
+读到当天为止的分区，在核对和观测的 `partitions` 里写成 `"op": "<="`。这样读会扫字典到当天为止的全部分区；
+平台限制单次查询分区数时，可把码值集的 `lookup.table` 指向字典的不分区视图。
+
+`agreement` 核对排在最后，同一对表的挨在一起，可以一批跑；先跑 `overlap`、`lookup` 和带 `per` 的 `reference`、`fanout`。
+`generate` 把 `measure`、`state` 属性的 `agreement` 单独计数（只记录、从不告警）；
+`--attribute-category descriptive --attribute-category time` 只留校验会判的那些（其他类不受影响）。
 
 核对的 `id` 由类和 `about` 哈希而来——`about` 只放决定其 SQL 的目录输入（表、列、参照表、范围列），
 不放基数、码值清单这类目录的说法。`record` 只在 `sql_executed` 就是核对的 SQL 只填了占位符、各日期占位符是
