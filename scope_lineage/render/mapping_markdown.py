@@ -600,13 +600,36 @@ def _pierce_leaves(
 
 
 def _pierce_paths(
+    document: dict, scope_id: str, column: str, physical: set[str],
+    *, through_row_selection: bool = False, follow_union: bool = True,
+) -> list[tuple[str | None, tuple]]:
+    """``(table, path)`` per branch of :func:`_pierce_walk`."""
+    return [(table, path) for table, _column, path in _pierce_walk(
+        document, scope_id, column, physical,
+        through_row_selection=through_row_selection, follow_union=follow_union)]
+
+
+def pass_through_columns(
+    document: dict, scope_id: str, column: str, physical: set[str],
+) -> list[tuple[str, str]]:
+    """``(table, column)`` of each table column ``scope_id.column`` hands up unchanged,
+    branch by branch over a UNION, through a row-selecting layer or not: the table
+    columns it is, possibly renamed (h7-casecutoff). Deduped, in walk order."""
+    return list(dict.fromkeys(
+        (table, source) for table, source, _path in _pierce_walk(
+            document, scope_id, column, physical, through_row_selection=True)
+        if table))
+
+
+def _pierce_walk(
     document: dict, scope_id: str, column: str, physical: set[str], _depth: int = 0,
     *, through_row_selection: bool = False, _judged_above: bool = False,
     follow_union: bool = True, _path: tuple = (),
-) -> list[tuple[str | None, tuple]]:
-    """``(table, path)`` per branch: the physical table the branch hands ``scope_id.column``
-    up from (``None`` for a branch that does not) and the ``(union scope, branch scope)``
-    hops the way down took; one entry when the walk meets no UNION.
+) -> list[tuple[str | None, str, tuple]]:
+    """``(table, table column, path)`` per branch: the physical table the branch hands
+    ``scope_id.column`` up from (``None`` for a branch that does not), the column of it
+    reached, and the ``(union scope, branch scope)`` hops the way down took; one entry
+    when the walk meets no UNION.
 
     Only an exact pass-through is followed: a column that is renamed but otherwise
     untouched keeps its predicate meaning, whereas a window/aggregate/expression column
@@ -619,11 +642,11 @@ def _pierce_paths(
     is not judged again. INTERSECT and EXCEPT are not followed.
     """
     if _depth > 32:
-        return [(None, _path)]
+        return [(None, "", _path)]
     scope = (document.get("scopes") or {}).get(scope_id) or {}
     if (not through_row_selection and not _judged_above
             and scope_dict_selects_rows_by_others(scope)):
-        return [(None, _path)]
+        return [(None, "", _path)]
     columns = scope.get("columns") or []
     match = next((item for item in columns if item.get("name") == column), None)
     if match is None:
@@ -632,11 +655,11 @@ def _pierce_paths(
             None,
         )
     if match is None:
-        return [(None, _path)]
+        return [(None, "", _path)]
     sources = match.get("sources") or []
     if match.get("transform") == "UNION":
         if not follow_union:
-            return [(None, _path)]
+            return [(None, "", _path)]
         held = union_column_followed(
             scope.get("kind"), scope.get("raw_sql") if scope.get("raw_sql_available") else None)
         if not held or not sources or any(
@@ -644,27 +667,27 @@ def _pierce_paths(
             or str(source.get("scope") or "") in physical
             for source in sources
         ):
-            return [(None, _path)]
-        leaves: list[tuple[str | None, tuple]] = []
+            return [(None, "", _path)]
+        leaves: list[tuple[str | None, str, tuple]] = []
         for source in sources:
             branch = str(source.get("scope") or "")
             below = (document.get("scopes") or {}).get(branch) or {}
-            leaves.extend(_pierce_paths(
+            leaves.extend(_pierce_walk(
                 document, branch, str(source.get("column") or ""),
                 physical, _depth + 1, through_row_selection=through_row_selection,
                 follow_union=follow_union, _path=(*_path, (scope_id, branch)),
                 _judged_above=below.get("kind") == "union" and not below.get("raw_sql_available")))
         return leaves
     if match.get("transform") != "DIRECT" or len(sources) != 1:
-        return [(None, _path)]
+        return [(None, "", _path)]
     source = sources[0]
     if source.get("rowset") or source.get("column") == "*":
-        return [(None, _path)]
+        return [(None, "", _path)]
     source_scope = str(source.get("scope") or "")
     source_column = str(source.get("column") or "")
     if source_scope in physical:
-        return [(source_scope, _path)]
-    return _pierce_paths(document, source_scope, source_column, physical, _depth + 1,
+        return [(source_scope, source_column, _path)]
+    return _pierce_walk(document, source_scope, source_column, physical, _depth + 1,
                          through_row_selection=through_row_selection,
                          follow_union=follow_union, _path=_path)
 

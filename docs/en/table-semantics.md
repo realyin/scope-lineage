@@ -249,6 +249,13 @@ knows only the older values and treats an unknown shape as `window` should be up
 Only a condition comparing the date column with a value (a literal, a run parameter, the current date,
 a day computed from those, or a subquery) is collected; a date column compared with another column
 (`a.end_dt >= b.start_dt`) is no date filter, stays out of `date_filters` and is still a filter rule in 4.2.
+A date column a subquery or CTE renames (`biz_dt AS d`) is judged where the condition writes it under
+that name (the profile's `scope_fields[].renamed_from`, h7-casecutoff): in `CASE WHEN m.p = 'x' THEN
+m.d < c.cur_d ELSE TRUE END` `d` is compared with another column, and `m.p = 'x'` comparing a value does
+not make it a date filter. Only a column handed up unchanged under another name counts: a window or count
+over the date column (`ROW_NUMBER() … ORDER BY biz_dt`, `COUNT(DISTINCT biz_dt)`) is not the date column,
+and its comparison with a value says nothing about it. An older profile without the key is still judged by
+the whole condition.
 
 Whether a filter reads partitions is decided per conjunct, because the lineage's own flag
 is a name rule over a whole `WHERE` clause (`dt = x AND status = 0` marks neither half).
