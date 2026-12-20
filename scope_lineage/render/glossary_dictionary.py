@@ -30,7 +30,15 @@ import re
 import unicodedata
 from typing import Mapping, Sequence
 
-from ..semantics.names import bare_column, bare_table
+from ..catalog.digest import bare_table
+
+
+
+def bare_column(reference: object) -> str:
+    """``db.table.column`` in lower case, from a three- or four-part reference."""
+    parts = [part.strip("`") for part in str(reference or "").strip().split(".") if part]
+    return ".".join(parts[-3:]).lower()
+
 
 _ASIDE = re.compile(r"[（(][^（()）]*[)）]")
 _BLANK = re.compile(r"\s+")
