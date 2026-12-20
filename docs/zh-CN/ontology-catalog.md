@@ -795,12 +795,16 @@ scope-lineage catalog build examples/catalog-demo --out out/ \
 | `relations["rel:..."]` | `platform_joins` | 平台上按两端之一的同一标识连接的 join，每个任务、每个键对只计一次：`tasks`、`by_pair[]`（`from_column`、`to_column`、`tasks`、`join_types`）、`unresolved_tasks`。自关联只计实现它的 `self_reference` 列上的连接 |
 | `relations["rel:..."]` | `basis` | 每一面取最强的依据：`link`（`owner` > `platform_sql` > `corpus_sql` > `carried` > `inferred`）、`cardinality`（`owner` > `measured`：平台连接以某端的粒度键连上、且该键覆盖全表实测唯一 > `carried` > `inferred`）、`meaning`（`owner` 或 `inferred`：SQL 证明不了动词） |
 | `relation_pairs_unassigned` | -- | 两个概念之间有多条关系、又没有绑定的 `relation` 能分开时的平台连接；不归给任何一条 |
+| `bindings["db.table.column"]` | `nulls` | 平台实测的 NULL 行与空串行，任何绑定列都记 |
+| `bindings["db.table.column"]` | `measured` | 有码值的列（码值集或 `code_map`）：每个实测值的 `rows`、`share` 与是否在码值集里（`listed`）；`unlisted_values`；`complete`（看到了全部取值）以及与 `key_uniqueness` 相同的 `covers` / `premise`；`not_seen`——码值集有、没有一行取到的值，只在全部取值且覆盖全表时 `scope: none`，否则 `none_in_partition`；取值按一个非字母数字的字符拆开、片段是码时记 `multi_code`（其余片段在 `unknown_pieces`） |
 
 概念页的每条关系多一句「依据：连接 …；基数 …；含义 …」。`catalog validate --table-profiles DIR` 只在带这个选项时多四条：
 `grain_not_unique_measured`（error：粒度键覆盖全表实测不唯一）、`relation_cardinality_measured`（error：平台连接以某端的
 粒度键连上、该键覆盖全表实测唯一，该端却写 `0..*` / `1..*`；同一关系上它取代 `relation_cardinality_reversed`）、
 `relation_cardinality_measured_weak`（warning：键实测有重复、该端却写 `1` / `0..1`——拉链、多版本、按来源多份都会这样）、
-`grain_not_measured`（一条 warning，列出粒度键没有同列集实测的表）。
+`grain_not_measured`（一条 warning，列出粒度键没有同列集实测的表），以及 `code_value_form_mismatch`（error：有码值的列覆盖全表看到了
+全部取值，没有一个是码值集的码，也没有一个与码的字符种类相同——列里存的是另一种写法，例如含义文字；字符种类相同、只是没登记的值不报）。
+`catalog context` 把 `measured` 与 `nulls` 作为事实带进该列的取数包，并点明哪些未登记的值写的是某个码的含义。
 
 ## 数据核对：`catalog probes`
 
