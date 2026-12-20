@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.32.0
+- **Upgrading: nothing to rebuild.** Platform table details (`table-profile/1`, from
+  `scripts/table_detail_to_profile.py`) and an owner's code dictionary (`code-dictionary/1`, from
+  `scripts/enum_csv_to_dictionary.py`) are new optional inputs. Without them every lineage, packet, digest, catalog and
+  page is as before; with them, rebuild packets and re-stamp what turns `packet_stale`, then rebuild the catalog
+  (runbook S0, S3, S10b and S10g take them through `init_run.py --table-details / --code-dictionary`).
 - **New (ontology skill): two adapters for optional platform exports, and their formats.** `scripts/table_detail_to_profile.py`
   turns a platform's per-table export into `table-profile/1` (one file a table: platform facts, probe results, value
   counts, grain tests, and how the platform's other SQL joins and filters the table); `scripts/enum_csv_to_dictionary.py`
