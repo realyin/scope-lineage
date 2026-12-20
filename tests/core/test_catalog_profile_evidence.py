@@ -113,6 +113,16 @@ def test_key_uniqueness_says_whether_it_covers_the_whole_table() -> None:
     assert "premise" not in borrower
 
 
+def test_a_partial_probe_still_counts_and_an_empty_one_does_not() -> None:
+    profiles = _profiles()
+    profiles[LOAN]["probe"]["status"] = "partial"          # some measurements not collected
+    document = attach_profile_evidence(build_ontology(load_catalog(DEMO)), profiles)
+    assert document["evidence"]["representations"][LOAN]["key_uniqueness"]["status"] == "unique"
+    profiles[LOAN]["probe"]["status"] = "empty"
+    document = attach_profile_evidence(build_ontology(load_catalog(DEMO)), profiles)
+    assert "key_uniqueness" not in document["evidence"]["representations"].get(LOAN, {})
+
+
 def test_a_grain_no_test_matches_is_untested() -> None:
     reps = _document()["evidence"]["representations"]
     assert "key_uniqueness" not in reps.get("demo_dwd.dwd_lending_loan_status_his", {})
