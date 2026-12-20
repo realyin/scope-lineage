@@ -475,7 +475,10 @@ def _relation_row(view: CatalogView, concept_id: str, relation: dict) -> str:
         f"{view.name(relation['from'])} {relation['cardinality']['from']} : "
         f"{view.name(relation['to'])} {relation['cardinality']['to']}",
         "；".join(
-            part for part in (joins_text(view, relation["id"]), carrier_text(view, concept_id, relation))
+            part for part in (
+                joins_text(view, relation["id"]), carrier_text(view, concept_id, relation),
+                basis_text(view, relation),
+            )
             if part
         ),
         status_text(relation),
@@ -524,6 +527,40 @@ def reading_text(view: CatalogView, concept_id: str, relation: dict) -> str:
     if relation["to"] == concept_id and relation.get("inverse_name"):
         return cell(f"{target} {relation['inverse_name']} {source}")
     return cell(f"{source} {relation['name']} {target}")
+
+
+_LINK_TEXT = {"owner": "负责人确认", "corpus_sql": "本语料 SQL", "carried": "只有一端带对端标识",
+              "inferred": "推断"}
+_CARDINALITY_TEXT = {"owner": "负责人确认", "carried": "按外部标识方向推断", "inferred": "推断"}
+
+
+def basis_text(view: CatalogView, relation: Mapping) -> str:
+    """``--table-profiles``: the relation's support told facet by facet -- link,
+    cardinality, meaning -- so a JOIN never reads as proof of what the relation means."""
+    basis = view.relation_basis(relation["id"])
+    if not basis:
+        return ""
+    if basis["link"] == "platform_sql":
+        joins = view.relation_platform_joins(relation["id"]) or {}
+        link = f"平台 SQL {joins.get('tasks', 0)} 个任务"
+    else:
+        link = _LINK_TEXT[basis["link"]]
+    if basis["cardinality"] == "measured":
+        measured = []
+        pairs = (view.relation_platform_joins(relation["id"]) or {}).get("by_pair") or []
+        joined = {column.rpartition(".")[0]: column.rpartition(".")[2]
+                  for pair in pairs for column in (pair["from_column"], pair["to_column"])}
+        for table, column in sorted(joined.items()):
+            key = view.rep_evidence(table).get("key_uniqueness") or {}
+            if key.get("columns") == [column] and key.get("status") == "unique" \
+                    and key.get("covers") == "whole_table":
+                premise = "，按目录声明为快照" if key.get("premise") else ""
+                measured.append(f"{key.get('as_of')}，{expr_span(table)} ({', '.join(key['columns'])}) 无重复{premise}")
+        cardinality = "实测（" + "；".join(measured) + "）"
+    else:
+        cardinality = _CARDINALITY_TEXT[basis["cardinality"]]
+    meaning = "负责人确认" if basis["meaning"] == "owner" else "推断"
+    return f"依据：连接 {link}；基数 {cardinality}；含义 {meaning}"
 
 
 def joins_text(view: CatalogView, relation_id: str) -> str:

@@ -1314,7 +1314,7 @@
       }
     },
     "evidence": {
-      "description": "Corpus evidence attached by `catalog build --lineage/--tables`, keyed by the catalog's own names; absent when neither input was given",
+      "description": "Corpus evidence attached by `catalog build --lineage/--tables/--table-profiles`, keyed by the catalog's own names; absent when no input was given",
       "type": "object",
       "required": [
         "inputs",
@@ -1339,6 +1339,13 @@
               "type": "object",
               "required": [
                 "cards",
+                "representations_matched"
+              ]
+            },
+            "table_profiles": {
+              "type": "object",
+              "required": [
+                "profiles",
                 "representations_matched"
               ]
             }
@@ -1373,6 +1380,16 @@
                 "required": [
                   "source_joins"
                 ]
+              },
+              {
+                "required": [
+                  "platform_joins"
+                ]
+              },
+              {
+                "required": [
+                  "basis"
+                ]
               }
             ],
             "properties": {
@@ -1405,7 +1422,10 @@
                   "by_column": {
                     "description": "How many of the JOINs fill each foreign key column, db.table.column -> count; the samples keep one JOIN per column while the limit allows",
                     "type": "object",
-                    "additionalProperties": {"type": "integer", "minimum": 1}
+                    "additionalProperties": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
                   }
                 }
               },
@@ -1435,7 +1455,77 @@
                   "by_column": {
                     "description": "How many of the JOINs involve each catalog column on either side, db.table.column -> count; absent when there is no JOIN",
                     "type": "object",
-                    "additionalProperties": {"type": "integer", "minimum": 1}
+                    "additionalProperties": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              },
+              "platform_joins": {
+                "description": "--table-profiles: the platform's joins on a key pair bound to one identifier of either end, counted once per task and key pair",
+                "type": "object",
+                "required": [
+                  "tasks",
+                  "by_pair",
+                  "unresolved_tasks"
+                ],
+                "properties": {
+                  "tasks": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "unresolved_tasks": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "by_pair": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "from_column",
+                        "to_column",
+                        "tasks",
+                        "join_types"
+                      ]
+                    }
+                  }
+                }
+              },
+              "basis": {
+                "description": "--table-profiles: each facet's strongest support",
+                "type": "object",
+                "required": [
+                  "link",
+                  "cardinality",
+                  "meaning"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "link": {
+                    "enum": [
+                      "owner",
+                      "platform_sql",
+                      "corpus_sql",
+                      "carried",
+                      "inferred"
+                    ]
+                  },
+                  "cardinality": {
+                    "enum": [
+                      "owner",
+                      "measured",
+                      "carried",
+                      "inferred"
+                    ]
+                  },
+                  "meaning": {
+                    "enum": [
+                      "owner",
+                      "inferred"
+                    ]
                   }
                 }
               }
@@ -1466,6 +1556,17 @@
                 }
               }
             }
+          }
+        },
+        "relation_pairs_unassigned": {
+          "description": "--table-profiles: platform joins between two concepts with several relations no binding tells apart",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "concepts",
+              "tasks"
+            ]
           }
         }
       }
@@ -1568,6 +1669,43 @@
         "used_columns": {
           "type": "integer",
           "minimum": 0
+        },
+        "key_uniqueness": {
+          "description": "--table-profiles: the measurement of the grain key's exact column set",
+          "type": "object",
+          "required": [
+            "columns",
+            "status"
+          ],
+          "properties": {
+            "columns": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "status": {
+              "enum": [
+                "unique",
+                "duplicates",
+                "keys_null",
+                "untested"
+              ]
+            },
+            "covers": {
+              "enum": [
+                "whole_table",
+                "partition_only"
+              ]
+            },
+            "premise": {
+              "const": "snapshot"
+            },
+            "duplicate_groups": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
         }
       }
     },

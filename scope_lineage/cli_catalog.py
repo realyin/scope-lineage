@@ -60,6 +60,13 @@ def add_catalog_parser(subcommands) -> None:
         action="store_true",
         help="Print the catalog-report/1 JSON (errors[], warnings[], counts) instead of text",
     )
+    validate_cmd.add_argument(
+        "--table-profiles",
+        help=(
+            "A directory of table-profile/1 files (a platform's export). Also checks each grain and relation cardinality against the platform's key measurements and joins (grain_not_unique_measured, relation_cardinality_measured, relation_cardinality_measured_weak, grain_not_measured). "
+            "Without it nothing changes"
+        ),
+    )
     _add_build_parser(actions)
     _add_render_parser(actions)
     _add_query_parser(actions)
@@ -285,6 +292,13 @@ def _add_build_parser(actions) -> None:
             "bindings on columns the metadata declares and no task uses"
         ),
     )
+    build_cmd.add_argument(
+        "--table-profiles",
+        help=(
+            "A directory of table-profile/1 files (a platform's export). Also attach each grain key's measured uniqueness, the platform's joins behind each relation, and each relation's basis told facet by facet (link, cardinality, meaning). "
+            "Without it nothing changes"
+        ),
+    )
 
 
 def run_catalog(args: argparse.Namespace) -> int:
@@ -312,6 +326,20 @@ def run_catalog(args: argparse.Namespace) -> int:
         print(f"catalog: {error}", file=sys.stderr)
         return 2
     report = validate_catalog(catalog)
+    profiles = _table_profiles(args)
+    if isinstance(profiles, int):
+        return profiles
+    if args.catalog_action == "validate" and profiles and report.references_checked:
+        from .render.catalog_profile_evidence import (
+            attach_profile_evidence,
+            profile_findings,
+            superseded,
+        )
+
+        measured = profile_findings(attach_profile_evidence(build_ontology(catalog), profiles))
+        report.errors += [finding for level, finding in measured if level == "error"]
+        report.warnings = superseded(report.warnings, report.errors)
+        report.warnings += [finding for level, finding in measured if level == "warning"]
     if args.catalog_action == "validate":
         if args.json:
             print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
@@ -325,7 +353,21 @@ def run_catalog(args: argparse.Namespace) -> int:
     evidence = _evidence_inputs(args)
     if isinstance(evidence, int):
         return evidence
-    return _write_ontology(catalog, Path(args.out), *evidence)
+    return _write_ontology(catalog, Path(args.out), *evidence, profiles=profiles)
+
+
+def _table_profiles(args: argparse.Namespace):
+    """``{db.table: table-profile/1}`` for --table-profiles, None without it, or exit 2."""
+    from .semantics.packet_profile import ProfileError, load_table_profiles
+
+    directory = getattr(args, "table_profiles", None)
+    if not directory:
+        return None
+    try:
+        return load_table_profiles(directory)
+    except ProfileError as error:
+        print(str(error), file=sys.stderr)
+        return 2
 
 
 def _load_ontology(path: str):
@@ -506,10 +548,13 @@ def _evidence_inputs(args: argparse.Namespace):
     return lineage, tables
 
 
-def _write_ontology(catalog, out: Path, lineage=None, tables=None) -> int:
+def _write_ontology(catalog, out: Path, lineage=None, tables=None, profiles=None) -> int:
     from .render.catalog_evidence import attach_evidence
+    from .render.catalog_profile_evidence import attach_profile_evidence
 
     document = attach_evidence(build_ontology(catalog), lineage=lineage, tables=tables)
+    if profiles:
+        document = attach_profile_evidence(document, profiles)
     findings = ontology_findings(document, ONTOLOGY_FILENAME)
     if findings:
         for finding in findings:
@@ -555,6 +600,17 @@ def _evidence_summary(document: dict) -> str:
             f"{total} representation(s) matched, {joined} of "
             f"{lineage['relations_checked']} relation(s) backed by a JOIN between catalog "
             f"tables, {sourced} relation(s) by a JOIN inside a producing task"
+        )
+    if "table_profiles" in inputs:
+        bases = [entry.get("basis") or {} for entry in document["evidence"]["relations"].values()]
+        platform = sum(1 for basis in bases if basis.get("link") == "platform_sql")
+        measured = sum(1 for basis in bases if basis.get("cardinality") == "measured")
+        unlinked = sum(1 for basis in bases if basis.get("link") in ("carried", "inferred"))
+        parts.append(
+            f"table profiles {inputs['table_profiles']['profiles']}, "
+            f"{inputs['table_profiles']['representations_matched']} representation(s) matched; "
+            f"relations linked by platform SQL {platform}, cardinality measured {measured}, "
+            f"no link evidence {unlinked}"
         )
     if "tables" in inputs:
         tables = inputs["tables"]

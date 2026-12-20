@@ -785,6 +785,23 @@ scope-lineage catalog build examples/catalog-demo --out out/ \
   （`IF(a.id = '' AND b.phone IS NOT NULL, b.id, a.id)`）不是其中任何一列——只在条件里读到的列绝不会被报告为键——
   它以 ON 子句写的列名、落在该 ON 引用所指作用域的表上。
 
+### 平台的连接与键实测：`--table-profiles`
+
+`build --table-profiles DIR` 读 `table-profile/1` 文件（平台导出，每表一份），在目录旁再记两类事；不带这个选项什么都不变。
+
+| 位置 | 键 | 说什么 |
+| --- | --- | --- |
+| `representations["db.table"]` | `key_uniqueness` | 粒度键的实测：`grain.identifiers` 所绑的列加 `grain.extra`，只认列集合完全相同的那组实测：`status`（`unique`、`duplicates`、`keys_null`、`untested`）、`duplicate_groups`、`as_of`、`partitions`，以及 `covers`：无分区表为 `whole_table`，有分区且目录声明为 `snapshot` 的也算（此时带 `premise: snapshot`），其余为 `partition_only` |
+| `relations["rel:..."]` | `platform_joins` | 平台上按两端之一的同一标识连接的 join，每个任务、每个键对只计一次：`tasks`、`by_pair[]`（`from_column`、`to_column`、`tasks`、`join_types`）、`unresolved_tasks`。自关联只计实现它的 `self_reference` 列上的连接 |
+| `relations["rel:..."]` | `basis` | 每一面取最强的依据：`link`（`owner` > `platform_sql` > `corpus_sql` > `carried` > `inferred`）、`cardinality`（`owner` > `measured`：平台连接以某端的粒度键连上、且该键覆盖全表实测唯一 > `carried` > `inferred`）、`meaning`（`owner` 或 `inferred`：SQL 证明不了动词） |
+| `relation_pairs_unassigned` | -- | 两个概念之间有多条关系、又没有绑定的 `relation` 能分开时的平台连接；不归给任何一条 |
+
+概念页的每条关系多一句「依据：连接 …；基数 …；含义 …」。`catalog validate --table-profiles DIR` 只在带这个选项时多四条：
+`grain_not_unique_measured`（error：粒度键覆盖全表实测不唯一）、`relation_cardinality_measured`（error：平台连接以某端的
+粒度键连上、该键覆盖全表实测唯一，该端却写 `0..*` / `1..*`；同一关系上它取代 `relation_cardinality_reversed`）、
+`relation_cardinality_measured_weak`（warning：键实测有重复、该端却写 `1` / `0..1`——拉链、多版本、按来源多份都会这样）、
+`grain_not_measured`（一条 warning，列出粒度键没有同列集实测的表）。
+
 ## 数据核对：`catalog probes`
 
 目录里的结论，在有人跑查询之前都没有用数据核过。`catalog probes generate` 写出这些查询——只读 SELECT，

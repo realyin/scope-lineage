@@ -28,6 +28,15 @@
   column the bound meanings as `dictionary_values` (below `confirmed_values`, a 「字典码值」 column in packet.md);
   check 3 accepts them as a basis and check 12 warns when a value they explain is left 待确认. Runbook S2 passes the
   dictionary when there is one. Without `--dictionary` the glossary, every packet and every report are as before.
+- **New (catalog): `catalog build / validate --table-profiles` use a platform's joins and key measurements.**
+  `build` files each grain key's measured uniqueness (`key_uniqueness`, saying whether it covers the whole table), the
+  platform's joins behind each relation (`platform_joins`, counted once per task and key pair), and each relation's
+  `basis` told facet by facet (link, cardinality, meaning); joins two relations cannot be told apart by go to
+  `relation_pairs_unassigned`. Concept pages say 「依据：连接 …；基数 …；含义 …」. `validate` adds
+  `grain_not_unique_measured` and `relation_cardinality_measured` (errors, whole-table measurements only; the latter
+  replaces `relation_cardinality_reversed` on the same relation), `relation_cardinality_measured_weak` and
+  `grain_not_measured` (warnings). Runbook S10g passes the profiles when there are some. Without the flag every
+  document, page and report is as before.
 
 ## 0.31.0
 - **Upgrading: re-parse, rebuild packets, then re-stamp what turns `packet_stale`.** A few tasks' `lineage.json`

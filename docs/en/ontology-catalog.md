@@ -898,6 +898,27 @@ entry at all unless it has `source_joins`). A JOIN
   condition only reads is never reported as a key — and stands under the name the ON clause
   wrote, on the table of the scope that ON reference names.
 
+### A platform's joins and key measurements: `--table-profiles`
+
+`build --table-profiles DIR` reads `table-profile/1` files (a platform's export, one file a
+table) and files two more things beside the catalog; without the flag nothing changes.
+
+| Where | Key | What it says |
+| --- | --- | --- |
+| `representations["db.table"]` | `key_uniqueness` | the measurement of the grain key -- the columns bound to `grain.identifiers` plus `grain.extra`, matched to a grain test of exactly that column set: `status` (`unique`, `duplicates`, `keys_null`, `untested`), `duplicate_groups`, `as_of`, `partitions`, and `covers`: `whole_table` for an unpartitioned table, or a partitioned one the catalog declares a `snapshot` (then `premise: snapshot`), `partition_only` otherwise |
+| `relations["rel:..."]` | `platform_joins` | the platform's joins on a key pair whose two columns are bound to one identifier of either end, counted once per task and key pair: `tasks`, `by_pair[]` (`from_column`, `to_column`, `tasks`, `join_types`), `unresolved_tasks`. A self relation counts only joins on a `self_reference` column realising it |
+| `relations["rel:..."]` | `basis` | each facet's strongest support: `link` (`owner` > `platform_sql` > `corpus_sql` > `carried` > `inferred`), `cardinality` (`owner` > `measured`: a platform join meets one end on its grain key, measured unique over the whole table > `carried` > `inferred`), `meaning` (`owner` or `inferred`: no SQL proves a verb) |
+| `relation_pairs_unassigned` | -- | platform joins between two concepts with several relations that no binding's `relation` tells apart; attributed to none |
+
+The concept page adds 「依据：连接 …；基数 …；含义 …」 to each relation. `catalog validate
+--table-profiles DIR` adds four findings, only with the flag: `grain_not_unique_measured`
+(error: the grain key measured not unique over the whole table), `relation_cardinality_measured`
+(error: a platform join meets an end on its grain key, measured unique over the whole table,
+and that end reads `0..*` / `1..*`; it replaces `relation_cardinality_reversed` on the same
+relation), `relation_cardinality_measured_weak` (warning: the key measured with duplicates and
+the end reads `1` / `0..1` -- zippers, versions or sources do that too) and `grain_not_measured`
+(one warning listing the tables whose grain no test matches).
+
 ## Data probes: `catalog probes`
 
 Nothing in a catalog has been checked against the data until someone runs a query. `catalog
