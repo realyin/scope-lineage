@@ -28,6 +28,12 @@
   column the bound meanings as `dictionary_values` (below `confirmed_values`, a 「字典码值」 column in packet.md);
   check 3 accepts them as a basis and check 12 warns when a value they explain is left 待确认. Runbook S2 passes the
   dictionary when there is one. Without `--dictionary` the glossary, every packet and every report are as before.
+- **New (catalog): measured code values beside the catalog (`--table-profiles`).** `catalog build` files, per bound
+  column, the NULL / empty rows and -- for a column with codes -- each measured value with its rows and share, the
+  values no code set lists, the listed values no row holds (said as "none" only when every value was seen over the
+  whole table) and cells that split into several codes. `catalog validate` reports `code_value_form_mismatch` (error)
+  when a column stores another form than its codes, and `catalog context` carries the measurement into the column's
+  fetch pack as facts. A profile whose probe is `partial` now counts everywhere; only an `empty` one is skipped.
 - **New (catalog): `catalog digest --table-profiles` writes a platform-material digest for drafting.**
   `profile-digest.md` / `.json` beside the digest list, as facts with their source: the platform's joins between the
   run's tables sorted into direct and self relation candidates, paths through a third concept, binding gaps and

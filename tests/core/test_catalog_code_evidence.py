@@ -101,6 +101,13 @@ def test_the_fetch_pack_carries_the_measurement() -> None:
     assert "NULL 3 行" in text
 
 
+def test_the_pack_names_the_code_whose_meaning_a_stored_value_spells() -> None:
+    document = _document(_values("loan_status", [("normal", 70), ("weird", 30)]))
+    text = render_context_text(context_pack(document, None, columns=[f"{LOAN}.loan_status"]))
+    assert "码值集没有、写的是码值集里的含义：'normal'（= '1'）" in text
+    assert "码值集没有的值（含义未知）：'weird'" in text
+
+
 def test_without_profiles_the_pack_says_nothing_measured() -> None:
     pack = context_pack(build_ontology(load_catalog(DEMO)), None, columns=[f"{LOAN}.loan_status"])
     assert "measured" not in pack["columns"][0]["catalog"]

@@ -101,7 +101,7 @@ def _code_measurements(ontology: Mapping, reps: Mapping, profiles: Mapping) -> d
     found: dict[str, dict] = {}
     for table, rep in sorted(reps.items()):
         profile = profiles[table]
-        if profile["probe"]["status"] != "ok":
+        if profile["probe"]["status"] == "empty":
             continue
         columns = {c["column"].lower(): c for c in profile.get("columns") or []}
         covers, premise = _covers(rep, profile)

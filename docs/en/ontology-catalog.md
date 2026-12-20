@@ -909,6 +909,8 @@ table) and files two more things beside the catalog; without the flag nothing ch
 | `relations["rel:..."]` | `platform_joins` | the platform's joins on a key pair whose two columns are bound to one identifier of either end, counted once per task and key pair: `tasks`, `by_pair[]` (`from_column`, `to_column`, `tasks`, `join_types`), `unresolved_tasks`. A self relation counts only joins on a `self_reference` column realising it |
 | `relations["rel:..."]` | `basis` | each facet's strongest support: `link` (`owner` > `platform_sql` > `corpus_sql` > `carried` > `inferred`), `cardinality` (`owner` > `measured`: a platform join meets one end on its grain key, measured unique over the whole table > `carried` > `inferred`), `meaning` (`owner` or `inferred`: no SQL proves a verb) |
 | `relation_pairs_unassigned` | -- | platform joins between two concepts with several relations that no binding's `relation` tells apart; attributed to none |
+| `bindings["db.table.column"]` | `nulls` | the NULL and empty-string rows the platform measured, for any bound column |
+| `bindings["db.table.column"]` | `measured` | for a column with codes (its code sets, or a `code_map`): each measured value with `rows`, `share` and whether a code set lists it (`listed`); `unlisted_values`; `complete` (every value was seen) and the same `covers` / `premise` as `key_uniqueness`; `not_seen` -- listed values no row holds, `scope: none` only when complete over the whole table, else `none_in_partition`; `multi_code` when values split on a character that is no letter or digit into pieces that are codes (`unknown_pieces` the rest) |
 
 The concept page adds 「依据：连接 …；基数 …；含义 …」 to each relation. `catalog validate
 --table-profiles DIR` adds four findings, only with the flag: `grain_not_unique_measured`
@@ -917,7 +919,12 @@ The concept page adds 「依据：连接 …；基数 …；含义 …」 to eac
 and that end reads `0..*` / `1..*`; it replaces `relation_cardinality_reversed` on the same
 relation), `relation_cardinality_measured_weak` (warning: the key measured with duplicates and
 the end reads `1` / `0..1` -- zippers, versions or sources do that too) and `grain_not_measured`
-(one warning listing the tables whose grain no test matches).
+(one warning listing the tables whose grain no test matches), and `code_value_form_mismatch`
+(error: every value of a column with codes was seen over the whole table, none is a listed
+code, and none is written in the same kinds of characters as one -- the column stores another
+form, meanings say, than the codes; values of the same form that are only unlisted are not
+reported). `catalog context` carries `measured` and `nulls` into the column's pack as facts,
+and says which unlisted values spell a code's meaning.
 
 ## Data probes: `catalog probes`
 

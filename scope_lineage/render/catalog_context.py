@@ -2125,8 +2125,17 @@ def _measured_lines(catalog: Mapping) -> list[str]:
     )
     lines = [f"  - 实测（{measured.get('as_of')}，{scope}）：{values}"
              + ("" if measured["complete"] else "（只列了出现最多的值）")]
-    if measured.get("unlisted_values"):
-        lines.append("  - 码值集没有的值（含义未知）：" + "、".join(repr(v) for v in measured["unlisted_values"]))
+    meant = {
+        str(v.get("meaning")): str(v.get("value"))
+        for code_set in catalog.get("code_sets") or [] for v in code_set["values"] if v.get("meaning")
+    }
+    meanings = [v for v in measured.get("unlisted_values") or [] if v in meant]
+    unknown = [v for v in measured.get("unlisted_values") or [] if v not in meant]
+    if meanings:
+        lines.append("  - 码值集没有、写的是码值集里的含义："
+                     + "、".join(f"{v!r}（= {meant[v]!r}）" for v in meanings))
+    if unknown:
+        lines.append("  - 码值集没有的值（含义未知）：" + "、".join(repr(v) for v in unknown))
     not_seen = measured.get("not_seen") or {}
     if not_seen.get("values"):
         where = "数据中没有" if not_seen["scope"] == "none" else "读到的分区里没有"
