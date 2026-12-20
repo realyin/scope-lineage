@@ -1985,6 +1985,23 @@ written), a table named by `--only` has no document, a `--lineage` directory hol
 `lineage.json`, or `--tables` declares another format; `2` the directory, `--catalog`,
 `--lineage`, `--tables` or `--schema` cannot be read, or `--schema` is given without `--lineage`.
 
+**With a platform's export (`--table-profiles DIR`).** `digest` also writes `profile-digest.json`
+and `profile-digest.md` beside the digest (`--glossary` adds the dictionary's meanings and
+attribute families, `--dictionary` the owner's condition definitions; both only with
+`--table-profiles`). They hold facts only, each with where it comes from: the platform's joins
+between the run's tables, counted once per task and key pair with partition and technical
+columns dropped, sorted by what `--catalog` already says -- `direct` (both columns bound to one
+identifier of either end, no relation yet), `self` (one concept joined to itself through a
+self-referencing column no self relation reads), `via` (a third concept's identifier: a path,
+not a relation), `gap` (no pair bound to one identifier) and `unmapped` (a table not yet
+represented); joins to tables outside the run and the catalog (`missing_tables`); key pairs
+spelled differently on the two sides, with the values' shape (`identifier_alignment`);
+columns whose every value was seen and no code set covers (`codeable_columns`); measured
+values a bound code set does not list (`unlisted_values`); cells that may hold several codes
+(`multi_code_cells`); attribute families, condition definitions and source coverage. The page
+lists the first 40 missing tables and aligned pairs; the JSON holds all. Without the flag
+nothing changes.
+
 ### `catalog merge`
 
 ```bash

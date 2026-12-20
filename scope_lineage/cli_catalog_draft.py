@@ -32,6 +32,7 @@ from pathlib import Path
 from .catalog import (
     CatalogError,
     base_problems,
+    build_ontology,
     check_fragment,
     digest_tables,
     load_catalog,
@@ -51,6 +52,8 @@ from .semantics.names import bare_table
 
 DIGEST_JSON = "digest.json"
 DIGEST_MD = "digest.md"
+PROFILE_DIGEST_JSON = "profile-digest.json"
+PROFILE_DIGEST_MD = "profile-digest.md"
 
 
 def add_draft_parsers(actions) -> None:
@@ -92,6 +95,24 @@ def add_draft_parsers(actions) -> None:
         ),
     )
     digest.add_argument("--out", required=True, help=f"Directory for {DIGEST_MD} and {DIGEST_JSON}")
+    digest.add_argument(
+        "--table-profiles",
+        help=(
+            "A directory of table-profile/1 files (a platform's export): also write "
+            f"{PROFILE_DIGEST_MD} and {PROFILE_DIGEST_JSON} -- the platform's joins sorted by what "
+            "the catalog already says, joins to tables outside the run, differently spelled key "
+            "columns, columns whose every value was seen, values a code set does not list, cells "
+            "that may hold several codes, and each source's rows. Without it nothing changes"
+        ),
+    )
+    digest.add_argument(
+        "--glossary",
+        help="With --table-profiles: a glossary.json; adds its dictionary meanings and attribute families",
+    )
+    digest.add_argument(
+        "--dictionary",
+        help="With --table-profiles: a code-dictionary/1 file; adds the owner's condition definitions",
+    )
     add_packets_option(digest)
     add_confirmations_option(digest, "confirmations/ beside the directory")
     merge = actions.add_parser(
@@ -158,6 +179,9 @@ def run_digest(args: argparse.Namespace) -> int:
     column_types = _column_types(args.tables)
     if isinstance(column_types, int):
         return column_types
+    extra = _profile_inputs(args)
+    if isinstance(extra, int):
+        return extra
     documents, skipped = _renderable_documents(directory)
     if not documents:
         print(f"no table-semantics/1 document under {directory}", file=sys.stderr)
@@ -174,6 +198,8 @@ def run_digest(args: argparse.Namespace) -> int:
     )
     (out / DIGEST_MD).write_text(render_digest_markdown(digest), encoding="utf-8")
     print(f"Digested {len(digest['tables'])} table(s) (skipped={skipped}) -> {out}")
+    if extra is not None:
+        _write_profile_digest(out, [entry["table"] for entry in digest["tables"]], catalog, *extra)
     warn_unfit(documents, packets, confirmations=confirmations)
     if lookups is not None:
         written = lookups["tables"]
@@ -203,6 +229,57 @@ def run_digest(args: argparse.Namespace) -> int:
                if gaps["code_set_sources"] else "")
         )
     return 1 if skipped else 0
+
+
+def _profile_inputs(args: argparse.Namespace):
+    """``(profiles, glossary, dictionary)`` for --table-profiles, None without it, or exit 2."""
+    from .semantics.packet_profile import ProfileError, load_table_profiles
+    from .semantics.schema import CODE_DICTIONARY_FORMAT, schema_errors
+
+    if not args.table_profiles:
+        if args.glossary or args.dictionary:
+            print("--glossary and --dictionary are read only with --table-profiles", file=sys.stderr)
+            return 2
+        return None
+    try:
+        profiles = load_table_profiles(args.table_profiles)
+    except ProfileError as error:
+        print(str(error), file=sys.stderr)
+        return 2
+    loaded = []
+    for flag, path in (("--glossary", args.glossary), ("--dictionary", args.dictionary)):
+        if not path:
+            loaded.append(None)
+            continue
+        try:
+            loaded.append(json.loads(Path(path).read_text(encoding="utf-8")))
+        except (OSError, ValueError) as error:
+            print(f"{flag}: {error}", file=sys.stderr)
+            return 2
+    if loaded[1] is not None:
+        errors = schema_errors(loaded[1], CODE_DICTIONARY_FORMAT)
+        if errors:
+            print(f"--dictionary: not {CODE_DICTIONARY_FORMAT}: {errors[0]}", file=sys.stderr)
+            return 2
+    return profiles, loaded[0], loaded[1]
+
+
+def _write_profile_digest(out: Path, tables, catalog, profiles, glossary, dictionary) -> None:
+    from .render.profile_digest import profile_digest, render_profile_digest
+
+    ontology = build_ontology(catalog) if catalog is not None else None
+    found = profile_digest(tables, profiles, ontology=ontology, glossary=glossary, dictionary=dictionary)
+    (out / PROFILE_DIGEST_JSON).write_text(json.dumps(found, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (out / PROFILE_DIGEST_MD).write_text(render_profile_digest(found), encoding="utf-8")
+    counts = {kind: sum(1 for c in found["relation_candidates"] if c["class"] == kind)
+              for kind in ("direct", "self", "via", "gap", "unmapped")}
+    print(
+        f"  profile digest: {len(found['profiles_matched'])} of {len(tables)} table(s) profiled; "
+        + ", ".join(f"{kind} {n}" for kind, n in counts.items())
+        + f"; missing tables {len(found['missing_tables'])}, codeable columns {len(found['codeable_columns'])}, "
+        f"unlisted values in {len(found['unlisted_values'])} column(s), "
+        f"multi-code cells {len(found['multi_code_cells'])}"
+    )
 
 
 def _column_types(path: str | None):

@@ -27,6 +27,8 @@
    digest 里有、只是你觉得写得不够细的，不算缺失，不读文档；不要通读整份表语义。
    digest 里的 `- Answered qN: …` 行是 owner 已回答的问题，用法见下面「写什么」第 9 条。
 2. 当前目录（起点）`/RUN/catalog/`：全部文件都读，先弄清已有的概念、标识符、关系和码值集。
+   有 `/RUN/digest/profile-digest.md` 时（运行给了平台表详情）也全部读：平台 SQL 怎么连这批表、哪些键对两侧列名不同、
+   字典的属性族和口径定义原文。它只列事实与出处，用法见下面「写什么」第 3、4 条和「义务清单」f；没有这个文件就跳过这些句子。
 3. 形状参考（只看形状，不抄内容）：`/SKILL/references/catalog-demo/` 里的 `identifiers.yaml`、`relations.yaml`、
    `code_sets.yaml`、`concepts/lending.yaml`。
 4. 规则说不清时才查 `/SKILL/references/catalog-elements.md`（本体目录文档的「元素」一节）。
@@ -139,6 +141,8 @@ digest 的说法与它矛盾的，就地改这一条（只限清单里的条目�
        不算表语义说它全局唯一：按上面几条取表语义能证明的范围（什么都证明不了时照上一条），`notes` 写「待 owner 确认：唯一性未证明；观测（查询 <查询>，分区 <分区>，<日期> 执行）：按 (<列>) 无重复」。
        分组方案的「说明」里写明这张表的粒度来自观测：片段的表现 `grain.source` 写 `inferred`，不写 `declared`，`notes` 写同一句观测。
    - 两套编号没有证据证明是同一套（例如两个系统各自的人员编号），不写 `maps_to`，也不建它们之间的关系，在 `notes` 里写明。
+   - profile-digest 的「标识对齐」列出平台连接里两侧列名不同的键对（任务数、两侧取值形态、两侧绑定）。你判断是同一标识的另一拼写时，
+     在那个标识符的 `spellings` 里加上，`notes` 写「平台 SQL <n> 个任务按 <列> = <列> 连接」；形态对不上（长度、字符类不同）的不加。
    - 一个概念可以有几个标识符：同一张表里有两列都标识同一个对象（例如注册即有的编号和后来才有的编号），各建一个标识符，都列进
      这个概念的 `identifiers`，`primary_identifier` 选表语义 Grain 用的那一列，两者之间的对应写进 `maps_to`（有证据时）或 `notes`。
      digest 把一个编码列（`_cd`、`_id`）列在 Descriptive 下、而它旁边有同对象的名称列时，照编码列处理（标识符或外部标识符），
@@ -152,6 +156,12 @@ digest 的说法与它矛盾的，就地改这一条（只限清单里的条目�
      每端写的是「对另一端的一个实例，这一端有多少个」：`from` 端回答「一个 to 有几个 from」，`to` 端回答「一个 from 有几个 to」。
      示例：账户表带客户号，一个账户属于一个客户，`customer holds app_account` 写 `{"from": "1", "to": "0..*"}`，不是反过来。
      写反时 `catalog validate` 警告 `relation_cardinality_reversed`：先按这句读法核定义，再决定改不改。
+   - profile-digest 的「关系候选」：**直接关系候选**和**自关联候选**每一条都要有去向——建成关系（`definition` 写凭哪两列连上，
+     `notes` 写「平台 SQL <n> 个任务按 <列> = <列> 连接」，`evidence` 加这两列），或在 `/RUN/catalog_changes.md` 写一行
+     `<库.表> <库.表> candidate skip: <理由>`（两张表照候选里的写；理由例如「申请号只是记录来源，不是业务联系」）。
+     基数仍按 digest 的粒度判断，平台连接只说明两表这样连，不说明一对几。
+     **经由路径**（两边带的是第三个概念的标识）不建关系：它们同属那个概念，问数时经它连接；**绑定缺口**交给片段核对绑定，
+     你只在分组方案「说明」里点名；**未入目录**的连接按上面的规则自己判断。缺表候选不建概念，只在回复「没把握」里列出任务数最多的几张。
    - 一个概念有几条自关联（隔不同层数的同类实例，例如上级、上上级）：每条单独一个关系；同一张表按分区日自关联时，
      在关系的 `notes` 写清按哪一天对齐。
    - 形状：`{"id": "rel:loan_renews_loan", "kind": "association", "from": "concept:loan", "to": "concept:loan", "name": "续借", "inverse_name": "被续借为", "cardinality": {"from": "0..1", "to": "0..1"}, "definition": "一笔借据可以续借出另一笔借据：借据表的原借据号指向被续借的借据。", "status": "drafted", "source": "sql", "evidence": ["demo_dwd.dwd_lending_loan_df.orig_loan_no"]}`
@@ -246,6 +256,9 @@ c. **度量**：你建的每个 `category: measure` 属性，单位以 digest �
 d. **关系**：每条关系都有 `definition`（见上面第 4 条）。
 e. **拉链表**：时间语义是 `zipper` 的表，在分组方案的「说明」里写出它的有效期开始列和结束列，片段会把它们绑成
    `time_role: valid_from` / `valid_to`。
+f. **关系候选**（只在有 profile-digest 时）：直接关系候选、自关联候选每一条建成关系或写 `candidate skip` 行（见第 4 条）；
+   属性族（码值字典同一分类绑到多张表的列）一族建**一个**属性，分组方案的「说明」里写明各表哪一列绑它；口径定义原文在写状态、
+   指标时引用，`notes` 写「依据码值字典 <分类> 的口径定义」。S10g 的漏做检查对没有去向的候选报 `relation_candidate_unanswered`。
 
 **自检**（改到 0 error 为止）
 
@@ -319,6 +332,6 @@ catalog validate：exit=<n>；<计数行原样>
 增量模式改动：<n> 处（标识符 <n> / 概念 <n> / 属性 <n>）；新建模式写「不适用」
 建议：catalog_changes.md 里 suggest 行 <n> 条（需要编排者处理；没有写 0）
 Answered：digest 里 <n> 条，用到 <n> 条（逐条：<库.表> qN → <条目 id>；没用到的写理由；没有写「无」）
-义务清单：a 状态属性 <n>、写了 states <n>；b 规则（filter / dedup / derive）共 <n> 条 = 约束承接 <n> + skip <n>；c 度量 <n>（有 unit <n>、材料没给单位写了待确认 <n>、有 additivity <n>）、指标 <n>（有 measure <n>、有 dimensions <n>、有 constraints <n>）；d 关系 <n>（有 definition <n>）；e 拉链表 <n>
+义务清单：a 状态属性 <n>、写了 states <n>；b 规则（filter / dedup / derive）共 <n> 条 = 约束承接 <n> + skip <n>；c 度量 <n>（有 unit <n>、材料没给单位写了待确认 <n>、有 additivity <n>）、指标 <n>（有 measure <n>、有 dimensions <n>、有 constraints <n>）；d 关系 <n>（有 definition <n>）；e 拉链表 <n>；f 关系候选 <n> = 建关系 <n> + candidate skip <n>、属性族 <n>（没有 profile-digest 写「不适用」）
 工具 / 文档问题：每条一句（没有写「无」）
 ```
