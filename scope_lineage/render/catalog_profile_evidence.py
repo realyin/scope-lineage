@@ -79,7 +79,74 @@ def attach_profile_evidence(ontology: Mapping, profiles: Mapping[str, Mapping]) 
             document["evidence"]["representations"][table]["key_uniqueness"] = entry["key_uniqueness"]
     if unassigned:
         document["evidence"]["relation_pairs_unassigned"] = unassigned
+    measured = _code_measurements(ontology, reps, profiles)
+    if measured:
+        bindings = document["evidence"].setdefault("bindings", {})
+        for key, entry in sorted(measured.items()):
+            bindings[key] = {**bindings.get(key, {}), **entry}
+        document["evidence"]["bindings"] = dict(sorted(bindings.items()))
     return document
+
+
+# ------------------------------------------------------------------ code values
+
+
+def _code_measurements(ontology: Mapping, reps: Mapping, profiles: Mapping) -> dict:
+    """``{"db.table.column": {"nulls"?, "measured"?}}`` for the bound columns a profile
+    measured: NULL / empty rows for any of them, and the values of a column with codes."""
+    from .profile_digest import _multi
+
+    attributes = {a["id"]: a for c in ontology.get("concepts") or [] for a in c.get("attributes") or []}
+    code_sets = {c["id"]: c for c in ontology.get("code_sets") or []}
+    found: dict[str, dict] = {}
+    for table, rep in sorted(reps.items()):
+        profile = profiles[table]
+        if profile["probe"]["status"] != "ok":
+            continue
+        columns = {c["column"].lower(): c for c in profile.get("columns") or []}
+        covers, premise = _covers(rep, profile)
+        rows = profile["probe"].get("rows")
+        for binding in rep["bindings"]:
+            column = columns.get(binding["column"].lower())
+            if column is None:
+                continue
+            key = f"{table}.{binding['column']}"
+            if column.get("null_rows") or column.get("empty_rows"):
+                found.setdefault(key, {})["nulls"] = {
+                    "null_rows": column.get("null_rows") or 0, "empty_rows": column.get("empty_rows") or 0}
+            sets = list(binding.get("code_sets") or [])
+            attribute = attributes.get(binding.get("ref")) or {}
+            if not sets and attribute.get("code_set"):
+                sets = [attribute["code_set"]]
+            values = column.get("values") or {}
+            if not (sets or binding.get("code_map")) or not values.get("items"):
+                continue
+            listed = [str(v["value"]) for s in sets for v in (code_sets.get(s) or {}).get("values") or []]
+            listed += [str(k) for k in binding.get("code_map") or {} if str(k) not in listed]
+            items = [(str(i["value"]), i["count"]) for i in values["items"]]
+            seen = {value for value, _ in items}
+            entry = {
+                "code_sets": sets, "complete": bool(values.get("complete")), "covers": covers, **premise,
+                "as_of": profile["probe"].get("data_date"), "rows": rows,
+                "null_rows": column.get("null_rows") or 0, "empty_rows": column.get("empty_rows") or 0,
+                "values": [{"value": value, "rows": count,
+                            "share": round(count / rows, 4) if rows else None, "listed": value in listed}
+                           for value, count in items],
+                "unlisted_values": [value for value, _ in items if listed and value not in listed],
+            }
+            if values.get("complete") and listed:
+                entry["not_seen"] = {
+                    "values": [value for value in listed if value not in seen],
+                    "scope": "none" if covers == "whole_table" else "none_in_partition",
+                }
+            known = set(listed) | seen
+            multi = _multi(key, [{"value": v, "rows": n} for v, n in items], known)
+            if multi:
+                pieces = {p for v in seen for p in v.split(multi["delimiter"]) if p and multi["delimiter"] in v}
+                entry["multi_code"] = {k: multi[k] for k in ("delimiter", "values", "pieces", "pieces_known")}
+                entry["multi_code"]["unknown_pieces"] = sorted(pieces - known)
+            found.setdefault(key, {})["measured"] = entry
+    return found
 
 
 # ------------------------------------------------------------------ key uniqueness
@@ -297,6 +364,23 @@ def superseded(warnings: list[Finding], errors: list[Finding]) -> list[Finding]:
             if not (w.rule == "relation_cardinality_reversed" and w.at in measured)]
 
 
+def _form(value: str) -> frozenset:
+    """The kinds of characters a value is written in: digits, latin letters, other letters,
+    the rest. Two values of one form may be codes of one set; values of no common form
+    cannot be."""
+    kinds = set()
+    for char in value:
+        if char.isdigit():
+            kinds.add("digit")
+        elif char.isascii() and char.isalpha():
+            kinds.add("latin")
+        elif char.isalpha():
+            kinds.add("letter")
+        else:
+            kinds.add("other")
+    return frozenset(kinds)
+
+
 def profile_findings(document: Mapping) -> list[tuple[str, Finding]]:
     """``[(level, finding)]`` for ``catalog validate --table-profiles``; level is
     ``error`` or ``warning``."""
@@ -333,6 +417,27 @@ def profile_findings(document: Mapping) -> list[tuple[str, Finding]]:
                     "relation_cardinality_measured_weak", None, relation["id"],
                     f"{end} 端的连接键 ({', '.join(measured['columns'])}) 实测有 "
                     f"{measured['duplicate_groups']} 个重复组，基数写 {said}：拉链、多版本或按来源多份都会这样，请复核")))
+    code_meanings = {
+        c["id"]: {str(v.get("meaning")) for v in c.get("values") or [] if v.get("meaning")}
+        for c in document.get("code_sets") or []
+    }
+    for key, entry in sorted((evidence.get("bindings") or {}).items()):
+        measured = entry.get("measured")
+        if not measured or not measured["complete"] or measured["covers"] != "whole_table":
+            continue
+        listed = (measured.get("not_seen") or {}).get("values") or []
+        if not measured["values"] or any(v["listed"] for v in measured["values"]) or not listed:
+            continue
+        if {_form(v["value"]) for v in measured["values"]} & {_form(v) for v in listed}:
+            continue  # the same kinds of characters as a code: unlisted values, not another form
+        meanings = set().union(*(code_meanings.get(s, set()) for s in measured["code_sets"])) if measured["code_sets"] else set()
+        same = sum(1 for v in measured["values"] if v["value"] in meanings)
+        shown = "、".join(repr(v["value"]) for v in measured["values"][:6])
+        found.append(("error", Finding(
+            "code_value_form_mismatch", None, key,
+            f"实测全部取值（{measured.get('as_of')}，覆盖全表）{shown} 与码值集的值 "
+            + "、".join(repr(v) for v in listed[:6])
+            + f" 一个都不重合，其中 {same} 个与码值集的含义相同：列里存的不是这些码，绑定或码值集的值形态要改")))
     if untested:
         found.append(("warning", Finding(
             "grain_not_measured", None, None,

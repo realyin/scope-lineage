@@ -1524,9 +1524,13 @@ def _binding(
     for key in _BINDING_KEYS:
         if binding.get(key) not in (None, "", [], False):
             answer[key] = binding[key]
-    expression = view.binding_evidence(table, binding["column"]).get("expression")
-    if expression:
-        answer["expression"] = expression
+    evidence = view.binding_evidence(table, binding["column"])
+    if evidence.get("expression"):
+        answer["expression"] = evidence["expression"]
+    # --table-profiles: what a platform measured in the column, as facts
+    for key in ("measured", "nulls"):
+        if evidence.get(key):
+            answer[key] = evidence[key]
     return answer
 
 
@@ -2107,6 +2111,36 @@ def _same_source_lines(usage: list, source: bool = False) -> list[str]:
     return lines
 
 
+def _measured_lines(catalog: Mapping) -> list[str]:
+    """A platform's measurement of the column (``--table-profiles``): facts, no advice."""
+    measured = catalog.get("measured")
+    if not measured:
+        nulls = catalog.get("nulls")
+        return [f"  - 实测空值：NULL {nulls['null_rows']} 行、空串 {nulls['empty_rows']} 行"] if nulls else []
+    scope = ("覆盖全表" + ("，按目录声明为快照" if measured.get("premise") else "")
+             if measured["covers"] == "whole_table" else "只是读到的分区")
+    values = "、".join(
+        f"{v['value']!r} {v['rows']} 行" + (f"（{v['share'] * 100:.1f}%）" if v.get("share") is not None else "")
+        for v in measured["values"]
+    )
+    lines = [f"  - 实测（{measured.get('as_of')}，{scope}）：{values}"
+             + ("" if measured["complete"] else "（只列了出现最多的值）")]
+    if measured.get("unlisted_values"):
+        lines.append("  - 码值集没有的值（含义未知）：" + "、".join(repr(v) for v in measured["unlisted_values"]))
+    not_seen = measured.get("not_seen") or {}
+    if not_seen.get("values"):
+        where = "数据中没有" if not_seen["scope"] == "none" else "读到的分区里没有"
+        lines.append(f"  - 码值集有、{where}：" + "、".join(repr(v) for v in not_seen["values"]))
+    lines.append(f"  - NULL {measured['null_rows']} 行、空串 {measured['empty_rows']} 行")
+    multi = measured.get("multi_code")
+    if multi:
+        lines.append(f"  - {multi['values']} 个取值含 {multi['delimiter']!r}，拆开的 {multi['pieces']} 个片段里"
+                     f" {multi['pieces_known']} 个是本列的码" + (
+                         "；不认识的片段：" + "、".join(repr(p) for p in multi["unknown_pieces"])
+                         if multi["unknown_pieces"] else ""))
+    return lines
+
+
 def _column_text(column: Mapping, shown_in: Optional[str] = None) -> list[str]:
     lines = [f"# 字段 {column['table']}.{column['column']}", ""]
     catalog = column.get("catalog")
@@ -2137,6 +2171,7 @@ def _column_text(column: Mapping, shown_in: Optional[str] = None) -> list[str]:
                 for v in code_set["values"]
             )
             lines.append(f"  - 码值集 {code_set['code_set']}：{pairs}")
+        lines += _measured_lines(catalog)
     sem = column.get("semantics")
     if sem is None:
         lines.append("- 表语义：没有这一列的说明")

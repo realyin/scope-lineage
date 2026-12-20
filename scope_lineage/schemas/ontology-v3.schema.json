@@ -1726,6 +1726,106 @@
         },
         "declared_only": {
           "const": true
+        },
+        "nulls": {
+          "description": "--table-profiles: NULL and empty-string rows a platform measured",
+          "type": "object",
+          "required": [
+            "null_rows",
+            "empty_rows"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "null_rows": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "empty_rows": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "measured": {
+          "description": "--table-profiles: the measured values of a column with codes, as facts",
+          "type": "object",
+          "required": [
+            "code_sets",
+            "complete",
+            "covers",
+            "values",
+            "unlisted_values",
+            "null_rows",
+            "empty_rows"
+          ],
+          "properties": {
+            "code_sets": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "complete": {
+              "type": "boolean"
+            },
+            "covers": {
+              "enum": [
+                "whole_table",
+                "partition_only"
+              ]
+            },
+            "premise": {
+              "const": "snapshot"
+            },
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "value",
+                  "rows",
+                  "listed"
+                ]
+              }
+            },
+            "unlisted_values": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "not_seen": {
+              "type": "object",
+              "required": [
+                "values",
+                "scope"
+              ],
+              "properties": {
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "scope": {
+                  "enum": [
+                    "none",
+                    "none_in_partition"
+                  ]
+                }
+              }
+            },
+            "multi_code": {
+              "type": "object",
+              "required": [
+                "delimiter",
+                "values",
+                "pieces",
+                "pieces_known",
+                "unknown_pieces"
+              ]
+            }
+          }
         }
       }
     },
