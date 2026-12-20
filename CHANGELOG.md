@@ -28,6 +28,14 @@
   column the bound meanings as `dictionary_values` (below `confirmed_values`, a 「字典码值」 column in packet.md);
   check 3 accepts them as a basis and check 12 warns when a value they explain is left 待确认. Runbook S2 passes the
   dictionary when there is one. Without `--dictionary` the glossary, every packet and every report are as before.
+- **New (catalog): `catalog digest --table-profiles` writes a platform-material digest for drafting.**
+  `profile-digest.md` / `.json` beside the digest list, as facts with their source: the platform's joins between the
+  run's tables sorted into direct and self relation candidates, paths through a third concept, binding gaps and
+  unmapped tables; joins to tables outside the run; differently spelled key pairs; columns whose every value was seen;
+  values a code set does not list; possible multi-code cells; and, with `--glossary` / `--dictionary`, attribute
+  families and condition definitions. The ontology skill's S10b passes the profiles, T5/T6 tell the drafter how to use
+  each section, and `catalog_check.py --profile-digest` reports a direct or self candidate with neither a relation nor a
+  `candidate skip` line (`relation_candidate_unanswered`). Without the flag the digest is as before.
 - **New (catalog): `catalog build / validate --table-profiles` use a platform's joins and key measurements.**
   `build` files each grain key's measured uniqueness (`key_uniqueness`, saying whether it covers the whole table), the
   platform's joins behind each relation (`platform_joins`, counted once per task and key pair), and each relation's

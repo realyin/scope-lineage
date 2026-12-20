@@ -1637,6 +1637,15 @@ catalog 前缀）；某个码值集 `lookup` 所指的表算「码值来源」�
 退出码：`0` 写出；`1` 没有合法文档、有文档被跳过（其余照常写出），`--only` 点名的表没有文档，`--lineage` 目录下没有
 `lineage.json`，或 `--tables` 声明的是别的格式；`2` 目录、`--catalog`、`--lineage`、`--tables` 或 `--schema` 读不了，或给了 `--schema` 却没给 `--lineage`。
 
+**带平台导出（`--table-profiles DIR`）。** `digest` 还在旁边写 `profile-digest.json` 与 `profile-digest.md`
+（`--glossary` 加上字典含义与属性族，`--dictionary` 加上 owner 的口径定义原文；两者只在带 `--table-profiles` 时读）。
+它们只列事实与出处：本批表之间的平台连接，每个任务、每个键对只计一次，分区列与技术列已去掉，按 `--catalog` 已有的说法分成
+`direct`（两侧绑到两端之一的同一标识、两端还没有关系）、`self`（同一概念经一列自引用相连、还没有自关联读它）、`via`
+（第三个概念的标识：是连接路径，不是关系）、`gap`（没有一对键绑到同一标识）、`unmapped`（有一端还没有表现）；本批与目录之外
+被连接的表（`missing_tables`）；两侧列名不同的键对及取值形态（`identifier_alignment`）；看到了全部取值、还没有码值集覆盖的列
+（`codeable_columns`）；实测有、所绑码值集没有的值（`unlisted_values`）；可能一格多码的列（`multi_code_cells`）；属性族、
+口径定义原文与来源覆盖。页面列缺表候选与标识对齐的前 40 条，JSON 里是全部。不带这个选项什么都不变。
+
 ### `catalog merge`
 
 ```bash

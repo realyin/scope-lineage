@@ -116,6 +116,15 @@ these kinds of omission:
                                      is in the ``spellings`` of another identifier X (a spelling
                                      with a ``table`` counts only on that table) and not in Y's.
 
+With ``--profile-digest`` (``digest/profile-digest.json``, written by ``catalog digest
+--table-profiles``):
+
+  relation_candidate_unanswered      (cleared by ``<db.table> <db.table> candidate skip: …``,
+                                     the two tables in either order) a ``direct`` or ``self``
+                                     relation candidate -- the platform joins two concepts on
+                                     one's identifier, or one concept to itself -- while no
+                                     relation links the concepts the two tables represent now.
+
 Each finding is something to look at, not proof of an error: fix it (back to S10c / S10d)
 or write in ``catalog_changes.md`` why it stays.
 
@@ -126,6 +135,7 @@ copies both lists into ``RESULT.md``'s pending-confirmation summary for the owne
 none of whose bound columns the digest lists is not compared with it.
 
   catalog_check.py ONTOLOGY_JSON [--digest DIGEST_JSON] [--changes CATALOG_CHANGES_MD]
+                   [--profile-digest PROFILE_DIGEST_JSON]
 
 Exit 0 with no findings, 1 with findings (both print ``N finding(s)`` last), 2 when a
 file is missing or not what it should be (``ontology-json`` / ``catalog-digest``).
@@ -194,6 +204,34 @@ def check(
     if digest is not None:
         findings += _rule_findings(ontology, digest, changes)
         findings += _repeat_findings(ontology, digest, changes)
+    return findings
+
+
+def _candidate_findings(ontology: dict, profile_digest: dict, changes: str) -> list[str]:
+    """``relation_candidate_unanswered``: a direct or self candidate of the profile digest
+    with no relation between the concepts its tables represent and no skip line."""
+    concept_of = {r["table"].lower(): r["concept"] for r in ontology.get("representations") or []}
+    linked = {frozenset((r["from"], r["to"])) for r in ontology.get("relations") or []}
+    skipped = {
+        frozenset((a.lower(), b.lower()))
+        for a, b in re.findall(r"`?([\w.]+)`?\s+`?([\w.]+)`?\s+candidate\s+skip", changes)
+    }
+    findings = []
+    for candidate in profile_digest.get("relation_candidates") or []:
+        if candidate.get("class") not in ("direct", "self"):
+            continue
+        tables = [t.lower() for t in candidate["tables"]]
+        concepts = [concept_of.get(t) for t in tables]
+        if None not in concepts and frozenset(concepts) in linked:
+            continue
+        if frozenset(tables) in skipped:
+            continue
+        pair = candidate["pairs"][0]
+        findings.append(
+            f"relation_candidate_unanswered  {tables[0]} ↔ {tables[1]}：平台 {candidate['tasks']} 个任务这样连接"
+            f"（如 {pair['columns'][0]} = {pair['columns'][1]}），两端概念之间没有关系——建关系，或在 catalog_changes.md"
+            f" 写一行 `{tables[0]} {tables[1]} candidate skip: <理由>`"
+        )
     return findings
 
 
@@ -823,10 +861,12 @@ def _load(path: Path, prefix: str) -> dict | None:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="catalog_check.py", usage="catalog_check.py ONTOLOGY_JSON "
-                                     "[--digest DIGEST_JSON] [--changes CATALOG_CHANGES_MD]")
+                                     "[--digest DIGEST_JSON] [--changes CATALOG_CHANGES_MD] "
+                                     "[--profile-digest PROFILE_DIGEST_JSON]")
     parser.add_argument("ontology")
     parser.add_argument("--digest", help="digest/digest.json (catalog-digest/1)")
     parser.add_argument("--changes", help="catalog_changes.md, where a rule left out is named with its reason")
+    parser.add_argument("--profile-digest", help="digest/profile-digest.json (profile-digest/1)")
     args = parser.parse_args(argv[1:])
     ontology = _load(Path(args.ontology), "ontology-json")
     if ontology is None:
@@ -845,6 +885,11 @@ def main(argv: list[str]) -> int:
     look: list[str] = []
     units: dict[str, list[str]] = {}
     findings = check(ontology, digest, changes, look, units)
+    if args.profile_digest:
+        profile_digest = _load(Path(args.profile_digest), "profile-digest")
+        if profile_digest is None:
+            return 2
+        findings += _candidate_findings(ontology, profile_digest, changes)
     for finding in findings:
         print(finding)
     if units["left"]:
