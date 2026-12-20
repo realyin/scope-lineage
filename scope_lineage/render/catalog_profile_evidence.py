@@ -108,7 +108,7 @@ def _covers(rep: Mapping, profile: Mapping) -> tuple[str, dict]:
 
 
 def _key_uniqueness(rep: Mapping, profile: Mapping) -> dict | None:
-    if profile["probe"]["status"] != "ok":
+    if profile["probe"]["status"] == "empty":
         return None
     columns = grain_columns(rep)
     if not columns:
