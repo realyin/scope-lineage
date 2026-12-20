@@ -45,6 +45,10 @@ scope-lineage glossary --lineage /path/to/corpus --out /path/to/dict \
 scope-lineage glossary --lineage /path/to/corpus --out /path/to/dict \
   --ontology /path/to/onto/ontology.json
 
+# bind an owner's code dictionary to the columns (measured values count with --table-profiles)
+scope-lineage glossary --lineage /path/to/corpus --out /path/to/dict \
+  --dictionary /path/to/dictionary.json --table-profiles /path/to/profiles
+
 # JSON only
 scope-lineage glossary --lineage /path/to/corpus --out /path/to/dict --format json
 
@@ -399,6 +403,31 @@ variable, including one written inside quotes as `'${bizdate}'`) or `function` (
 such as `date_sub(current_date(), 1)`). `expression` is the predicate with qualifiers and
 backticks removed.
 
+### The code dictionary (dictionary_applied, `--dictionary`)
+
+Present only with `--dictionary` (a `code-dictionary/1` file; the ontology skill's
+`enum_csv_to_dictionary.py` writes one from an owner's CSV). A dictionary names its sets by
+a business word, not by a table, so each physical column is bound by its values, with no
+threshold:
+
+- a column is a candidate of a set when one of its comments contains the set's name
+  (NFKC, blanks and bracketed asides dropped);
+- its known values are the SQL literals in `values[]` and, with `--table-profiles`, the
+  values measured in it ('' and NULL aside);
+- the set sharing strictly the most known values is bound (`bound[]`: `set`, `overlap`
+  as shared / known, `values[]` with the dictionary's meanings, `unlisted_values[]` the
+  dictionary does not have); a tie is bound only when every tied set gives each shared
+  value the same meaning (`agreeing[]` names the others), else `ambiguous[]` lists every
+  reading;
+- no shared value: `unbound[]` with the known values; no known value: `name_only[]`.
+
+`conflicts[]` lists a bound meaning that differs from a human-confirmed one; `families[]`
+lists a dictionary group bound on columns of two or more tables (one business attribute,
+however the columns are spelt). Columns are named `db.table.column`, a catalog prefix
+dropped. No `values[].meaning` changes: the block only says what the dictionary would
+say. `semantic packet --glossary` hands bound values to the writer as a column's
+`dictionary_values`.
+
 ## overrides: how a human answer gets written back
 
 ```json
@@ -704,6 +733,10 @@ merged comments, a `⚠` conflict note, the tables missing a comment, the column
 the value table (value / column reference / kind / task count / context / closed set /
 meaning), and the parameterised-value lines. A column name with neither a comment nor a
 single constant comparison is named once, in the trailing "other columns" section.
+
+With `--dictionary` a section **「码值字典」** follows the summary: the counts, one row per
+bound column (set, overlap, other agreeing sets, values the dictionary lacks), the
+ambiguous and unbound columns, conflicts with a human answer, and the families.
 
 With `--ontology` one more section sits between the summary and the column sections:
 **「按概念」** (N6), one row per concept attribute, naming the concept (id and name), the

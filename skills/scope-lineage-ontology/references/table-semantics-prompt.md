@@ -71,11 +71,15 @@
 
 ## 已确认的业务事实
 
-材料包自己带着两类已确认事实，与调用方附带的清单同等对待：
+材料包自己带着两类已确认事实（另有一类码值字典的含义，见第二条），与调用方附带的清单同等对待：
 
 - **已确认码值**（`packet.md` 列表里的「已确认码值」一列，`packet.json` 列上的 `confirmed_values`）：
   字典里负责人确认过的码值含义。目标列或它读取的来源列有这一项时，对应码值的 `meaning` 照抄那条含义，
   `sources` 写 `["confirmed"]`；**不标 `unconfirmed`，不写「待确认」，也不就它提问**。
+- **字典码值**（`packet.md` 列表里的「字典码值」一列，`packet.json` 列上的 `dictionary_values`）：owner 码值字典
+  里按取值重合绑到这一列（或它读取的来源列）的含义，括号里是字典的序号、分层、分类。低于「已确认码值」、高于注释：
+  照写时 `sources` 写 `["dictionary"]`，不标 `unconfirmed`、不就它提问；与注释或 SQL 说法不同时两种都写进 `watch`
+  （kind `conflict`），不自行取舍。字典里没有、列里有的值照常按注释 / SQL / 实测写。
 - **确认过的注释**（`packet.md` 里注释后标「（已确认，元数据补丁）」，`packet.json` 里
   `comment_source: "patch"`）：负责人回写的表注释或列注释。据它写的条目，`sources` 写 `confirmed`
   （可以与 `sql` 等并列）；它与 SQL 矛盾时同样按 SQL 实际行为写，并记一条 `conflict` 的 `watch`。

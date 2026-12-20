@@ -38,6 +38,10 @@ scope-lineage glossary --lineage /path/to/corpus --out /path/to/dict \
 scope-lineage glossary --lineage /path/to/corpus --out /path/to/dict \
   --ontology /path/to/onto/ontology.json
 
+# 把 owner 的码值字典绑到列上（带 --table-profiles 时实测取值也算）
+scope-lineage glossary --lineage /path/to/corpus --out /path/to/dict \
+  --dictionary /path/to/dictionary.json --table-profiles /path/to/profiles
+
 # 只要 JSON
 scope-lineage glossary --lineage /path/to/corpus --out /path/to/dict --format json
 
@@ -340,6 +344,22 @@ scope-lineage glossary --lineage /path/to/corpus --out /path/to/dict --increment
 写在引号里的 `'${bizdate}'` 同样算）或 `function`（`date_sub(current_date(), 1)` 这类调用）。
 `expression` 是去掉限定符与反引号后的谓词原文。
 
+### 码值字典（dictionary_applied，`--dictionary`）
+
+只在给了 `--dictionary`（`code-dictionary/1` 文件；本体 skill 的 `enum_csv_to_dictionary.py` 从 owner 的 CSV 转出）
+时出现。字典按业务词给码值集命名，不挂表，所以每个物理列按取值绑定，不设阈值：
+
+- 列的某条注释包含码值集的名字（NFKC、去空白、去括号及其内容后比较），它就是该码值集的候选；
+- 列的已知取值 = `values[]` 里的 SQL 字面量，加上 `--table-profiles` 时的实测取值（空串和 NULL 除外）；
+- 与已知取值重合个数**严格最多**的码值集绑定（`bound[]`：`set`、`overlap` 写「重合 / 已知」、`values[]`
+  带字典含义、`unlisted_values[]` 是字典里没有的值）；并列时，只有各码值集对每个重合值的含义都相同才绑定
+  （`agreeing[]` 列出其余序号），否则进 `ambiguous[]` 并列出各说法；
+- 一个都不重合：`unbound[]`，附已知取值；没有已知取值：`name_only[]`。
+
+`conflicts[]` 列出与人工确认不同的字典含义；`families[]` 列出同一序号绑到两张及以上表的列（同一业务属性，
+不管列名怎么拼）。列一律写 `db.table.column`，去掉 catalog 前缀。`values[].meaning` 一个都不改：这一块只说明
+字典会怎么说。`semantic packet --glossary` 把绑定的码值作为列上的 `dictionary_values` 交给写作者。
+
 ## overrides：人工确认怎么写回来
 
 ```json
@@ -596,6 +616,9 @@ CASE 的**条件**里。`value_domain` 只挂在输出列上，所以语料把�
 一个列名一节（`## <列名>`），节内依次是：术语行（注释集合、`⚠` 冲突提示、缺注释的表、
 列含义）、值域表（值 / 列引用 / 种类 / 出现任务数 / 上下文 / 封闭集 / 含义）、参数化值行。
 既没有列注释也没有被任何常量比较过的列名，只在末尾的「其余列」里记一次名字。
+
+给了 `--dictionary` 时，摘要之后多一节**「码值字典」**：计数，每个绑定列一行（码值集、重合、说法相同的其他
+序号、字典里没有的取值），说法不一与不重合的列，与人工确认的冲突，以及属性族。
 
 给了 `--ontology` 时，摘要之后、各列小节之前多一节**「按概念」**（N6）：一个概念属性一行，
 列出概念（id 与名字）、属性、表数（`representation_count`）、它的那些列、归并后的术语

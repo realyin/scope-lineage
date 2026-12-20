@@ -42,6 +42,10 @@ class Confirmed:
             owner, _, column = str(entry.get("column_ref") or "").rpartition(".")
             name = str(entry.get("column") or column).lower()
             self._values.setdefault(name, []).append((owner.lower(), entry))
+        self._dictionary: dict[str, list[tuple[str, Mapping]]] = {}
+        for entry in ((glossary or {}).get("dictionary_applied") or {}).get("bound") or []:
+            owner, _, column = str(entry.get("column_ref") or "").rpartition(".")
+            self._dictionary.setdefault(column.lower(), []).append((owner.lower(), entry))
         patched = patched or {}
         self._tables = {
             bare_table(table): {redact(text) for text in texts if text}
@@ -78,3 +82,25 @@ class Confirmed:
             # Who confirmed it stays in the dictionary: a packet never carries a person.
             found[value] = {"value": value, "meaning": redact(meaning["text"])}
         return {"confirmed_values": list(found.values())} if found else {}
+
+    def dictionary(self, table: str, column: str) -> dict:
+        """``{"dictionary_values": [...]}``: the code dictionary's set bound to the column.
+
+        From ``glossary --dictionary`` (``dictionary_applied.bound``). Below the owner's
+        word: a value this column already has in ``confirmed_values`` is left out. ``set``
+        names the dictionary set (group, layer, name) the meaning came from.
+        """
+        confirmed = {item["value"] for item in self.values(table, column).get("confirmed_values", [])}
+        found: dict[str, dict] = {}
+        for owner, entry in self._dictionary.get(str(column).lower(), []):
+            if not same_table(owner, table):
+                continue
+            named = entry.get("set") or {}
+            label = " ".join(str(named.get(key) or "") for key in ("group", "layer", "name")).strip()
+            for item in entry.get("values") or []:
+                value = str(item.get("value"))
+                if value in confirmed or value in found or not str(item.get("meaning") or "").strip():
+                    continue
+                found[value] = {"value": value, "meaning": redact(str(item.get("meaning") or "")),
+                                "set": label}
+        return {"dictionary_values": list(found.values())} if found else {}

@@ -60,7 +60,10 @@ _CONCEPT_TABLE_HEADER = (
 
 def render_glossary_markdown(glossary: Mapping) -> str:
     """Render one ``glossary-json/1`` document. Same input, same bytes."""
-    lines = ["# 术语与值域字典", *_summary(glossary), *_concept_section(glossary)]
+    lines = [
+        "# 术语与值域字典", *_summary(glossary), *_dictionary_section(glossary),
+        *_concept_section(glossary),
+    ]
     sections = _sections(glossary)
     for column in sorted(sections):
         lines.extend(_render_column(column, sections[column]))
@@ -127,6 +130,56 @@ def _rejected_line(applied: Mapping) -> list[str]:
                 for item in ignored
             )
         )
+    return lines
+
+
+def _set_label(named: Mapping) -> str:
+    return f"{named['group']} {named['layer']} {named['name']}"
+
+
+def _dictionary_section(glossary: Mapping) -> list[str]:
+    """``--dictionary``: which set of the owner's code dictionary explains which column."""
+    applied = glossary.get("dictionary_applied")
+    if not applied:
+        return []
+    summary = applied.get("summary") or {}
+    source = applied.get("source") or {}
+    lines = [
+        "",
+        "## 码值字典",
+        "",
+        f"- 来源：{expr_span(str(source.get('file') or ''))}；按取值重合绑定：绑定 "
+        f"{summary.get('bound', 0)} 列，同名分类说法不一 {summary.get('ambiguous', 0)} 列，"
+        f"取值一个都不重合 {summary.get('unbound', 0)} 列，只有名字对上（没有已知取值）"
+        f"{summary.get('name_only', 0)} 列；与人工确认冲突 {summary.get('conflicts', 0)} 处。",
+        "- 字典含义不改任何值的「含义」一列（那是人工确认）；材料包把绑定的含义作为「字典码值」给写作者。",
+    ]
+    if applied.get("bound"):
+        lines += ["", "| 列 | 字典分类（序号 分层 名称） | 重合 / 已知 | 同说法的其他序号 | 字典里没有的取值 |",
+                  "| --- | --- | --- | --- | --- |"]
+        lines += [
+            f"| {expr_span(item['column_ref'])} | {cell(_set_label(item['set']))} | {item['overlap']} | "
+            f"{cell('、'.join(_set_label(n) for n in item.get('agreeing') or []) or EMPTY_CELL)} | "
+            f"{cell('、'.join(item['unlisted_values']) or EMPTY_CELL)} |"
+            for item in applied["bound"]
+        ]
+    for key, title in (("ambiguous", "同名分类说法不一"), ("unbound", "取值一个都不重合")):
+        if applied.get(key):
+            lines += ["", f"- {title}：" + "；".join(
+                f"{expr_span(item['column_ref'])}（" + "、".join(
+                    _set_label(c) for c in item["candidates"]) + "）"
+                for item in applied[key])]
+    if applied.get("conflicts"):
+        lines += ["", f"- {CONFLICT_MARK} 与人工确认不一致：" + "；".join(
+            f"{expr_span(item['column_ref'])} {item['value']}：字典「{cell(item['dictionary'])}」，"
+            f"人工「{cell(item['owner'])}」" for item in applied["conflicts"])]
+    if applied.get("families"):
+        lines += ["", "| 字典分类 | 分层 | 列（同一业务属性） |", "| --- | --- | --- |"]
+        lines += [
+            f"| {cell(family['group'] + ' ' + family['name'])} | {'、'.join(family['layers'])} | "
+            + "、".join(expr_span(c["column_ref"]) for c in family["columns"]) + " |"
+            for family in applied["families"]
+        ]
     return lines
 
 

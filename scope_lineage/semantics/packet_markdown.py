@@ -189,12 +189,17 @@ def _confirmed_note(packet: dict) -> list[str]:
     """One line saying how to use the confirmed facts, in a packet that has any."""
     items = [packet["target"], *packet["inputs"]]
     entries = items + [column for item in items for column in item["columns"]]
-    if not any("comment_source" in entry or "confirmed_values" in entry for entry in entries):
-        return []
-    return [
-        "- 已确认事实：标「已确认，元数据补丁」的注释与「已确认码值」一列都是负责人确认过的，照写，"
-        "`sources` 写 `confirmed`；这些码值不标 `unconfirmed`，也不再提问"
-    ]
+    lines = []
+    if any("comment_source" in entry or "confirmed_values" in entry for entry in entries):
+        lines.append(
+            "- 已确认事实：标「已确认，元数据补丁」的注释与「已确认码值」一列都是负责人确认过的，照写，"
+            "`sources` 写 `confirmed`；这些码值不标 `unconfirmed`，也不再提问")
+    if any("dictionary_values" in entry for entry in entries):
+        lines.append(
+            "- 码值字典：「字典码值」一列是 owner 码值字典里按取值重合绑到这一列的含义（括号里是字典的"
+            "序号、分层、分类）；照写时 `sources` 写 `dictionary`；与注释说法不同时两种都写进 `watch`"
+            "（kind 用 conflict），不自行取舍")
+    return lines
 
 
 def _marker_note(packet: dict) -> list[str]:
@@ -236,11 +241,19 @@ def _confirmed_values(column: dict) -> str:
     return _text("；".join(f"{item['value']}={item['meaning']}" for item in values))
 
 
+def _dictionary_values(column: dict) -> str:
+    values = column.get("dictionary_values") or []
+    return _text("；".join(f"{item['value']}={item['meaning']}（{item['set']}）" for item in values))
+
+
 def _column_table(header: list[str], rows: list[list[str]], columns: list[dict]) -> list[str]:
-    """A markdown table of columns, with 已确认码值 last when any column has one."""
+    """A markdown table of columns, with 已确认码值 and 字典码值 last when any column has one."""
     if any(column.get("confirmed_values") for column in columns):
         header = [*header, "已确认码值"]
         rows = [[*row, _confirmed_values(column)] for row, column in zip(rows, columns)]
+    if any(column.get("dictionary_values") for column in columns):
+        header = [*header, "字典码值"]
+        rows = [[*row, _dictionary_values(column)] for row, column in zip(rows, columns)]
     return [
         "| " + " | ".join(header) + " |",
         "| " + " | ".join("---" for _ in header) + " |",

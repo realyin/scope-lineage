@@ -133,6 +133,7 @@ GLOSSARY_KEYS = (
     "values",
     "parameters",
     "overrides_applied",
+    "dictionary_applied",
 )
 
 # P2: which keys of a semantic profile ``build_glossary`` reads, and so the whole of what

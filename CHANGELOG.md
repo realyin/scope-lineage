@@ -19,6 +19,15 @@
   `profile` (warnings only), beside such a packet. Writing prompt @19, review prompt @15; runbook S0 and S3 and
   `init_run.py --table-details / --code-dictionary` take the optional inputs. Without the option every packet,
   digest and report is as before.
+- **New (glossary): `glossary --dictionary` binds an owner's code dictionary to columns by their values.** A
+  `code-dictionary/1` set is a candidate for a column whose comment contains the set's name; the set sharing strictly
+  the most known values (SQL literals, plus measured values with `--table-profiles`) is bound, a tie only when the
+  tied sets agree. The new `dictionary_applied` block lists bound, ambiguous, unbound and name-only columns, values the
+  dictionary lacks, conflicts with human-confirmed meanings, and families (one dictionary group bound on several
+  tables); glossary.md gains a 「码值字典」 section. No value's `meaning` changes. `semantic packet --glossary` gives a
+  column the bound meanings as `dictionary_values` (below `confirmed_values`, a 「字典码值」 column in packet.md);
+  check 3 accepts them as a basis and check 12 warns when a value they explain is left 待确认. Runbook S2 passes the
+  dictionary when there is one. Without `--dictionary` the glossary, every packet and every report are as before.
 
 ## 0.31.0
 - **Upgrading: re-parse, rebuild packets, then re-stamp what turns `packet_stale`.** A few tasks' `lineage.json`
