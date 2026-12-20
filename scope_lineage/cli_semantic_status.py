@@ -244,8 +244,11 @@ def _packets(directory: Path) -> dict[str, dict | None]:
     found: dict[str, dict | None] = {}
     if not directory.is_dir():
         return found
+    from .semantics.packet_profile import attach
+
     for path in sorted(directory.glob("*/packet.json")):
         packet = _read_json(path)
+        packet = attach(packet, path.parent) if isinstance(packet, dict) else packet
         found[bare_table(path.parent.name)] = packet if isinstance(packet, dict) else None
     return {table: packet for table, packet in found.items() if packet is not None}
 

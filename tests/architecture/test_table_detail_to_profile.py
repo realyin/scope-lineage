@@ -146,6 +146,12 @@ def test_the_string_null_is_sql_null_only_when_its_count_is_the_null_count(modul
     assert {"value": "null", "count": 4} in column(profile, "b")["values"]["items"]
 
 
+def test_a_value_counted_in_no_row_was_not_seen(module, tmp_path) -> None:
+    doc = export(fields=[field("a", [("01", 3), ("null", 0)], null_count=7)])
+    _, path = run(module, tmp_path, doc)
+    assert column(load(path), "a")["values"]["items"] == [{"value": "01", "count": 3}]
+
+
 @pytest.mark.parametrize("flag", ["high_card", "truncated", "total_distinct_approx", "forced_topn"])
 def test_values_are_complete_only_when_nothing_was_cut(module, tmp_path, flag) -> None:
     doc = export(fields=[field("ok", [("1", 1)]), field("cut", [("1", 1)], **{flag: True})])

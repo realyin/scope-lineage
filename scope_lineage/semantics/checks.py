@@ -36,6 +36,7 @@ CHECKS = (
     "documented_meaning",
     "header_facts",
     "placeholder",
+    "profile",
 )
 MAX_QUESTIONS = 8
 

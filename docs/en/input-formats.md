@@ -550,6 +550,31 @@ Rules:
 On the artifacts this becomes `columns[].samples[]`, `coverage.columns_sampled` and the
 top-level `samples_applied`; see the [table card guide](tables-doc.md).
 
+## Platform table profiles (table-profile/1)
+
+An optional input: what a data platform measured about a table and how the platform's
+other SQL reads it, one file a table, schema `scope_lineage/schemas/table-profile.schema.json`.
+The ontology skill's `scripts/table_detail_to_profile.py <export dir> <out dir>` writes them
+from a platform's per-table export (one folder a table holding `表语义_<db.table>.json` and,
+optionally, `实测/downstream_join/_tt.json` and `_join_analysis.json`). Only facts are kept:
+owners, task owners, e-mail addresses and the exporter's own inference never reach the file;
+a probe that read no rows keeps no measurement; zero-width characters are removed; a join
+condition counts as the table's only when its alias says so. An export format version the
+script does not know exits 2.
+
+`semantic packet --table-profiles <out dir>` reads them (see the table-semantics reference).
+Without the option nothing changes.
+
+## Code dictionary (code-dictionary/1)
+
+An optional input: the owner's dictionary of stored codes and their meanings, not tied to a
+table or column, schema `scope_lineage/schemas/code-dictionary.schema.json`. The ontology
+skill's `scripts/enum_csv_to_dictionary.py <csv> <out.json>` writes it from a CSV headed
+`序号,表分层,分类,ods枚举值,枚举说明`: each group and layer becomes one set; blank-value
+and duplicate rows are dropped and counted; a group holding condition rows (`a = 'x'`,
+`in (...)`, `is null`...) is kept as a definition, not a code set; a value with two meanings
+keeps both.
+
 ## Failure policy
 
 By default, any input that fails to load or any statement with `parse_status=failed` returns a

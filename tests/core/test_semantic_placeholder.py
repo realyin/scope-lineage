@@ -40,7 +40,7 @@ def _warned(document: dict) -> list[tuple[str, str]]:
 
 
 def test_it_is_check_fourteen() -> None:
-    assert CHECKS[13] == "placeholder" and len(CHECKS) == 14
+    assert CHECKS[13] == "placeholder" and CHECKS[14] == "profile" and len(CHECKS) == 15
 
 
 def test_a_clean_document_gets_one_pass(document: dict, packet: dict) -> None:

@@ -17,8 +17,11 @@ from . import checks_context as _context
 from .checks import result
 
 SOURCE = "source"
-ALLOWED_SOURCES = ("comment", "metadata", "inferred", "confirmed")
-SCOPE_SOURCES = ("comment", "metadata", "confirmed")
+# A platform's measurement, the owner's code dictionary, a dimension table's rows and the
+# platform's other SQL (``--table-profiles``) speak of a table no corpus task writes as well.
+ALLOWED_SOURCES = ("comment", "metadata", "inferred", "confirmed", "profile", "dictionary", "dimension",
+                   "platform_sql")
+SCOPE_SOURCES = ("comment", "metadata", "confirmed", "profile")
 _NO_PROCESSING = "源表没有加工（这份语料里没有解析到写入它的任务）"
 
 

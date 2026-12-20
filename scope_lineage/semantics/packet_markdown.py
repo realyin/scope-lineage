@@ -37,7 +37,8 @@ from .packet_facts import (
 from .sql_forms import DIALECT, statement_starts
 
 
-def render_packet_markdown(packet: dict) -> str:
+def render_packet_markdown(packet: dict, profile: dict | None = None) -> str:
+    """packet.md; ``profile`` (the packet's ``profile.json``) adds section 7."""
     lines = [
         f"# 材料包：{packet['table']}",
         "",
@@ -56,6 +57,10 @@ def render_packet_markdown(packet: dict) -> str:
         lines += _inputs(packet["inputs"], packet["lineage"]["rules"])
         lines += _lineage(packet["lineage"], packet["tasks"])
         lines += _column_order(packet["target"])
+    if profile is not None:
+        from .packet_profile import render as render_profile
+
+        lines += ["", *render_profile(profile)]
     return _CONTROL.sub("", "\n".join(lines).rstrip("\n") + "\n")
 
 

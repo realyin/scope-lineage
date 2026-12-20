@@ -213,3 +213,15 @@ def test_a_missing_domain_profile_is_refused(tmp_path):
     run = tmp_path / "run"
     done = _init(*_args(tmp_path, run), "--domain-profile", str(tmp_path / "absent.json"))
     assert done.returncode == 1 and "--domain-profile" in done.stderr and not (run / "env.sh").exists()
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_two_optional_platform_exports_default_to_empty(shell, tmp_path):
+    run = tmp_path / "run"
+    assert _init("--run", str(run), "--scratch", str(tmp_path / "s"), "--tasks", "/t", "--schema", "/s").returncode == 0
+    assert _show(shell, run / "env.sh", "TABLE_DETAILS", "CODE_DICTIONARY", "PROFILES") == ["", "", f"{run}/inputs/profiles"]
+    other = tmp_path / "run2"
+    done = _init("--run", str(other), "--scratch", str(tmp_path / "s2"), "--tasks", "/t", "--schema", "/s",
+                 "--table-details", "/x/details", "--code-dictionary", "/x/codes.csv")
+    assert done.returncode == 0, done.stderr
+    assert _show(shell, other / "env.sh", "TABLE_DETAILS", "CODE_DICTIONARY") == ["/x/details", "/x/codes.csv"]

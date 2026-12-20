@@ -64,6 +64,7 @@ def build_packets(
     glossary: Mapping | None = None,
     patched: Mapping | None = None,
     name_convention: Mapping | None = None,
+    table_profiles: Mapping[str, dict] | None = None,
 ) -> list[dict]:
     """One packet per table the corpus writes (or per ``only`` table), sorted by name.
 
@@ -82,6 +83,10 @@ def build_packets(
     ``name_convention`` is the caller's table-name convention (``domain-profile/1``'s
     ``table_name_convention``: ``{"full": [suffix, ...], "incremental": [...]}``); without
     it every input's ``name_convention`` is ``unknown`` and none is a ``full_snapshot``.
+
+    ``table_profiles`` (``db.table -> table-profile/1``) puts a table's measured
+    conclusions under ``profile`` (:mod:`.packet_profile`); a table it does not name keeps
+    the packet it always had.
     """
     documents = list(documents)
     tasks = list(tasks)  # read twice: the task index, then the unparsed-writer search
@@ -103,6 +108,7 @@ def build_packets(
     corpus.session = _session_reads(producers)
     corpus.session_unresolved = _session_reads(producers, unresolved_session_reads)
     corpus.name_convention = name_convention
+    corpus.table_profiles = table_profiles or {}
     reading = _reading_statements(_profiles(readers, documents, cards, metadata)[0], set(sources))
     _check_sources(sources, corpus, tasks, reading)
     selected = _selected({**produced, **{table: [] for table in sources}}, only)
@@ -595,6 +601,13 @@ def _role_in_task(entries: list[dict]):
     return (ranked or roles or [None])[0]
 
 
+def _profile_conclusions(table: str, corpus: _Corpus) -> dict:
+    from .packet_profile import conclusions
+
+    profile = (getattr(corpus, "table_profiles", None) or {}).get(table)
+    return {"profile": conclusions(profile)} if profile else {}
+
+
 def _packet(table: str, statements: list[tuple[str, dict]], corpus: _Corpus,
             extra: Mapping | None = None) -> dict:
     # Every rule row first, numbered once, then every note that names a rule by its number;
@@ -633,6 +646,7 @@ def _packet(table: str, statements: list[tuple[str, dict]], corpus: _Corpus,
         "inputs": inputs,
         "lineage": lineage,
         **({"readers": extra["readers"]} if extra else {}),
+        **_profile_conclusions(table, corpus),
     })
     packet["packet_digest"] = packet_digest(packet)
     return packet

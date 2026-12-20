@@ -281,6 +281,15 @@ def _add_packet_parser(actions) -> None:
             "in memory; the patched comments are marked comment_source: patch. Repeatable"
         ),
     )
+    packet.add_argument(
+        "--table-profiles", metavar="DIR",
+        help=(
+            "A directory of table-profile/1 files (one a table, as the ontology skill's "
+            "table_detail_to_profile.py writes them): each named table's packet gains section 7, "
+            "the platform's measurements, and profile.json beside it; only the conclusions "
+            "enter packet_digest"
+        ),
+    )
     packet.add_argument("--out", required=True, help="Directory for <db.table>/packet.{md,json}")
     add_domain_profile(
         packet,
@@ -366,6 +375,15 @@ def _run_packet(args: argparse.Namespace) -> int:
     except MetadataPatchError as error:
         print(str(error), file=sys.stderr)
         return 2
+    table_profiles = None
+    if args.table_profiles:
+        from .semantics.packet_profile import ProfileError, load_table_profiles
+
+        try:
+            table_profiles = load_table_profiles(args.table_profiles)
+        except ProfileError as error:
+            print(str(error), file=sys.stderr)
+            return 2
     found = _discover_lineage_documents(args.lineage)
     if isinstance(found, int):
         return found
@@ -391,12 +409,12 @@ def _run_packet(args: argparse.Namespace) -> int:
             documents,
             tasks=tasks, metadata=metadata, cards=cards, only=args.only,
             glossary=glossary, patched=_patched_comments(patch),
-            name_convention=profile.name_convention,
+            name_convention=profile.name_convention, table_profiles=table_profiles,
         )
     except PacketRefused as error:
         print(str(error), file=sys.stderr)
         return 1
-    _write_packets(Path(args.out), packets)
+    _write_packets(Path(args.out), packets, table_profiles or {})
     missing = sum(1 for p in packets for task in p["tasks"] if task["sql"] is None)
     sources = [p["table"] for p in packets if p.get("kind") == "source"]
     print(
@@ -467,14 +485,23 @@ def _parsed(paths: list[Path]) -> dict[Path, dict]:
     return parsed
 
 
-def _write_packets(out: Path, packets: list[dict]) -> None:
+def _write_packets(out: Path, packets: list[dict], table_profiles: dict | None = None) -> None:
+    from .semantics.packet_profile import SIDE_FILE, side_file
+
     for packet in packets:
         directory = out / packet["table"]
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "packet.json").write_text(
             json.dumps(packet, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
-        (directory / "packet.md").write_text(render_packet_markdown(packet), encoding="utf-8")
+        profile = (table_profiles or {}).get(packet["table"])
+        side = side_file(profile) if profile else None
+        side_path = directory / SIDE_FILE
+        if side is not None:
+            side_path.write_text(json.dumps(side, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        elif side_path.exists():
+            side_path.unlink()  # a profile dropped since the last run must not linger
+        (directory / "packet.md").write_text(render_packet_markdown(packet, side), encoding="utf-8")
 
 
 def _templates_parsed(documents) -> dict[str, dict[str, int]]:
@@ -743,9 +770,11 @@ def _check_path(
 def _read_packet(packets: Path, table) -> dict | None:
     if not isinstance(table, str) or not table:
         return None
+    from .semantics.packet_profile import attach
+
     path = packets / bare_table(table) / "packet.json"
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return attach(json.loads(path.read_text(encoding="utf-8")), path.parent)
     except (OSError, ValueError):
         return None
 

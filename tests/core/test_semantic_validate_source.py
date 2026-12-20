@@ -177,7 +177,8 @@ def test_a_missing_source_on_a_source_table_names_only_the_allowed_ones(packets)
 
     ((at, message),) = _changed(packets, bare)
     assert at == "columns[0].sources"
-    assert "sql" not in message and "task" not in message and "metadata" in message
+    allowed = message.split("写明 ", 1)[1].split(" / ")
+    assert "sql" not in allowed and "task" not in allowed and "metadata" in allowed
 
 
 def test_a_kind_mismatch_reads_as_a_stale_packet(packets) -> None:

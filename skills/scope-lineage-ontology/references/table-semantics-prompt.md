@@ -1,4 +1,4 @@
-# 表语义提示词（table-semantics-prompt@18）
+# 表语义提示词（table-semantics-prompt@19）
 
 用法：Agent 为每张目标表把这份提示词连同它的材料包 `<packets>/<db.table>/packet.md` 交给模型，
 模型输出一份 `table-semantics/1` JSON（格式见 `docs/zh-CN/table-semantics.md`，Schema 见
@@ -119,6 +119,36 @@ SQL 显示取的是员工 id）时，按实际写，加一条 `conflict` 的 `wa
 - 清单那行带「条件 …」时（查询只数了满足条件的行），句子里照写这个条件，例如「观测（查询 <查询>，分区 <分区>，
   条件 unique_id IS NOT NULL，<日期> 执行）：本表在该条件下按 (unique_id) 无重复」；不写成无条件的「按 (unique_id) 无重复」。
 - 不把一张表的观测推到别的表：观测带的是本表任务自己的读取条件（分区、`条件 …`）。
+
+## 数据实测（材料包有「7. 数据实测」节时）
+
+第 7 节是平台对这张表的实测（表详情导出）：某天、某个分区里数到的行数、键的重复、每列的取值，以及全平台
+（本语料之外）的 SQL 怎么读这张表。它是事实，不是定义；没有第 7 节时本节全部不适用。
+
+- **范围**：第 7 节开头写了实测覆盖什么。表无分区：实测覆盖全表。有分区：只是「最新分区 <值> 内」的观察；
+  只有你按 SQL 判定本表每个分区都是全量快照（`refresh.time: snapshot` 且 `confidence: high`）时，才可把唯一性、
+  取值集合写成全表结论，并在句子里带前提「按本表为全量快照」；这时把第 7 节给的 `profile_values_digest`
+  原样写进文档根上（没判快照就不写这个键）。增量、拉链或判不了的表只写分区内观察。
+- **唯一性**：实测在 `grain_columns` 这组列上有重复 → `summary.row.unique` 直接写 `no`（全表必然不唯一）。
+  实测唯一 → 只有表无分区、或带快照前提时才写 `yes`；否则保持 `unknown`，在 `note` 写「最新分区 <值> 内按
+  (<列>) 无重复」。键含空值的那组不用来判。`sources` 加 `profile`。实测已回答的，不再为「是否唯一」提问。
+- **码值**：第 7.2 节标「全量取值」的列，值的集合以实测为准（范围同上）。含义来源依次是：已确认 > 码值字典
+  （`dictionary`）> 维表（`dimension`，第 7.2 节「维表 … 的含义」，标「导出方推断出的维表」的只当线索、写成推断）
+  > 注释 > SQL；码值的 `sources` 照实写。实测有、哪里都没有含义的值不编含义：写成
+  `{"value": "<值>", "meaning": "含义未知（只在实测里出现）", "unconfirmed": true, "sources": ["profile"]}`，写进
+  `watch` 并提问。注释列了、实测没有的值不删：在该值上加 `"observed": "none"`（表无分区或带快照前提时）或
+  `"observed": "none_in_partition"`（其余），写进 `watch`。没写过码值、但第 7.2 节是全量取值的状态/类别列要补上。
+  NULL 与空串都出现的列，`watch` 里两个数照写。
+- **来源覆盖**（第 7.3 节）：直接回答「哪些来源真有数据」，写 `summary.scope` / `upstream` 时引用（`sources` 加
+  `profile`）；与表注释说的来源不一致时记一条 `conflict` 的 `watch` 并提问。
+- **时间与数据状况**（第 7.4、7.5 节）：哨兵日期、格式错、未来日期、负数、全空 / 常量标记写进列的 `watch` 或
+  表的 `watch`（`kind: risk`），照写数字和探查日；不据此改列的含义。
+- **全平台用法**（第 7.6 节）：可以在 `summary.refresh.how_to_read`、`good_for`、`summary.downstream` 引用「别人这样用」。
+  句子必须以「全平台 N 个任务…」开头、`sources` 带 `platform_sql`，单独成句，不和本表 SQL 证明的做法混在一句；
+  不写成建议，不因此新增本表 SQL 证明不了的用途。例：「全平台 32 个任务按 `etl_beg_date <= <日期> < etl_end_date` 取本表。」
+  `summary.downstream` 保留语料里的下游任务，另加一句全平台下游任务数与主要项目。
+- **提问**：第 7 节已回答的（唯一性、取值集合、来源）不再问；新冲突（注释 vs 实测、字典 vs 注释、表注释的来源
+  vs 来源覆盖）要问。
 
 ## 修正点（只在材料包重建后的整份重写时有）
 
@@ -292,7 +322,7 @@ SQL 显示取的是员工 id）时，按实际写，加一条 `conflict` 的 `wa
    依据）、`cycle`、
    `outputs`、`upstream_tasks`、`downstream_tasks`。多个任务写同一张表时改用 `tasks` 列表。
 6. **其余键**：`doc_format` 写 `table-semantics/1`；`table` 写 `库.表`；`packet_digest` 从材料包照抄；
-   `generator` 写 `{"prompt": "table-semantics-prompt@18"}`。调用方给了本体目录里这张表对应的概念与
+   `generator` 写 `{"prompt": "table-semantics-prompt@19"}`。调用方给了本体目录里这张表对应的概念与
    表现类型时，写 `concept`（`{"concept": "concept:<id>", "representation_kind": "<kind>"}`）。
 
 ## 容易写错的地方（来自验收）

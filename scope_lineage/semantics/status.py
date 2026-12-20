@@ -53,6 +53,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from .digests import document_digest
+from .packet_profile import values_digest_problem
 from .review_notes import parse_review, review_malformed
 from .validate import check_file
 
@@ -127,9 +128,9 @@ def _staged(files: TableFiles, confirmations=None) -> dict:
     failures = [item for item in report["failures"]
                 if item["status"] == "fail" and item["check"] != "digest"]
     entry.update(schema_errors=len(report["schema_errors"]), failures=len(failures))
-    if isinstance(entry["doc_packet_digest"], str) and entry["doc_packet_digest"] != entry[
+    if isinstance(entry["doc_packet_digest"], str) and (entry["doc_packet_digest"] != entry[
         "packet_digest"
-    ]:
+    ] or (readable and isinstance(document, dict) and values_digest_problem(document, packet))):
         entry["flags"].append("packet_stale")
     if report["schema_errors"] or failures:
         entry["flags"].append("invalid")
@@ -150,7 +151,8 @@ def document_flags(document: dict, packet: dict | None, confirmations=None) -> l
         return ["no_packet"]
     report = check_file(document, packet, "", confirmations=confirmations)
     flags = []
-    if document.get("packet_digest") != packet.get("packet_digest"):
+    if document.get("packet_digest") != packet.get("packet_digest") or \
+            values_digest_problem(document, packet):
         flags.append("packet_stale")
     if report["schema_errors"] or any(
         item["status"] == "fail" and item["check"] != "digest" for item in report["failures"]

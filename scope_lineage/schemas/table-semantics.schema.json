@@ -22,6 +22,10 @@
       "enum": ["source"]
     },
     "packet_digest": {"type": "string", "minLength": 1},
+    "profile_values_digest": {
+      "description": "Copied from packet section 7 when the packet has a measurement of a partitioned table and the document judges each partition a full snapshot (`summary.refresh.time: snapshot`, `confidence: high`): the digest of the measured value sets the document was written against. A snapshot document without it, or with another, is stale.",
+      "type": "string", "minLength": 1
+    },
     "generator": {
       "type": "object",
       "required": ["prompt"],
@@ -77,7 +81,7 @@
     "text": {"type": "string", "minLength": 1},
     "sources": {
       "type": "array",
-      "items": {"enum": ["comment", "sql", "sql_comment", "metadata", "task", "inferred", "confirmed"]}
+      "items": {"enum": ["comment", "sql", "sql_comment", "metadata", "task", "inferred", "confirmed", "profile", "dictionary", "dimension", "platform_sql"]}
     },
     "confidence": {"enum": ["high", "medium", "low"]},
     "summary": {
@@ -235,7 +239,11 @@
         "value": {"type": "string"},
         "meaning": {"$ref": "#/definitions/text"},
         "sources": {"$ref": "#/definitions/sources"},
-        "unconfirmed": {"type": "boolean"}
+        "unconfirmed": {"type": "boolean"},
+        "observed": {
+          "description": "Set only from a platform measurement (`semantic packet --table-profiles`): the value is not among the column's complete measured values. `none`: the measurement covers the whole table (no partitions, or the document judges each partition a full snapshot); `none_in_partition`: only the measured partition. Not `retired`: only the owner retires a value.",
+          "enum": ["none", "none_in_partition"]
+        }
       }
     },
     "rule": {
