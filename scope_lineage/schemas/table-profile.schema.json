@@ -1,0 +1,194 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "table-profile/1",
+  "description": "What a platform measured about one table, and how the platform's SQL uses it, as another tool exported it. Facts only: no inference, no owner names. The tool never queries a database; an adapter turns a platform export into this shape. A reader judges whether a measurement covers the whole table (see probe.partitions) at the point of use.",
+  "type": "object",
+  "required": ["doc_format", "table", "source", "platform", "probe", "grain_tests", "source_coverage", "columns", "usage", "dropped"],
+  "additionalProperties": false,
+  "properties": {
+    "doc_format": {"const": "table-profile/1"},
+    "table": {"type": "string", "pattern": "^[^.\\s]+\\.[^.\\s]+$", "description": "db.table, without a catalog prefix"},
+    "source": {
+      "type": "object",
+      "required": ["exporter", "exporter_version", "file", "sha256"],
+      "additionalProperties": false,
+      "properties": {
+        "exporter": {"type": "string"},
+        "exporter_version": {"type": "string"},
+        "generated_at": {"type": ["string", "null"]},
+        "file": {"type": "string", "description": "The export file name the facts came from"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "platform": {
+      "type": "object",
+      "description": "Platform facts about the table (not measured).",
+      "additionalProperties": false,
+      "properties": {
+        "table_alias": {"type": ["string", "null"]},
+        "lifecycle": {"type": ["integer", "string", "null"]},
+        "data_level": {"type": ["string", "null"]},
+        "sensitive_level": {"type": ["string", "null"]},
+        "partition_columns": {"type": "array", "items": {"type": "string"}},
+        "write_mode": {"type": ["string", "null"]},
+        "ddl": {"type": ["string", "null"]}
+      }
+    },
+    "probe": {
+      "type": "object",
+      "required": ["status", "mode", "rows", "partitions", "not_collected"],
+      "additionalProperties": false,
+      "properties": {
+        "status": {"enum": ["ok", "partial", "empty"], "description": "empty: the probe read no rows; every measurement was dropped"},
+        "mode": {"enum": ["full", "basic"]},
+        "rows": {"type": ["integer", "null"], "minimum": 0},
+        "data_date": {"type": ["string", "null"]},
+        "partitions": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Partition column -> the value the probe read. Empty for a table without partitions."},
+        "not_collected": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "grain_tests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["columns", "duplicate_groups"],
+        "additionalProperties": false,
+        "properties": {
+          "columns": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+          "duplicate_groups": {"type": "integer", "minimum": 0},
+          "duplicate_rows": {"type": ["integer", "null"], "minimum": 0},
+          "keys_have_null_or_empty": {"type": ["boolean", "null"]}
+        }
+      }
+    },
+    "source_coverage": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["column", "value", "rows"],
+        "additionalProperties": false,
+        "properties": {
+          "column": {"type": "string"},
+          "value": {"type": ["string", "null"]},
+          "rows": {"type": "integer", "minimum": 0}
+        }
+      }
+    },
+    "columns": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["column"],
+        "additionalProperties": false,
+        "properties": {
+          "column": {"type": "string"},
+          "type": {"type": ["string", "null"]},
+          "null_rows": {"type": ["integer", "null"], "minimum": 0},
+          "empty_rows": {"type": ["integer", "null"], "minimum": 0},
+          "distinct": {"type": ["integer", "null"], "minimum": 0},
+          "distinct_exact": {"type": ["boolean", "null"]},
+          "min": {"type": ["string", "null"]},
+          "max": {"type": ["string", "null"]},
+          "negative_rows": {"type": ["integer", "null"], "minimum": 0},
+          "flags": {"type": "array", "items": {"type": "string"}, "description": "The exporter's own data-quality flags, copied as they are"},
+          "dates": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "min": {"type": ["string", "null"]},
+              "max": {"type": ["string", "null"]},
+              "sentinel_present": {"type": ["boolean", "null"]},
+              "future_rows": {"type": ["integer", "null"], "minimum": 0},
+              "format_invalid_rows": {"type": ["integer", "null"], "minimum": 0},
+              "mixed_format": {"type": ["boolean", "null"]}
+            }
+          },
+          "values": {
+            "type": "object",
+            "required": ["complete", "items"],
+            "additionalProperties": false,
+            "properties": {
+              "complete": {"type": "boolean", "description": "true: items are every non-NULL value the probe saw (not a top-N)"},
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["value", "count"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "value": {"type": "string", "description": "The stored value; '' is the empty string. SQL NULL is never an item: see null_rows"},
+                    "count": {"type": "integer", "minimum": 0}
+                  }
+                }
+              },
+              "masked_rows": {"type": "integer", "minimum": 0, "description": "Rows whose value the platform masked"},
+              "comment_only": {"type": "array", "items": {"type": "string"}, "description": "Values the column comment lists that the probe did not see"}
+            }
+          },
+          "dimension": {
+            "type": "object",
+            "description": "Meanings read from a dimension table's rows. Which dimension table to read may itself have been inferred by the exporter (linked_by).",
+            "required": ["table", "code_column", "name_column", "linked_by", "meanings"],
+            "additionalProperties": false,
+            "properties": {
+              "table": {"type": "string"},
+              "code_column": {"type": "string"},
+              "name_column": {"type": "string"},
+              "linked_by": {"enum": ["declared", "inferred"]},
+              "meanings": {"type": "object", "additionalProperties": {"type": "string"}}
+            }
+          }
+        }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "description": "How the platform's SQL (outside this corpus) reads the table, from a static parse of downstream tasks. Use, not proof.",
+      "required": ["consumer_tasks", "projects", "joins", "filters", "dedup_before_join_tasks", "filters_unattributed", "downstream_tables"],
+      "additionalProperties": false,
+      "properties": {
+        "consumer_tasks": {"type": ["integer", "null"], "minimum": 0},
+        "projects": {
+          "type": "array",
+          "items": {"type": "object", "required": ["name", "tasks"], "additionalProperties": false,
+                    "properties": {"name": {"type": "string"}, "tasks": {"type": "integer", "minimum": 0}}}
+        },
+        "joins": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["target", "pairs", "join_type", "self_join", "task_ids", "unresolved_task_ids"],
+            "additionalProperties": false,
+            "properties": {
+              "target": {"type": "string", "description": "The other table (this table for a self join)"},
+              "pairs": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2}, "description": "[this table's column, the other table's column], sorted"},
+              "join_type": {"type": "string"},
+              "self_join": {"type": "boolean"},
+              "task_ids": {"type": "array", "items": {"type": ["integer", "string"]}, "description": "Tasks whose join was fully traced"},
+              "unresolved_task_ids": {"type": "array", "items": {"type": ["integer", "string"]}}
+            }
+          }
+        },
+        "filters": {
+          "type": "array",
+          "description": "Join conditions that the alias shows belong to this table, aliases removed and date literals replaced by <date>",
+          "items": {"type": "object", "required": ["condition", "tasks"], "additionalProperties": false,
+                    "properties": {"condition": {"type": "string"}, "tasks": {"type": "integer", "minimum": 1}}}
+        },
+        "dedup_before_join_tasks": {"type": "integer", "minimum": 0, "description": "Tasks whose join condition on this table reads a column the table does not have (a derived one, such as a row number)"},
+        "filters_unattributed": {"type": "integer", "minimum": 0, "description": "Join conditions whose side could not be told"},
+        "downstream_tables": {
+          "type": "array",
+          "items": {"type": "object", "required": ["table", "tasks"], "additionalProperties": false,
+                    "properties": {"table": {"type": "string"}, "tasks": {"type": "integer", "minimum": 1}}}
+        }
+      }
+    },
+    "dropped": {
+      "type": "array",
+      "description": "What the adapter left out and why",
+      "items": {"type": "object", "required": ["what", "reason"], "additionalProperties": false,
+                "properties": {"what": {"type": "string"}, "reason": {"type": "string"}}}
+    }
+  }
+}

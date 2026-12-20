@@ -1,0 +1,287 @@
+"""Turn a platform's per-table export into ``table-profile/1`` files, one per table.
+
+    python3 table_detail_to_profile.py <export dir> <out dir>
+
+The export dir holds one folder per table, each with ``表语义_<db.table>.json`` and, when
+the platform wrote them, ``实测/downstream_join/_tt.json`` (the downstream task list) and
+``_join_analysis.json``. The profile keeps what the platform states or measured and
+leaves out the rest:
+
+- people (owners, task owners; any e-mail address left in a text is masked) and the exporter's own inference (``llm.*``, meanings a
+  model guessed, units) never reach the profile;
+- an ``empty`` probe read no rows, so every measurement is dropped (a zero-duplicate
+  grain test on no rows proves nothing);
+- zero-width characters are removed from values and their counts merged; the string
+  ``null`` is SQL NULL when its count equals the column's null count; masked values
+  are counted, not listed; a value list is ``complete`` only when nothing was cut;
+- a join condition belongs to this table only when its alias says so (the alias on the
+  table's side of a key pair with differently named columns). An alias that reads a
+  column the table lacks stands for a subquery around it: its conditions are counted
+  as unattributed, and a condition on such a column is counted as dedup before join.
+  Aliases are removed and date literals replaced by ``<date>``.
+
+Output is the same bytes for the same input. Exit 2 when an export has a format version
+this script does not know (that table is not written; the others are).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sys
+import unicodedata
+from collections import Counter, defaultdict
+from pathlib import Path
+
+EXPORTER = "table_detail_info"
+KNOWN_VERSIONS = {"1.1"}
+PREFIX = "表语义_"
+SIDE = Path("实测") / "downstream_join"
+EQ = re.compile(r"`(\w+)`\.`(\w+)`\s*=\s*`(\w+)`\.`(\w+)`")
+REF = re.compile(r"`(\w+)`\.`(\w+)`")
+DATE = re.compile(r"'\d{8}'|'\d{4}-\d{2}-\d{2}'")
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+CUT_FLAGS = ("high_card", "truncated", "total_distinct_approx", "forced_topn", "repair_pending", "count_failed")
+
+
+def clean(text):
+    if not isinstance(text, str):
+        return text
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+
+
+def scrub(value):
+    """Every text written: zero-width characters removed, e-mail addresses masked."""
+    if isinstance(value, str):
+        return EMAIL.sub("<email>", clean(value))
+    if isinstance(value, list):
+        return [scrub(v) for v in value]
+    if isinstance(value, dict):
+        return {scrub(k): scrub(v) for k, v in value.items()}
+    return value
+
+
+def text_or_none(value):
+    return None if value is None else str(value)
+
+
+def values_of(name: str, enum: dict, null_count, dropped: list) -> dict | None:
+    if enum.get("error"):
+        dropped.append({"what": f"values of {name}", "reason": "the exporter reports an error"})
+        return None
+    raw = enum.get("values") or []
+    counts: Counter = Counter()
+    masked = 0
+    for item in raw:
+        if item.get("platform_masked"):
+            masked += item.get("count") or 0
+            continue
+        value = clean(item["value"])
+        if value == "null" and item.get("count") == null_count:
+            continue
+        counts[value] += item.get("count") or 0
+    total = enum.get("total_distinct")
+    complete = not any(enum.get(flag) for flag in CUT_FLAGS) and total is not None and len(raw) >= total
+    out = {"complete": complete,
+           "items": [{"value": v, "count": c} for v, c in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]}
+    if masked:
+        out["masked_rows"] = masked
+    comment_only = [clean(v) for v in enum.get("comment_only_codes") or []]
+    if comment_only:
+        out["comment_only"] = comment_only
+    return out
+
+
+def column_of(field: dict, measured: bool, dropped: list) -> dict:
+    col = {"column": field["name"], "type": field.get("type")}
+    if not measured:
+        return col
+    prof = field.get("profile") or {}
+    enum = field.get("enum") or {}
+    if enum.get("total_distinct") is not None:
+        distinct, exact = enum["total_distinct"], not enum.get("total_distinct_approx")
+    else:
+        distinct, exact = prof.get("distinct_approx"), False if prof.get("distinct_approx") is not None else None
+    col.update({"null_rows": prof.get("null_count"), "empty_rows": prof.get("empty_count"),
+                "distinct": distinct, "distinct_exact": exact,
+                "min": text_or_none(prof.get("min")), "max": text_or_none(prof.get("max")),
+                "negative_rows": prof.get("negative_count"), "flags": list(prof.get("flags") or [])})
+    checks = prof.get("date_checks")
+    if checks:
+        col["dates"] = {"min": checks.get("min"), "max": checks.get("max"),
+                        "sentinel_present": checks.get("sentinel_present"), "future_rows": checks.get("future_count"),
+                        "format_invalid_rows": checks.get("format_invalid_count"),
+                        "mixed_format": checks.get("mixed_format")}
+    if enum.get("values") is not None:
+        values = values_of(field["name"], enum, prof.get("null_count"), dropped)
+        if values is not None:
+            col["values"] = values
+            dictionary = field.get("dictionary") or {}
+            if enum.get("meaning_source") == "dim_table" and dictionary.get("dim_table"):
+                seen = {i["value"] for i in values["items"]}
+                meanings = {clean(k): clean(v) for k, v in (dictionary.get("meanings") or {}).items()}
+                col["dimension"] = {"table": dictionary["dim_table"], "code_column": dictionary.get("code_col"),
+                                    "name_column": dictionary.get("name_col"),
+                                    "linked_by": "inferred" if dictionary.get("llm_ref") else "declared",
+                                    "meanings": {k: v for k, v in sorted(meanings.items()) if k in seen}}
+    return col
+
+
+def own_alias(join: dict) -> str | None:
+    aliases = set()
+    for pair in join.get("key_pairs") or []:
+        own, target = pair.get("own_col"), pair.get("target_col")
+        if own == target:
+            continue
+        for a1, c1, a2, c2 in EQ.findall(join.get("on") or ""):
+            if (c1, c2) == (own, target):
+                aliases.add(a1)
+            if (c2, c1) == (own, target):
+                aliases.add(a2)
+    return next(iter(aliases)) if len(aliases) == 1 else None
+
+
+def normalise(condition: str) -> str:
+    return DATE.sub("'<date>'", REF.sub(lambda m: f"`{m.group(2)}`", condition))
+
+
+def usage_of(doc: dict, table: str, columns: set, side: Path) -> dict:
+    joins = doc.get("joins") or {}
+    filter_tasks: dict = defaultdict(set)
+    dedup_tasks: set = set()
+    unattributed = 0
+    groups: dict = {}
+    for name, task in (joins.get("per_task") or {}).items():
+        task_id = task.get("task_id", name)
+        for join in task.get("joins") or []:
+            targets = sorted(join.get("other_tables") or [])
+            if targets:
+                pairs = sorted([p["own_col"], p["target_col"]] for p in join.get("key_pairs") or [])
+                key = (" + ".join(targets), json.dumps(pairs), join.get("join_type") or "", bool(join.get("self_join")))
+                group = groups.setdefault(key, {"target": key[0], "pairs": pairs, "join_type": key[2],
+                                                "self_join": key[3], "task_ids": set(), "unresolved_task_ids": set()})
+                traced = join.get("trace_status") == "complete" and not join.get("pairs_unresolved")
+                group["task_ids" if traced else "unresolved_task_ids"].add(task_id)
+            if join.get("self_join"):
+                continue
+            conditions = list(join.get("condition_filters") or [])
+            alias = own_alias(join)
+            if alias is not None:
+                foreign = [(c, any(a == alias and col not in columns for a, col in REF.findall(c))) for c in conditions]
+                on_foreign = any(a == alias and col not in columns for a, col in REF.findall(join.get("on") or ""))
+                if on_foreign or any(f for _, f in foreign):
+                    if any(f for _, f in foreign):
+                        dedup_tasks.add(task_id)
+                    unattributed += sum(1 for _, f in foreign if not f)
+                    continue
+            for condition in conditions:
+                refs = REF.findall(condition)
+                if not refs or alias is None:
+                    unattributed += 1
+                elif {a for a, _ in refs} == {alias}:
+                    filter_tasks[normalise(condition)].add(task_id)
+    def ids(values):
+        return sorted(values, key=lambda v: (isinstance(v, str), v))
+    join_list = [dict(g, task_ids=ids(g["task_ids"]), unresolved_task_ids=ids(g["unresolved_task_ids"]))
+                 for g in groups.values()]
+    join_list.sort(key=lambda g: (-(len(g["task_ids"]) + len(g["unresolved_task_ids"])), g["target"], json.dumps(g["pairs"]),
+                                  g["join_type"]))
+    projects: Counter = Counter()
+    tt = side / "_tt.json"
+    if tt.exists():
+        for task in json.loads(tt.read_text(encoding="utf-8")).get("tasks") or []:
+            if task.get("projectName"):
+                projects[task["projectName"]] += 1
+    downstream: dict = defaultdict(set)
+    analysis = side / "_join_analysis.json"
+    if analysis.exists():
+        for name, task in (json.loads(analysis.read_text(encoding="utf-8")).get("per_task") or {}).items():
+            for join in task.get("joins") or []:
+                if join.get("statement_target"):
+                    downstream[join["statement_target"]].add(name)
+    return {
+        "consumer_tasks": joins.get("consumer_task_count"),
+        "projects": [{"name": n, "tasks": c} for n, c in sorted(projects.items(), key=lambda kv: (-kv[1], kv[0]))],
+        "joins": join_list,
+        "filters": [{"condition": c, "tasks": len(t)}
+                    for c, t in sorted(filter_tasks.items(), key=lambda kv: (-len(kv[1]), kv[0]))],
+        "dedup_before_join_tasks": len(dedup_tasks),
+        "filters_unattributed": unattributed,
+        "downstream_tables": [{"table": t, "tasks": len(n)}
+                              for t, n in sorted(downstream.items(), key=lambda kv: (-len(kv[1]), kv[0]))],
+    }
+
+
+def profile_of(path: Path) -> dict:
+    data = path.read_bytes()
+    doc = json.loads(data.decode("utf-8"))
+    version = doc.get("schema_version")
+    if version not in KNOWN_VERSIONS:
+        raise ValueError(f"{path.name}: export format {version} is not one of {sorted(KNOWN_VERSIONS)}")
+    tab = doc["table"]
+    table = f"{tab['db']}.{tab['table']}"
+    plat = doc.get("platform") or {}
+    over = doc.get("overview") or {}
+    status = over.get("stats_status")
+    measured = status != "empty"
+    dropped: list = []
+    if not measured:
+        dropped.append({"what": "measurements", "reason": "the probe read no rows"})
+    dt_col, data_date = tab.get("dt_col"), over.get("data_date")
+    coverage = []
+    if measured:
+        for item in over.get("source_coverage") or []:
+            rest = [(k, v) for k, v in item.items() if k != "cnt"]
+            if len(rest) == 1:
+                coverage.append({"column": rest[0][0], "value": text_or_none(rest[0][1]), "rows": item.get("cnt") or 0})
+    grain = []
+    if measured:
+        for test in (over.get("grain") or {}).get("tested") or []:
+            grain.append({"columns": list(test["cols"]), "duplicate_groups": test["dup_groups"],
+                          "duplicate_rows": test.get("dup_rows"),
+                          "keys_have_null_or_empty": test.get("keys_have_null_or_empty")})
+    fields = doc.get("fields") or []
+    return {
+        "doc_format": "table-profile/1",
+        "table": table,
+        "source": {"exporter": EXPORTER, "exporter_version": version, "generated_at": doc.get("generated_at"),
+                   "file": path.name, "sha256": hashlib.sha256(data).hexdigest()},
+        "platform": {"table_alias": plat.get("table_alias"), "lifecycle": plat.get("lifecycle"),
+                     "data_level": text_or_none(plat.get("data_level")),
+                     "sensitive_level": text_or_none(plat.get("sensitive_level")),
+                     "partition_columns": list(tab.get("partition_cols") or over.get("partition_cols") or []),
+                     "write_mode": over.get("write_mode"), "ddl": plat.get("ddl")},
+        "probe": {"status": status, "mode": over.get("stats_mode"), "rows": over.get("row_count"),
+                  "data_date": data_date,
+                  "partitions": {dt_col: str(data_date)} if dt_col and data_date else {},
+                  "not_collected": [str(n) for n in over.get("not_collected") or []]},
+        "grain_tests": grain,
+        "source_coverage": coverage,
+        "columns": [column_of(f, measured, dropped) for f in fields],
+        "usage": usage_of(doc, table, {f["name"] for f in fields}, path.parent / SIDE),
+        "dropped": dropped,
+    }
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 2:
+        print(__doc__, file=sys.stderr)
+        return 2
+    src, out = Path(argv[0]), Path(argv[1])
+    out.mkdir(parents=True, exist_ok=True)
+    code = 0
+    for path in sorted(src.glob(f"*/{PREFIX}*.json")):
+        try:
+            profile = scrub(profile_of(path))
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            code = 2
+            continue
+        text = json.dumps(profile, ensure_ascii=False, indent=2) + "\n"
+        (out / f"{profile['table']}.json").write_text(text, encoding="utf-8")
+    return code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

@@ -1,0 +1,327 @@
+"""``skills/scope-lineage-ontology/scripts/table_detail_to_profile.py``: a platform's
+per-table export (``表语义_<db.table>.json`` and its ``实测/downstream_join/`` files)
+becomes ``table-profile/1``: platform facts and measurements kept, inference and people
+left out, join conditions kept only where the alias shows they belong to the table."""
+
+from __future__ import annotations
+
+import copy
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+from jsonschema import Draft7Validator
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "skills" / "scope-lineage-ontology" / "scripts" / "table_detail_to_profile.py"
+SCHEMA = json.loads((ROOT / "scope_lineage" / "schemas" / "table-profile.schema.json").read_text(encoding="utf-8"))
+ZW = "\u200d\u200c\u200b"
+
+
+@pytest.fixture(scope="module")
+def module():
+    spec = importlib.util.spec_from_file_location("table_detail_to_profile", SCRIPT)
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
+def field(name, values=None, null_count=0, **enum):
+    profile = {"null_count": null_count, "empty_count": 0, "distinct_approx": len(values or []),
+               "min": None, "max": None, "negative_count": 0, "flags": [], "date_checks": None,
+               "distinct_exact": True}
+    e = None
+    if values is not None:
+        e = {"total_distinct": len(values), "total_distinct_approx": False, "high_card": False,
+             "truncated": False, "forced_topn": False, "repair_pending": False, "error": None,
+             "count_failed": False, "empty_reason": None, "kind": "enum", "meaning_source": "llm",
+             "llm_evidence": "comment says so", "comment_only_codes": [],
+             "values": [{"value": v, "count": c, "platform_masked": False} for v, c in values]}
+        e.update(enum)
+    return {"name": name, "type": "string", "comment": "", "description": "", "profile": profile,
+            "enum": e, "dictionary": None, "unit_llm": "yuan"}
+
+
+def export(**over):
+    doc = {
+        "schema_version": "1.1",
+        "generated_at": "2026-01-02 03:04:05",
+        "table": {"db": "demo_dwd", "table": "t_order_df", "full_name": "cat.demo_dwd.t_order_df",
+                  "dt_col": "dt", "partition_cols": ["dt"]},
+        "platform": {"table_alias": "orders", "table_desc": "desc", "owner_name": "someone@example.com",
+                     "lifecycle": 90, "data_level": "L2", "sensitive_level": "internal",
+                     "ddl": "CREATE TABLE t (order_no string)"},
+        "overview": {"row_count": 10, "data_date": "20260101", "partition_cols": ["dt"],
+                     "stats_status": "ok", "stats_mode": "full", "not_collected": [],
+                     "write_mode": "insert_overwrite", "probe_errors": [],
+                     "grain": {"tested": [{"source": "x", "cols": ["order_no"], "dup_groups": 0,
+                                           "dup_rows": 0, "keys_have_null_or_empty": False, "sql": ""}]},
+                     "source_coverage": [{"src_sys": "a", "cnt": 6}, {"src_sys": "b", "cnt": 4}]},
+        "fields": [field("order_no"), field("status", [("1", 7), ("2", 3)]), field("cust_no")],
+        "joins": {"consumer_task_count": 3, "summary": [], "per_task": {}},
+        "llm": {"inferences": {"enum_meanings": {"status": {"1": "paid"}}}},
+        "quality_tasks": [{"taskOwner": "someone@example.com", "ownerName": "Someone"}],
+    }
+    doc.update(over)
+    return doc
+
+
+def task_join(on, filters, own, target, other="demo_dim.d_cust", **extra):
+    join = {"join_type": "LEFT OUTER", "on": on, "condition_filters": filters,
+            "key_pairs": [{"own_col": own, "target_col": target}], "other_tables": [other],
+            "self_join": False, "pairs_unresolved": False, "trace_status": "complete"}
+    join.update(extra)
+    return join
+
+
+def run(module, tmp_path, doc, extra_files=None):
+    src = tmp_path / "in" / "demo_dwd.t_order_df"
+    src.mkdir(parents=True, exist_ok=True)
+    (src / "表语义_demo_dwd.t_order_df.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    for name, data in (extra_files or {}).items():
+        path = src / "实测" / "downstream_join" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    out = tmp_path / "out"
+    code = module.main([str(tmp_path / "in"), str(out)])
+    return code, out / "demo_dwd.t_order_df.json"
+
+
+def load(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def column(profile, name):
+    return next(c for c in profile["columns"] if c["column"] == name)
+
+
+def test_one_table_becomes_a_valid_profile(module, tmp_path) -> None:
+    code, path = run(module, tmp_path, export())
+    assert code == 0
+    profile = load(path)
+    assert list(Draft7Validator(SCHEMA).iter_errors(profile)) == []
+    assert profile["table"] == "demo_dwd.t_order_df"
+    assert profile["probe"] == {"status": "ok", "mode": "full", "rows": 10, "data_date": "20260101",
+                                "partitions": {"dt": "20260101"}, "not_collected": []}
+    assert profile["grain_tests"] == [{"columns": ["order_no"], "duplicate_groups": 0, "duplicate_rows": 0,
+                                       "keys_have_null_or_empty": False}]
+    assert profile["source_coverage"] == [{"column": "src_sys", "value": "a", "rows": 6},
+                                          {"column": "src_sys", "value": "b", "rows": 4}]
+    assert column(profile, "status")["values"]["items"] == [{"value": "1", "count": 7}, {"value": "2", "count": 3}]
+    assert profile["platform"]["write_mode"] == "insert_overwrite"
+
+
+def test_people_and_inference_are_left_out(module, tmp_path) -> None:
+    _, path = run(module, tmp_path, export())
+    text = path.read_text(encoding="utf-8")
+    assert "someone@example.com" not in text and "Someone" not in text
+    assert "paid" not in text and "yuan" not in text and "comment says so" not in text
+
+
+def test_an_empty_probe_keeps_no_measurement(module, tmp_path) -> None:
+    doc = export()
+    doc["overview"].update(row_count=0, stats_status="empty")
+    _, path = run(module, tmp_path, doc)
+    profile = load(path)
+    assert profile["probe"]["status"] == "empty"
+    assert profile["grain_tests"] == [] and profile["source_coverage"] == []
+    assert all(set(c) <= {"column", "type"} for c in profile["columns"])
+    assert any(d["what"] == "measurements" for d in profile["dropped"])
+
+
+def test_watermark_characters_are_removed_and_their_counts_merged(module, tmp_path) -> None:
+    doc = export(fields=[field("flag", [("N", 5), ("N" + ZW, 2), ("Y", 1)])])
+    _, path = run(module, tmp_path, doc)
+    assert column(load(path), "flag")["values"]["items"] == [{"value": "N", "count": 7}, {"value": "Y", "count": 1}]
+
+
+def test_the_string_null_is_sql_null_only_when_its_count_is_the_null_count(module, tmp_path) -> None:
+    doc = export(fields=[field("a", [("null", 4), ("x", 6)], null_count=4),
+                         field("b", [("null", 4), ("x", 6)], null_count=0)])
+    _, path = run(module, tmp_path, doc)
+    profile = load(path)
+    assert column(profile, "a")["values"]["items"] == [{"value": "x", "count": 6}]
+    assert column(profile, "a")["null_rows"] == 4
+    assert {"value": "null", "count": 4} in column(profile, "b")["values"]["items"]
+
+
+@pytest.mark.parametrize("flag", ["high_card", "truncated", "total_distinct_approx", "forced_topn"])
+def test_values_are_complete_only_when_nothing_was_cut(module, tmp_path, flag) -> None:
+    doc = export(fields=[field("ok", [("1", 1)]), field("cut", [("1", 1)], **{flag: True})])
+    _, path = run(module, tmp_path, doc)
+    profile = load(path)
+    assert column(profile, "ok")["values"]["complete"] is True
+    assert column(profile, "cut")["values"]["complete"] is False
+
+
+def test_a_value_list_shorter_than_the_distinct_count_is_not_complete(module, tmp_path) -> None:
+    doc = export(fields=[field("c", [("1", 1)], total_distinct=5)])
+    _, path = run(module, tmp_path, doc)
+    assert column(load(path), "c")["values"]["complete"] is False
+
+
+def test_a_failed_value_count_is_dropped_on_a_partial_probe(module, tmp_path) -> None:
+    doc = export(fields=[field("good", [("1", 1)]), field("bad", [("1", 1)], error="timeout")])
+    doc["overview"]["stats_status"] = "partial"
+    _, path = run(module, tmp_path, doc)
+    profile = load(path)
+    assert "values" in column(profile, "good") and "values" not in column(profile, "bad")
+    assert {"what": "values of bad", "reason": "the exporter reports an error"} in profile["dropped"]
+
+
+def test_comment_only_codes_and_masked_rows_are_kept(module, tmp_path) -> None:
+    f = field("s", [("1", 3), ("secret", 2)], comment_only_codes=["9"])
+    f["enum"]["values"][1]["platform_masked"] = True
+    _, path = run(module, tmp_path, export(fields=[f]))
+    values = column(load(path), "s")["values"]
+    assert values["items"] == [{"value": "1", "count": 3}]
+    assert values["masked_rows"] == 2 and values["comment_only"] == ["9"]
+
+
+def test_dimension_meanings_are_kept_for_seen_values_only(module, tmp_path) -> None:
+    f = field("prod", [("P1", 3), ("P2" + ZW, 1)], kind="dictionary", meaning_source="dim_table")
+    f["dictionary"] = {"dim_table": "demo_dim.d_prod", "code_col": "prod", "name_col": "prod_name",
+                       "llm_ref": True, "meanings": {"P1": "first", "P2" + ZW: "second", "P3": "third"}}
+    _, path = run(module, tmp_path, export(fields=[f]))
+    assert column(load(path), "prod")["dimension"] == {
+        "table": "demo_dim.d_prod", "code_column": "prod", "name_column": "prod_name",
+        "linked_by": "inferred", "meanings": {"P1": "first", "P2": "second"}}
+
+
+def test_date_checks_are_copied(module, tmp_path) -> None:
+    f = field("d")
+    f["profile"]["date_checks"] = {"min": "1970-01-01", "max": "2026-01-01", "sentinel_present": False,
+                                   "future_count": 0, "format_invalid_count": 2, "mixed_format": False,
+                                   "has_future_date": False}
+    _, path = run(module, tmp_path, export(fields=[f]))
+    assert column(load(path), "d")["dates"] == {"min": "1970-01-01", "max": "2026-01-01", "sentinel_present": False,
+                                                "future_rows": 0, "format_invalid_rows": 2, "mixed_format": False}
+
+
+def per_task(*joins_by_task):
+    return {"per_task": {f"t{i}": {"task_id": i, "task_name": f"t{i}", "joins": joins}
+                         for i, joins in enumerate(joins_by_task, 1)}}
+
+
+def test_a_filter_belongs_to_the_table_when_the_alias_says_so(module, tmp_path) -> None:
+    on = "`a`.`cust_no` = `b`.`customer_id`"
+    doc = export()
+    doc["joins"].update(per_task(
+        [task_join(on, ["`a`.`status` = '1'", "`a`.`order_no` > '20260101'", "`b`.`flag` = 'Y'"],
+                   "cust_no", "customer_id")],
+        [task_join(on.replace("a", "x").replace("b", "y"), ["`x`.`status` = '1'"], "cust_no", "customer_id")]))
+    _, path = run(module, tmp_path, doc)
+    usage = load(path)["usage"]
+    assert usage["filters"] == [{"condition": "`status` = '1'", "tasks": 2},
+                                {"condition": "`order_no` > '<date>'", "tasks": 1}]
+
+
+def test_same_name_keys_leave_the_filter_unattributed(module, tmp_path) -> None:
+    doc = export()
+    doc["joins"].update(per_task([task_join("`a`.`cust_no` = `b`.`cust_no`", ["`a`.`status` = '1'"],
+                                            "cust_no", "cust_no")]))
+    _, path = run(module, tmp_path, doc)
+    usage = load(path)["usage"]
+    assert usage["filters"] == [] and usage["filters_unattributed"] == 1
+
+
+def test_a_derived_column_counts_as_dedup_not_as_a_filter(module, tmp_path) -> None:
+    doc = export()
+    doc["joins"].update(per_task([task_join("`a`.`cust_no` = `b`.`customer_id`", ["`a`.`rn` = 1"],
+                                            "cust_no", "customer_id")]))
+    _, path = run(module, tmp_path, doc)
+    usage = load(path)["usage"]
+    assert usage["filters"] == [] and usage["dedup_before_join_tasks"] == 1 and usage["filters_unattributed"] == 0
+
+
+def test_other_filters_beside_a_derived_column_are_unattributed(module, tmp_path) -> None:
+    doc = export()
+    doc["joins"].update(per_task([task_join("`a`.`cust_no` = `b`.`customer_id`", ["`a`.`rn` = 1", "`a`.`status` = '1'"],
+                                            "cust_no", "customer_id")]))
+    _, path = run(module, tmp_path, doc)
+    usage = load(path)["usage"]
+    assert usage["filters"] == [] and usage["dedup_before_join_tasks"] == 1 and usage["filters_unattributed"] == 1
+
+
+def test_an_alias_reading_a_column_the_table_lacks_is_a_subquery(module, tmp_path) -> None:
+    on = "`a`.`cust_no` = `b`.`customer_id` AND `a`.`dep` = `b`.`dep`"
+    doc = export()
+    doc["joins"].update(per_task([task_join(on, ["`a`.`status` = '1'"], "cust_no", "customer_id")]))
+    _, path = run(module, tmp_path, doc)
+    usage = load(path)["usage"]
+    assert usage["filters"] == [] and usage["filters_unattributed"] == 1 and usage["dedup_before_join_tasks"] == 0
+
+
+def test_joins_are_grouped_with_their_tasks(module, tmp_path) -> None:
+    on = "`a`.`cust_no` = `b`.`customer_id`"
+    doc = export()
+    doc["joins"].update(per_task(
+        [task_join(on, [], "cust_no", "customer_id")],
+        [task_join(on, [], "cust_no", "customer_id", trace_status="partial")],
+        [task_join("`a`.`order_no` = `c`.`order_no`", [], "order_no", "order_no",
+                   other="demo_dwd.t_order_df", self_join=True)]))
+    _, path = run(module, tmp_path, doc)
+    joins = load(path)["usage"]["joins"]
+    assert {"target": "demo_dim.d_cust", "pairs": [["cust_no", "customer_id"]], "join_type": "LEFT OUTER",
+            "self_join": False, "task_ids": [1], "unresolved_task_ids": [2]} in joins
+    assert any(j["self_join"] and j["target"] == "demo_dwd.t_order_df" for j in joins)
+
+
+def test_projects_and_downstream_tables_come_from_the_side_files(module, tmp_path) -> None:
+    tt = {"count": 3, "tasks": [{"projectName": "p1", "taskOwnerEmail": "x@example.com"}, {"projectName": "p1"},
+                                {"projectName": "p2"}]}
+    analysis = {"per_task": {"t1": {"joins": [{"statement_target": "demo_ads.a1"}, {"statement_target": "demo_ads.a1"}]},
+                             "t2": {"joins": [{"statement_target": "demo_ads.a1"}]}}}
+    _, path = run(module, tmp_path, export(), {"_tt.json": tt, "_join_analysis.json": analysis})
+    usage = load(path)["usage"]
+    assert usage["consumer_tasks"] == 3
+    assert usage["projects"] == [{"name": "p1", "tasks": 2}, {"name": "p2", "tasks": 1}]
+    assert usage["downstream_tables"] == [{"table": "demo_ads.a1", "tasks": 2}]
+    assert "x@example.com" not in path.read_text(encoding="utf-8")
+
+
+def test_without_side_files_the_usage_lists_are_empty(module, tmp_path) -> None:
+    _, path = run(module, tmp_path, export())
+    usage = load(path)["usage"]
+    assert usage["consumer_tasks"] == 3 and usage["projects"] == [] and usage["downstream_tables"] == []
+
+
+def test_an_unknown_export_version_stops_with_exit_two(module, tmp_path, capsys) -> None:
+    code, path = run(module, tmp_path, export(schema_version="9.0"))
+    assert code == 2 and not path.exists()
+    assert "9.0" in capsys.readouterr().err
+
+
+def test_the_output_is_the_same_bytes_twice(module, tmp_path) -> None:
+    doc = export()
+    doc["joins"].update(per_task([task_join("`a`.`cust_no` = `b`.`customer_id`", ["`a`.`status` = '1'"],
+                                            "cust_no", "customer_id")]))
+    _, first = run(module, tmp_path, doc)
+    once = first.read_bytes()
+    _, second = run(module, tmp_path, copy.deepcopy(doc))
+    assert second.read_bytes() == once
+
+
+def test_watermarks_are_removed_from_every_text(module, tmp_path) -> None:
+    f = field("days")
+    f["profile"].update(min="0" + ZW, max="9" + ZW)
+    _, path = run(module, tmp_path, export(fields=[f]))
+    assert column(load(path), "days")["min"] == "0" and column(load(path), "days")["max"] == "9"
+
+
+def test_an_address_in_the_ddl_is_masked(module, tmp_path) -> None:
+    doc = export()
+    doc["platform"]["ddl"] = "CREATE TABLE t (a string) TBLPROPERTIES ('owner'='first.last01@example.com')"
+    _, path = run(module, tmp_path, doc)
+    ddl = load(path)["platform"]["ddl"]
+    assert "example.com" not in ddl and "'owner'='<email>'" in ddl
+
+
+def test_a_numeric_platform_level_becomes_text(module, tmp_path) -> None:
+    doc = export()
+    doc["platform"].update(sensitive_level=2, data_level=3)
+    _, path = run(module, tmp_path, doc)
+    profile = load(path)
+    assert profile["platform"]["sensitive_level"] == "2" and profile["platform"]["data_level"] == "3"
+    assert list(Draft7Validator(SCHEMA).iter_errors(profile)) == []

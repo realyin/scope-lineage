@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+- **New (ontology skill): two adapters for optional platform exports, and their formats.** `scripts/table_detail_to_profile.py`
+  turns a platform's per-table export into `table-profile/1` (one file a table: platform facts, probe results, value
+  counts, grain tests, and how the platform's other SQL joins and filters the table); `scripts/enum_csv_to_dictionary.py`
+  turns an owner's code dictionary CSV into `code-dictionary/1`. Both schemas ship in `scope_lineage/schemas`. Facts
+  only: owners, e-mail addresses and the exporter's own inference are left out, an empty probe keeps no measurement,
+  zero-width characters are removed, and a join condition counts as the table's only when its alias says so. Nothing
+  reads these files yet; without them every step is as before.
+
 ## 0.31.0
 - **Upgrading: re-parse, rebuild packets, then re-stamp what turns `packet_stale`.** A few tasks' `lineage.json`
   change (filters on a UNION's column, conjuncts reading a CTE or subquery constant column), and a few packets get a
