@@ -8,11 +8,13 @@ from importlib import resources
 DOC_FORMAT = "table-semantics/1"
 CONFIRMATIONS_FORMAT = "semantic-confirmations/1"
 PROBES_FORMAT = "question-probes/1"
+TABLE_PROFILE_FORMAT = "table-profile/1"
 
 _SCHEMA_FILES = {
     DOC_FORMAT: "table-semantics.schema.json",
     CONFIRMATIONS_FORMAT: "semantic-confirmations.schema.json",
     PROBES_FORMAT: "question-probes.schema.json",
+    TABLE_PROFILE_FORMAT: "table-profile.schema.json",
 }
 _loaded: dict[str, dict] = {}
 

@@ -51,6 +51,10 @@ def main() -> int:
     parser.add_argument("--ddl", default="", help="目标表 DDL 元数据；和 --schema 是同一目录就写同一个值")
     parser.add_argument("--patch", default="", help="owner 审过的 metadata-patch.json")
     parser.add_argument("--overrides", default="", help="owner 审过的 glossary.overrides.json")
+    parser.add_argument("--table-details", default="",
+                        help="平台的表详情导出目录（每表一个子目录，含 表语义_<库.表>.json）；可选")
+    parser.add_argument("--code-dictionary", default="",
+                        help="owner 的码值字典 CSV（序号,表分层,分类,ods枚举值,枚举说明）；可选")
     parser.add_argument("--questions", default="", help="回归题集（question-set/1）")
     parser.add_argument("--domain-profile", default="",
                         help="领域配置 domain-profile/1（业务词和表名后缀约定）；整次运行只用这一份")
@@ -91,6 +95,9 @@ def main() -> int:
         ("DDL", absolute(args.ddl), "目标表 DDL 元数据；没有就是空的"),
         ("PATCH", absolute(args.patch), "owner 审过的 metadata-patch.json；没有就是空的"),
         ("OVERRIDES", absolute(args.overrides), "owner 审过的 glossary.overrides.json；没有就是空的"),
+        ("TABLE_DETAILS", absolute(args.table_details),
+         "平台表详情导出目录；没有就是空的（S0 转成 $PROFILES，S3 的材料包带上第 7 节数据实测）"),
+        ("CODE_DICTIONARY", absolute(args.code_dictionary), "owner 的码值字典 CSV；没有就是空的（S0 转成 $RUN/inputs/dictionary.json）"),
         ("RUN", run, "运行目录"),
         ("SCRATCH", scratch, "临时目录"),
         ("Q", absolute(args.questions), "回归题集；没有就是空的"),
@@ -103,6 +110,7 @@ def main() -> int:
     lines += [
         'export PAGES="$RUN/site"                 # 页面根目录（概念页、index.md）',
         'export SEMPAGES="$RUN/site/semantics"    # 表语义页目录',
+        'export PROFILES="$RUN/inputs/profiles"   # 表详情转成的 table-profile/1（TABLE_DETAILS 为空时不用）',
         "# Windows 上 python3 指向应用商店占位程序（退出码 49、「Python was not found」）时，取消下一行注释：",
         '# python3() { python "$@"; }',
         '. "$SKILL/scripts/runlib.sh"             # sl、fill、note、load_tables',

@@ -451,6 +451,30 @@ the same digest; any change to the metadata, the SQL or a lineage fact changes i
 document copies the digest of the packet it was written from, and check 8 compares it with
 the current packet.
 
+### Platform measurements (`--table-profiles`)
+
+`--table-profiles DIR` reads one `table-profile/1` file a table (the ontology skill's
+`scripts/table_detail_to_profile.py` writes them from a platform's per-table export; the
+schema ships as `scope_lineage/schemas/table-profile.schema.json`). A table it names gets:
+
+- `profile` in packet.json: the conclusions a document is written from -- which key sets
+  are unique and whether their keys hold NULL or '', which columns hold a complete value
+  list (for a table without partitions, the values too), NULL and '' together, the
+  exporter's flags, date issues, the source values, the platform's join conditions that
+  belong to the table, and whether a platform task dedups it before joining. Only these
+  enter `packet_digest`: row counts, shares, dates and task numbers do not, so re-exporting
+  a table changes the digest only when a conclusion changed.
+- `profile.json` beside it: the profile and `values_digest`, the digest of a partitioned
+  table's complete value sets. Those speak of the measured partition only; they bind a
+  document only when it judges each partition a full snapshot (`refresh.time: snapshot`,
+  `confidence: high`): it then copies `values_digest` into `profile_values_digest`, and
+  check 8 holds it to it.
+- packet.md section 7: every measurement with its partition and date, and how the
+  platform's other SQL reads the table.
+
+A profile whose probe read no rows concludes nothing but its status. A table no profile
+names, and every packet built without the option, is byte-identical to before.
+
 ## The `table-semantics/1` format
 
 One JSON document per target table. The schema is shipped as
@@ -490,7 +514,9 @@ One JSON document per target table. The schema is shipped as
 ### Sources and confidence
 
 Every item that states something carries `sources`, drawn from `comment`, `sql`,
-`sql_comment`, `metadata`, `task`, `inferred` and `confirmed`; it may carry `confidence`
+`sql_comment`, `metadata`, `task`, `inferred` and `confirmed`, and, from packet section 7,
+`profile` (a platform measurement), `dictionary` (the owner's code dictionary), `dimension`
+(a dimension table's rows) and `platform_sql` (the platform's other SQL); it may carry `confidence`
 (`high` / `medium` / `low`) and a `watch` sentence for a conflict or a risk. The sourced
 items are `summary.row`, `summary.refresh`, each `summary.scope[]` and `summary.upstream[]`,
 each column, each code value and each rule. A packet's `confirmed_values` and its comments
@@ -517,7 +543,7 @@ A column holds `column`, `meaning` (the business name), `category` (`identifier`
 `foreign_identifier`, `descriptive`, `state`, `measure`, `time`, `technical`),
 `derivation` (in business words; `branches[]` when branches differ), `source_columns`
 (`db.table.column` references the derivation reads), `code_values[]` (`value`, `meaning`,
-`sources`, and `unconfirmed: true` for a guess), optionally `unit`, `null_meaning` and
+`sources`, `unconfirmed: true` for a guess, and `observed: none` / `none_in_partition` for a value packet section 7 did not measure), optionally `unit`, `null_meaning` and
 `watch`, plus `sources` and `confidence`. `observed_values` is written by `semantic confirm`
 only: the values a query found, beside the code values and never one of them. Readers show
 an empty-string value as 「''（空串）」 (`'' (empty string)` in the digest), never as nothing.
@@ -580,7 +606,7 @@ and at least one table stays before it; any other last word is a usage error (ex
 says where to put the directory. `semantic status`, `semantic fixed` and `catalog digest`
 read `--only` and their directory the same way.
 
-The fourteen checks (thirteen against the packet, the last on the prose alone):
+The fourteen checks (thirteen against the packet, the fourteenth on the prose alone), and a fifteenth beside a packet built with `--table-profiles`:
 
 | # | Check | Fails when | Warns when |
 | --- | --- | --- | --- |
@@ -598,6 +624,7 @@ The fourteen checks (thirteen against the packet, the last on the prose alone):
 | 12 | `documented_meaning` | a code value marked `unconfirmed`, or whose meaning starts with 待确认 once parenthetical asides are dropped (`待确认（猜测：…）` does, `已实名（是否含补录待确认）` does not), is explained by the column's comment or a source column's comment (`0-申请 1-成功` pairs; glued pairs such as `0未推送，1已推送` count only two or more at a time, of one code width, with distinct labels none opening with 天 / 元 / 年 / 月 / 日 / 个 / 次 / %, so `近30天活跃标志` does not, or a `正常、锁定、删除` list whose label the SQL quotes), or the dictionary confirms it on the column or a source column (`confirmed_values`; the fix: write the dictionary's meaning, sourced `confirmed`); a state whose documented or confirmed meaning is itself 待确认 may say so | a qualifier (`增值税`, `税`, `手续费`, `测试`, plus the `--domain-profile` `qualifier_terms`) standing as a word in the main input's comment or a source column's comment, absent from the target's comments, is missing from `summary.what` (main input) or from every affected column's meaning / derivation (one warning per term) |
 | 13 | `header_facts` | — | the SQL header states a lifecycle (`header_facts.lifecycle`) or a data volume (`header_facts.volume`) that neither `summary.refresh.how_to_read` nor a watch mentions; not checked when the header describes another table of the task (`header_facts.about`) |
 | 14 | `placeholder` | — | a free-text field holds a format placeholder nothing filled in: `%s`, `%d`, `%(name)s`, `{}`, `{{` / `}}`, or `{name}` (an ASCII identifier, not `${name}`); one warning per placeholder. Read: the summary's sentences (`what`, `row.text` / `note` / `watch`, `refresh.cycle` / `how_to_read` / `watch`, `scope[]`, `upstream[].provides`, `good_for`, `not_for`, `watch[].text`, `questions[].text` / `answer`), `steps[]`, `rules[].text` / `watch`, and each column's `meaning`, `null_meaning`, `watch`, `unit` and `branches[]`; never `rules[].sql` or `derivation`. Skipped inside a field: text in backticks or quotes, and a `{A}` right after `∈`, `in` or `属于` (a set). A document with none gets one `pass`, so every clean document's count of checks is one higher than before this check existed |
+| 15 | `profile` | — | only beside a packet built with `--table-profiles` that has a usable measurement of the table (not listed otherwise, not even as not reported): a code value the complete measured values lack and not marked `observed`; a value marked `observed` that the measurement holds; `observed: none` where the measurement covers one partition of a table the document does not judge a full snapshot; measured values a state or descriptive column (or one with code values) leaves out, NULL and '' aside; `unique: yes` against duplicates measured on the grain columns, `unique: no` against a whole-table measurement that found none |
 
 Check 9 exists because a daily full snapshot described as incremental leads a reader to
 add partitions together and count every row once per day.

@@ -30,6 +30,10 @@ SOURCE_TEXT = {
     "task": "任务",
     "inferred": "推断",
     CONFIRMED: "确认",
+    "profile": "实测",
+    "dictionary": "码值字典",
+    "dimension": "维表",
+    "platform_sql": "全平台 SQL",
 }
 CONFIDENCE_TEXT = {"medium": "中置信", "low": "低置信"}
 CYCLE_TEXT = {"daily": "每天", "hourly": "每小时", "weekly": "每周", "monthly": "每月"}
@@ -83,6 +87,7 @@ CHECK_TEXT = {
     "documented_meaning": "注释已写明的含义",
     "header_facts": "头注释事实",
     "placeholder": "没替换的占位符",
+    "profile": "数据实测",
 }
 _TERMINAL = "。！？!?.；;…"
 

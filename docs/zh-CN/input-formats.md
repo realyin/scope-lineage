@@ -499,6 +499,23 @@ mart.customer_daily,country_code,JP,20
 产物里对应 `columns[].samples[]`、`coverage.columns_sampled` 与顶层 `samples_applied`，
 详见[表卡文档](tables-doc.md)。
 
+## 平台表画像（table-profile/1）
+
+可选输入：数据平台对一张表的实测，以及平台上其他 SQL 怎么读它；每表一份，Schema 是
+`scope_lineage/schemas/table-profile.schema.json`。本体 skill 的 `scripts/table_detail_to_profile.py <导出目录> <输出目录>`
+从平台的表详情导出转出（每表一个目录，含 `表语义_<库.表>.json`，以及可选的 `实测/downstream_join/_tt.json`、
+`_join_analysis.json`）。只收事实：负责人、任务负责人、邮箱和导出方自己的推断都不进文件；探查没读到行的不留实测；
+去掉零宽字符；连接条件只在别名能说明属于本表时才算本表的。导出的格式版本不认识时退出码 2。
+
+`semantic packet --table-profiles <输出目录>` 读它们（见表语义参考）。不带这个选项时什么都不变。
+
+## 码值字典（code-dictionary/1）
+
+可选输入：owner 的码值字典，存储的码与含义，不挂具体表和列；Schema 是 `scope_lineage/schemas/code-dictionary.schema.json`。
+本体 skill 的 `scripts/enum_csv_to_dictionary.py <csv> <out.json>` 从表头为 `序号,表分层,分类,ods枚举值,枚举说明` 的 CSV
+转出：每个「序号 + 分层」一个码值集；空值行和完全重复的行丢弃并计数；含条件写法（`a = 'x'`、`in (...)`、`is null`…）的
+序号单独存为「定义」，不当码值集；一个值有两种含义时两种都保留。
+
 ## 失败策略
 
 默认情况下，任一输入读取失败或任一语句 `parse_status=failed` 都返回非零退出码。已经成功解析

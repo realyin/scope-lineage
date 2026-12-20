@@ -497,9 +497,10 @@ def test_every_failure_carries_its_check_number(document: dict, packet: dict) ->
 def test_checks_with_nothing_to_check_are_listed_by_number(document: dict, packet: dict) -> None:
     report = validate_document(document, packet)
     reported = set(report["checks"])
+    # 15 (profile) runs only beside a packet built with --table-profiles: not listed here.
     assert report["not_reported"] == [
         {"number": number, "check": name}
-        for number, name in enumerate(CHECKS, 1) if name not in reported
+        for number, name in enumerate(CHECKS, 1) if name not in reported and name != "profile"
     ]
     # The demo table has no join, no CASE output and no header lifecycle.
     assert {"fan_out", "derived_codes", "header_facts"} <= {

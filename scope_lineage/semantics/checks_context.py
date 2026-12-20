@@ -221,6 +221,11 @@ def _sourced_items(document: dict):
 
 def check_digest(document: dict, packet: dict) -> list[dict]:
     if document["packet_digest"] == packet["packet_digest"]:
+        from .packet_profile import values_digest_problem
+
+        problem = values_digest_problem(document, packet)
+        if problem:
+            return [{**result("digest", "fail", "profile_values_digest", problem), "reason_code": "stale"}]
         return [result("digest", "pass", "packet_digest")]
     return [{**result("digest", "fail", "packet_digest", (
         f"stale: 文档按材料包 {document['packet_digest']} 写成，当前材料包是 "
