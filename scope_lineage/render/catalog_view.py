@@ -591,6 +591,16 @@ class CatalogView:
         found = (self._relation_evidence.get(relation_id) or {}).get("source_joins")
         return dict(found) if found else None
 
+    def relation_basis(self, relation_id: str) -> Optional[dict]:
+        """``{link, cardinality, meaning}`` from ``--table-profiles``, else None."""
+        found = (self._relation_evidence.get(relation_id) or {}).get("basis")
+        return dict(found) if found else None
+
+    def relation_platform_joins(self, relation_id: str) -> Optional[dict]:
+        """The platform's joins behind the relation (``--table-profiles``), else None."""
+        found = (self._relation_evidence.get(relation_id) or {}).get("platform_joins")
+        return dict(found) if found else None
+
     def semantic_page(self, table: str) -> Optional[str]:
         """The link to the table's ``semantic render`` page, when ``--semantics`` gave one."""
         return self._semantic_pages.get(catalog_table_name(table).lower())
