@@ -507,7 +507,12 @@ mart.customer_daily,country_code,JP,20
 `_join_analysis.json`）。只收事实：负责人、任务负责人、邮箱和导出方自己的推断都不进文件；探查没读到行的不留实测；
 去掉零宽字符；连接条件只在别名能说明属于本表时才算本表的。导出的格式版本不认识时退出码 2。
 
-`semantic packet --table-profiles <输出目录>` 读它们（见表语义参考）。不带这个选项时什么都不变。
+加 `--schema-out <目录>` 时，脚本还会把每张表的列（列名、类型、注释、分区列）写成富表元数据，每表一份
+`{"table_name", "schema": [...]}`。把这个目录作 `--schema-fallback` 传给 `parse`、`tables`、`domain-profile evidence`
+或 `semantic packet`：它只补 `--schema` 里没有的表，`--schema` 有的表一律以 `--schema` 为准。
+
+`semantic packet --table-profiles <输出目录>` 读它们（见表语义参考）；接受这个选项的其他命令见本体目录参考。
+不带这个选项时什么都不变。
 
 ## 码值字典（code-dictionary/1）
 

@@ -562,8 +562,15 @@ a probe that read no rows keeps no measurement; zero-width characters are remove
 condition counts as the table's only when its alias says so. An export format version the
 script does not know exits 2.
 
-`semantic packet --table-profiles <out dir>` reads them (see the table-semantics reference).
-Without the option nothing changes.
+With `--schema-out <dir>` the script also writes each exported table's columns (name, type,
+comment, partition columns) as rich table metadata, one `{"table_name", "schema": [...]}` file a
+table. Pass that directory as `--schema-fallback` (to `parse`, `tables`, `domain-profile
+evidence` or `semantic packet`): it supplies only the tables `--schema` lacks, and `--schema` wins
+for every table it has.
+
+`semantic packet --table-profiles <out dir>` reads them (see the table-semantics reference). Other
+commands that take the option are covered in the ontology catalog reference. Without the option
+nothing changes.
 
 ## Code dictionary (code-dictionary/1)
 
