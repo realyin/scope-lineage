@@ -111,6 +111,7 @@ def main() -> int:
         'export PAGES="$RUN/site"                 # 页面根目录（概念页、index.md）',
         'export SEMPAGES="$RUN/site/semantics"    # 表语义页目录',
         'export PROFILES="$RUN/inputs/profiles"   # 表详情转成的 table-profile/1（TABLE_DETAILS 为空时不用）',
+        'export PSCHEMA="$RUN/inputs/schema"      # 表详情里的表结构，只补 $SCHEMA 没有的表（TABLE_DETAILS 为空时不用）',
         "# Windows 上 python3 指向应用商店占位程序（退出码 49、「Python was not found」）时，取消下一行注释：",
         '# python3() { python "$@"; }',
         '. "$SKILL/scripts/runlib.sh"             # sl、fill、note、load_tables',

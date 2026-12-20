@@ -1706,6 +1706,40 @@
               "minimum": 0
             }
           }
+        },
+        "platform": {
+          "description": "--table-profiles: the platform's stated levels for the table",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sensitive_level": {
+              "type": "string"
+            },
+            "data_level": {
+              "type": "string"
+            }
+          }
+        },
+        "platform_downstream": {
+          "description": "--table-profiles: tables the platform's downstream SQL writes, with task counts",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "table",
+              "tasks"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "table": {
+                "type": "string"
+              },
+              "tasks": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
         }
       }
     },

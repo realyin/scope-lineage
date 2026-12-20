@@ -23,9 +23,10 @@ mkdir -p "$RUN/profile" && echo "skipped 不需要" > "$RUN/profile/DECISION"; e
 mkdir -p "$RUN/profile" "$SCRATCH/profile"
 # 1. 数证据（PATCH 为空用 A，非空用 B）
 # A：PATCH 为空
-sl domain-profile evidence --lineage "$RUN/artifacts" --schema "$SCHEMA" --out "$RUN/profile"; echo "exit=$?"
+SFB=(); [ -n "$TABLE_DETAILS" ] && SFB=(--schema-fallback "$PSCHEMA")   # 表详情里的表结构只补 $SCHEMA 没有的表
+sl domain-profile evidence --lineage "$RUN/artifacts" --schema "$SCHEMA" "${SFB[@]}" --out "$RUN/profile"; echo "exit=$?"
 # B：PATCH 非空
-sl domain-profile evidence --lineage "$RUN/artifacts" --schema "$SCHEMA" --metadata-patch "$PATCH" --out "$RUN/profile"; echo "exit=$?"
+sl domain-profile evidence --lineage "$RUN/artifacts" --schema "$SCHEMA" "${SFB[@]}" --metadata-patch "$PATCH" --out "$RUN/profile"; echo "exit=$?"
 # 2. 派写作子代理（模板 T-domain-profile），回报后核对
 fill domain-profile "$SCRATCH/prompts/T-domain-profile-r1.md" MODE=首写 REWORK=无; echo "exit=$?"
 sl domain-profile check --profile "$RUN/profile/domain-profile.draft.json" \

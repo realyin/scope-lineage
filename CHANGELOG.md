@@ -28,6 +28,14 @@
   column the bound meanings as `dictionary_values` (below `confirmed_values`, a 「字典码值」 column in packet.md);
   check 3 accepts them as a basis and check 12 warns when a value they explain is left 待确认. Runbook S2 passes the
   dictionary when there is one. Without `--dictionary` the glossary, every packet and every report are as before.
+- **New (runbook): platform table details also help choose tables and fill missing structures.**
+  `table_detail_to_profile.py --schema-out` writes each exported table's columns as rich table metadata, which
+  S1–S3 pass as `--schema-fallback` (the schema file still wins for tables it has). S3's new
+  `table_candidates.py` lists the corpus tables with their platform-wide downstream task counts, the dimension
+  tables that code meanings come from, and joined tables the corpus never mentions (shown to the owner, never
+  chosen on their own). `catalog build --table-profiles` files the table's stated sensitivity / data level and
+  the tables its downstream SQL writes under `evidence.representations`, and `catalog context` names the
+  sensitivity level in the table's fetch pack.
 - **New (catalog): measured code values beside the catalog (`--table-profiles`).** `catalog build` files, per bound
   column, the NULL / empty rows and -- for a column with codes -- each measured value with its rows and share, the
   values no code set lists, the listed values no row holds (said as "none" only when every value was seen over the
