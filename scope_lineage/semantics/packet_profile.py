@@ -243,7 +243,7 @@ def _values(profile: dict, rows) -> list[str]:
         if values.get("masked_rows"):
             extra.append(f"平台遮盖 {values['masked_rows']} 行")
         if values.get("comment_only"):
-            extra.append("注释列了、本次未见：" + "、".join(_code(v) for v in values["comment_only"]))
+            extra.append("平台导出的注释列了、本次未见：" + "、".join(_code(v) for v in values["comment_only"]))
         dimension = column.get("dimension")
         if dimension and dimension["meanings"]:
             how = "平台登记" if dimension["linked_by"] == "declared" else "导出方推断出的维表"

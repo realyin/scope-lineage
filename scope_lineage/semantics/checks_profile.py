@@ -58,7 +58,8 @@ def check_profile(document: dict, packet: dict) -> list[dict]:
                 + ("…" if len(missing) > 20 else "")
                 + "；按第 7 节补上含义（没有含义来源的不编，写进 watch 并提问）")))
     found += _uniqueness(document, profile, whole)
-    return found
+    # A document the measurement has nothing against says so once, as check 14 does.
+    return found or [result("profile", "pass", "columns")]
 
 
 def _uniqueness(document: dict, profile: dict, whole: bool) -> list[dict]:

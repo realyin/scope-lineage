@@ -8,6 +8,17 @@
   only: owners, e-mail addresses and the exporter's own inference are left out, an empty probe keeps no measurement,
   zero-width characters are removed, and a join condition counts as the table's only when its alias says so. Nothing
   reads these files yet; without them every step is as before.
+- **New (table semantics): packets carry a platform's measurements.** `semantic packet --table-profiles DIR` reads
+  `table-profile/1` files: a named table's packet gains `profile` (the conclusions a document is written from: unique
+  key sets, columns with complete value lists, NULL and '' together, source values, platform filters on the table),
+  packet.md section 7 with every measurement and how the platform's other SQL reads the table, and `profile.json`
+  beside it. Only conclusions enter `packet_digest`: a re-export moves it only when a conclusion changed. A partitioned
+  table's value lists bind only a document judging each partition a full snapshot, through the new root key
+  `profile_values_digest`. `table-semantics/1` gains the source tags `profile`, `dictionary`, `dimension` and
+  `platform_sql`, and a code value's `observed: none | none_in_partition`. `semantic validate` runs a fifteenth check,
+  `profile` (warnings only), beside such a packet. Writing prompt @19, review prompt @15; runbook S0 and S3 and
+  `init_run.py --table-details / --code-dictionary` take the optional inputs. Without the option every packet,
+  digest and report is as before.
 
 ## 0.31.0
 - **Upgrading: re-parse, rebuild packets, then re-stamp what turns `packet_stale`.** A few tasks' `lineage.json`

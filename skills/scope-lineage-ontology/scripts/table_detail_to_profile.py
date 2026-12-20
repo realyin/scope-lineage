@@ -80,6 +80,8 @@ def values_of(name: str, enum: dict, null_count, dropped: list) -> dict | None:
         value = clean(item["value"])
         if value == "null" and item.get("count") == null_count:
             continue
+        if not item.get("count"):  # listed in no row: not seen
+            continue
         counts[value] += item.get("count") or 0
     total = enum.get("total_distinct")
     complete = not any(enum.get(flag) for flag in CUT_FLAGS) and total is not None and len(raw) >= total

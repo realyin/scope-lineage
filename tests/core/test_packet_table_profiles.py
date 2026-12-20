@@ -263,6 +263,19 @@ def test_unique_yes_against_a_measured_duplicate_warns(tmp_path, lineage) -> Non
     assert "summary.row.unique" in profile_warnings(validate(tmp_path, packets, example(packets)))
 
 
+def test_a_document_that_agrees_with_the_measurement_gets_one_pass(tmp_path, lineage) -> None:
+    packets = packed(tmp_path, lineage, profile(partitions=()))
+    document = example(packets)
+    for column in document["columns"]:
+        column.pop("code_values", None)
+        column["category"] = "descriptive" if column["column"] == "customer_name" else "technical"
+    document["summary"]["row"]["unique"] = "yes"
+    entry = validate(tmp_path, packets, document)
+    assert profile_warnings(entry) == []
+    assert entry["checks"]["profile"]["pass"] == 1
+    assert "profile" not in [item["check"] for item in entry["not_reported"]]
+
+
 def test_without_a_profile_the_check_does_not_run(tmp_path, lineage) -> None:
     packets = tmp_path / "plain"
     assert pack(CORPUS, lineage, packets) == 0
