@@ -900,6 +900,9 @@ def _table(
             {"rule": conflict["rule"], "text": conflict_text(view, rep["table"], conflict)}
             for conflict in conflicts
         ]
+    platform = view.rep_evidence(rep["table"]).get("platform")
+    if platform:
+        answer["platform"] = platform    # --table-profiles: the platform's levels, as stated
     answer["upstream"] = _upstream(view, rep, document, brief=brief)
     if not view.lineage_checked():
         answer["lineage"] = False
@@ -1750,6 +1753,9 @@ def _table_text(table: Mapping, brief: bool = False) -> list[str]:
         lines.append(_partition_line(table["partition"]))
     for line in table["scope"]:
         lines.append(f"- 范围：{line}")
+    platform = table.get("platform") or {}
+    if platform.get("sensitive_level"):
+        lines.append(f"- 平台敏感级别：{platform['sensitive_level']}（取数与外发按这一级别处理）")
     for join in table["joins"]:
         lines += _join_lines(table["table"], join, concept["name"])
     lines += _table_constraint_lines(table)

@@ -331,3 +331,22 @@ def test_a_numeric_platform_level_becomes_text(module, tmp_path) -> None:
     profile = load(path)
     assert profile["platform"]["sensitive_level"] == "2" and profile["platform"]["data_level"] == "3"
     assert list(Draft7Validator(SCHEMA).iter_errors(profile)) == []
+
+
+def test_schema_out_writes_a_structure_the_schema_loader_reads(module, tmp_path) -> None:
+    """``--schema-out``: the export's column list becomes rich table metadata, usable as
+    ``--schema-fallback`` for a table the schema file lacks."""
+    from scope_lineage.metadata.schema_metadata import load_schema
+
+    doc = export()
+    doc["fields"][0]["comment"] = "order number"
+    src = tmp_path / "in" / "demo_dwd.t_order_df"
+    src.mkdir(parents=True)
+    (src / "表语义_demo_dwd.t_order_df.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    schema_dir = tmp_path / "schema"
+    assert module.main([str(tmp_path / "in"), str(tmp_path / "out"), "--schema-out", str(schema_dir)]) == 0
+    written = load(schema_dir / "demo_dwd.t_order_df.json")
+    assert "someone@example.com" not in json.dumps(written)
+    schema = load_schema(schema_dir)
+    columns = list(schema["demo_dwd.t_order_df"])
+    assert columns[:3] == ["order_no", "status", "cust_no"] and "dt" in columns

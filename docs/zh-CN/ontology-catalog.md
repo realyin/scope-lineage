@@ -792,6 +792,7 @@ scope-lineage catalog build examples/catalog-demo --out out/ \
 | 位置 | 键 | 说什么 |
 | --- | --- | --- |
 | `representations["db.table"]` | `key_uniqueness` | 粒度键的实测：`grain.identifiers` 所绑的列加 `grain.extra`，只认列集合完全相同的那组实测：`status`（`unique`、`duplicates`、`keys_null`、`untested`）、`duplicate_groups`、`as_of`、`partitions`，以及 `covers`：无分区表为 `whole_table`，有分区且目录声明为 `snapshot` 的也算（此时带 `premise: snapshot`），其余为 `partition_only` |
+| `representations["db.table"]` | `platform`、`platform_downstream` | 平台给表定的级别（`sensitive_level`、`data_level`），以及平台下游 SQL 写入的表与任务数；`catalog context` 在该表的取数包里写出敏感级别 |
 | `relations["rel:..."]` | `platform_joins` | 平台上按两端之一的同一标识连接的 join，每个任务、每个键对只计一次：`tasks`、`by_pair[]`（`from_column`、`to_column`、`tasks`、`join_types`）、`unresolved_tasks`。自关联只计实现它的 `self_reference` 列上的连接 |
 | `relations["rel:..."]` | `basis` | 每一面取最强的依据：`link`（`owner` > `platform_sql` > `corpus_sql` > `carried` > `inferred`）、`cardinality`（`owner` > `measured`：平台连接以某端的粒度键连上、且该键覆盖全表实测唯一 > `carried` > `inferred`）、`meaning`（`owner` 或 `inferred`：SQL 证明不了动词） |
 | `relation_pairs_unassigned` | -- | 两个概念之间有多条关系、又没有绑定的 `relation` 能分开时的平台连接；不归给任何一条 |

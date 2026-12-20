@@ -1,6 +1,10 @@
 """Turn a platform's per-table export into ``table-profile/1`` files, one per table.
 
-    python3 table_detail_to_profile.py <export dir> <out dir>
+    python3 table_detail_to_profile.py <export dir> <out dir> [--schema-out <dir>]
+
+``--schema-out`` also writes each table's column list (name, type, comment, partition
+columns) as rich table metadata, ``{"table_name", "schema": [...]}``, which ``--schema`` /
+``--schema-fallback`` read: the structure of a table the schema file lacks.
 
 The export dir holds one folder per table, each with ``表语义_<db.table>.json`` and, when
 the platform wrote them, ``实测/downstream_join/_tt.json`` (the downstream task list) and
@@ -266,12 +270,38 @@ def profile_of(path: Path) -> dict:
     }
 
 
+def structure_of(path: Path) -> dict:
+    """The table's columns as the platform lists them, partition columns last."""
+    doc = json.loads(path.read_bytes().decode("utf-8"))
+    tab = doc["table"]
+    partitions = [str(c).lower() for c in tab.get("partition_cols") or (doc.get("overview") or {}).get("partition_cols") or []]
+    schema = []
+    for field in doc.get("fields") or []:
+        name = str(field["name"]).lower()
+        schema.append({"name": name, "type": field.get("type") or "", "comment": clean(field.get("comment") or ""),
+                       "ordinal": len(schema), "partition": name in partitions})
+    for name in partitions:
+        if name not in {c["name"] for c in schema}:
+            schema.append({"name": name, "type": "string", "comment": "", "ordinal": len(schema), "partition": True})
+    return {"table_name": f"{tab['db']}.{tab['table']}", "schema": schema}
+
+
 def main(argv: list[str]) -> int:
+    schema_out = None
+    if "--schema-out" in argv:
+        at = argv.index("--schema-out")
+        if at + 1 >= len(argv):
+            print(__doc__, file=sys.stderr)
+            return 2
+        schema_out = Path(argv[at + 1])
+        argv = argv[:at] + argv[at + 2:]
     if len(argv) != 2:
         print(__doc__, file=sys.stderr)
         return 2
     src, out = Path(argv[0]), Path(argv[1])
     out.mkdir(parents=True, exist_ok=True)
+    if schema_out:
+        schema_out.mkdir(parents=True, exist_ok=True)
     code = 0
     for path in sorted(src.glob(f"*/{PREFIX}*.json")):
         try:
@@ -282,6 +312,10 @@ def main(argv: list[str]) -> int:
             continue
         text = json.dumps(profile, ensure_ascii=False, indent=2) + "\n"
         (out / f"{profile['table']}.json").write_text(text, encoding="utf-8")
+        if schema_out:
+            structure = scrub(structure_of(path))
+            text = json.dumps(structure, ensure_ascii=False, indent=2) + "\n"
+            (schema_out / f"{structure['table_name']}.json").write_text(text, encoding="utf-8")
     return code
 
 

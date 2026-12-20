@@ -55,6 +55,7 @@ ENTRIES: tuple[tuple[str, str, str, str], ...] = (
     ("profile", "从语料生成领域配置的证据、草稿、理由与决定", "S2a（可选）", PROCESS),
     ("candidates.tsv", "有生产任务的表", "S3", PROCESS),
     ("source_candidates.tsv", "源表：只被读、没有任务写它（表名、读它的任务数、读它的任务）", "S3", PROCESS),
+    ("platform_candidates.tsv", "带了表详情时：语料表的全平台下游任务数、维表候选、缺表候选", "S3", PROCESS),
     ("packets", "每张表写作用的材料包 packet.md / packet.json", "S3", PROCESS),
     ("reviews", "当前审读、修订记录（.fixlog.txt）、重写前的旧审读与旧文档（.prior.*）", "S6、S7", PROCESS),
     ("reviews_prev", "被替换下来的审读备份（补审、复审、重写前）", "S4、S6、S8", PROCESS),

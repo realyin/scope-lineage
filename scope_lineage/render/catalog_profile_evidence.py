@@ -67,6 +67,7 @@ def attach_profile_evidence(ontology: Mapping, profiles: Mapping[str, Mapping]) 
         uniqueness = _key_uniqueness(rep, profiles[table])
         if uniqueness:
             evidence["representations"].setdefault(table, {})["key_uniqueness"] = uniqueness
+        evidence["representations"].setdefault(table, {}).update(_platform_facts(profiles[table]))
     joins, unassigned = _platform_joins(catalog, profiles)
     for relation in catalog.relations:
         entry = evidence["relations"].setdefault(relation["id"], {})
@@ -75,8 +76,9 @@ def attach_profile_evidence(ontology: Mapping, profiles: Mapping[str, Mapping]) 
         entry["basis"] = _basis(catalog, relation, entry, evidence["representations"])
     document = {**ontology, "evidence": _ordered_evidence(evidence)}
     for table, entry in evidence["representations"].items():
-        if "key_uniqueness" in entry:
-            document["evidence"]["representations"][table]["key_uniqueness"] = entry["key_uniqueness"]
+        for key in ("key_uniqueness", "platform", "platform_downstream"):
+            if key in entry:
+                document["evidence"]["representations"].setdefault(table, {})[key] = entry[key]
     if unassigned:
         document["evidence"]["relation_pairs_unassigned"] = unassigned
     measured = _code_measurements(ontology, reps, profiles)
@@ -86,6 +88,20 @@ def attach_profile_evidence(ontology: Mapping, profiles: Mapping[str, Mapping]) 
             bindings[key] = {**bindings.get(key, {}), **entry}
         document["evidence"]["bindings"] = dict(sorted(bindings.items()))
     return document
+
+
+def _platform_facts(profile: Mapping) -> dict:
+    """What the platform states about the table: its levels, and the tables its
+    downstream SQL writes (names and task counts only)."""
+    facts: dict = {}
+    platform = profile.get("platform") or {}
+    levels = {k: platform[k] for k in ("sensitive_level", "data_level") if platform.get(k)}
+    if levels:
+        facts["platform"] = levels
+    downstream = (profile.get("usage") or {}).get("downstream_tables") or []
+    if downstream:
+        facts["platform_downstream"] = [{"table": d["table"], "tasks": d["tasks"]} for d in downstream]
+    return facts
 
 
 # ------------------------------------------------------------------ code values
