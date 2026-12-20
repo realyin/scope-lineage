@@ -75,6 +75,7 @@ def _column(table: str, head: dict, rest: dict, corpus) -> dict:
         **({"comment_refs": refs} if refs else {}),
         **rest,
         **corpus.confirmed.values(table, head["name"]),
+        **corpus.confirmed.dictionary(table, head["name"]),
     }
 
 

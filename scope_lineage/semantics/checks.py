@@ -170,7 +170,7 @@ def check_code_values(document: dict, packet: dict, confirmed=None) -> list[dict
     for ci, column in enumerate(document["columns"]):
         name = column["column"]
         comments = "\n".join([_column_comments(packet, name), *headers])
-        confirmed_glossary = confirmed_values(packet, name)
+        confirmed_glossary = {**dictionary_values(packet, name), **confirmed_values(packet, name)}
         owner = confirmed.code_meanings(name) if confirmed else {}
         literals, constant = column_literals(packet, name)
         observation = comparable_values(packet, column, confirmed)
@@ -338,6 +338,21 @@ def confirmed_values(packet: dict, name: str) -> dict[str, str]:
     found: dict[str, str] = {}
     for column in columns:
         for item in column.get("confirmed_values") or []:
+            found.setdefault(str(item["value"]), str(item["meaning"]))
+    return found
+
+
+def dictionary_values(packet: dict, name: str) -> dict[str, str]:
+    """``value -> meaning`` the code dictionary binds to a target column or a column it reads.
+
+    Same order as :func:`confirmed_values`; empty for a glossary built without
+    ``--dictionary``.
+    """
+    target = [c for c in packet["target"]["columns"] if c["name"] == name]
+    columns = target + [column for _, column in _source_columns(packet, name)]
+    found: dict[str, str] = {}
+    for column in columns:
+        for item in column.get("dictionary_values") or []:
             found.setdefault(str(item["value"]), str(item["meaning"]))
     return found
 

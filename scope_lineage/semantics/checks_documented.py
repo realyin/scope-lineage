@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
-from .checks import confirmed_values, result, source_comments
+from .checks import confirmed_values, dictionary_values, result, source_comments
 from .checks_meaning import ASIDE
 from .comment_values import listed_labels, value_labels
 from .names import bare_table
@@ -48,12 +48,14 @@ def check_documented_meaning(
     for ci, column in enumerate(document["columns"]):
         comments = _comments(packet, column["column"])
         confirmed = confirmed_values(packet, column["column"])
+        dictionary = dictionary_values(packet, column["column"])
         for vi, code in enumerate(column.get("code_values") or []):
             if code.get("unconfirmed") or _says_pending(code["meaning"]):
                 at = f"columns[{ci}].code_values[{vi}]"
-                results.append(
-                    _confirmed(at, code, confirmed) or _documented(at, code, comments, sql)
-                )
+                found = _confirmed(at, code, confirmed) or _documented(at, code, comments, sql)
+                if found["status"] == "pass":
+                    found = _in_dictionary(at, code, dictionary) or found
+                results.append(found)
     return results + _qualifiers(document, packet, terms)
 
 
@@ -103,6 +105,22 @@ def _confirmed(at: str, code: dict, confirmed: dict[str, str]) -> dict | None:
     return result("documented_meaning", "fail", at, (
         f"码值 {value!r} 标成了待确认，但字典已确认它的含义（{value} = {meaning}）；"
         f"meaning 写「{meaning}」，sources 写 confirmed，去掉 unconfirmed，并删掉就此提的问题"))
+
+
+def _in_dictionary(at: str, code: dict, dictionary: dict[str, str]) -> dict | None:
+    """A warning for a value the code dictionary explains; None when it does not.
+
+    A warning, not a failure: the binding is the tool's reading of the dictionary by
+    shared values, not the owner's word on this column.
+    """
+    value = str(code["value"]).strip()
+    meaning = dictionary.get(value)
+    if not meaning or PENDING in meaning:
+        return None
+    return result("documented_meaning", "warn", at, (
+        f"码值 {value!r} 标成了待确认，但码值字典给出了含义（{value} = {meaning}）；"
+        f"采用就 meaning 写「{meaning}」、sources 写 dictionary、去掉 unconfirmed；"
+        "不采用就在 watch 写明理由"))
 
 
 def _quoted_in(value: str, sql: str) -> bool:

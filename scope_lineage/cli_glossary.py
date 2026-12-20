@@ -16,6 +16,7 @@ import json
 import sys
 from pathlib import Path
 
+from .render.glossary_dictionary import apply_dictionary
 from .corpus_cache import add_incremental_arguments, open_cache, project_profile
 from .render.glossary import (
     PROFILE_FIELDS_READ,
@@ -66,6 +67,23 @@ def add_glossary_parser(subcommands) -> None:
             "representation tables), accepts the overrides key "
             "concept:<id>.<attribute>=<value>, and asks one form section per concept "
             "attribute instead of one per table. Without it nothing changes"
+        ),
+    )
+    glossary_cmd.add_argument(
+        "--dictionary",
+        help=(
+            "An owner's code dictionary (code-dictionary/1, e.g. written by the ontology "
+            "skill's enum_csv_to_dictionary.py). Optional, and additive: the glossary then "
+            "also publishes dictionary_applied -- which set explains which column, bound "
+            "by shared values, with ties, misses and conflicts listed. No value's meaning "
+            "changes. Without it nothing changes"
+        ),
+    )
+    glossary_cmd.add_argument(
+        "--table-profiles",
+        help=(
+            "A directory of table-profile/1 files. Only read with --dictionary: a "
+            "column's measured values count as known values when binding a set"
         ),
     )
     glossary_cmd.add_argument(
@@ -146,6 +164,9 @@ def run_glossary(args: argparse.Namespace) -> int:
     )
     if isinstance(ontology, int):
         return ontology
+    dictionary = _load_dictionary(args)
+    if isinstance(dictionary, int):
+        return dictionary
     found = _discover_lineage_documents(args.lineage)
     if isinstance(found, int):
         return found
@@ -160,6 +181,8 @@ def run_glossary(args: argparse.Namespace) -> int:
     # are the same facts wherever the task was parsed, which is what lets a second corpus
     # borrow them (``--cache-from``).
     options = [overrides, ontology, args.format, args.template, args.template_top]
+    if dictionary is not None:
+        options.append(dictionary)
     cache = open_cache(args, out_dir, found[1], "glossary", options, fields=[PROFILE_FIELDS_READ])
     try:
         glossary = build_glossary(
@@ -172,12 +195,44 @@ def run_glossary(args: argparse.Namespace) -> int:
     except ValueError as error:
         print(f"{args.lineage}: {error}", file=sys.stderr)
         return 1
+    if dictionary is not None:
+        apply_dictionary(glossary, dictionary[0], dictionary[1])
     chosen = formats(args.format)
     _write(out_dir, glossary, chosen)
     template = _write_template(glossary, args)
     cache.commit([f"glossary.{name}" for name in sorted(chosen)])
     _report(glossary, template, args, loaded.counters() + cache.counters())
     return 0
+
+
+def _load_dictionary(args: argparse.Namespace):
+    """``(dictionary, [profiles])`` for --dictionary, None without it, or the exit code."""
+    from .semantics.packet_profile import ProfileError, load_table_profiles
+    from .semantics.schema import schema_errors
+
+    path = getattr(args, "dictionary", None)
+    if getattr(args, "table_profiles", None) and not path:
+        print("--table-profiles is only read with --dictionary", file=sys.stderr)
+        return 2
+    if not path:
+        return None
+    document = load_overrides(path, "--dictionary", "a code dictionary")
+    if isinstance(document, int):
+        return document
+    errors = schema_errors(document, "code-dictionary/1")
+    if errors:
+        for error in errors[:5]:
+            print(f"{path}: {error['at'] or '(document)'}: {error['message']}", file=sys.stderr)
+        return 2
+    profiles: list[dict] = []
+    if getattr(args, "table_profiles", None):
+        try:
+            loaded = load_table_profiles(args.table_profiles)
+        except ProfileError as error:
+            print(str(error), file=sys.stderr)
+            return 2
+        profiles = [loaded[table] for table in sorted(loaded)]
+    return document, profiles
 
 
 def _profiles(documents, cache) -> list[dict]:
@@ -226,6 +281,14 @@ def _report(
             f"(concept overrides applied_to="
             f"{sum(item['applied_to'] for item in applied['concept_expansions'])}, "
             f"unmatched={len(applied['concept_unmatched'])})"
+        )
+    if "dictionary_applied" in glossary:
+        summary = glossary["dictionary_applied"]["summary"]
+        print(
+            f"Code dictionary: bound {summary['bound']} column(s), ambiguous "
+            f"{summary['ambiguous']}, unbound {summary['unbound']}, name only "
+            f"{summary['name_only']}; conflicts with the owner {summary['conflicts']}, "
+            f"families {summary['families']}"
         )
     if template is not None:
         print(
