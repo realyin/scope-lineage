@@ -295,7 +295,7 @@ def _code_columns(run, profiles, catalog: _Catalog, ontology: Mapping, meanings:
     codeable, unlisted, multi = [], [], []
     for table in run:
         profile = profiles.get(table)
-        if not profile or (profile.get("probe") or {}).get("status") != "ok":
+        if not profile or (profile.get("probe") or {}).get("status") == "empty":
             continue
         partitions = {str(c).lower() for c in profile["platform"].get("partition_columns") or []}
         bindings = {b["column"].lower(): b for b in (catalog.reps.get(table) or {}).get("bindings") or []}

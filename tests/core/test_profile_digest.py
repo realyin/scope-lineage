@@ -124,6 +124,12 @@ def test_columns_whose_every_value_was_seen_and_values_a_code_set_does_not_list(
     assert multi == {"column": f"{LOAN}.func_cd", "delimiter": "|", "values": 2, "pieces": 4, "pieces_known": 3}
 
 
+def test_a_partial_probe_still_lists_its_columns() -> None:
+    loan = _profile(LOAN, columns=[_codes("channel_type", [("APP", 60)])])
+    loan["probe"]["status"] = "partial"
+    assert [c["column"] for c in _digest([loan])["codeable_columns"]] == [f"{LOAN}.channel_type"]
+
+
 def test_the_dictionary_and_the_glossary_add_meanings_families_and_definitions() -> None:
     glossary = {"dictionary_applied": {
         "bound": [{"column_ref": f"{LOAN}.channel_type", "set": {"group": "7", "layer": "dwd", "name": "渠道类型"},
