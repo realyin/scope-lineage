@@ -1,0 +1,71 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "code-dictionary/1",
+  "description": "An owner's code dictionary: named sets of stored values and what each means, not tied to a table or column. Sets in the same group at different layers describe one business category. Rows that state a condition rather than a stored value are kept apart as definitions.",
+  "type": "object",
+  "required": ["doc_format", "source", "sets", "definitions"],
+  "additionalProperties": false,
+  "properties": {
+    "doc_format": {"const": "code-dictionary/1"},
+    "source": {
+      "type": "object",
+      "required": ["file", "sha256"],
+      "additionalProperties": false,
+      "properties": {
+        "file": {"type": "string"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "rows": {"type": "integer", "minimum": 0},
+        "blank_value_rows": {"type": "integer", "minimum": 0},
+        "duplicate_rows": {"type": "integer", "minimum": 0}
+      }
+    },
+    "sets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["group", "layer", "name", "values"],
+        "additionalProperties": false,
+        "properties": {
+          "group": {"type": "string", "description": "The dictionary's own grouping key; one group may hold a set per layer"},
+          "layer": {"type": "string"},
+          "name": {"type": "string", "description": "The category name, as the owner wrote it"},
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["value"],
+              "additionalProperties": false,
+              "properties": {
+                "value": {"type": "string"},
+                "meaning": {"type": "string"},
+                "other_meanings": {"type": "array", "items": {"type": "string"}, "description": "Further meanings the dictionary gives the same value in this set"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "definitions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["group", "layer", "name", "conditions"],
+        "additionalProperties": false,
+        "properties": {
+          "group": {"type": "string"},
+          "layer": {"type": "string"},
+          "name": {"type": "string"},
+          "conditions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["text"],
+              "additionalProperties": false,
+              "properties": {"text": {"type": "string"}, "meaning": {"type": "string"}}
+            }
+          }
+        }
+      }
+    }
+  }
+}
