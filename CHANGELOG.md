@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.33.0
+- **Upgrading: re-parse Hive scripts.** Lineage of scripts that use `USE db`, `SET var = value`, Hive control
+  statements, a scheduler expression in a table name or the two-argument `last_value` / `first_value` changes: table
+  names gain the `USE` database, `SET` variables resolve, statements that were unsupported are ignored or modelled.
+  Rebuild what was made from those lineages and re-stamp the documents that turn `packet_stale`. Other scripts parse
+  as before.
 - **Changed (task lineage): Hive scripts parse more completely.** After `USE db`, unqualified relation names in later
   statements are qualified with that database, so a table written and read under the same `USE` connects; outputs of
   scripts that use `USE` therefore name such tables `db.t` instead of `t`. Spark temporary views and cached relations
@@ -10,6 +15,7 @@
   lower-cased), and its dots no longer split the name; `ADD JAR`, `CREATE [TEMPORARY] FUNCTION`, `MSCK`, `ANALYZE`, `RESET` and
   `ALTER TABLE ... ADD PARTITION` are ignored control statements; `ALTER TABLE ... DROP PARTITION` is a `row_mutation`;
   the legacy two-argument `last_value` / `first_value` parses (warning `hive_window_arguments_normalized_for_parse`).
+- **Docs:** the input formats describe `table_detail_to_profile.py --schema-out`.
 
 ## 0.32.0
 - **Upgrading: nothing to rebuild.** Platform table details (`table-profile/1`, from
