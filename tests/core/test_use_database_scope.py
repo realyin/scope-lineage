@@ -87,3 +87,46 @@ def test_use_qualifies_complex_parameter_table_after_drop_if_exists() -> None:
     assert statements["stmt:002"]["target_table"] == expected
     assert statements["stmt:003"]["target_table"] == expected
     assert result.statement_lineage["stmt:004"]["source_tables"] == [expected]
+
+
+def test_use_does_not_qualify_a_temporary_view_across_a_database_switch() -> None:
+    # Spark temporary views belong to no database: `USE` neither qualifies the view a
+    # script creates nor the later read of it, even after the session switches database.
+    sql = (
+        "USE a; "
+        "CREATE TEMPORARY VIEW v AS SELECT id FROM db.src; "
+        "USE b; "
+        "INSERT OVERWRITE TABLE db.tgt SELECT id FROM v;"
+    )
+    result = _parse(sql)
+
+    assert result.statement_lineage["stmt:002"]["target_table"] == "v"
+    assert result.statement_lineage["stmt:004"]["source_tables"] == ["v"]
+    target = next(item for item in result.end_to_end_lineage if item["table"] == "db.tgt")
+    assert target["value_sources"][0]["source_state"] == "state:v:001"
+
+
+def test_use_does_not_qualify_a_cached_relation() -> None:
+    sql = (
+        "USE a; "
+        "CACHE TABLE c AS SELECT id FROM db.src; "
+        "INSERT OVERWRITE TABLE db.tgt SELECT id FROM c;"
+    )
+    result = _parse(sql)
+
+    assert result.statement_lineage["stmt:003"]["source_tables"] == ["c"]
+
+
+def test_use_still_qualifies_a_table_that_only_shares_a_name_with_a_later_view() -> None:
+    # The view does not exist yet when the first INSERT runs, so `t` there is a table in
+    # the current database.
+    sql = (
+        "USE a; "
+        "INSERT OVERWRITE TABLE db.tgt SELECT id FROM t; "
+        "CREATE TEMPORARY VIEW t AS SELECT id FROM db.src; "
+        "INSERT OVERWRITE TABLE db.tgt SELECT id FROM t;"
+    )
+    result = _parse(sql)
+
+    assert result.statement_lineage["stmt:002"]["source_tables"] == ["a.t"]
+    assert result.statement_lineage["stmt:004"]["source_tables"] == ["t"]

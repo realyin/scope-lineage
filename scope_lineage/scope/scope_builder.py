@@ -13,7 +13,7 @@ from sqlglot import ErrorLevel, exp
 from sqlglot.errors import ParseError
 
 from .ctas_missing_as import repair_ctas_missing_as
-from .hive_control_statements import is_hive_control_statement
+from .hive_control_statements import is_hive_control_statement, is_partition_drop
 from .hive_variables import substitute_hive_variables
 from .hive_window_functions import repair_two_arg_window_functions
 from .session_settings import (
@@ -112,6 +112,8 @@ def _statement_kind_label(tree) -> str:
 def _statement_category(statement_kind: str, tree=None) -> str:
     if tree is not None and is_hive_control_statement(tree):
         return "control_statement"
+    if tree is not None and is_partition_drop(tree):
+        return "row_mutation"
     if statement_kind in {"DELETE", "UPDATE", "TRUNCATETABLE"}:
         return "row_mutation"
     if statement_kind in {"SET", "USE"}:

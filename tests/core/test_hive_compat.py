@@ -109,3 +109,27 @@ def test_hive_variable_substitution_leaves_unrelated_parameters_alone() -> None:
     assert names == ("db",)
     assert "FROM mart.t" in sql
     assert "${clock.format(\"yyyyMMdd\")}" in sql
+
+
+def _categories(sql: str) -> list[str]:
+    result = parse_task_lineage(sql, task_name="t", schema={"db.src": ["id"], "db.tgt": ["id"]})
+    return [statement["category"] for statement in result.statements]
+
+
+def test_drop_partition_is_a_row_mutation_not_a_control_statement() -> None:
+    # Dropping a partition deletes rows, like TRUNCATE; it must not be ignored as
+    # lineage-free session metadata.
+    for drop in (
+        "ALTER TABLE db.src DROP PARTITION (d='2026-01-01')",
+        "ALTER TABLE db.src DROP IF EXISTS PARTITION (d='2026-01-01')",
+    ):
+        categories = _categories(f"{drop}; INSERT OVERWRITE TABLE db.tgt SELECT id FROM db.src;")
+        assert categories[0] == "row_mutation", drop
+
+
+def test_partition_words_inside_a_literal_do_not_make_an_alter_a_control_statement() -> None:
+    categories = _categories(
+        "ALTER TABLE db.src SET TBLPROPERTIES ('note'='add partition daily'); "
+        "INSERT OVERWRITE TABLE db.tgt SELECT id FROM db.src;"
+    )
+    assert categories[0] == "unsupported_statement"
