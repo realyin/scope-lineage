@@ -106,3 +106,113 @@ def test_sentinel_a_whole_part_parameter_is_reported_as_before() -> None:
 
     assert coverage["unbound_parameter_tables"] == ["${src_db}.src"]
     assert coverage["missing_tables"] == ["db.missing"]
+
+
+# -- scheduler expressions inside a name (complex ${...}) ------------------
+
+COMPLEX_SQL = (
+    'CREATE TABLE tmp_x${clock.format("yyyyMMdd")} AS SELECT a.id FROM db.src a; '
+    'INSERT OVERWRITE TABLE db.tgt SELECT id FROM tmp_x${clock.format("yyyyMMdd")}'
+)
+
+
+def test_complex_parameter_in_a_table_name_keeps_one_state_and_strict_parse() -> None:
+    result = _parse(COMPLEX_SQL, schema={"db.tgt": ["id"], "db.src": ["id"]})
+
+    assert result.syntax_status == "strict_ok"
+    assert "syntax_recovered" not in result.analysis_status["blocking_reasons"]
+    assert set(result.final_table_states) == {
+        "db.tgt",
+        'tmp_x${clock.format("yyyymmdd")}',
+    }
+    first = result.statement_lineage["stmt:001"]
+    second = result.statement_lineage["stmt:002"]
+    assert first["target_table"] == 'tmp_x${clock.format("yyyymmdd")}'
+    assert second["source_tables"] == ['tmp_x${clock.format("yyyymmdd")}']
+    gaps = [
+        gap for gap in result.diagnostics["lineage_fact_gaps"]
+        if gap["gap_type"] == "table_name_parameter_unbound"
+    ]
+    assert {gap["table"] for gap in gaps} == {'tmp_x${clock.format("yyyymmdd")}'}
+    target = next(
+        item for item in result.end_to_end_lineage if item["table"] == "db.tgt"
+    )
+    assert target["value_sources"] == [
+        {
+            "source_kind": "physical_field",
+            "table": 'tmp_x${clock.format("yyyymmdd")}',
+            "column": "id",
+            "transform": "DIRECT",
+            "source_state": 'state:tmp_x${clock.format("yyyymmdd")}:001',
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "written, quoted_name, name",
+    [
+        (
+            'db.${clock.format("yyyyMMdd")}_src',
+            'db.`${clock.format("yyyyMMdd")}_src`',
+            '${clock.format("yyyyMMdd")}_src',
+        ),
+        (
+            'db.a_${clock.addDays(-1).format("yyyyMMdd")}_b',
+            'db.`a_${clock.addDays(-1).format("yyyyMMdd")}_b`',
+            'a_${clock.addDays(-1).format("yyyyMMdd")}_b',
+        ),
+        (
+            'tmp_${p}${q}_x',
+            '`tmp_${p}${q}_x`',
+            'tmp_${p}${q}_x',
+        ),
+    ],
+)
+def test_complex_parameters_are_quoted_with_their_name(
+    written: str, quoted_name: str, name: str
+) -> None:
+    sql, names = quote_spliced_parameters(f"SELECT x FROM {written} a")
+
+    assert sql == f"SELECT x FROM {quoted_name} a"
+    assert names == (name,)
+
+
+@pytest.mark.parametrize(
+    "written, quoted_name, name",
+    [
+        (
+            'tmp_x${clock.format("yyyyMMdd")}',
+            '`tmp_x${clock.format("yyyyMMdd")}`',
+            'tmp_x${clock.format("yyyyMMdd")}',
+        ),
+        (
+            'db.src_${clock.format("yyyyMMdd")}',
+            'db.`src_${clock.format("yyyyMMdd")}`',
+            'src_${clock.format("yyyyMMdd")}',
+        ),
+    ],
+)
+def test_complex_parameter_after_ddl_modifiers_is_quoted(
+    written: str, quoted_name: str, name: str
+) -> None:
+    for prefix in ("DROP TABLE IF EXISTS ", "CREATE TABLE IF NOT EXISTS "):
+        sql, names = quote_spliced_parameters(f"{prefix}{written};")
+        assert sql == f"{prefix}{quoted_name};"
+        assert names == (name,)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # A whole-part parameter already parses; leave it alone.
+        "SELECT x FROM ${db}.t a",
+        # Parameters inside literals, comments, and value expressions are not names.
+        """SELECT x FROM db.t WHERE dt = '${clock.format("yyyyMMdd")}'""",
+        """SELECT x FROM db.t WHERE dt = ${clock.format("yyyyMMdd")}01""",
+        """SELECT x FROM db.t -- db.x${clock.format("yyyyMMdd")}\n""",
+        # Already quoted.
+        """SELECT x FROM db.`x${clock.format("yyyyMMdd")}` a""",
+    ],
+)
+def test_complex_parameter_outside_a_name_is_untouched(sql: str) -> None:
+    assert quote_spliced_parameters(sql) == (sql, ())

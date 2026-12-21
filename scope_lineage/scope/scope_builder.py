@@ -13,6 +13,9 @@ from sqlglot import ErrorLevel, exp
 from sqlglot.errors import ParseError
 
 from .ctas_missing_as import repair_ctas_missing_as
+from .hive_control_statements import is_hive_control_statement
+from .hive_variables import substitute_hive_variables
+from .hive_window_functions import repair_two_arg_window_functions
 from .session_settings import (
     DEFAULT_QUOTED_REGEX_COLUMN_NAMES,
     quoted_regex_column_names_setting,
@@ -106,7 +109,9 @@ def _statement_kind_label(tree) -> str:
     return type(tree).__name__.upper()
 
 
-def _statement_category(statement_kind: str) -> str:
+def _statement_category(statement_kind: str, tree=None) -> str:
+    if tree is not None and is_hive_control_statement(tree):
+        return "control_statement"
     if statement_kind in {"DELETE", "UPDATE", "TRUNCATETABLE"}:
         return "row_mutation"
     if statement_kind in {"SET", "USE"}:
@@ -130,6 +135,8 @@ def _collect_insert_trees(
     rather than published here, because whether a comment may be published at all is the
     caller's flag to apply.
     """
+    sql, _ = substitute_hive_variables(sql)
+    sql, _ = repair_two_arg_window_functions(sql)
     sql, _ = repair_keyword_identifiers(
         repair_ctas_missing_as(_normalize_directory_insert_sql(sql))[0]
     )
@@ -178,7 +185,7 @@ def _collect_insert_trees(
         if not write_trees:
             leading_statements.append(tree)
         statement_kind = _statement_kind_label(tree)
-        category = _statement_category(statement_kind)
+        category = _statement_category(statement_kind, tree)
         skipped.append({
             "statement_id": f"stmt:{statement_index + 1:03d}",
             # The task document has always carried this (task_lineage.py). Without it,
@@ -227,7 +234,11 @@ def _is_ctas(tree: exp.Expression) -> bool:
 
 
 def _is_create_as_select(tree: exp.Expression) -> bool:
-    return isinstance(tree, exp.Create) and tree.expression is not None
+    if not isinstance(tree, exp.Create) or tree.expression is None:
+        return False
+    # CREATE FUNCTION carries the implementation literal in `expression`; it defines a
+    # callable, not a relation, and must not be treated as CTAS.
+    return str(tree.args.get("kind") or "").strip().upper() != "FUNCTION"
 
 
 def _is_session_scoped_relation(tree: exp.Expression) -> bool:
@@ -360,6 +371,8 @@ def _syntax_status(sql: str) -> tuple[str, list[dict]]:
     A strict parse answers the one question the lenient parse cannot: was anything repaired?
     It only classifies; the lenient AST is still what gets used, so no lineage is lost.
     """
+    sql, _ = substitute_hive_variables(sql)
+    sql, _ = repair_two_arg_window_functions(sql)
     normalized, _ = repair_keyword_identifiers(
         repair_ctas_missing_as(_normalize_directory_insert_sql(sql))[0]
     )

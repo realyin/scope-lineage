@@ -1,11 +1,13 @@
 """Quote a name with a run parameter spliced into it, so the name parses as one identifier.
 
 A scheduler parameter may fill a whole name part (``${db}.t``) or sit inside one
-(``db.src_${region}``, ``db.${p}_src``). sqlglot parses the first shape as a ``Parameter``
-part. The second it tokenizes as the word ``src_`` followed by a parameter, which its
-grammar cannot place: the strict parse fails, and the lenient parse drops the parameter
-and the tokens after it up to the next clause it recognises -- the table becomes
-``db.src_`` (reported as missing metadata) and a JOIN that follows disappears.
+(``db.src_${region}``, ``db.${p}_src``, ``tmp_x${clock.format("yyyyMMdd")}``). sqlglot
+parses the first shape as a ``Parameter`` part. The second it tokenizes as the word
+``src_`` followed by a parameter, which its grammar cannot place: the strict parse fails,
+and the lenient parse drops the parameter and the tokens after it up to the next clause
+it recognises -- the table becomes ``db.src_`` (reported as missing metadata) and a JOIN
+that follows disappears. A parameter may be a balanced expression, not only a plain
+``${name}``; the whole group stays one piece.
 
 The repair runs on the **token stream**, so a ``${...}`` inside a string literal or a
 comment is never touched (the tokenizer strips both). A spliced name is a run of tokens
@@ -35,7 +37,6 @@ from ._constants import DIALECT
 __all__ = ["quote_spliced_parameters"]
 
 _WORD = re.compile(r"^\w+$")
-_PARAMETER_NAME = re.compile(r"^\w+$")
 # What a bare (undotted) relation name follows.
 _RELATION_KEYWORDS = frozenset({
     TokenType.FROM, TokenType.JOIN, TokenType.TABLE, TokenType.INTO, TokenType.VIEW,
@@ -43,20 +44,36 @@ _RELATION_KEYWORDS = frozenset({
 
 
 def _parameter_at(tokens: list[Token], index: int) -> int:
-    """The index past a ``${name}`` group written without gaps starting at ``index``, else -1."""
-    if index + 4 > len(tokens):
+    """The index past a ``${...}`` group starting at ``index``, else -1.
+
+    Scheduler parameters are not limited to ``${name}``: a template may splice a
+    function-like expression into a name (``tmp_x${clock.format("yyyyMMdd")}``).
+    Match the balanced brace group on the token stream, so whitespace and string
+    tokens inside the expression are kept inside one parameter piece.
+    """
+    if index + 2 > len(tokens):
         return -1
-    dollar, brace, name, close = tokens[index : index + 4]
+    dollar, brace = tokens[index], tokens[index + 1]
     if (
-        dollar.token_type == TokenType.PARAMETER
-        and brace.token_type == TokenType.L_BRACE
-        and close.token_type == TokenType.R_BRACE
-        and _PARAMETER_NAME.match(name.text)
-        and dollar.end + 1 == brace.start
-        and brace.end + 1 == name.start
-        and name.end + 1 == close.start
+        dollar.token_type != TokenType.PARAMETER
+        or brace.token_type != TokenType.L_BRACE
+        or dollar.end + 1 != brace.start
     ):
-        return index + 4
+        return -1
+    depth = 1
+    has_content = False
+    cursor = index + 2
+    while cursor < len(tokens):
+        token = tokens[cursor]
+        if token.token_type == TokenType.L_BRACE:
+            depth += 1
+        elif token.token_type == TokenType.R_BRACE:
+            depth -= 1
+            if depth == 0:
+                return cursor + 1 if has_content else -1
+        else:
+            has_content = True
+        cursor += 1
     return -1
 
 
@@ -90,7 +107,18 @@ def _names_a_relation(tokens: list[Token], start: int, end: int) -> bool:
         return True
     if after is not None and after.token_type == TokenType.DOT and tokens[end - 1].end + 1 == after.start:
         return True
-    return before is not None and before.token_type in _RELATION_KEYWORDS
+    # Skip DDL modifiers between the relation keyword and the name:
+    # DROP TABLE IF EXISTS <name>, CREATE TABLE IF NOT EXISTS <name>, ...
+    cursor = start - 1
+    while cursor >= 0:
+        token = tokens[cursor]
+        if token.token_type in (TokenType.NOT, TokenType.EXISTS, TokenType.TEMPORARY) or (
+            token.text.lower() in ("if", "temp")
+        ):
+            cursor -= 1
+            continue
+        break
+    return cursor >= 0 and tokens[cursor].token_type in _RELATION_KEYWORDS
 
 
 def _spliced_runs(tokens: list[Token]) -> list[tuple[int, int]]:
