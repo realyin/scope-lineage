@@ -7,18 +7,19 @@ turns an otherwise parseable script into a partial/failed task and emits warning
 have nothing to do with lineage.
 
 Only statements with no relation-lineage effect belong here.  Writes, schema-changing
-ALTERs (rename/add/drop column) and relation drops stay on their existing paths.
+ALTERs (rename/add/drop column) and relation drops stay on their existing paths, and so
+does ``ALTER TABLE ... DROP PARTITION``: it deletes rows, so it is a row mutation
+(:func:`is_partition_drop`), like ``TRUNCATE``.
+
+ALTERs are judged on their parsed actions, never on the statement text, so the words
+"add partition" inside a property value do not make an ALTER lineage-free.
 """
 
 from __future__ import annotations
 
-import re
-
 from sqlglot import exp
 
-from ._constants import DIALECT
-
-__all__ = ["is_hive_control_statement"]
+__all__ = ["is_hive_control_statement", "is_partition_drop"]
 
 _CONTROL_COMMANDS = (
     "ADD JAR",
@@ -33,10 +34,21 @@ _CONTROL_COMMANDS = (
     "RESET",
 )
 
-_PARTITION_ALTER = re.compile(
-    r"(?is)\b(?:ADD|DROP)\s+(?:IF\s+NOT\s+EXISTS\s+)?PARTITIONS?\b"
-    r"|\bRECOVER\s+PARTITIONS\b"
-)
+# Looked up by name: an older sqlglot without the node simply never matches.
+_ADD_PARTITION = getattr(exp, "AddPartition", None)
+_DROP_PARTITION = getattr(exp, "DropPartition", None)
+
+
+def _alter_actions_are(tree: exp.Expression, node_type) -> bool:
+    if node_type is None or not isinstance(tree, exp.Alter):
+        return False
+    actions = tree.args.get("actions") or []
+    return bool(actions) and all(isinstance(action, node_type) for action in actions)
+
+
+def is_partition_drop(tree: exp.Expression) -> bool:
+    """Whether ``tree`` is ``ALTER TABLE ... DROP [IF EXISTS] PARTITION ...``."""
+    return _alter_actions_are(tree, _DROP_PARTITION)
 
 
 def is_hive_control_statement(tree: exp.Expression) -> bool:
@@ -51,5 +63,5 @@ def is_hive_control_statement(tree: exp.Expression) -> bool:
     if isinstance(tree, exp.Analyze):
         return True
     if isinstance(tree, exp.Alter):
-        return bool(_PARTITION_ALTER.search(tree.sql(dialect=DIALECT)))
+        return _alter_actions_are(tree, _ADD_PARTITION)
     return False

@@ -25,7 +25,6 @@ scope and render layers can all use it without a new dependency edge.
 from __future__ import annotations
 
 import os
-import re
 from typing import Iterable, Mapping, Optional, Sequence
 
 CATALOG_PREFIXES_ENV = "SCOPE_LINEAGE_CATALOG_PREFIXES"
@@ -34,9 +33,66 @@ CATALOG_PREFIXES_ENV = "SCOPE_LINEAGE_CATALOG_PREFIXES"
 # callers opt in through the environment variable above.
 DEFAULT_CATALOG_PREFIXES: tuple[str, ...] = ()
 
-# An unbound run parameter (``${name}``) is a template slot, not an identifier: its
-# spelling is what the run binds, so it keeps its case.
-_PARAMETER = re.compile(r"\$\{\w+\}")
+# An unbound run parameter is a template slot, not an identifier: its spelling is what
+# the run binds, so it keeps its case. A slot is a plain ``${name}`` or a scheduler
+# expression such as ``${clock.format("yyyyMMdd")}``, whose dots are not name separators.
+
+
+def parameter_spans(text: str) -> list[tuple[int, int]]:
+    """``(start, end)`` of each complete ``${...}`` slot in ``text``, in order.
+
+    Braces are balanced and quoted text inside the slot is skipped, so a ``}`` inside
+    ``"..."`` does not close it. An unterminated ``${`` ends the scan: it is no slot.
+    """
+    spans: list[tuple[int, int]] = []
+    cursor = 0
+    while True:
+        start = text.find("${", cursor)
+        if start < 0:
+            return spans
+        depth = 1
+        quote: Optional[str] = None
+        escaped = False
+        end = start + 2
+        while end < len(text):
+            ch = text[end]
+            if quote is not None:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == quote:
+                    quote = None
+            elif ch in ("'", '"'):
+                quote = ch
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            end += 1
+        if end >= len(text):
+            return spans
+        spans.append((start, end + 1))
+        cursor = end + 1
+
+
+def _split_name(text: str) -> list[str]:
+    """``text`` split at the dots outside its parameter slots."""
+    parts: list[str] = []
+    position = 0
+    spans = parameter_spans(text)
+    slot = 0
+    for index, ch in enumerate(text):
+        while slot < len(spans) and spans[slot][1] <= index:
+            slot += 1
+        inside = slot < len(spans) and spans[slot][0] <= index < spans[slot][1]
+        if ch == "." and not inside:
+            parts.append(text[position:index])
+            position = index + 1
+    parts.append(text[position:])
+    return parts
 
 
 def catalog_prefixes() -> frozenset:
@@ -54,15 +110,14 @@ def catalog_prefixes() -> frozenset:
 
 def _segment(part: str) -> str:
     part = part.strip().strip("`").strip()
-    if _PARAMETER.search(part):
-        # Lower-case around the slots, never inside them.
-        pieces = _PARAMETER.split(part)
-        slots = _PARAMETER.findall(part)
-        out = pieces[0].lower()
-        for slot, rest in zip(slots, pieces[1:]):
-            out += slot + rest.lower()
-        return out
-    return part.lower()
+    # Lower-case around the slots, never inside them.
+    out, position = [], 0
+    for start, end in parameter_spans(part):
+        out.append(part[position:start].lower())
+        out.append(part[start:end])
+        position = end
+    out.append(part[position:].lower())
+    return "".join(out)
 
 
 def strip_catalog_prefix(value: str) -> str:
@@ -72,7 +127,7 @@ def strip_catalog_prefix(value: str) -> str:
     normalization. The catalog test itself ignores quotes and case, so
     ``SPARK_CATALOG.mart.y`` loses its catalog the way ``spark_catalog.mart.y`` does.
     """
-    parts = [part for part in str(value or "").split(".") if part]
+    parts = [part for part in _split_name(str(value or "")) if part]
     if len(parts) >= 3 and _segment(parts[0]) in catalog_prefixes():
         parts = parts[1:]
     return ".".join(parts)
@@ -84,7 +139,7 @@ def canonical_table_name(name: object) -> str:
     ``\\`ODS\\`.\\`Orders\\``` -> ``ods.orders``; ``SPARK_CATALOG.mart.y`` -> ``mart.y``
     when ``spark_catalog`` is configured, kept whole when it is not.
     """
-    parts = [_segment(part) for part in str(name or "").strip().split(".")]
+    parts = [_segment(part) for part in _split_name(str(name or "").strip())]
     parts = [part for part in parts if part]
     if len(parts) >= 3 and parts[0] in catalog_prefixes():
         parts = parts[1:]

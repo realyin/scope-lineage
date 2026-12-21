@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+- **Changed (task lineage): Hive scripts parse more completely.** After `USE db`, unqualified relation names in later
+  statements are qualified with that database, so a table written and read under the same `USE` connects; outputs of
+  scripts that use `USE` therefore name such tables `db.t` instead of `t`. Spark temporary views and cached relations
+  stay unqualified, since they belong to no database. `SET var = value` is substituted into later `${var}`
+  (warning `hive_variables_substituted`); a balanced scheduler expression such as `${clock.format("yyyyMMdd")}` spliced
+  into a name is one parameter and keeps its case in table names (`MM` and `mm` differ; the letters around it are still
+  lower-cased), and its dots no longer split the name; `ADD JAR`, `CREATE [TEMPORARY] FUNCTION`, `MSCK`, `ANALYZE`, `RESET` and
+  `ALTER TABLE ... ADD PARTITION` are ignored control statements; `ALTER TABLE ... DROP PARTITION` is a `row_mutation`;
+  the legacy two-argument `last_value` / `first_value` parses (warning `hive_window_arguments_normalized_for_parse`).
+
 ## 0.32.0
 - **Upgrading: nothing to rebuild.** Platform table details (`table-profile/1`, from
   `scripts/table_detail_to_profile.py`) and an owner's code dictionary (`code-dictionary/1`, from

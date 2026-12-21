@@ -13,7 +13,7 @@ from sqlglot import ErrorLevel, exp
 from sqlglot.errors import ParseError
 
 from .ctas_missing_as import repair_ctas_missing_as
-from .hive_control_statements import is_hive_control_statement
+from .hive_control_statements import is_hive_control_statement, is_partition_drop
 from .hive_variables import substitute_hive_variables
 from .hive_window_functions import repair_two_arg_window_functions
 from .session_settings import (
@@ -112,6 +112,8 @@ def _statement_kind_label(tree) -> str:
 def _statement_category(statement_kind: str, tree=None) -> str:
     if tree is not None and is_hive_control_statement(tree):
         return "control_statement"
+    if tree is not None and is_partition_drop(tree):
+        return "row_mutation"
     if statement_kind in {"DELETE", "UPDATE", "TRUNCATETABLE"}:
         return "row_mutation"
     if statement_kind in {"SET", "USE"}:
@@ -873,6 +875,14 @@ def _qualify_ast(ast: exp.Expression, schema: dict | None = None) -> tuple[exp.E
     # A named window's columns live in the WINDOW clause, not under ``OVER w``; inline
     # them first so every window rule downstream sees one self-contained node (1.6).
     inline_named_windows(ast)
+    # A relation name holding a run parameter keeps its spelling: Spark folds identifier
+    # case even when quoted, but ``${clock.format("yyyyMMdd")}`` is a template the
+    # scheduler binds as written, where MM (month) and mm (minute) differ. Only the slot
+    # must keep its case; the letters around it are lower-cased by the table identity.
+    for table in ast.find_all(exp.Table):
+        for part in (table.this, table.args.get("db"), table.args.get("catalog")):
+            if isinstance(part, exp.Identifier) and "${" in part.name:
+                part.meta["case_sensitive"] = True
     # ``qualify`` assigns generated aliases (usually ``_col_N``) to anonymous
     # expressions. Preserve whether an alias existed in the source SQL so the
     # projection resolver can recover a sole referenced field without confusing

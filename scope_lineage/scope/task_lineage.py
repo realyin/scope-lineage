@@ -395,8 +395,16 @@ def _apply_use_database(trees: list) -> None:
     two different table states, and ``source_state`` cannot connect them. ``USE``
     itself stays an ignored control statement; only later statements inherit the db.
     CTE references (which are also ``exp.Table`` nodes) must stay unqualified.
+
+    Spark temporary views and cached relations belong to no database either: ``USE``
+    does not move them, so qualifying them would name a table that does not exist and,
+    after a second ``USE``, split one view into a write under one database and a read
+    under another. From the statement that defines one, its unqualified name stays
+    unqualified. A Hive ``CREATE TEMPORARY TABLE`` does live in the current database,
+    so it is qualified like any other table.
     """
     current_db: str | None = None
+    session_views: set[str] = set()
     for tree in trees:
         if tree is None:
             continue
@@ -404,15 +412,43 @@ def _apply_use_database(trees: list) -> None:
             if tree.args.get("kind") is None and isinstance(tree.this, exp.Table):
                 current_db = _qualified_table(tree.this)
             continue
+        view = _defined_session_view(tree)
+        if view is not None:
+            session_views.add(view)
         if not current_db:
             continue
         cte_names = {cte.alias_or_name.lower() for cte in tree.find_all(exp.CTE)}
         for table in tree.find_all(exp.Table):
             if table.args.get("db") is not None or table.args.get("catalog") is not None:
                 continue
-            if table.name.lower() in cte_names:
+            if table.name.lower() in cte_names or table.name.lower() in session_views:
                 continue
             table.set("db", exp.to_identifier(current_db))
+
+
+def _defined_session_view(tree: exp.Expression) -> str | None:
+    """The lower-cased name of the database-less view ``tree`` defines, if it defines one.
+
+    ``CACHE [LAZY] TABLE name`` and ``CREATE [GLOBAL] TEMPORARY VIEW name``; only an
+    unqualified name counts, since a qualified one already says where it lives.
+    """
+    if isinstance(tree, exp.Cache):
+        target = tree.this
+    elif (
+        isinstance(tree, exp.Create)
+        and str(tree.args.get("kind") or "").upper() == "VIEW"
+        and tree.args.get("properties") is not None
+        and any(
+            isinstance(prop, exp.TemporaryProperty)
+            for prop in tree.args["properties"].expressions
+        )
+    ):
+        target = tree.this.this if isinstance(tree.this, exp.Schema) else tree.this
+    else:
+        return None
+    if not isinstance(target, exp.Table) or target.args.get("db") is not None:
+        return None
+    return target.name.lower() or None
 
 
 def _parse_script_trees(
