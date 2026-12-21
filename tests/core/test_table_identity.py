@@ -336,3 +336,29 @@ def test_the_skill_query_script_s_suffix_rule_is_the_package_s():
         if module._same_table(left, right) != same_table(left, right)
     ]
     assert disagree == []
+
+
+def test_a_scheduler_expression_keeps_its_case_and_its_dots():
+    # The dots inside the slot are not name separators, and the letters inside it are what
+    # the scheduler binds: yyyyMMdd is a month, yyyymmdd minutes.
+    assert (
+        canonical_table_name('TMP.X_${clock.format("yyyyMMdd")}')
+        == 'tmp.x_${clock.format("yyyyMMdd")}'
+    )
+    assert (
+        canonical_table_name('Db.A_${clock.addDays(-1).format("yyyyMMdd")}_B')
+        == 'db.a_${clock.addDays(-1).format("yyyyMMdd")}_b'
+    )
+
+
+def test_dots_inside_a_slot_do_not_make_a_catalog(monkeypatch):
+    monkeypatch.setenv("SCOPE_LINEAGE_CATALOG_PREFIXES", "tmp")
+    # Two name parts, not three: `tmp` is the database here and must not be stripped.
+    assert (
+        canonical_table_name('tmp.x_${clock.format("yyyyMMdd")}')
+        == 'tmp.x_${clock.format("yyyyMMdd")}'
+    )
+    assert (
+        canonical_table_name('TMP.ods.x_${clock.format("yyyyMMdd")}')
+        == 'ods.x_${clock.format("yyyyMMdd")}'
+    )

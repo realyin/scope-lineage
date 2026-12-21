@@ -117,33 +117,35 @@ COMPLEX_SQL = (
 
 
 def test_complex_parameter_in_a_table_name_keeps_one_state_and_strict_parse() -> None:
+    # The expression keeps its case: in a date format MM (month) and mm (minute) differ,
+    # and the scheduler binds the expression as written.
     result = _parse(COMPLEX_SQL, schema={"db.tgt": ["id"], "db.src": ["id"]})
 
     assert result.syntax_status == "strict_ok"
     assert "syntax_recovered" not in result.analysis_status["blocking_reasons"]
     assert set(result.final_table_states) == {
         "db.tgt",
-        'tmp_x${clock.format("yyyymmdd")}',
+        'tmp_x${clock.format("yyyyMMdd")}',
     }
     first = result.statement_lineage["stmt:001"]
     second = result.statement_lineage["stmt:002"]
-    assert first["target_table"] == 'tmp_x${clock.format("yyyymmdd")}'
-    assert second["source_tables"] == ['tmp_x${clock.format("yyyymmdd")}']
+    assert first["target_table"] == 'tmp_x${clock.format("yyyyMMdd")}'
+    assert second["source_tables"] == ['tmp_x${clock.format("yyyyMMdd")}']
     gaps = [
         gap for gap in result.diagnostics["lineage_fact_gaps"]
         if gap["gap_type"] == "table_name_parameter_unbound"
     ]
-    assert {gap["table"] for gap in gaps} == {'tmp_x${clock.format("yyyymmdd")}'}
+    assert {gap["table"] for gap in gaps} == {'tmp_x${clock.format("yyyyMMdd")}'}
     target = next(
         item for item in result.end_to_end_lineage if item["table"] == "db.tgt"
     )
     assert target["value_sources"] == [
         {
             "source_kind": "physical_field",
-            "table": 'tmp_x${clock.format("yyyymmdd")}',
+            "table": 'tmp_x${clock.format("yyyyMMdd")}',
             "column": "id",
             "transform": "DIRECT",
-            "source_state": 'state:tmp_x${clock.format("yyyymmdd")}:001',
+            "source_state": 'state:tmp_x${clock.format("yyyyMMdd")}:001',
         }
     ]
 

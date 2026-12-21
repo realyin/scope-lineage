@@ -81,7 +81,7 @@ def test_use_qualifies_complex_parameter_table_after_drop_if_exists() -> None:
     result = _parse(sql)
 
     assert result.syntax_status == "strict_ok"
-    expected = 'scratch_db.tmp_x${clock.format("yyyymmdd")}'
+    expected = 'scratch_db.tmp_x${clock.format("yyyyMMdd")}'
     assert set(result.final_table_states) == {expected, "db.tgt"}
     statements = {item["statement_id"]: item for item in result.statements}
     assert statements["stmt:002"]["target_table"] == expected

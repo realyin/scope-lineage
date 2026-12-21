@@ -20,7 +20,7 @@ from sqlglot import exp
 
 from ..sqlglot_config import suppress_invalid_json_path_warnings
 from ..metadata.schema_metadata import load_schema as load_schema, normalize_table_name as _schema_normalize_table_name, schema_table_key
-from ..table_identity import canonical_table_name
+from ..table_identity import canonical_table_name, parameter_spans
 from .sql_text_spans import SQL_LITERAL_OR_COMMENT
 
 
@@ -63,41 +63,11 @@ def unbound_table_parameters(table: str) -> list[str]:
     so the whole expression is reported and two different expressions do not collapse
     into one parameter.
     """
-    text = table or ""
     found: list[str] = []
-    cursor = 0
-    while True:
-        start = text.find("${", cursor)
-        if start < 0:
-            break
-        depth = 1
-        quote: str | None = None
-        escaped = False
-        end = start + 2
-        while end < len(text):
-            ch = text[end]
-            if quote is not None:
-                if escaped:
-                    escaped = False
-                elif ch == "\\":
-                    escaped = True
-                elif ch == quote:
-                    quote = None
-            elif ch in ("'", '"'):
-                quote = ch
-            elif ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-                if depth == 0:
-                    break
-            end += 1
-        if end >= len(text):
-            break
-        inner = text[start + 2 : end]
+    for start, end in parameter_spans(table or ""):
+        inner = table[start + 2 : end - 1]
         if inner and inner not in found:
             found.append(inner)
-        cursor = end + 1
     return found
 
 

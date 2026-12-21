@@ -6,7 +6,8 @@
   scripts that use `USE` therefore name such tables `db.t` instead of `t`. Spark temporary views and cached relations
   stay unqualified, since they belong to no database. `SET var = value` is substituted into later `${var}`
   (warning `hive_variables_substituted`); a balanced scheduler expression such as `${clock.format("yyyyMMdd")}` spliced
-  into a name is one parameter; `ADD JAR`, `CREATE [TEMPORARY] FUNCTION`, `MSCK`, `ANALYZE`, `RESET` and
+  into a name is one parameter and keeps its case in table names (`MM` and `mm` differ; the letters around it are still
+  lower-cased), and its dots no longer split the name; `ADD JAR`, `CREATE [TEMPORARY] FUNCTION`, `MSCK`, `ANALYZE`, `RESET` and
   `ALTER TABLE ... ADD PARTITION` are ignored control statements; `ALTER TABLE ... DROP PARTITION` is a `row_mutation`;
   the legacy two-argument `last_value` / `first_value` parses (warning `hive_window_arguments_normalized_for_parse`).
 

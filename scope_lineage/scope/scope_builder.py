@@ -875,6 +875,14 @@ def _qualify_ast(ast: exp.Expression, schema: dict | None = None) -> tuple[exp.E
     # A named window's columns live in the WINDOW clause, not under ``OVER w``; inline
     # them first so every window rule downstream sees one self-contained node (1.6).
     inline_named_windows(ast)
+    # A relation name holding a run parameter keeps its spelling: Spark folds identifier
+    # case even when quoted, but ``${clock.format("yyyyMMdd")}`` is a template the
+    # scheduler binds as written, where MM (month) and mm (minute) differ. Only the slot
+    # must keep its case; the letters around it are lower-cased by the table identity.
+    for table in ast.find_all(exp.Table):
+        for part in (table.this, table.args.get("db"), table.args.get("catalog")):
+            if isinstance(part, exp.Identifier) and "${" in part.name:
+                part.meta["case_sensitive"] = True
     # ``qualify`` assigns generated aliases (usually ``_col_N``) to anonymous
     # expressions. Preserve whether an alias existed in the source SQL so the
     # projection resolver can recover a sole referenced field without confusing
