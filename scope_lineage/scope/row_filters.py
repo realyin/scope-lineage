@@ -8,7 +8,9 @@ rows where ``x`` is ``b``" needs the logic too. A tree is one of
 - ``{"op": "=" | "in" | "like" | "is_null", "ref": ref, "values": [text, ...]}``: one column
   against literals, the only leaves with a known answer;
 - ``{"op": "opaque", "refs": [ref, ...]}``: anything else (a function, a range, a subquery,
-  another column), with the columns it reads, so the reader knows what it cannot tell.
+  another column), with the columns it reads, so the reader knows what it cannot tell. An
+  equality whose other side reads no column of this query (``x = (SELECT MAX(...) ...)``) also
+  carries ``single``: the ref that has one value in every row kept, whichever it is.
 
 ``applies_to`` limits a tree to one table alias: the ON of a LEFT JOIN drops no row of the
 left side. ``refs`` are ``query_facts`` column references, by the id of their node.
@@ -140,4 +142,13 @@ def _against_literal(node: exp.Expression, op: str, refs: dict) -> Optional[dict
 
 
 def _opaque(node: exp.Expression, refs: dict) -> dict:
-    return {"op": "opaque", "refs": [refs[id(c)] for c in node.find_all(exp.Column) if id(c) in refs]}
+    tree = {"op": "opaque", "refs": _refs_in(node, refs)}
+    if isinstance(node, exp.EQ):
+        for column, other in ((node.this, node.expression), (node.expression, node.this)):
+            if id(column) in refs and not _refs_in(other, refs):
+                tree["single"] = refs[id(column)]
+    return tree
+
+
+def _refs_in(node: exp.Expression, refs: dict) -> list[dict]:
+    return [refs[id(c)] for c in node.find_all(exp.Column) if id(c) in refs]
