@@ -40,6 +40,12 @@
   judged; template T10 has a model that did not write the table judge each mark; T4 gains the mode 收窄, which narrows only
   those. `next_step.py` names the tables left from S9 on. table-semantics-prompt@24, T1, T4, T-probes and S12 say what a
   mark covers and ask for the columns that identify "the same X".
+- **Changed (table semantics): three things a write-back of query results left wrong.** Check 3 no longer warns that a
+  `time` or `measure` column has observed values and no code list. An input table counted with duplicates is said to
+  multiply rows when it is joined directly; a join that removes the duplicates on those columns first is not affected
+  (`semantic facts`, the table card in `catalog context`, the page). table-semantics-prompt@25 keeps whether a column is
+  unique out of its `meaning` and out of `upstream[].provides`, and T4's check mode may take that half sentence out once
+  it was counted.
 - **New (catalog): `reports/` registers summary tables whose rows may not all be added up.** A report names the rows
   that add up (`additive_rows`, with `rest` for members that come and go), what the other rows repeat, the columns to pin
   first (`fix`), and the metric each measure column holds. Optional: a catalog without one builds byte-for-byte as before.

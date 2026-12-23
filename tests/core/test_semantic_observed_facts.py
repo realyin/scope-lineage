@@ -82,7 +82,7 @@ def test_duplicates_ranges_fallbacks_and_filters_are_said(tmp_path: Path) -> Non
     (whole,) = _observed(_facts(tmp_path, _entry(
         f"input:{INPUT}", _input(unique="no", duplicate_keys=2,
                                  partition={"column": None}))))
-    assert "在全表内（" in whole and "按这几列关联它时会放大行数" in whole
+    assert "在全表内（" in whole and "直接按这几列关联它会放大行数；SQL 关联前已按这几列去重的不受影响" in whole
 
 
 def test_an_identifier_or_partial_observation_gives_what_it_has(tmp_path: Path) -> None:

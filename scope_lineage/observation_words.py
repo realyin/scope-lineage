@@ -114,7 +114,7 @@ def observed_input_text(value: dict) -> str:
     if value["unique"] == "yes":
         effect = "按这几列关联它时在该分区内不放大；别的分区、别的目标表没观测"
     else:
-        effect = "按这几列关联它时会放大行数"
+        effect = "直接按这几列关联它会放大行数；SQL 关联前已按这几列去重的不受影响"
     return f"{where_text(value)}{counted_text(value, value['columns'])}；{effect}"
 
 
