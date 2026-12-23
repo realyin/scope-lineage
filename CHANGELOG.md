@@ -66,7 +66,12 @@
   deprecated metric out of its concept's list and says what to use. A name shared with an object in use means that one.
 - **New (ask): one turn can answer several asks.** The walk writes one SQL unless the grain differs, no join path exists
   or a person must look first, and says which asks it can give, must confirm or cannot give. Each ask with its own SQL
-  is a topic of its own: versions, checks, comparison and follow-ups no longer mix.
+  is a topic of its own: versions, checks, comparison and follow-ups no longer mix. The page and `ask` over MCP show
+  every ask's SQL, and `add_pending` records its placeholders. The verdict above the reasoning steps counts every SQL;
+  before, it could say an answer runs while the second SQL had a placeholder. In the panel, `check_sql` no longer reports
+  another ask's items as missing when the model says which ask a SQL is for.
+- **Fixed (ask): stopping a question whose model endpoint stalls** no longer waits, now and then, for the 300-second read
+  timeout. The time cap had the same fault.
 - **Fixed (ask): an answer that mentions "```sql" inside a sentence no longer has its prose saved as the current SQL.**
   Only a fence that opens a line starts a block.
 - **New (ask): `--ask-trace` says how much the model thought in each turn** (`thinking`: `blocks`, `chars`, `hidden`),
