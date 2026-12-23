@@ -33,8 +33,17 @@ warnings are a contradiction; those that may also mean something else say what:
   ``time`` attribute of the same instances hold equal values on none of the instances read in
   both, and different ones on some -- or the two tables hold values of different moments
   (the category is a rough proxy for values that do not move with the day);
+- ``observed_report_rows_missing``: a report names rows its view does not hold in the period
+  read -- misspelt, gone, or without a figure that period;
+- ``observed_report_rows_unnamed``: its view holds rows the report names nowhere, and no
+  additive group takes the ``rest``;
+- ``observed_report_rows_repeated``: a row is there more than once for the same values of the
+  view's other columns -- a dimension, or a column to pin, may be missing from the view;
+- ``observed_report_total_differs``: a total is further from the sum of the group it
+  ``covers`` than rounding can make;
 - ``observation_stale``: the catalog resolves the probe differently now, and no current
-  observation of the same check (kind, table, column) has been recorded since.
+  observation of the same check (kind, table, column; of a report also the view and the total
+  row) has been recorded since.
 
 ``catalog probes drop-stale`` removes the stale entries; removing an entry by hand is safe
 too (validation reads what is left), adding or changing one by hand bypasses ``record``.
@@ -45,9 +54,10 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 from .model import OBSERVATIONS_FILE, OBSERVATIONS_SCHEMA, Catalog, Finding
+from . import report_probes
 from .probes import COLUMNS, VALUE_ROWS, WARNING_CATEGORIES, _View, resolve
 
 __all__ = ["OBSERVATIONS_FILE", "OBSERVATIONS_SCHEMA", "add_observation", "code_judge", "dump",
@@ -70,11 +80,15 @@ def splits_partitions(about: Mapping, reads_all) -> bool:
                for r in reads_all or [])
 
 
-def result_of(kind: str, rows: list, *, split: bool = False) -> dict | str:
+def result_of(kind: str, rows: list, *, split: bool = False, about: Mapping | None = None,
+              columns: Iterable[str] = ()) -> dict | str:
     """The ``result`` of an observation from the rows a probe returned, or why they cannot
     be one: every count a non-negative integer, and the counts consistent with each other.
     ``split``: a grain probe reads a partition column whole (``splits_partitions``); when it
-    does not, a key repeating at all repeats inside one partition."""
+    does not, a key repeating at all repeats inside one partition. ``about`` and ``columns``
+    are the probe's: a report's kinds read them."""
+    if kind in report_probes.REPORT_KINDS:
+        return report_probes.result_of(kind, rows, about or {}, columns, _count)
     if kind == "code_values":
         return _values(rows)
     if len(rows) != 1:
@@ -266,9 +280,12 @@ def latest_current(stated: list[dict]) -> dict[str, dict]:
 
 
 def check_of(observation: Mapping) -> tuple:
-    """What an observation checks whatever its SQL inputs: kind, table and column. A stale
-    observation is superseded once a current one of the same check is recorded."""
+    """What an observation checks whatever its SQL inputs: kind, table and column (of a report,
+    the view and total row too). A stale observation is superseded once a current one of the
+    same check is recorded."""
     about = observation["about"]
+    if observation["kind"] in report_probes.REPORT_KINDS:
+        return (observation["kind"], about.get("table"), *report_probes.check_key(about))
     return (observation["kind"], about.get("table"), about.get("column"))
 
 
@@ -523,6 +540,65 @@ def _disagree(view, observation) -> list[Finding]:
         "format or meaning, or the two tables hold values of different moments")]
 
 
+def _report_view(view, about: Mapping) -> tuple[Mapping | None, str]:
+    """The view of the report an observation read, and how a message names what was pinned."""
+    report = next((r for r in view.reports if r["table"] == about["table"]), None)
+    pinned = ", ".join(f"{c} = {_row(v)}" for c, v in about["fix"].items())
+    return (report_probes.view_of(report, about) if report else None,
+            f" with {pinned}" if pinned else "")
+
+
+def _row(value: str | None) -> str:
+    return "NULL" if value is None else repr(value)
+
+
+def _rows_shown(values: list) -> str:
+    more = f" and {len(values) - _SHOWN} more" if len(values) > _SHOWN else ""
+    return ", ".join(_row(v) for v in values[:_SHOWN]) + more
+
+
+def _report_rows(view, observation) -> list[Finding]:
+    about = observation["about"]
+    layout, pinned = _report_view(view, about)
+    if layout is None:
+        return []
+    verdict = report_probes.row_verdict(layout, about["column"], observation["result"])
+    where, read = f"{about['table']}.{about['column']}", _where(observation)
+    findings = []
+    if verdict["missing"]:
+        findings.append(Finding(
+            "observed_report_rows_missing", None, where,
+            f"the report names {_rows_shown(verdict['missing'])}, which the column does not "
+            f"hold{pinned} ({read}): misspelt, no longer written, or without a row that period"))
+    if verdict["unnamed"]:
+        findings.append(Finding(
+            "observed_report_rows_unnamed", None, where,
+            f"holds {_rows_shown(verdict['unnamed'])}{pinned} ({read}), which the report names "
+            "nowhere, and no additive group takes the rest: say what these rows are"))
+    if verdict["repeated"]:
+        along = f" and ({', '.join(about['with'])})" if about["with"] else ""
+        findings.append(Finding(
+            "observed_report_rows_repeated", None, where,
+            f"{_rows_shown(verdict['repeated'])} on more than one row for the same value"
+            f"{along}{pinned} ({read}): the view may lack a dimension or a column to pin"))
+    return findings
+
+
+def _report_total(view, observation) -> list[Finding]:
+    r, about = observation["result"], observation["about"]
+    differ = [m for m in r["measures"] if m["differ"]]
+    layout, pinned = _report_view(view, about)
+    if layout is None or not differ:
+        return []
+    group = report_probes.total_group(layout, about["column"], about["total"])
+    shown = ", ".join(f"{m['column']} ({m['differ']} of {r['compared']})" for m in differ)
+    return [Finding(
+        "observed_report_total_differs", None, f"{about['table']}.{about['column']}",
+        f"the row {_row(about['total'])} is not the sum of {group!r}, which it covers"
+        f"{pinned}, in {shown} comparison(s) ({_where(observation)}): it may cover other rows, "
+        "a row may be in the wrong group, or the measure does not add up")]
+
+
 _RULES = {
     "reference": _no_match,
     "fanout": _contradicted,
@@ -531,4 +607,6 @@ _RULES = {
     "overlap": _disjoint,
     "lookup": _not_in_lookup,
     "agreement": _disagree,
+    "report_rows": _report_rows,
+    "report_total": _report_total,
 }

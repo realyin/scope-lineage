@@ -4,6 +4,7 @@ Written only for a catalog that registers one."""
 
 from __future__ import annotations
 
+from ..catalog.observed import report_check_text
 from .catalog_view import TABLE_STATUS_TEXT, CatalogView, status_text
 from .markdown_text import cell, expr_span
 from .report_context import report_entry, report_only, slice_text
@@ -56,13 +57,25 @@ def _section(view: CatalogView, table: str) -> list[str]:
             lines.append(f"- 维度：{expr_span(dimension['column'])}" + (f"（{about}）" if about else ""))
         for group in each["additive_rows"]:
             condition = group["condition"] or f"{group['column']} 的全部行"
-            lines.append(f"- 可以相加「{cell(group['name'])}」：{expr_span(condition)}")
+            lines.append(f"- 可以相加「{cell(group['name'])}」：{expr_span(condition)}"
+                         + (f"（{cell(group['definition'])}）" if group.get("definition") else ""))
         for other in each["other_rows"]:
             lines.append(f"- 不能和别的行相加：{expr_span(other['column'])} 为 {cell(rows_text(other))}")
+        lines += [f"- {cell(report_check_text(check))}" for check in each.get("observed") or []]
     lines += ["", "| 度量列 | 指标 | 部分与单位 |", "| --- | --- | --- |"]
     for measure in entry["measures"]:
         metric = measure.get("metric")
         held = (f"{cell(metric['name'])} {expr_span(metric['id'])}" + ("（已废弃）" if metric.get("status") else "")
                 if metric else cell(f"没有对应的指标：{measure.get('unmapped') or '未说明'}"))
         lines.append(f"| {expr_span(measure['column'])} | {held} | {cell(slice_text(measure).strip('（）')) or '—'} |")
+    rules = list(dict.fromkeys(_rules(report)))
+    if rules:
+        lines += ["", "- 承接规则：" + "、".join(expr_span(rule) for rule in rules)]
     return lines
+
+
+def _rules(report: dict) -> list[str]:
+    held = [report, *report["measures"]]
+    for each in report["views"]:
+        held += [*each["additive_rows"], *each["other_rows"]]
+    return [rule for item in held for rule in item.get("rules") or []]

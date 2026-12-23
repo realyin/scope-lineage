@@ -64,7 +64,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "pattern": "^(cv|ref|fan|grn|ovl|lkp|agr)_[0-9a-f]{12}$"
+            "pattern": "^(cv|ref|fan|grn|ovl|lkp|agr|rrw|rtl)_[0-9a-f]{12}$"
           },
           "kind": {
             "enum": [
@@ -74,7 +74,9 @@
               "grain",
               "overlap",
               "lookup",
-              "agreement"
+              "agreement",
+              "report_rows",
+              "report_total"
             ]
           },
           "about": {
@@ -180,6 +182,8 @@
               "overlap",
               "lookup",
               "agreement",
+              "report_rows",
+              "report_total",
               "unique"
             ]
           },

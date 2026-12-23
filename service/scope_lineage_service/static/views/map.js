@@ -8,11 +8,11 @@ import {
 } from "../map.js";
 import {
   KIND_WORDS, catalogGraph, crumbs, domainChip, domainsById, groupRelations, groupVerb,
-  openBadge, statusBadge,
+  openBadge, reportName, reportText, statusBadge,
 } from "./shared.js";
 
 /** The list view's rows: one per concept with its relation, table, metric and open-question
- * counts, filtered by kind and domain (empty: all). */
+ * counts (and its reports, in a catalog that has any), filtered by kind and domain (empty: all). */
 export function mapRows(graph, { kind = "", domain = "" } = {}) {
   const degree = new Map();
   for (const edge of graph.edges) {
@@ -21,7 +21,8 @@ export function mapRows(graph, { kind = "", domain = "" } = {}) {
   return graph.nodes
     .filter((node) => (!kind || node.kind === kind) && (!domain || (node.domain && node.domain.id) === domain))
     .map((node) => ({ id: node.id, name: node.name, kind: node.kind, domain: node.domain,
-      relations: degree.get(node.id) || 0, tables: node.tables, metrics: node.metrics || 0, open: node.open || 0 }));
+      relations: degree.get(node.id) || 0, tables: node.tables, metrics: node.metrics || 0, open: node.open || 0,
+      ...(node.reports ? { reports: node.reports.length } : {}) }));
 }
 
 /** Every concept's list entry (status, definition), all pages of it. */
@@ -73,6 +74,7 @@ function listView(graph, domains, byId, params) {
       window.location.hash = `#/map?${next}`;
     } }, choices.map(([v, text]) => h("option", { value: v, selected: v === value }, text)));
   const rows = mapRows(graph, { kind, domain: only });
+  const reported = graph.nodes.some((n) => (n.reports || []).length);
   const sections = domainGroups(graph, domains).map((group) => {
     const mine = rows.filter((r) => ((r.domain && byId.has(r.domain.id)) ? r.domain.id : NO_DOMAIN) === group.id);
     if (!mine.length) return null;
@@ -81,7 +83,8 @@ function listView(graph, domains, byId, params) {
       h("div", { class: "section-head" }, h("h2", {}, d ? domainChip(d) : domainChip(null)),
         h("span", { class: "aside" }, `${mine.length} 个概念`)),
       h("div", { class: "card table-card" }, h("div", { class: "table-wrap" }, h("table", { class: "table" },
-        h("thead", {}, h("tr", {}, ["概念", "种类", "和谁有关", "表", "指标", "待确认"].map((t) => h("th", { scope: "col" }, t)))),
+        h("thead", {}, h("tr", {}, ["概念", "种类", "和谁有关", "表", "指标",
+          ...(reported ? ["报表"] : []), "待确认"].map((t) => h("th", { scope: "col" }, t)))),
         h("tbody", {}, mine.map((row) => {
           const near = groups.filter((g) => g.from === row.id || g.to === row.id);
           return h("tr", {},
@@ -95,6 +98,7 @@ function listView(graph, domains, byId, params) {
             }) : h("span", { class: "muted" }, "没有关系")),
             h("td", { class: "num" }, String(row.tables || 0)),
             h("td", { class: "num" }, String(row.metrics || 0)),
+            reported ? h("td", { class: "num" }, String(row.reports || 0)) : null,
             h("td", { class: "num" }, row.open ? h("span", { class: "badge warn" }, String(row.open)) : "0"));
         }))))));
   });
@@ -283,7 +287,9 @@ function graphView(graph, domains, byId, listed, params) {
       h("div", { class: "drawer-body" },
         item.definition ? h("p", {}, item.definition) : null,
         h("dl", { class: "kv" }, h("dt", {}, "数据表"), h("dd", {}, `${node.tables || 0} 张`),
-          h("dt", {}, "指标"), h("dd", {}, `${node.metrics || 0} 个`)),
+          h("dt", {}, "指标"), h("dd", {}, `${node.metrics || 0} 个`),
+          (node.reports || []).length ? [h("dt", {}, "报表"), h("dd", {}, node.reports.map((r, i) => [i ? "；" : "",
+            h("a", { href: href("table", r.table) }, reportName(r, null)), h("span", { class: "muted" }, `（${reportText(r)}）`)]))] : null),
         h("section", {}, h("h3", {}, groupsHere.length ? `和 ${groupsHere.length} 个概念有关` : "还没有关系"),
           groupsHere.length ? h("ul", { class: "nb" }, groupsHere.map((g) => {
             const out = g.from === id;

@@ -42,6 +42,7 @@ from .catalog.observations import (
 from .catalog.probes import ATTRIBUTE_CATEGORIES, KINDS, PROBES_FORMAT, SKIPPED_ONLY, \
     WARNING_CATEGORIES, TableFacts, _View, attribute_category, generate, identifier_columns, \
     tables_read
+from .catalog.report_probes import REPORT_KINDS
 from .catalog.structure import schema_findings
 from .catalog.validate import validate_catalog
 from .redaction import redact
@@ -64,8 +65,8 @@ def add_probes_parser(actions) -> None:
     gen = steps.add_parser(
         "generate",
         help="Write catalog-probes/1: one checked SELECT per code column, foreign identifier, "
-             "grain, identifier spelled another way, looked-up code column and attribute bound "
-             "twice the data can check (nothing is run)",
+             "grain, identifier spelled another way, looked-up code column, attribute bound "
+             "twice, and report row column and total the data can check (nothing is run)",
     )
     gen.add_argument("ontology", help="An ontology.json written by `catalog build`")
     gen.add_argument("--packets", required=True,
@@ -182,7 +183,8 @@ def _generate(args: argparse.Namespace) -> int:
     shown = ", ".join(f"{kind} {counts.get(kind, 0)}"
                       + (f" ({unjudged} recorded only, never warned on)"
                          if kind == "agreement" and unjudged else "")
-                      for kind in KINDS)
+                      for kind in KINDS
+                      if kind not in REPORT_KINDS or document.get("reports"))
     print(f"Wrote {len(items)} probe(s) ({shown}), {len(skipped)} skipped -> {args.out}")
     return 0
 
@@ -257,7 +259,7 @@ def static_failures(item: dict, facts: dict[str, TableFacts], dates: dict[str, s
                     sensitive: Sensitive, identifiers: dict[str, str]) -> list[str]:
     """The C1-C6 failures of one generated probe; [] when it passes."""
     query = QueryItem({"sql": item["sql"], "partitions": item["partitions"], "full_scan": None,
-                       "shape": "value_set" if item["kind"] == "code_values" else None})
+                       "shape": "value_set" if item["kind"] in ("code_values", "report_rows") else None})
     tables = {t: ({c: str(v or "string") for c, v in facts[t].columns.items()},
                   facts[t].partitions or frozenset())
               for t in tables_read(item["kind"], item["about"])}
@@ -356,7 +358,8 @@ def observation_of(items: dict[str, dict], result: dict, tool: str, by: str) -> 
     if isinstance(note, str) and redact(note) != note:
         return "the note has a contact shape: it is kept in the catalog; write it without"
     body = result_of(item["kind"], result["rows"],
-                     split=splits_partitions(item["about"], item["reads_all"]))
+                     split=splits_partitions(item["about"], item["reads_all"]),
+                     about=item["about"], columns=item["columns"])
     if isinstance(body, str):
         return body
     partitions = [{"table": p["table"], "column": p["column"],

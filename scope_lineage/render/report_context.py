@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Optional
 
+from ..catalog.observed import report_check_text, report_checks
 from .catalog_view import CatalogView
 from .report_rows import row_condition, rows_text
 
@@ -66,6 +67,7 @@ def report_entry(view: CatalogView, table: str) -> dict:
                 for g in each["additive_rows"]
             ],
             "other_rows": list(each["other_rows"]),
+            **({"observed": checks} if (checks := report_checks(view.observed, table, each)) else {}),
         }
         for each in report["views"]
     ], "measures": [_measure(view, m) for m in report["measures"]]}}
@@ -185,6 +187,7 @@ def report_lines(entry: Mapping) -> list[str]:
                          + (f"（{group['definition']}）" if group.get("definition") else ""))
         for other in each["other_rows"]:
             lines.append(f"- 不能和别的行相加：{other['column']} 为 {rows_text(other)}")
+        lines += [f"  - {report_check_text(check)}" for check in each.get("observed") or []]
     for measure in (entry.get("report") or {}).get("measures") or []:
         lines.append(f"- 报表度量：{measure['column']} = {_measure_text(measure)}")
     return lines

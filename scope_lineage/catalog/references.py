@@ -64,6 +64,7 @@ def check_references(catalog: Catalog) -> list[Finding]:
             checks.fail("term_refers_to", file, term["term"], f"{term['refers_to']!r} does not exist")
     _representations(checks, catalog)
     _replacements(checks, catalog)
+    _variants(checks, catalog)
     checks.findings += report_findings(catalog, index)
     _derived_ids(checks, catalog)
     return index.findings + checks.findings
@@ -96,6 +97,21 @@ def _replacements(checks: _Checks, catalog: Catalog) -> None:
                 ref = next_of[ref]
             if ref in seen:
                 checks.fail("replaced_by", file, at, f"replaced_by goes round in a circle at {ref!r}")
+
+
+def _variants(checks: _Checks, catalog: Catalog) -> None:
+    """``variant_of`` names the metric this one differs from, and ends at one that is no variant."""
+    base_of = {m["id"]: m["variant_of"]["metric"] for _file, m in catalog.records("metrics") if "variant_of" in m}
+    for file, metric in catalog.records("metrics"):
+        at, ref = metric["id"], base_of.get(metric["id"])
+        if ref is None or not checks.expect("metric_variant", file, at, ref, ("metric",), "a metric"):
+            continue
+        seen = [at]
+        while ref in base_of and ref not in seen:
+            seen.append(ref)
+            ref = base_of[ref]
+        if ref in seen:
+            checks.fail("metric_variant", file, at, f"variant_of goes round in a circle at {ref!r}")
 
 
 # --- identifiers and code sets ---------------------------------------------------------

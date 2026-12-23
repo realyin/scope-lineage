@@ -95,7 +95,15 @@ from .catalog_joins import (
 from .catalog_query import find_concepts, find_metrics, reader_index
 from .catalog_scopes import constraint_tables
 from .catalog_units import SUPPORTED, UNJUDGED, material_documents, unit_support
-from .catalog_view import CatalogView, catalog_table_name, realises, replaced, replaced_text
+from .catalog_view import (
+    CatalogView,
+    catalog_table_name,
+    realises,
+    replaced,
+    replaced_text,
+    variant_lines,
+    variant_refs,
+)
 from .date_shapes import semantic_date_shape
 from .report_context import (
     column_report_lines,
@@ -581,6 +589,7 @@ def _metric(view: CatalogView, metric: Mapping, material: Optional[Mapping] = No
     if reports:
         answer["reports"] = reports
     answer.update(replaced(view, metric))
+    answer.update(variant_refs(view, metric))
     answer["dimensions"] = [_ref(view, d) for d in metric.get("dimensions") or []]
     answer["constraints"] = [
         {"id": c, "expression": (by_id.get(c) or {}).get("expression")}
@@ -1040,7 +1049,7 @@ def _upstream(
     index = reader_index(view)
     found = []
     for key, entry in entries.items():
-        entry["in_catalog"] = view.representation(key) is not None
+        entry["in_catalog"] = view.representation(key) is not None or view.report(key) is not None
         others = [t for t in index.get(key, []) if t != rep["table"]]
         if others:
             entry["also_read_by"] = others
@@ -1711,6 +1720,7 @@ def _metric_lines(metric: Mapping, asked: bool = False) -> list[str]:
     says = replaced_text(metric)
     if says:
         lines.append(f"  - **{says}**")
+    lines += [f"  - {line}" for line in variant_lines(metric)]
     measure = metric.get("measure")
     if measure:
         columns = "、".join(measure["columns"]) or "没有绑定的列"

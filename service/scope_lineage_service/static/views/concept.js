@@ -10,7 +10,7 @@ import {
 } from "../views.js";
 import {
   KIND_WORDS, RULE_KIND_WORDS, catalogGraph, crumbs, detailActions, domainChip, domainsById, factCard,
-  groupRelations, lazy, metricList, openBadge, questionList, railCard, relationCard, statusBadge,
+  groupRelations, lazy, metricList, openBadge, questionList, railCard, relationCard, reportName, reportText, statusBadge,
   tableList, tableName, tableNameMap, tabs, techCard,
 } from "./shared.js";
 
@@ -126,7 +126,7 @@ function commonQuestions(id) {
   return box;
 }
 
-function overviewTab(match, ctx, tables, metrics, names, graphLoader) {
+function overviewTab(match, ctx, tables, metrics, names, graphLoader, reports) {
   const overview = match.overview || {};
   const core = tables.items.filter((t) => t.kind === "core");
   const where = core.length
@@ -146,6 +146,10 @@ function overviewTab(match, ctx, tables, metrics, names, graphLoader) {
       rules.length > 1 ? h("span", { class: "muted" }, `（另有 ${rules.length - 1} 条规则，见「规则」）`) : null)
       : h("p", { class: "muted" }, "没有记录规则")),
   ];
+  if (reports.length) {
+    facts.push(factCard("相关报表", h("ul", { class: "plain" }, reports.map((r) => h("li", {},
+      h("a", { href: href("table", r.table) }, reportName(r, names)), h("span", { class: "muted" }, `（${reportText(r)}）`))))));
+  }
   if (match.kind === "event") {
     facts.push(factCard("什么时候发生、谁参与", [
       h("p", {}, overview.occurred_at ? `发生时间：${overview.occurred_at}` : h("span", { class: "muted" }, "没写发生时间")),
@@ -203,7 +207,8 @@ export async function concept(id, params) {
       : emptyState("还没有关系", "整理出和其他概念的关系后会画在这里。");
   };
   const [bar, body] = tabs([
-    { key: "overview", label: "概览", render: () => overviewTab(match, ctx, tables, metrics, names, graphLoader) },
+    { key: "overview", label: "概览", render: () => overviewTab(match, ctx, tables, metrics, names, graphLoader,
+      (nodes.get(match.id) || {}).reports || []) },
     { key: "relations", label: "关系", count: groups.length, render: () => relationCard(groups, nodes, byId, { detail: true }) },
     { key: "attributes", label: "属性", count: (match.attributes || []).length, render: () => attributesTab(match, facts, names) },
     { key: "tables", label: "数据表", count: tables.total, render: () => [tableList(tables.items, names, { concept: false }),

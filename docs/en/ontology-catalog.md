@@ -332,12 +332,17 @@ counted or added up), `aggregation` (`sum` / `count` / `count_distinct` / `avg` 
 `filter` (which instances count, in words), `constraints` (the `cons:` ids that scope it),
 `time_window` (in words), `dimensions` (what it may be broken down by: attributes of `on`,
 or concepts linked to `on` -- an event's participants, the other end of a relation),
-`additivity` (as on an attribute), `unit`, and the common fields. `on` must be a concept,
+`additivity` (as on an attribute), `unit`, `variant_of`, and the common fields. `on` must be a concept,
 `measure` an attribute, each dimension an attribute or a concept linked to `on`, each
 constraint a constraint (`metric_on`, `metric_measure`, `metric_dimension`,
 `metric_constraint`). An attribute used as `measure` or as a dimension must belong to `on` or
 to a concept linked to `on`; a linked role counts with its player, whose attributes its
 tables bind as their own.
+
+A number with several definitions is several metrics: one whose formula, filter or factor differs from a base metric
+says `variant_of: {metric, difference}`, with `difference` in one sentence. `metric` must be another metric, and
+following it must not go round in a circle (`metric_variant`). `context` says under a variant how it differs from its
+base, and under the base which variants there are.
 
 ```yaml
 metrics:
@@ -348,6 +353,14 @@ metrics:
     aggregation: sum
     filter: loans not settled
     dimensions: [attr:loan.loan_status, concept:borrower]
+    additivity: semi_additive
+    unit: CNY
+  - id: metric:principal_overdue
+    name: 逾期本金
+    on: concept:loan
+    measure: attr:loan.principal
+    aggregation: sum
+    variant_of: {metric: metric:principal_outstanding, difference: only loans past due}
     additivity: semi_additive
     unit: CNY
 ```
@@ -593,13 +606,15 @@ totals: leaving out only the totals still adds a special row to the member it re
 | `views` | yes | one entry for each way the table is laid out; with a single one, write it without `fix` |
 | `views[].fix` | no | the columns to pin (or group by) before reading this view, with their values; every view fixes the same columns to different values |
 | `views[].dimensions` | no | `[{column, concept?, ref?, relation?, level?, notes?}]`: the concept of the column, which attribute or identifier of it, the relation it belongs by, the level |
-| `views[].additive_rows` | no | `[{name, column, values?, rest?, definition?, constraints?}]`: the rows of one group may be added up; `rest: true` puts every row the view does not name in the group (members that come and go) |
-| `views[].other_rows` | no | `[{column, values, covers?, overlaps?, definition?, constraints?}]`: `covers` names the group it totals, `overlaps` the rows it repeats; `null` in `values` is the row where the column is NULL (a ROLLUP total) |
-| `measures` | yes | `[{column, metric or unmapped, slice?, unit?, derivation?}]`: the metric the column holds, or why no metric is |
+| `views[].additive_rows` | no | `[{name, column, values?, rest?, definition?, constraints?, rules?}]`: the rows of one group may be added up; `rest: true` puts every row the view does not name in the group (members that come and go) |
+| `views[].other_rows` | no | `[{column, values, covers?, overlaps?, definition?, constraints?, rules?}]`: `covers` names the group it totals, `overlaps` the rows it repeats; `null` in `values` is the row where the column is NULL (a ROLLUP total) |
+| `measures` | yes | `[{column, metric or unmapped, slice?, unit?, derivation?, rules?}]`: the metric the column holds, or why no metric is |
+| `rules` | no | the table-semantics rules the whole report carries, each `<db.table>#<rule id>`; a rule for a few rows or one column goes on those rows or that column |
 
-A filter that holds for a few rows only goes in those rows' `definition` / `constraints`, not in the metric. A `slice` is
+A filter that holds for a few rows only goes in those rows' `definition` / `constraints`, not in the metric; the rules it
+carries go in `rules` there. A `slice` is
 only ever a part of the metric (a shorter `period`, fewer `members: [{of, values}]`); another formula, filter or factor is
-another metric.
+another metric (`variant_of`, above).
 
 ```yaml
 reports:
@@ -625,7 +640,7 @@ hold it, and under a table the condition of the rows that add up. A table regist
 a report only, with no representation, is usable too: `search` finds it by its columns, the rows it names and the metrics
 it holds (its kind is still `table`); `query table` / `query column` and `context` give its rows and measure columns
 (`concept` is `null`, `kind` is `report`, and no join is worked out); `render` adds a page `reports.md`. The data probes
-(`catalog probes`) do not read it yet.
+(`catalog probes`) check the named rows with `report_rows` and the totals `covers` states with `report_total`.
 
 ## Validation
 
@@ -672,6 +687,7 @@ directory, no manifest, YAML without PyYAML).
 | `constraint_on` | `on` is not a concept, attribute, relation or identifier |
 | `metric_on` / `metric_measure` / `metric_dimension` / `metric_constraint` | a metric's `on` is not a concept, its `measure` not an attribute, a dimension neither an attribute nor a concept linked to `on`, a `constraints` entry not a constraint; an attribute used as `measure` or dimension belongs to neither `on` nor a concept linked to it (a linked role with its player) |
 | `replaced_by` | an object that is not deprecated has `replaced_by`; what it names does not exist, is of another kind, or leads round in a circle |
+| `metric_variant` | `variant_of` names no other metric, or goes round in a circle |
 | `duplicate_report` / `report_reference` / `report_measure` / `report_views` / `report_rows` | a table is registered twice; a metric, concept, relation, attribute or constraint does not exist, or `ref` does not belong to the concept; a measure column is listed twice; the `views` fix different columns, or the same values; a value is both additive and in `other_rows`, `covers` names no group, `overlaps` no row of the view |
 | `term_refers_to` | `refers_to` does not exist |
 | `representation_concept` | the representation's `concept` is not a concept |
@@ -722,6 +738,10 @@ identifier (the demo's installment loan lists `id:loan_no`).
 | `observed_spellings_disjoint` | an `overlap` observation found keys in a column bound as an identifier and keys in the reference tables that spell the identifier another way, read the same day, and none of them match: the two columns are bound to one identifier and share no value. This alone is no contradiction: either one of the bindings is wrong, or the tables hold disjoint instances of the identifier (two sources, say) |
 | `observed_code_not_in_lookup` | a `lookup` observation found values of the column that are no code of its dictionary tables (filter applied, every partition up to the day read): looking them up finds nothing. Judged only for a column holding the codes (`holds` absent or `[code]`, no `code_map`) of code sets that all have a `lookup`, the column and the code column of one type family. The dictionary read so holds every code only when each of its partitions is whole or none has been removed: a dictionary loading each day's changes whose old partitions were removed lacks old codes, and the warning then fires on a catalog the data agrees with |
 | `observed_attribute_values_disagree` | an `agreement` observation found the two columns bound to one `descriptive` or `time` attribute equal on none of the instances read in both, and different on some. The category stands in for "does not move with the day", and only roughly: `measure` and `state` attributes are compared and recorded, never judged, as two tables loaded hours apart may disagree on every instance's balance or state; a `time` attribute that moves every day (a last-update time) may too, and is judged |
+| `observed_report_rows_missing` | a `report_rows` observation lacks rows the report names: misspelt, no longer written, or without a row that period. Not judged when the value list is not complete |
+| `observed_report_rows_unnamed` | a `report_rows` observation holds rows the report names nowhere, and no group of that column has `rest: true` |
+| `observed_report_rows_repeated` | a `report_rows` observation holds a value on more than one row for the same values of the view's other columns: a dimension or a column to pin may be missing |
+| `observed_report_total_differs` | a `report_total` observation found a total row that is not the sum of the group it `covers`, by more than rounding can make |
 | `observation_stale` | an observation's probe no longer fits the catalog (the inputs that decided its SQL changed); it is kept and not read. Not reported once a current observation of the same check (kind, table, column) is recorded; `catalog probes drop-stale` removes such entries |
 
 Semantic completeness — places where the catalog says less than its own shape asks for:
@@ -1034,6 +1054,8 @@ scope-lineage catalog probes drop-stale catalog/
 | `overlap` | a column bound as its table's own identifier under another name than the reference tables of that identifier (chosen as for `reference`) give it: its keys against the keys of those tables spelling it otherwise, read the same day | as `reference` |
 | `lookup` | a column holding the codes of code sets that all have a `lookup`: its distinct values against the codes of the dictionary tables, each `filter` applied, every partition up to the day (`<=` on each date partition: a code any partition still held counts). Skipped when the column and a code column are of different type families (no cast: one value missing is reported) | as `reference` (values for keys) |
 | `agreement` | a column bound to an attribute another table binds too, joined on the instance's identifier: `to: attribute` in a table holding one row per instance (a snapshot keeping no history, its grain one own identifier and nothing else) against the first other such table keyed alike (core first, then by name); `to: foreign_attribute` against the first such table keyed by the identifier its `via` column holds. A key on more than one row of that table is not compared | `rows, both_null, one_null, equal, differ` |
+| `report_rows` | each view (its `fix` pinned) and row column of an active report: the values held in the period; `repeated` counts the combinations of the view's other columns holding the value on more than one row | `value, cnt, repeated` (at most 51 rows) |
+| `report_total` | each row with `covers`: whether each measure that adds up equals the sum over the group's rows, per combination of the view's other columns; one query reads all such measures | `compared, total_only, members_only, total_repeated`, and for the n-th measure `m<n>_both_null, m<n>_one_null, m<n>_equal, m<n>_rounding, m<n>_differ` (no `m<n>_rounding` for an integer column) |
 
 Each partitioned table is read for one day: every `--date-partition` column is filtered on its own
 placeholder (`dt = '${dt}'`; `COLUMN=NAME` names it), the other partition columns are read whole
@@ -1067,6 +1089,15 @@ contradict nothing), and `reference` probes whose identifier has no snapshot tab
 an incremental or zipper table is not every instance, and the catalog does not say that no
 partition was ever dropped). `--kind unique` lists the first alone.
 
+The two report kinds read one period and one partition: the report's `time.column` must be a date partition and every
+other partition column pinned by `fix`, else the probe is skipped. A combination is compared when it holds the total row
+exactly once and at least one row of the group; the others are only counted. NULL is left out of a sum; NULL on both
+sides and on one side are counted apart, neither as a difference. Integers and decimals compare by value, `float` and
+`double` are skipped; a decimal difference no larger than rounding each figure by half a unit of its last place can make
+counts in `rounding` and is not warned on. A metric's `additivity` says whether it adds up (one period is read, so
+`semi_additive` does too); without it only `sum` and `count` do; a measure with no metric, or one that does not add up,
+is listed in `skipped`. A row name holding a quote, a backslash or `${` skips `report_total`.
+
 A probe's `id` hashes its kind and its `about` -- the catalog inputs that decide its SQL (tables,
 columns, reference tables, scope columns), never a claim such as a cardinality or a code list.
 A partition read up to the day is written with `"op": "<="` in the probe's `partitions` and in
@@ -1074,7 +1105,7 @@ the observation's. Such a read scans every partition of the dictionary up to the
 platform limits the partitions one query reads, point the code set's `lookup.table` at an
 unpartitioned view of the dictionary.
 
-`agreement` probes come last, those of one table pair next to each other, so a pair can be run
+`agreement` probes come after the other kinds (only the report kinds follow), those of one table pair next to each other, so a pair can be run
 as one batch; run `overlap`, `lookup` and the `reference` and `fanout` probes with `per` first.
 `generate` counts the `agreement` probes of `measure` and `state` attributes apart (recorded,
 never warned on); `--attribute-category descriptive --attribute-category time` keeps only those
@@ -1118,6 +1149,7 @@ repeated or shared are facts; none of them says only that the read held none, an
 | `code_sets.md` 「数据中的取值」 | per checked column holding the set's codes: values with rows, null rows; a value no set lists is marked 「清单没有」 by the very function `catalog validate`'s `observed_code_unlisted` uses; a column not judged (meanings, a `code_map`, a lookup, several bindings) says so; a read capped at 50 values says so |
 | `identifiers.md` 「数据核对」 | the reference figures of each foreign-key column of the identifier |
 | `catalog context` | a table's `grain.observed`, each join column's `observed.reference` / `observed.fanout` (figures only in JSON, a list per kind); the text adds 「数据核对：…（核对读的是 …）」 under the grain and under a join column, with only the strict consequences: in the partitions read, the rows not found meet no row of the reference table in an INNER JOIN (several tables: none of them, and joining one of them loses at least these); joinable tables left unchecked are named; keys several holders share meet more than one row when joined from the other end; keys repeating inside a partition repeat when the grain is taken as one row a key. After a link side's 「每个关联键一行」, a grain check that read repeats adds 「（数据核对：有 p/k 个键不止一行，见上）」 |
+| `reports.md` and a report's views in `catalog context` | a line under each view, 「实测：…（分区 …，日期 …）」: whether the named rows were read, rows not named, values on more than one row; whether a total equals the sum of its group. In JSON, `report.views[].observed` |
 | `catalog query` (JSON) | a table's `observed.grain`; a column's `observed.reference` / `fanout` / `code_values` (`unlisted` on a judged column). The text is unchanged |
 | the browsing service | the same words (`static/checks.js`, tested on the same cases file as the Python side) on a relation's key columns (the holder named by its concept), a table's 「关联」 tab, its 「粒度」 and its columns' meanings |
 

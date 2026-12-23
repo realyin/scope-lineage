@@ -16,6 +16,26 @@ export function splitColumn(address) {
   return { table: parts.slice(0, -1).join("."), column: parts[parts.length - 1] };
 }
 
+/** What a report column holds of the metric: which part, its unit, whether its table is out of use. */
+export function reportColumnText(item) {
+  const part = item.slice || {};
+  return [part.period, ...(part.members || []).map((m) => `只含 ${m.values.join("、")}`),
+    item.unit ? `单位 ${item.unit}` : null, item.table_status === "deprecated" ? "表已停用" : null].filter(Boolean).join("，");
+}
+
+function reportColumns(items, names) {
+  if (!items || !items.length) return null;
+  return h("div", { class: "section" }, h("div", { class: "section-head" }, h("h2", {}, "报表里已经算好的列"),
+    h("span", { class: "aside" }, "取之前先看那张表哪些行可以相加")),
+  h("div", { class: "card" }, h("ul", { class: "list" }, items.map((item) => {
+    const { table, column } = splitColumn(item.column);
+    const says = reportColumnText(item);
+    return h("li", {}, h("a", { class: "row-link", href: href("table", table) },
+      h("div", { class: "row-main" }, h("div", { class: "title" }, tableName(names, table)),
+        h("div", { class: "meta muted" }, "列 ", h("span", { class: "mono" }, column), says ? `，${says}` : null))));
+  }))));
+}
+
 export async function metric(id) {
   const [pack, byId, names] = await Promise.all([
     answer("/api/context", { concept: id }, { notFoundOk: true }),
@@ -73,6 +93,7 @@ export async function metric(id) {
         rules.length ? factCard("取数时要注意", h("ul", { class: "plain" }, rules.map((c) => h("li", {}, c.expression || "")))) : null),
       h("div", { class: "section" }, h("div", { class: "section-head" }, h("h2", {}, "落在哪张表哪一列")),
         h("div", { class: "card" }, landing)),
+      reportColumns(found.reports, names),
       common && common.items.length ? h("div", { class: "section" }, h("div", { class: "section-head" }, h("h2", {}, "常见问法")),
         h("div", { class: "card" }, h("ul", { class: "list" }, common.items.map((item) => h("li", {},
           h("a", { class: "row-link", href: `#/ask/${encodeURIComponent(item.conversation)}` },

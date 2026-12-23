@@ -95,6 +95,7 @@ from . import answers as records_file
 from . import pages, question_queue
 from .ask.service import AskError
 from .probes import MAX_PASTE
+from .report_tables import concept_reports
 from .state import (
     AnswerRefused,
     AnswersNotConfigured,
@@ -553,7 +554,8 @@ ENDPOINTS = [
         "method": "GET", "path": "/api/list",
         "description": "One page of concepts, tables or metrics, filtered, with the total. "
                        "With --semantics, each table carries its row of index.md's by-table "
-                       "section (by_table). An empty page is 200. " + BROWSE_NOTE,
+                       "section (by_table). A table registered only as a report has the "
+                       "table_kind report and no concept. An empty page is 200. " + BROWSE_NOTE,
         "params": {
             "kind": f"required: {', '.join(LIST_KINDS)}",
             "domain": "a domain id; repeat it to keep items of any of several",
@@ -596,8 +598,8 @@ ENDPOINTS = [
     },
     {
         "method": "GET", "path": "/api/graph",
-        "description": "Every concept (with its domain, tables, metrics and open questions) and "
-                       "every relation, for the whole-catalog map. " + BROWSE_NOTE,
+        "description": "Every concept (with its domain, tables, metrics, open questions and, in "
+                       "a catalog with reports, the reports about it) and every relation, for the whole-catalog map. " + BROWSE_NOTE,
         "params": {},
     },
     {
@@ -1133,6 +1135,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
             concept = params.one("concept")
             tables = {bare_table(rep["table"]).lower() for rep in document.get("representations") or []
                       if rep.get("concept") == concept}
+            tables |= {report["table"] for report in concept_reports(document).get(concept, [])}
         elif given[0] == "table":
             tables = {bare_table(params.one("table")).lower()}
         else:

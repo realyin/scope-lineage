@@ -1944,6 +1944,24 @@
             "other"
           ]
         },
+        "variant_of": {
+          "description": "Another metric this one differs from in its formula, filter or factor, and how",
+          "type": "object",
+          "required": [
+            "metric",
+            "difference"
+          ],
+          "properties": {
+            "metric": {
+              "type": "string",
+              "pattern": "^metric:.+"
+            },
+            "difference": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
         "constraints": {
           "type": "array",
           "items": {
@@ -2021,7 +2039,7 @@
       "properties": {
         "probe": {
           "type": "string",
-          "pattern": "^(cv|ref|fan|grn|ovl|lkp|agr)_[0-9a-f]{12}$"
+          "pattern": "^(cv|ref|fan|grn|ovl|lkp|agr|rrw|rtl)_[0-9a-f]{12}$"
         },
         "kind": {
           "enum": [
@@ -2031,7 +2049,9 @@
             "grain",
             "overlap",
             "lookup",
-            "agreement"
+            "agreement",
+            "report_rows",
+            "report_total"
           ]
         },
         "about": {
@@ -2326,6 +2346,145 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "report_rows"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "type": "object",
+                "required": [
+                  "values",
+                  "complete"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "values": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "value",
+                        "cnt",
+                        "repeated"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "value": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "cnt": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "repeated": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  },
+                  "complete": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "report_total"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "type": "object",
+                "required": [
+                  "compared",
+                  "total_only",
+                  "members_only",
+                  "total_repeated",
+                  "measures"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "compared": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "total_only": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "members_only": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "total_repeated": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "measures": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "column",
+                        "both_null",
+                        "one_null",
+                        "equal",
+                        "rounding",
+                        "differ"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "column": {
+                          "type": "string"
+                        },
+                        "both_null": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "one_null": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "equal": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "rounding": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "differ": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       ]
     },
@@ -2423,6 +2582,16 @@
           "minItems": 1,
           "items": {
             "$ref": "#/definitions/report_measure"
+          }
+        },
+        "rules": {
+          "description": "The table-semantics rules these words carry, each <db.table>#<rule id>",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_]+\\.[A-Za-z0-9_]+#r[0-9]+$"
           }
         },
         "status": {
@@ -2590,6 +2759,16 @@
             "pattern": "^[a-z][a-z_]*:[a-z0-9_.]+$"
           }
         },
+        "rules": {
+          "description": "The table-semantics rules these words carry, each <db.table>#<rule id>",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_]+\\.[A-Za-z0-9_]+#r[0-9]+$"
+          }
+        },
         "evidence": {
           "type": "array",
           "items": {
@@ -2653,6 +2832,16 @@
           "items": {
             "type": "string",
             "pattern": "^[a-z][a-z_]*:[a-z0-9_.]+$"
+          }
+        },
+        "rules": {
+          "description": "The table-semantics rules these words carry, each <db.table>#<rule id>",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_]+\\.[A-Za-z0-9_]+#r[0-9]+$"
           }
         },
         "evidence": {
@@ -2746,6 +2935,16 @@
         "derivation": {
           "type": "string",
           "minLength": 1
+        },
+        "rules": {
+          "description": "The table-semantics rules these words carry, each <db.table>#<rule id>",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_]+\\.[A-Za-z0-9_]+#r[0-9]+$"
+          }
         },
         "status": {
           "enum": [
