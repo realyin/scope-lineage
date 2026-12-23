@@ -59,13 +59,13 @@ def ontology() -> dict:
         ],
         "concepts": [
             {"id": "concept:loan", "kind": "entity", "name": "借据", "definition": "money lent once", "domain": "domain:lending",
-             "synonyms": ["借条"], "identifiers": ["id:loan_no"], "primary_identifier": "id:loan_no", "notes": "loan note",
+             "synonyms": ["借条"], "identifiers": ["id:loan_no"], "primary_identifier": "id:loan_no", "notes": "loan note", "replaced_by": "concept:loan_v2",
              "states": {"attribute": "attr:loan.status", "values": [{"value": "open", "name": "未结清"}, {"value": "done", "name": "已结清"}],
                         "transitions": [{"event": "concept:repayment", "from": "open", "to": "done"}]},
              "attributes": [
                  {"id": "attr:loan.amount", "name": "放款金额", "definition": "the amount paid out", "category": "measure",
                   "type": "decimal(18,2)", "unit": "CNY", "additivity": "additive", "derivation": "sum of parts",
-                  "notes": "amount note", **STATUS},
+                  "notes": "amount note", "replaced_by": "attr:loan.amount_v2", **STATUS},
                  {"id": "attr:loan.fee", "name": "费用", "definition": "the fee", "category": "measure",
                   "additivity": "additive", "notes": "fee note。待 owner 确认：单位", **STATUS},
                  {"id": "attr:loan.status", "name": "状态", "definition": "where it stands", "category": "state",
@@ -93,7 +93,8 @@ def ontology() -> dict:
         "metrics": [
             {"id": "metric:lent", "name": "放款总额", "definition": "all money lent", "on": "concept:loan", "measure": "attr:loan.amount",
              "aggregation": "sum", "filter": "open loans only", "constraints": ["cons:amount"], "time_window": "one day",
-             "dimensions": ["concept:channel"], "additivity": "semi_additive", "unit": "USD", "notes": "metric note", **STATUS}],
+             "dimensions": ["concept:channel"], "additivity": "semi_additive", "unit": "USD", "notes": "metric note", "replaced_by": "metric:lent_v2",
+             "variant_of": {"metric": "metric:lent_all", "difference": "leaves out closed loans"}, **STATUS}],
         "terms": [{"term": "欠条", "refers_to": "concept:loan", "preferred": False, "notes": "term note", **STATUS}],
         "representations": [
             {"table": LOAN, "concept": "concept:loan", "kind": "core",
@@ -116,17 +117,17 @@ def ontology() -> dict:
                           {"column": "channel_name", "to": "attribute", "ref": "attr:channel.name", **STATUS}], **STATUS}],
         "reports": [
             {"table": REPORT, "name": "放款报表", "definition": "loans by region", "time": {"column": "week_dt", "kind": "incremental"},
-             "refresh": "weekly", "table_status": "deprecated", "replaced_by": "demo_ads.report_v2", "notes": "report note",
+             "refresh": "weekly", "table_status": "deprecated", "replaced_by": "demo_ads.report_v2", "notes": "report note", "rules": [f"{REPORT}#r1"],
              "views": [{"name": "by region", "fix": {"row_type": "region"},
                         "dimensions": [{"column": "region", "concept": "concept:region", "ref": "attr:region.name", "relation": "rel:in_region",
                                         "level": "province", "notes": "dim note"}],
                         "additive_rows": [{"name": "plain rows", "column": "region_type", "values": ["leaf"], "rest": True,
-                                           "definition": "each region once", "constraints": ["cons:leaf"], "evidence": [], "notes": "add note"}],
+                                           "definition": "each region once", "constraints": ["cons:leaf"], "rules": [f"{REPORT}#r2"], "evidence": [], "notes": "add note"}],
                         "other_rows": [{"column": "region_kind", "values": ["total"], "covers": "every region", "overlaps": ["plain"],
-                                        "definition": "the total line", "constraints": ["cons:total"], "evidence": [], "notes": "other note"}]}],
+                                        "definition": "the total line", "constraints": ["cons:total"], "rules": [f"{REPORT}#r3"], "evidence": [], "notes": "other note"}]}],
              "measures": [{"column": "lent_amt", "metric": "metric:lent", "unmapped": "no metric yet",
                            "slice": {"period": "last year", "members": [{"of": "concept:channel", "values": ["online"]}]},
-                           "unit": "EUR", "derivation": "summed by region", "notes": "measure note", **STATUS}], **STATUS}],
+                           "unit": "EUR", "derivation": "summed by region", "notes": "measure note", "rules": [f"{REPORT}#r4"], **STATUS}], **STATUS}],
     }
 
 

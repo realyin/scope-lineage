@@ -76,10 +76,10 @@ LISTED: dict[str, str] = {
     **_fields("representations.bindings", "derivation notes", "加工口径"),
     **_fields("representations.bindings", "code_map", "表内码值"),
     **_fields("representations.bindings", "column to ref via relation time_role code_sets code_sets_by holds lang", "列绑定"),
-    **_fields("concepts", "kind name definition synonyms identifiers primary_identifier occurred_at player context condition notes", "概念"),
+    **_fields("concepts", "kind name definition synonyms identifiers primary_identifier occurred_at player context condition replaced_by notes", "概念"),
     **_fields("concepts.participants", "role_name concept cardinality", "参与方"),
     **_fields("concepts.states", "attribute values.value values.name transitions.event transitions.from transitions.to", "状态"),
-    **_fields("concepts.attributes", "name definition category type code_set derivation additivity notes", "属性定义"),
+    **_fields("concepts.attributes", "name definition category type code_set derivation additivity replaced_by notes", "属性定义"),
     **_fields("concepts.attributes", "unit", "单位"),
     **_fields("identifiers", "name identifies format scope.per scope.by.column scope.by.table arises_when.condition "
               "arises_when.state spellings.column spellings.table notes", "标识符"),
@@ -89,17 +89,18 @@ LISTED: dict[str, str] = {
               "lookup.filter lookup.valid_from lookup.valid_to notes", "码值集"),
     **_fields("relations", "kind from to name inverse_name cardinality.from cardinality.to definition notes", "关系"),
     **_fields("constraints", "kind on expression strength rules predicate.column predicate.op predicate.value notes", "约束"),
-    **_fields("metrics", "name definition on measure aggregation filter constraints time_window dimensions additivity notes", "指标"),
+    **_fields("metrics", "name definition on measure aggregation filter constraints time_window dimensions additivity replaced_by "
+              "variant_of.metric variant_of.difference notes", "指标"),
     **_fields("metrics", "unit", "单位"),
     **_fields("terms", "term refers_to preferred notes", "术语"),
-    **_fields("reports", "name definition notes", "报表"),
+    **_fields("reports", "name definition rules notes", "报表"),
     **_fields("reports", "time.column time.kind refresh", "时间读法"),
     **_fields("reports", "table_status replaced_by", "停用"),
     **_fields("reports.views", "name fix dimensions.column dimensions.concept dimensions.ref dimensions.relation dimensions.level "
               "dimensions.notes", "报表维度"),
-    **_fields("reports.views.additive_rows", "name column values rest definition constraints notes", "报表可加行"),
-    **_fields("reports.views.other_rows", "column values covers overlaps definition constraints notes", "报表其他行"),
-    **_fields("reports.measures", "column metric unmapped slice.period slice.members.of slice.members.values derivation notes", "报表指标列"),
+    **_fields("reports.views.additive_rows", "name column values rest definition constraints rules notes", "报表可加行"),
+    **_fields("reports.views.other_rows", "column values covers overlaps definition constraints rules notes", "报表其他行"),
+    **_fields("reports.measures", "column metric unmapped slice.period slice.members.of slice.members.values derivation rules notes", "报表指标列"),
     **_fields("reports.measures", "unit", "单位"),
 }
 
@@ -220,7 +221,7 @@ class _Lister:
         self.add("属性定义", table, ref, _say(
             ("列", columns), ("属性", self.ref(ref)), ("定义", attribute.get("definition")), ("类别", attribute.get("category")),
             ("类型", attribute.get("type")), ("可加性", attribute.get("additivity")), ("码值集", self.ref(attribute.get("code_set"))),
-            ("口径", attribute.get("derivation")), ("说明", notes)), attribute)
+            ("口径", attribute.get("derivation")), ("已停用，改用", self.ref(attribute.get("replaced_by"))), ("说明", notes)), attribute)
         self.unit(table, attribute, ref, "、".join(columns) or self.ref(ref), left)
 
     def representation(self, item: dict) -> None:
@@ -253,7 +254,8 @@ class _Lister:
 
     def report(self, item: dict) -> None:
         table = item["table"]
-        self.add("报表", table, table, _say(("名称", item.get("name")), ("定义", item.get("definition")), ("说明", item.get("notes"))), item)
+        self.add("报表", table, table, _say(("名称", item.get("name")), ("定义", item.get("definition")), ("承接的规则", item.get("rules")),
+                                            ("说明", item.get("notes"))), item)
         time = item.get("time") or {}
         self.add("时间读法", table, table, _say(("时间列", time.get("column")), ("时间", time.get("kind")), ("更新", item.get("refresh"))), item)
         self._status(item, table)
@@ -266,18 +268,20 @@ class _Lister:
             for rows in view.get("additive_rows") or []:
                 self.add("报表可加行", table, f"{table}.{rows.get('column')}", _say(
                     *seen, ("可以相加的行", rows.get("name")), ("列", rows.get("column")), ("取值", rows.get("values")), ("其余取值都算", rows.get("rest")),
-                    ("定义", rows.get("definition")), ("约束", rows.get("constraints")), ("说明", rows.get("notes"))), item)
+                    ("定义", rows.get("definition")), ("约束", rows.get("constraints")), ("承接的规则", rows.get("rules")), ("说明", rows.get("notes"))), item)
             for rows in view.get("other_rows") or []:
                 self.add("报表其他行", table, f"{table}.{rows.get('column')}", _say(
                     *seen, ("不能和别的行相加的行，列", rows.get("column")), ("取值", rows.get("values")), ("包含", rows.get("covers")),
-                    ("重叠", rows.get("overlaps")), ("定义", rows.get("definition")), ("约束", rows.get("constraints")), ("说明", rows.get("notes"))), item)
+                    ("重叠", rows.get("overlaps")), ("定义", rows.get("definition")), ("约束", rows.get("constraints")),
+                    ("承接的规则", rows.get("rules")), ("说明", rows.get("notes"))), item)
         for measure in item.get("measures") or []:
             cut, at = measure.get("slice") or {}, f"{table}.{measure.get('column')}"
             notes, left = _split_unit(measure.get("notes"))
             members = [f"{self.ref(m.get('of'))}={_show(m.get('values') or [])}" for m in cut.get("members") or []]
             self.add("报表指标列", table, at, _say(
                 ("列", measure.get("column")), ("指标", self.ref(measure.get("metric"))), ("没有对应指标", measure.get("unmapped")),
-                ("限定时段", cut.get("period")), ("限定成员", members), ("口径", measure.get("derivation")), ("说明", notes)), measure)
+                ("限定时段", cut.get("period")), ("限定成员", members), ("口径", measure.get("derivation")),
+                ("承接的规则", measure.get("rules")), ("说明", notes)), measure)
             self.unit(table, measure, at, str(measure.get("column")), left)
 
     # -- the catalog as a whole --------------------------------------------------------------
@@ -288,7 +292,7 @@ class _Lister:
             ("概念", self.ref(about)), ("种类", item.get("kind")), ("定义", item.get("definition")), ("同义词", item.get("synonyms")),
             ("标识符", self.ref(item.get("identifiers"))), ("主标识符", self.ref(item.get("primary_identifier"))),
             ("发生时间", self.ref(item.get("occurred_at"))), ("由谁扮演", self.ref(item.get("player"))), ("业务范围", item.get("context")),
-            ("成立条件", item.get("condition")), ("说明", item.get("notes"))), item)
+            ("成立条件", item.get("condition")), ("已停用，改用", self.ref(item.get("replaced_by"))), ("说明", item.get("notes"))), item)
         for part in item.get("participants") or []:
             self.add("参与方", "", about, _say(("事件", self.ref(about)), ("参与方", self.ref(part.get("concept"))), ("角色", part.get("role_name")),
                                             ("一次有几个", part.get("cardinality"))), item)
@@ -342,11 +346,14 @@ class _Lister:
             ("承接的规则", item.get("rules")), ("写成条件", item.get("predicate")), ("说明", item.get("notes"))), item)
 
     def metric(self, item: dict) -> None:
+        other = item.get("variant_of") or {}
         notes, left = _split_unit(item.get("notes"))
         self.add("指标", "", item["id"], _say(
             ("指标", self.ref(item["id"])), ("定义", item.get("definition")), ("算在", self.ref(item.get("on"))), ("度量", self.ref(item.get("measure"))),
             ("算法", item.get("aggregation")), ("过滤", item.get("filter")), ("约束", item.get("constraints")), ("时间窗", item.get("time_window")),
-            ("维度", self.ref(item.get("dimensions"))), ("可加性", item.get("additivity")), ("说明", notes)), item)
+            ("维度", self.ref(item.get("dimensions"))), ("可加性", item.get("additivity")),
+            ("和这个指标相近", self.ref(other.get("metric"))), ("差别", other.get("difference")), ("已停用，改用", self.ref(item.get("replaced_by"))),
+            ("说明", notes)), item)
         self.unit("", item, item["id"], self.ref(item["id"]), left)
 
     def term(self, item: dict) -> None:
