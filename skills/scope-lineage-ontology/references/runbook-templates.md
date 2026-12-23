@@ -20,6 +20,10 @@
 | T9 补审：第二遍审读并合并（S6） | [`templates/T9.md`](templates/T9.md) |
 | T-domain-profile 领域配置草稿（S2a） | [`templates/T-domain-profile.md`](templates/T-domain-profile.md) |
 | T-probes 平台查询（S9b） | [`templates/T-probes.md`](templates/T-probes.md) |
+| T-eval-judge 评价：逐条核对（S11b） | [`templates/T-eval-judge.md`](templates/T-eval-judge.md) |
+| T-eval-missed 评价：必须知道的事（S11b） | [`templates/T-eval-missed.md`](templates/T-eval-missed.md) |
+| T-eval-model 评价：建模评审（S11b） | [`templates/T-eval-model.md`](templates/T-eval-model.md) |
+| T-eval-settle 评价：第三人定分歧、合并（S11b） | [`templates/T-eval-settle.md`](templates/T-eval-settle.md) |
 | 运行账本模板（`$RUN/ledger.md`） | [`templates/ledger.md`](templates/ledger.md) |
 | 交付报告模板（`$RUN/RESULT.md`） | [`templates/result.md`](templates/result.md) |
 
@@ -37,7 +41,8 @@ fill write "$SCRATCH/prompts/T1-write-<表>-r2.md" TABLE=<库.表> MODE=补失�
   给了 `ROUND=<目录>` 时 `{ROUND_NAME}` 换成这个目录的最后一段（例如 `round2`）；
   其余占位按命令行的 `KEY=值` 换；值写成 `@文件` 时取那个文件的内容（贴多行报错用）。
 - 模板可以写编号，也可以写名字：T1 写作 / write、T2 审读 / review、T3 复审 / rereview、T4 修订 / fix、
-  T5 目录起草 / catalog、T6 片段 / fragment、T7 作答 / answer、T8 判分 / grade、T9 补审 / second-review、T-domain-profile 领域配置 / domain-profile、T-probes 平台查询 / probes。手册里的命令都写名字。
+  T5 目录起草 / catalog、T6 片段 / fragment、T7 作答 / answer、T8 判分 / grade、T9 补审 / second-review、T-domain-profile 领域配置 / domain-profile、T-probes 平台查询 / probes、
+  T-eval-judge 逐条核对 / eval-judge、T-eval-missed 查漏 / eval-missed、T-eval-model 建模评审 / eval-model、T-eval-settle 评价裁定 / eval-settle。手册里的命令都写名字。
 - 下面几种情况 `fill` 都退出 1、不能发：参数不属于这个模板（多半是模板选错了）；`MODE` 不是这个模板的取值；
   模板或模式的前提不成立（复审要有 `reviews_prev/<表>.round1.md`；补审要有 `reviews_prev/<表>.pass1.md`；修订要有 `reviews/<表>.md`；有 `reviews/<表>.prior.md`
   时审读只能用「重写后首审」，没有时只能用「首审」；写作新写时，有 `reviews/<表>.prior.md` 就要写 `CORRECTIONS=@<修正点清单>`，
