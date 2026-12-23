@@ -362,7 +362,8 @@ def run_change(run: Path, draft: dict, *, preview: bool = False) -> Outcome:
         tree, report = apply_ops(catalog, draft)
         outcome = Outcome(report, notes=notes)
         if report.ok and not preview:
-            document = _record(records, draft, report, ops=draft["ops"])
+            more = {"redirects": report.redirects} if report.redirects else {}
+            document = _record(records, draft, report, ops=draft["ops"], **more)
             _commit(run, tree, records, document, before)
             outcome.seq, outcome.document = document["seq"], document
         return outcome
@@ -402,7 +403,8 @@ def run_replay(
             return outcome
         if report.effects or report.decisions:
             document = _record(records, said, report, ops=report.ops,
-                               replay={"start": start, "decisions": report.decisions})
+                               replay={"start": start, "decisions": report.decisions,
+                                       **({"redirects": report.stages} if report.stages else {})})
             _commit(run, tree, records, document, before)
             outcome.seq, outcome.document = document["seq"], document
         elif read_mark(run / MERGED_DIR) is None or read_mark(run / MERGED_DIR)["through"] < len(records):  # type: ignore[index]

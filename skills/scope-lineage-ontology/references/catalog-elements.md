@@ -299,7 +299,8 @@ terms:
 - `one`：这一列看着像，但表里只留一份。
 
 `column` 必须是本表现绑定过的列，不能是分区列本身，并且要有另一列绑 `time_role: partition`，否则 `validate` 报 `inner_snapshot`。
-没有这种情况的表不写这个字段。
+没有这种情况的表不写这个字段。表语义文档写了 `refresh.inner_snapshot` 时，`catalog digest` 在 Time 下多出「Inner snapshot」一行，照抄即可；
+漏抄或抄错由 `catalog_check.py --digest` 报 `inner_snapshot_not_carried`。
 
 绑定可选的 `time_role` 说明这一列承载哪种时间：`valid_from` / `valid_to`（拉链行的有效期起止）、
 `partition`（分区）、`event_time`（事件发生时间）、`record_time`（行写入时间）、`business_date`（所属业务日）。

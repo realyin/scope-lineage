@@ -158,7 +158,7 @@ def _tell(args: argparse.Namespace, outcome, did: str) -> int:
     if args.json:
         print(json.dumps({
             "ok": outcome.ok, "seq": outcome.seq, "effects": report.effects, "referrers": report.referrers,
-            "problems": problems,
+            "problems": problems, **({"look_at": report.notes} if report.notes else {}),
         }, ensure_ascii=False, indent=2))
     else:
         if report.effects and (outcome.ok or did.endswith("change")):
@@ -166,6 +166,8 @@ def _tell(args: argparse.Namespace, outcome, did: str) -> int:
             print(f"{did}{number}: {len(report.effects)} object(s)")
             for line in _effect_lines(report.effects):
                 print(line)
+            for note in report.notes:
+                print(f"  look at: {note}")
             if outcome.seq is None:
                 for line in _referrer_lines(report.referrers):
                     print(line)
@@ -189,9 +191,10 @@ def _effect_lines(effects: list[dict]) -> list[str]:
     for effect in effects:
         target = canonical(effect["target"])
         sign = {"added": "+", "removed": "-", "updated": "~"}[effect["change"]]
-        lines.append(f"  {sign} {target['kind']} {label(target)}")
-        if effect["change"] == "updated":
-            for name, change in effect["fields"].items():
+        origin = f" (was {label(canonical(effect['moved_from']))})" if "moved_from" in effect else ""
+        lines.append(f"  {sign} {target['kind']} {label(target)}{origin}")
+        if effect["change"] == "updated" or origin:
+            for name, change in effect.get("fields", {}).items():
                 before, after = sides(change)
                 lines.append(f"      {name}: {short(before)} -> {short(after)}"
                              + (" (from the basis)" if change.get("mark") else ""))
@@ -216,13 +219,14 @@ def _referrer_lines(referrers: list[dict]) -> list[str]:
 
 def _log(args: argparse.Namespace) -> int:
     from .catalog.change_store import opened
-    from .catalog.changes import undone_by
+    from .catalog.changes import ended_by, undone_by
 
     with opened(Path(args.run), writing=False) as (records, notes):
         pass
     for note in notes:
         print(f"note    {note}", file=sys.stderr)
     undone = undone_by(records)
+    ended = ended_by(records)
     shown = [(record, _effects_of(record, args.object)) for record in records]
     if args.object:
         shown = [(record, effects) for record, effects in shown if effects or _decided(record, args.object)]
@@ -235,7 +239,7 @@ def _log(args: argparse.Namespace) -> int:
         print("No change recorded.")
     else:
         for record, effects in shown:
-            for line in _record_lines(record, effects, undone.get(record["seq"])):
+            for line in _record_lines(record, effects, undone.get(record["seq"]), ended.get(record["seq"])):
                 print(line)
     if args.object and not shown:
         print(f"catalog changes log: no recorded change of {args.object}", file=sys.stderr)
@@ -264,15 +268,17 @@ def _decided(record: dict, asked: str) -> bool:
     return any(asked.lower() in _names(decision["target"]) for decision in decisions)
 
 
-def _record_lines(record: dict, effects: list[dict], undone: int | None) -> list[str]:
+def _record_lines(record: dict, effects: list[dict], undone: int | None, ended: int | None) -> list[str]:
     from .catalog.change_targets import canonical, label
 
     what = "replay" if "replay" in record else f"undo of #{record['undoes']}" if "undoes" in record else "change"
     basis = f", basis {record['basis']}" if "basis" in record else ""
     lines = [f"#{record['seq']} {record['at']} {what} by {record['by']}{basis}"
-             + (f" -- undone by #{undone}" if undone else ""), f"  why: {record['reason']}"]
+             + (f" -- undone by #{undone}" if undone else f" -- given up by replay #{ended}" if ended else ""), f"  why: {record['reason']}"]
     if record.get("evidence"):
         lines.append(f"  evidence: {'; '.join(record['evidence'])}")
+    for redirect in record.get("redirects", []):
+        lines.append(f"  {'merged' if redirect['op'] == 'merge' else 'moved'}: {redirect['from']} -> {redirect['to']}")
     for decision in (record.get("replay") or {}).get("decisions", []):
         side = "the recorded change" if decision["take"] == "ledger" else "the new drafts"
         name = label(canonical(decision["target"])) + (f"@{decision['field']}" if "field" in decision else "")
@@ -319,6 +325,7 @@ def _replay(args: argparse.Namespace) -> int:
 _LISTS = (
     ("applied", "put back"),
     ("restored", "restored: the new drafts had undone a change their starting catalog contained"),
+    ("redirected", "merged or moved again: the new drafts used the old id"),
     ("kept_out", "kept out: removed earlier and drafted again"),
     ("suspects", "look at: may be a removed object under another name"),
     ("drifted", "look at: confirmed, and the new drafts differ in fields no change recorded"),

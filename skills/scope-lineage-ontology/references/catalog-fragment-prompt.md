@@ -95,6 +95,8 @@
 
 - **属性是业务属性，不是列。**同一业务含义在多张表、多个列名出现，只建一个属性，多列绑定到它。id 用英文
   slug，名称用中文。先查当前目录里这个概念已有的属性，有就复用，不要换个 id 重建。
+- **分区内快照列照 digest 抄。**digest 里这张表有「Inner snapshot」一行时，表现写 `inner_snapshot`，`column` 和 `copies`
+  原样抄；没有这一行就不写这个键。这一列照常绑定，不要绑 `time_role: partition`；分区列本身的绑定要有 `time_role: partition`。
 - **每张表的每一列都要有 binding。**
   - `attribute`：ref 必须是本表概念的属性（`role_view` 可以用承担者的属性和标识符）；
   - `identifier`：必须是本概念的标识符；

@@ -134,9 +134,21 @@
         "cycle": {"$ref": "#/definitions/text"},
         "time": {"enum": ["snapshot", "incremental", "zipper", "unknown"]},
         "how_to_read": {"$ref": "#/definitions/text"},
+        "inner_snapshot": {"$ref": "#/definitions/inner_snapshot"},
         "sources": {"$ref": "#/definitions/sources"},
         "confidence": {"$ref": "#/definitions/confidence"},
         "watch": {"type": "string"}
+      }
+    },
+    "inner_snapshot": {
+      "description": "Only for a table whose one physical partition may hold several copies of its records: the column that tells them apart, and whether there are several (`many`), a single one although the column looks like it (`one`), or nobody knows yet (`unknown`, with a question).",
+      "type": "object",
+      "required": ["column", "copies", "sources"],
+      "additionalProperties": false,
+      "properties": {
+        "column": {"$ref": "#/definitions/text"},
+        "copies": {"enum": ["many", "one", "unknown"]},
+        "sources": {"$ref": "#/definitions/sources"}
       }
     },
     "scope": {

@@ -66,6 +66,11 @@ these kinds of omission:
                                      ``rules`` (``db.table#rN``) and that ``catalog_changes.md``
                                      (``--changes``) does not name either -- each such rule wants
                                      a constraint or a line ``db.table#rN skip: <reason>``;
+  inner_snapshot_not_carried         (with ``--digest``; cleared by ``<db.table> snapshot skip: …``)
+                                     the digest has an ``inner_snapshot`` for a table and its
+                                     representation has another column or ``copies``, or none
+                                     (``one`` may be left out): ``check-sql`` then lets a sum
+                                     over every copy pass, or warns about a right one;
   measure_repeats_within_grain       (with ``--digest``) an ``additive`` measure attribute bound
                                      to a column whose digest ``joined_in`` names a JOIN whose
                                      keys do not cover that table's grain (a grain column is not
@@ -233,6 +238,7 @@ def check(
     findings += report_check.findings(ontology, digest, changes)
     if digest is not None:
         findings += _rule_findings(ontology, digest, changes)
+        findings += _inner_snapshot_findings(ontology, digest, changes)
         findings += _repeat_findings(ontology, digest, changes)
     return findings
 
@@ -783,6 +789,30 @@ def _rule_findings(ontology: dict, digest: dict, changes: str) -> list[str]:
                     f"unabsorbed_rule  {ref} {rule['kind']}：{rule.get('text', '')} —— 没有约束或报表的 rules 引用它，"
                     f"catalog_changes.md 也没写 skip 理由"
                 )
+    return findings
+
+
+def _inner_snapshot_findings(ontology: dict, digest: dict, changes: str) -> list[str]:
+    """``inner_snapshot_not_carried``: copies inside a partition the digest names and the
+    table's representation does not, or not the same way."""
+    held = {r["table"].lower(): r.get("inner_snapshot") for r in ontology.get("representations") or []}
+    skipped = {m.lower() for m in re.findall(r"([\w.]+)`?\s+snapshot\s+skip", changes)}
+    findings = []
+    for table in digest.get("tables") or []:
+        name, said = str(table.get("table") or "").lower(), table.get("inner_snapshot")
+        if not said or name not in held or name in skipped:
+            continue
+        has = held[name]
+        if said["copies"] == "one" and not has:
+            continue  # nothing is judged by a single copy: leaving it out loses nothing
+        if has and (has["column"].lower(), has["copies"]) == (said["column"].lower(), said["copies"]):
+            continue
+        now = f"写的是 {has['column']} / {has['copies']}" if has else "没有写"
+        findings.append(
+            f"inner_snapshot_not_carried  {name}：digest 写着分区内快照列（column {said['column']}，"
+            f"copies {said['copies']}），表现的 inner_snapshot {now}——照 digest 抄，或在 catalog_changes.md"
+            f" 写一行 `{name} snapshot skip: <理由>`"
+        )
     return findings
 
 

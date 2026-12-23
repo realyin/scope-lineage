@@ -442,3 +442,18 @@ def test_an_answer_stays_with_the_table_it_belongs_to(tmp_path: Path) -> None:
     assert "answered_questions" in tables[DEMO_TABLE]
     assert "answered_questions" not in tables[NEW_TABLE]
     assert tables[NEW_TABLE]["open_questions"] == [{"id": "q1", "text": QUESTION}]
+
+
+def test_the_digest_carries_the_column_that_tells_copies_apart(tmp_path: Path) -> None:
+    document = _renamed(NEW_TABLE)
+    said = {"column": "Register_Time", "copies": "unknown", "sources": ["inferred"]}
+    document["summary"]["refresh"]["inner_snapshot"] = said
+    out = tmp_path / "out"
+    assert _digest(_docs(tmp_path, document), "--out", out) == 0
+
+    entries = {entry["table"]: entry for entry in read_json(out / "digest.json")["tables"]}
+    assert entries[NEW_TABLE]["inner_snapshot"] == {"column": "Register_Time", "copies": "unknown"}
+    assert "inner_snapshot" not in entries[DEMO_TABLE]
+    lines = (out / "digest.md").read_text(encoding="utf-8").splitlines()
+    assert [line for line in lines if "Inner snapshot" in line] == [
+        "- Inner snapshot (copy into the representation): column Register_Time, copies unknown"]

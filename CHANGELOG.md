@@ -6,7 +6,11 @@
   it builds, reads and checks byte-for-byte as before. Older versions refuse a catalog that has it.
 - **New (`catalog check-sql`): `inner_snapshot_added_up` (warning) and `inner_snapshot_unchecked` (info)** when a SUM,
   COUNT or AVG over such a table neither holds that column to one value nor groups by it. `catalog context` says so under
-  the table, and the join skeleton pins the column. Drafting it from table semantics is not automatic yet.
+  the table, and the join skeleton pins the column.
+- **New (table semantics): `refresh.inner_snapshot`** says the same in a document, with its `sources`
+  (table-semantics-prompt@21). `semantic validate` checks the column, and warns when the reader is not told or the open
+  question is missing; the page and `catalog digest` carry it; `catalog_check.py --digest` reports a representation that
+  left it out (`inner_snapshot_not_carried`). Optional; older versions refuse a document that has it.
 - **New (catalog): `reports/` registers summary tables whose rows may not all be added up.** A report names the rows
   that add up (`additive_rows`, with `rest` for members that come and go), what the other rows repeat, the columns to pin
   first (`fix`), and the metric each measure column holds. Optional: a catalog without one builds byte-for-byte as before.
@@ -31,6 +35,9 @@
 - **New (catalog): `catalog changes preview | apply | undo | log | replay`** edit a run's merged catalog through an
   append-only ledger (`catalog-changes/1` in `RUN/changes/`). Each change is applied whole or not at all, can be undone,
   and is put back after the drafts are merged again. The ontology runbook uses it in S10e-S10g.
+- **New (`catalog changes`): `merge` and `move`** make two objects one, or give one another id, and every reference
+  follows. Attributes of one name are never taken for the same: the change has to say. An undo gives both objects back,
+  and a replay carries the merge out again, so that references only the new drafts contain follow too.
 - **New (catalog): `replaced_by` on a deprecated concept, attribute or metric** names what to use instead (a new
   `replaced_by` error when it leads nowhere). **Changed: `catalog search` no longer offers deprecated objects, deprecated
   tables included**; the closest are listed apart under `deprecated` with what replaces them. `context` leaves a

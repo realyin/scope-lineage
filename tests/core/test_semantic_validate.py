@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from scope_lineage.semantics import CHECKS, validate_document
+from scope_lineage.semantics import CHECKS, render_semantic_pages, validate_document
 
 from .table_semantics_demo import (
     DEMO_TABLE,
@@ -640,3 +640,80 @@ def test_no_directory_and_no_only_is_the_usual_error(packets: Path, capsys) -> N
         run("semantic", "validate", "--packets", packets)
     assert raised.value.code == 2
     assert "the following arguments are required: directory" in capsys.readouterr().err
+
+
+# 9, continued ------------------------------------------- several copies in one partition
+
+
+def _with_copies(document: dict, copies: str = "many", column: str = "register_time", **more) -> dict:
+    document["summary"]["refresh"]["inner_snapshot"] = {
+        "column": column, "copies": copies, "sources": ["inferred"], **more}
+    document["summary"]["refresh"]["how_to_read"] += "一个 dt 里按 register_time 叠了多份，加总前先限定它的一个值。"
+    return document
+
+
+def _asked(document: dict) -> dict:
+    document["summary"]["questions"].append(
+        {"id": "q9", "text": "一个 dt 分区里 register_time 有几个取值？", "status": "open"})
+    return document
+
+
+def test_a_document_may_say_which_column_tells_the_copies_apart(document: dict, packet: dict) -> None:
+    assert validate_document(_with_copies(document), packet)["failures"] == []
+
+
+@pytest.mark.parametrize("column", ["ghost", "dt", "DT"])
+def test_the_copy_column_is_a_column_other_than_the_partition(document: dict, packet: dict, column: str) -> None:
+    (problem,) = _problems(validate_document(_with_copies(document, column=column), packet), "time")
+    assert problem["at"] == "summary.refresh.inner_snapshot"
+    assert column in problem["message"]
+
+
+def test_a_table_whose_metadata_marks_no_partition_is_only_asked_about(document: dict, packet: dict) -> None:
+    packet = copy.deepcopy(packet)
+    for column in packet["target"]["columns"]:
+        column["partition"] = False
+    (problem,) = _problems(validate_document(_with_copies(document), packet), "time", "warn")
+    assert "分区" in problem["message"]
+
+
+def test_copies_nobody_could_settle_want_a_question(document: dict, packet: dict) -> None:
+    _with_copies(document, "unknown")
+    (problem,) = _problems(validate_document(document, packet), "time", "warn")
+    assert "register_time" in problem["message"]
+    assert _problems(validate_document(_asked(document), packet), "time", "warn") == []
+    document["summary"]["questions"][-1].update(status="answered", answer="只问到了行数", answered_by="甲")
+    (problem,) = _problems(validate_document(document, packet), "time", "warn")
+    assert "open" in problem["message"]
+
+
+def test_many_copies_want_the_reader_told_in_how_to_read(document: dict, packet: dict) -> None:
+    how = document["summary"]["refresh"]["how_to_read"]
+    _with_copies(document)["summary"]["refresh"]["how_to_read"] = how
+    (problem,) = _problems(validate_document(document, packet), "time", "warn")
+    assert "how_to_read" in problem["message"]
+
+
+def test_one_copy_wants_neither(document: dict, packet: dict) -> None:
+    how = document["summary"]["refresh"]["how_to_read"]
+    _with_copies(document, "one")["summary"]["refresh"]["how_to_read"] = how
+    assert validate_document(document, packet)["failures"] == []
+
+
+def test_the_copy_statement_names_where_it_comes_from(document: dict, packet: dict) -> None:
+    _with_copies(document, sources=[])
+    (problem,) = _problems(validate_document(document, packet), "sources")
+    assert problem["at"] == "summary.refresh.inner_snapshot.sources"
+
+
+@pytest.mark.parametrize("copies, words", [
+    ("many", "一个分区里有多份快照"), ("unknown", "可能有多份快照"), ("one", "只有一份快照")])
+def test_the_page_says_how_many_copies_a_partition_holds(document: dict, copies: str, words: str) -> None:
+    def rendered(shown: dict) -> str:
+        return render_semantic_pages([shown])[f"{DEMO_TABLE}.md"]
+
+    plain = rendered(document)
+    page = rendered(_with_copies(copy.deepcopy(document), copies))
+    assert words in page and "`register_time`" in page
+    assert words not in plain
+    assert page.count("加总前先限定") <= 1
