@@ -125,6 +125,16 @@ With ``--profile-digest`` (``digest/profile-digest.json``, written by ``catalog 
                                      one's identifier, or one concept to itself -- while no
                                      relation links the concepts the two tables represent now.
 
+With ``--ledger`` (``$RUN/changes``, written by ``catalog changes``):
+
+  ledger_change_missing              (no skip: replay and rebuild) an object a recorded change
+                                     added is not in the catalog, or one it removed is there:
+                                     the catalog was merged again and built without
+                                     ``catalog changes replay``. Undone changes do not count.
+                                     Only objects with an id are looked up, and only whether
+                                     they are there; ``next_step.py`` tells when a changed field
+                                     is behind.
+
 Each finding is something to look at, not proof of an error: fix it (back to S10c / S10d)
 or write in ``catalog_changes.md`` why it stays.
 
@@ -149,6 +159,9 @@ import json
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import change_ledger  # noqa: E402
 
 CODE_SUFFIXES = ("_cd", "_code", "_id", "_no", "_key")
 POINTER_SUFFIXES = ("_cd", "_id", "_no", "_code")
@@ -847,6 +860,22 @@ def _concept_stems(concepts: dict, identifiers: list[dict]) -> dict:
     return stems
 
 
+def _ledger_findings(ontology: dict, loaded: list[dict]) -> list[str]:
+    there = set()
+    for value in ontology.values():
+        for item in value if isinstance(value, list) else ():
+            if isinstance(item, dict):
+                there.add(item.get("id"))
+                there.update(a.get("id") for a in item.get("attributes") or [] if isinstance(a, dict))
+    findings = []
+    for name, (change, target, seq) in change_ledger.standing(loaded).items():
+        if "id" in target and (name in there) != (change == "added"):
+            said = "加了它，目录里没有" if change == "added" else "删了它，目录里还在"
+            findings.append(f"ledger_change_missing  {name}：第 {seq} 份改动{said}——"
+                            "目录重新合并后没有重放：跑 `catalog changes replay`，再重做 S10g")
+    return findings
+
+
 def _load(path: Path, prefix: str) -> dict | None:
     if not path.is_file():
         print(f"文件不存在：{path}", file=sys.stderr)
@@ -862,11 +891,12 @@ def _load(path: Path, prefix: str) -> dict | None:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="catalog_check.py", usage="catalog_check.py ONTOLOGY_JSON "
                                      "[--digest DIGEST_JSON] [--changes CATALOG_CHANGES_MD] "
-                                     "[--profile-digest PROFILE_DIGEST_JSON]")
+                                     "[--profile-digest PROFILE_DIGEST_JSON] [--ledger CHANGES_DIR]")
     parser.add_argument("ontology")
     parser.add_argument("--digest", help="digest/digest.json (catalog-digest/1)")
     parser.add_argument("--changes", help="catalog_changes.md, where a rule left out is named with its reason")
     parser.add_argument("--profile-digest", help="digest/profile-digest.json (profile-digest/1)")
+    parser.add_argument("--ledger", help="changes/, the run's record of catalog changes")
     args = parser.parse_args(argv[1:])
     ontology = _load(Path(args.ontology), "ontology-json")
     if ontology is None:
@@ -890,6 +920,15 @@ def main(argv: list[str]) -> int:
         if profile_digest is None:
             return 2
         findings += _candidate_findings(ontology, profile_digest, changes)
+    if args.ledger:
+        if not Path(args.ledger).is_dir():
+            print(f"目录不存在：{args.ledger}", file=sys.stderr)
+            return 2
+        try:
+            findings += _ledger_findings(ontology, change_ledger.records(Path(args.ledger)))
+        except change_ledger.Broken as error:
+            print(f"改动账读不了：{error}", file=sys.stderr)
+            return 2
     for finding in findings:
         print(finding)
     if units["left"]:

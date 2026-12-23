@@ -1,0 +1,131 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "catalog-changes/1",
+  "description": "One change to a run's catalog: who, when, why, on what basis, and the operations. A person or an agent writes the part up to `ops`; the tool adds `seq`, `id`, `at` and `effects` when it applies the change and never rewrites the file afterwards. Which kinds of object `target` may name, and how each is addressed, is the table in scope_lineage/catalog/change_targets.py.",
+  "type": "object",
+  "required": ["doc_format", "by", "reason"],
+  "additionalProperties": false,
+  "properties": {
+    "doc_format": {"const": "catalog-changes/1"},
+    "seq": {"description": "The change's place in the ledger, 1, 2, 3 ... without a gap", "type": "integer", "minimum": 1},
+    "id": {"type": "string", "pattern": "^chg-[0-9]{4,}$"},
+    "by": {"description": "Who asked for the change", "type": "string", "pattern": "\\S"},
+    "at": {
+      "description": "When, ISO 8601 with a time zone",
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2})$"
+    },
+    "reason": {"type": "string", "pattern": "\\S"},
+    "basis": {
+      "description": "owner: the catalog's owner said so, and what changed becomes confirmed; material: a document or a table shows it, and what changed stays a draft",
+      "enum": ["owner", "material"]
+    },
+    "evidence": {"$ref": "#/definitions/texts"},
+    "ops": {"type": "array", "items": {"$ref": "#/definitions/op"}},
+    "undoes": {"description": "The change this one takes back", "type": "integer", "minimum": 1},
+    "replay": {
+      "description": "Written by `catalog changes replay`: the changes put onto a catalog merged again",
+      "type": "object",
+      "required": ["start", "decisions"],
+      "additionalProperties": false,
+      "properties": {
+        "start": {"description": "The change the starting catalog already contained (0: none)", "type": "integer", "minimum": 0},
+        "decisions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["target", "take"],
+            "additionalProperties": false,
+            "properties": {
+              "target": {"$ref": "#/definitions/target"},
+              "field": {"type": "string", "minLength": 1},
+              "take": {"enum": ["ledger", "base"]},
+              "base": {"description": "What the merged catalog said; absent when it said nothing"}
+            }
+          }
+        }
+      }
+    },
+    "effects": {"type": "array", "items": {"$ref": "#/definitions/effect"}}
+  },
+  "allOf": [
+    {"if": {"required": ["replay"]}, "else": {"required": ["basis", "ops"]}},
+    {
+      "if": {"required": ["basis"], "properties": {"basis": {"const": "material"}}},
+      "then": {"required": ["evidence"], "properties": {"evidence": {"minItems": 1}}}
+    },
+    {
+      "if": {"anyOf": [{"required": ["seq"]}, {"required": ["effects"]}]},
+      "then": {"required": ["seq", "id", "at", "effects"]}
+    }
+  ],
+  "definitions": {
+    "texts": {"type": "array", "items": {"type": "string", "pattern": "\\S"}},
+    "target": {
+      "description": "`kind` and the fields that address an object of that kind",
+      "type": "object",
+      "required": ["kind"],
+      "properties": {"kind": {"type": "string", "minLength": 1}},
+      "additionalProperties": {"type": ["string", "integer"]}
+    },
+    "op": {
+      "type": "object",
+      "required": ["op", "target"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {"enum": ["add", "update", "remove"]},
+        "target": {"$ref": "#/definitions/target"},
+        "item": {"description": "add: the whole object, as its catalog file holds it", "type": "object"},
+        "field": {"description": "update: one field of the object", "type": "string", "minLength": 1},
+        "value": {"description": "update: the field's new value"},
+        "unset": {"description": "update: take the field out", "const": true},
+        "add": {"description": "update: elements a list field gains", "type": "array", "minItems": 1},
+        "remove": {"description": "update: elements a list field loses", "type": "array", "minItems": 1}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"op": {"const": "add"}}},
+          "then": {"required": ["item"], "properties": {"field": false, "value": false, "unset": false, "add": false, "remove": false}},
+          "else": {"properties": {"item": false}}
+        },
+        {
+          "if": {"properties": {"op": {"const": "remove"}}},
+          "then": {"properties": {"field": false, "value": false, "unset": false, "add": false, "remove": false}}
+        },
+        {"if": {"properties": {"op": {"const": "update"}}}, "then": {"required": ["field"]}}
+      ]
+    },
+    "effect": {
+      "description": "What the change did to one object, seen after the whole change",
+      "type": "object",
+      "required": ["target", "change", "file"],
+      "additionalProperties": false,
+      "properties": {
+        "target": {"$ref": "#/definitions/target"},
+        "change": {"enum": ["added", "updated", "removed"]},
+        "file": {"type": "string"},
+        "at": {"description": "removed: the place it had in its list", "type": "integer", "minimum": 0},
+        "item": {"description": "The object without the objects inside it: as added, as removed, or as it reads after an update", "type": "object"},
+        "fields": {
+          "description": "updated: each field's value before and after; an absent side means the field was not there",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "before": {},
+              "after": {},
+              "mark": {"description": "Set by the change's basis, not by an operation", "const": true}
+            }
+          }
+        },
+        "alike": {"description": "removed: objects that already looked the same then, so a replay does not suspect them", "$ref": "#/definitions/texts"},
+        "bound": {
+          "description": "removed: the columns that were bound to it, and what each was bound to after the change",
+          "type": "object",
+          "additionalProperties": {"type": ["string", "null"]}
+        }
+      }
+    }
+  }
+}

@@ -33,6 +33,8 @@
 | `catalog digest` | `skipped` 不为 0，或 `--only` 的表没有文档 | 1 | S10b |
 | `catalog merge` | `--out … is not empty` | 2 | 先 `rm -rf` 输出目录 |
 | `catalog merge` | `conflict` / `unknown concept` / 校验 error | 1 | T6 返工 |
+| `catalog changes apply` / `undo` | `refused …`、`nothing written` | 1 | S10f 的失败表 |
+| `catalog changes replay` | 列出冲突，什么也没写 | 1 | S10f「重放的冲突」 |
 | `catalog build` | 校验 error，什么也没写 | 1 | S10f |
 | `catalog render` | `--semantics directory does not exist` | 2 | 先 `semantic render`（S10g） |
 | `questions sheet` 等 | `no question in the set has table/concept …` | 1 | 改用 `--ids` |
