@@ -53,7 +53,7 @@ digest 的说法与它矛盾的，就地改这一条（只限清单里的条目�
 （例如同名列自动归到一个属性、按列名里的词填可加性或基数）。
 
 **写什么**（直接改 `/RUN/catalog/` 里的文件；目录是 JSON 的就写 JSON，是 YAML 的就写 YAML，新建的文件与 `catalog.*` 同格式。
-文件名只能是 `catalog`、`domains`、`identifiers`、`code_sets`、`concepts/<域>`、`relations`、`constraints`、`metrics`、`terms`，别的文件会报 `unknown_file`；
+文件名只能是 `catalog`、`domains`、`identifiers`、`code_sets`、`concepts/<域>`、`relations`、`constraints`、`metrics`、`reports/<域>`、`terms`，别的文件会报 `unknown_file`；
 `mapping/` 不归你写）
 
 每个文件是一个对象，唯一的顶层键与文件名主干相同，值是条目列表（`catalog.json` 是清单，不改）：
@@ -66,6 +66,7 @@ digest 的说法与它矛盾的，就地改这一条（只限清单里的条目�
 {"relations": [ … ]}          // relations.json
 {"constraints": [ … ]}        // constraints.json（下面「义务清单」b）
 {"metrics": [ … ]}            // metrics.json（下面「义务清单」c）
+{"reports": [ … ]}            // reports/<域>.json（下面第 10 条）
 ```
 
 （上面的 `//` 只是说明，文件里不能写注释。）
@@ -86,6 +87,7 @@ digest 的说法与它矛盾的，就地改这一条（只限清单里的条目�
    - 目录里已有概念能承载的，不新建。一个业务含义一个概念；同一对象的不同表（宽表、历史表、映射表）是同一个概念的不同表现，不是几个概念。
    - **每个新建的概念都在 `notes` 里写理由**：哪张表的一行就是它，或哪张表的哪一列指向它、为什么已有概念承载不了。
    - 只存「码 + 含义」、按类型列区分多套码的字典表**不是概念**，不建；它在分组方案里列为「码值来源表」。
+   - **报表的一行不是概念**，不为它建概念（不要建「某某报表行」「某某汇总行」），照第 10 条登记为报表。先按第 10 条判断每张汇总表，再定概念。
    - `kind` 只有三种：`entity`（有稳定身份、能被反复引用）；`event`（在某个时点发生、有参与者、发生后不改）；
      `role`（实体在某个业务上下文里的身份，写 `player`、`context`、`condition`）。
    - 各类型必填 / 禁写的键（目录 schema 强制，写错 `catalog validate` 报 `schema`）：
@@ -180,7 +182,7 @@ digest 的说法与它矛盾的，就地改这一条（只限清单里的条目�
      不建码值集。带 `code_set_mismatch`（md 写 `reverse lookup?`）的是按含义反查回码，不建码值集。
    - SQL 内联的字典（`VALUES`、`CASE` 映射）不在这一行里，留给片段写 `values`。
    - 形状：`{"id": "code:waiver_reason", "name": "豁免原因", "values": [], "lookup": {"table": "demo_dim.dim_code_dict", "code_column": "code_val", "meaning_columns": [{"column": "code_desc", "lang": "zh"}], "filter": {"code_type": "WaiverReason"}}, "status": "drafted", "source": "sql", "evidence": ["<任务名>"]}`
-7. 不写表现和绑定（`mapping/`），不写人名、邮箱。
+7. 不写表现和绑定（`mapping/`；报表登记不是表现，由你写），不写人名、邮箱。
 8. 每个对象（概念、属性、标识符、关系、码值集、约束、指标）的 `notes` 是**一段文字（字符串），不是列表**：几件事写在同一段里，用分号隔开。
    写给 owner 的内容都以「待 owner 确认：」开头（Answered 行已回答的点不再写，见第 9 条）。只有上面「owner 已拍板的决定」里写明的决定，才能写 `status: confirmed`、
    `source: owner`，`notes` 写「依据 owner 决定：…」，并把这条决定推到底（例如「某列就是某编号」，那张表的事件就要把它指向的概念列为参与者）。
@@ -201,6 +203,50 @@ digest 的说法与它矛盾的，就地改这一条（只限清单里的条目�
      仍照回答写，并且**必须**在 `notes` 记下张力（不能只写出处）：「依据 digest Answered qN：<回答要点>；与 <库.表> 的 <Rules / Grain 要点> 不一致，以回答为准」。
      不要因为不一致就退回 SQL 的说法，也不要改成「待 owner 确认」。
 
+10. **报表**：汇总表分两种，看它的**一行**是什么。
+    - 一行就是某个概念的一个实例加上它的汇总数（例如「每个客户每天一行」，客户是概念，行里没有合计）：不是报表，照常是那个概念的
+      `summary` 表现，由片段绑定。
+    - 出现下面任何一条，就是**报表**，登记在 `reports/<域>` 文件里，不建概念、不进任何组、也不要表现：
+      1. 同一列里混着成员和它们的合计、小计，或把某个成员重复算一遍的专算行（SQL 里常见的样子：几个 UNION 分支往同一列写不同的
+         常量名，`GROUPING SETS` / `ROLLUP` 留下空值行）；
+      2. 一张表里放着几种排法，靠一列区分（例如 `data_type` 取 `org` 时按机构、取 `product` 时按产品）；
+      3. 一行只是几个维度的组合（例如机构 × 产品 × 月），没有哪个业务对象由这个组合标识。
+    - 一张报表一条，键的含义见 `/SKILL/references/catalog-elements.md` 的「报表」一节：
+
+      ```json
+      {"table": "demo_ads.ads_lending_weekly", "name": "放款周报", "time": {"column": "week_dt", "kind": "snapshot"},
+       "table_status": "active",
+       "views": [{"dimensions": [{"column": "org_name", "concept": "concept:branch", "ref": "attr:branch.name", "level": 1}],
+                  "additive_rows": [{"name": "各机构", "column": "org_name", "values": ["北区（独算）"], "rest": true,
+                                     "definition": "普通机构不含北区，北区另走独算行", "rules": ["demo_ads.ads_lending_weekly#r2"]}],
+                  "other_rows": [{"column": "org_name", "values": ["合计"], "covers": "各机构"},
+                                 {"column": "org_name", "values": ["北区（双算）"], "overlaps": ["南区"],
+                                  "definition": "放款归南区、又给北区算一遍的借据", "rules": ["demo_ads.ads_lending_weekly#r3"]}]}],
+       "measures": [{"column": "q1_amt", "metric": "metric:disbursed_amount", "slice": {"period": "当年 Q1"}, "unit": "元"},
+                    {"column": "q1_rate", "unmapped": "占比，分母行见 other_rows，目录没有对应指标"}],
+       "status": "drafted", "source": "sql", "evidence": ["ads_lending_weekly"]}
+      ```
+
+    - `additive_rows` 写**可以相加**的行，不是「除合计以外的行」：逐个分支看它收哪些记录，两行收了同一条记录就不能放进同一组。
+      成员随数据增减的写 `rest: true`，SQL 常量写出来的行名逐个写进 `values`，**照 SQL 原样抄**（括号的全角半角、空格都算）。
+    - `covers` 只在合计行的**每一个**可加度量列都**恰好等于**那一组各行之和时写：逐列对它那个分支的过滤条件，实际数一致、预测数或目标数
+      不一致的也不算。范围不同的合计（多排除一类、少排除一类、只算某一类），或某几列是另外填的数（例如目标表里单独有一行合计），
+      不写 `covers`，写 `overlaps`，在 `definition` 写它收哪些、不收哪些、哪几列等于各行之和。
+    - 小计只合计其中几行时，给那几行另写一组 `additive_rows`，小计 `covers` 这一组；同一行可以出现在几组里，每组的 `definition` 写明它是全部
+      成员还是其中一部分。
+    - `overlaps` 只能写行名。和 `rest: true` 的那些行也重复时，写得出名字的写进 `overlaps`，再在 `definition` 写「与各普通成员的行也重复」。
+    - 有几种排法时，每种一份 `views`，`fix` 写区分列和它的取值。两套口径各占几列、同一行都有的，不是两种排法：分成不同的度量列写。
+    - 每个度量列写进 `measures`：先找它加总的**业务对象**（派生里被 sum / count 的是哪张明细、哪一列），那个对象在目录里（或本步该建）
+      就写 `metric`；业务对象不在目录里，或是比率、环比、排名一类派生数，写 `unmapped` 和原因，不要为了凑指标造概念。
+      同一个指标在不同期间、不同成员上的列，共用一个指标，差别写 `slice`；换了公式、过滤或系数的才是另一个指标（见义务清单 c 的变体）。
+    - 每个维度列写进 `dimensions`：它的取值是哪个概念的实例（`concept`），是那个概念的哪个属性或标识（`ref`），有层级的写第几级
+      （`level`），归属口径不唯一时写经哪条关系（`relation`）。目录里没有这个概念，就只写 `column`。
+      同一列在实际数和预测数里各走一条关系时，`relation` 写实际数那条，另一条写进 `notes`。取数前必须先选一个值、但取值随数据变的列
+      （例如统计年份）也是维度，在 `notes` 写「取数时先固定一个值」。某类数在这一列上为空、但那不是合计行的，不写进 `other_rows`，在 `notes` 说明。
+    - `table_status` 照材料写；材料没说、但有任务在写它的，写 `active`。
+    - 每一列都要有落点：度量、维度、`fix`、`time` 之一。只有技术列（加载时间一类）不写。
+    - 分组方案里把它列进「报表」一节。
+
 **义务清单**（从 digest 逐条派生，每一条都要有落点，不能因为「拿不准」跳过；拿不准就照写并在 `notes` 写「待 owner 确认：…」。
 做完在回复里逐项报数）
 
@@ -214,7 +260,7 @@ a. **状态**：digest 里 `category` 是 `state`、列下列出了码值的每�
    哪些列没写及理由。
    digest 写明了某个事件把状态从一个值改成另一个值时，才写 `transitions`（`{"event": "<事件概念 id>", "from": …, "to": …}`）。
    `event`、`role` 概念不能写 `states`：它们的状态列只建属性和码值集，不写 `states`，也不用写 skip 行。
-b. **规则 → 约束**：digest 每张表 Rules 里 `kind` 是 `filter`、`dedup`、`derive` 的每一条（记作 `<库.表>#rN`），二选一：
+b. **规则 → 约束**：digest 每张表 Rules 里 `kind` 是 `filter`、`dedup`、`derive` 的每一条（记作 `<库.表>#rN`），三选一：
    - 在 `constraints` 文件写一条约束：`id` 用 `cons:<slug>`；`kind` 按含义选（去重 → `unique`，过滤 → `business_rule` 或
      `value_domain`，派生 → `derivation`）；`on` 写它约束的概念、属性或标识符；`expression` 用一句业务话写清规则；
      `strength` 写 `soft`（材料证明强制时才写 `hard`）；`rules: ["<库.表>#rN"]` 指回规则（同一条业务规则在几张表里出现，
@@ -222,6 +268,10 @@ b. **规则 → 约束**：digest 每张表 Rules 里 `kind` 是 `filter`、`ded
      形状：`{"id": "cons:loan_latest_version", "kind": "unique", "on": "concept:loan", "expression": "同一借据号只保留最新一版。",
      "strength": "soft", "rules": ["demo_dwd.dwd_lending_loan_df#r2"], "status": "drafted", "source": "sql",
      "evidence": ["demo_dwd.dwd_lending_loan_df"]}`
+   - 报表（第 10 条）的规则如果只管它的某几行，写进那几行的 `definition` 并在那里写 `rules: ["<库.表>#rN"]`；只管某个度量列的（乘系数、
+     换算），写进那个 `measures` 条目的 `derivation` 和 `rules`；所有装同一个指标的列都有的过滤（例如实际数一律排除某类记录）是那个指标的口径，
+     照上一条建约束，列进指标的 `constraints`；管整张报表的（例如全为 0 的行不出），写进报表的 `definition` 和 `rules`。
+     只管几行、某一列或整张报表的都不建约束，也不列进指标的 `constraints`。换一张表算同一个业务对象仍然成立的规则，才照上一条建约束。
    - 或在 `/RUN/catalog_changes.md` 写一行 `<库.表>#rN skip: <理由>`（例如「只限定读哪个分区，不是业务约束」「技术性去重，
      不改变业务含义」）。
    漏一条，S10g 的漏做检查就报 `unabsorbed_rule`。
@@ -234,7 +284,7 @@ c. **度量**：你建的每个 `category: measure` 属性，单位以 digest �
    "measure": "attr:<id>", "definition": "一句话口径", "filter": "<口径里的过滤，没有就省略>", "constraints": ["cons:<id>", …],
    "time_window": "<按日 / 累计等>", "dimensions": ["attr:<id>" 或 "concept:<id>", …], "additivity": "…", "unit": "…",
    "status": "drafted", "source": "sql", "evidence": ["<库.表>.<列>"]}`。逐键这样定：
-   - `on` 是表的一行所对应的概念；`aggregation` 是**跨行**怎么汇总（加总、计数……）。列的派生里的 sum / count 是这张表在写入时
+   - `on` 是表的一行所对应的概念（报表的列例外：是它所加总的那个业务对象，不是报表的一行）；`aggregation` 是**跨行**怎么汇总（加总、计数……）。列的派生里的 sum / count 是这张表在写入时
      已经做过的行内汇总（例如把一行之下的多条明细加成一个数），它说明这一列是度量，不决定 `aggregation`；可加的度量跨行一般是 `sum`。
      `additivity` 也按跨行判断。digest 在这一列下给了 `joined in through <规则> on <键>` 一行、且这些键没盖住表的行粒度
      （digest 的 Grain 有列不在键里）时，同键的每一行带的是同一个值：度量属性的 `notes` 点名每张这样的表，写「在 <库.表> 里同
@@ -252,6 +302,9 @@ c. **度量**：你建的每个 `category: measure` 属性，单位以 digest �
    - `constraints`：本步写的约束里，限定「哪些实例计入」的（这张表的过滤、去重规则承接成的约束）列在这里；`filter` 用一句话
      重复口径。只限定这次运行读哪个分区、哪个批次日的规则说的是装载窗口，不是口径，不列（时间范围写进 `time_window`）。
      表由几条语句从不同来源写入、各自的过滤不同时，`filter` 按来源分开写（「来源 A：…；来源 B：…」）。没有就写 `[]`。
+   - **变体**：同一个 `on`、同一个 `measure`、同一种 `aggregation` 写了几条指标的，先看是不是同一个口径。是，合成一条；不是（多一个过滤、
+     换一个系数、去重方式不同），选范围最宽的那条当基础，其余每条写 `variant_of: {"metric": "metric:<基础>", "difference": "<一句话写差别>"}`。
+     只是期间更短、成员更少的不是变体，不另建指标。漏写 S10g 报 `metrics_differ_unsaid`。
    - `unit`、`additivity` 与 `measure` 指向的属性一致：那个属性没有 `unit`（材料没给），指标也不写 `unit`；`count` 的单位写「个 / 次」一类。
 d. **关系**：每条关系都有 `definition`（见上面第 4 条）。
 e. **拉链表**：时间语义是 `zipper` 的表，在分组方案的「说明」里写出它的有效期开始列和结束列，片段会把它们绑成
@@ -270,8 +323,8 @@ f. **关系候选**（只在有 profile-digest 时）：直接关系候选、自
 `measure_without_unit`、`relation_without_definition` 的，回到上面义务清单 a / c / d 补上（`measure_without_unit` 只报既没有
 `unit`、`notes` 也没写「待 owner 确认：单位」的度量）。
 
-**分组方案**：写 `/RUN/catalog_plan.md`，照下面的格式。每张表只进一组；表格的每一行都写成 `| <库.表> | … |`（表名两边各一个空格），
-编排者用它核对覆盖。小样只写一组；扩表时按概念分组，每组的表不超过十张左右。
+**分组方案**：写 `/RUN/catalog_plan.md`，照下面的格式。每张表只进一组（码值来源表、报表不进组，列在各自的一节）；表格的每一行都写成 `| <库.表> | … |`（表名两边各一个空格），
+编排者用它核对覆盖。小样只写一组；全部表都是报表时也留一节空的「## 组 main」，写明没有表；扩表时按概念分组，每组的表不超过十张左右。
 
 ```markdown
 # 片段分组方案
@@ -288,6 +341,12 @@ f. **关系候选**（只在有 profile-digest 时）：直接关系候选、自
 | 表 | 说明 |
 | --- | --- |
 | <库.表> | <它装哪几类码> |
+
+## 报表（不进任何组，已登记在 reports/ 里）
+
+| 表 | 为什么是报表 |
+| --- | --- |
+| <库.表> | <混着合计行 / 几种排法 / 只是维度组合> |
 
 ## 组 <组名>
 
@@ -328,10 +387,11 @@ digest 写 `- Source table: …` 的表是源表（语料里没有任务写它�
 catalog validate：exit=<n>；<计数行原样>
 分组：组名 → 表数（逐组一行）
 码值来源表：…（没有写「无」）
+报表：<n> 张；逐张一行：<库.表> → 视角 <n>、度量列 <n>（有指标 <n>、unmapped <n>）（没有写「无」）
 没把握、需要 owner 判断的：…（没有写「无」）
 增量模式改动：<n> 处（标识符 <n> / 概念 <n> / 属性 <n>）；新建模式写「不适用」
 建议：catalog_changes.md 里 suggest 行 <n> 条（需要编排者处理；没有写 0）
 Answered：digest 里 <n> 条，用到 <n> 条（逐条：<库.表> qN → <条目 id>；没用到的写理由；没有写「无」）
-义务清单：a 状态属性 <n>、写了 states <n>；b 规则（filter / dedup / derive）共 <n> 条 = 约束承接 <n> + skip <n>；c 度量 <n>（有 unit <n>、材料没给单位写了待确认 <n>、有 additivity <n>）、指标 <n>（有 measure <n>、有 dimensions <n>、有 constraints <n>）；d 关系 <n>（有 definition <n>）；e 拉链表 <n>；f 关系候选 <n> = 建关系 <n> + candidate skip <n>、属性族 <n>（没有 profile-digest 写「不适用」）
+义务清单：a 状态属性 <n>、写了 states <n>；b 规则（filter / dedup / derive）共 <n> 条 = 约束承接 <n> + 报表承接 <n> + skip <n>；c 度量 <n>（有 unit <n>、材料没给单位写了待确认 <n>、有 additivity <n>）、指标 <n>（有 measure <n>、有 dimensions <n>、有 constraints <n>、写了 variant_of <n>）；d 关系 <n>（有 definition <n>）；e 拉链表 <n>；f 关系候选 <n> = 建关系 <n> + candidate skip <n>、属性族 <n>（没有 profile-digest 写「不适用」）
 工具 / 文档问题：每条一句（没有写「无」）
 ```

@@ -16,6 +16,7 @@ import re
 from collections.abc import Callable, Mapping
 
 from scope_lineage.render.catalog_view import CatalogView
+from scope_lineage.render.report_context import report_columns
 
 __all__ = ["CANDIDATE_STATUSES", "VERDICTS", "check_choice", "ref_columns"]
 
@@ -61,12 +62,15 @@ def ref_columns(view: CatalogView, ref: str) -> set[tuple[str, str]]:
         for spelling in (view.identifiers.get(ref) or {}).get("spellings") or []:
             if spelling.get("table") and spelling.get("column"):
                 found.add((spelling["table"], spelling["column"]))
+        found |= {(report["table"], d["column"]) for report in view.reports.values()
+                  for each in report["views"] for d in each["dimensions"] if d.get("ref") == ref}
     elif ref.startswith("metric:"):
         metric = next((m for m in view.metrics if m.get("id") == ref), None) or {}
         found = {tuple(e.rsplit(".", 1)) for e in metric.get("evidence") or []
                  if isinstance(e, str) and e.count(".") >= 2}
         if not found and metric.get("measure"):
             found = {(rep["table"], binding["column"]) for rep, binding in view.bindings_of(metric["measure"])}
+        found |= {(report["table"], measure["column"]) for report, measure in view.report_columns_of(ref)}
     elif ref.startswith("code:"):
         found = {(rep["table"], binding["column"]) for rep, binding in view.columns_translated_by(ref)}
         for attribute in view.attributes_coded_by(ref):
@@ -84,6 +88,9 @@ class _Places:
         for rep in view.representations.values():
             for binding in rep.get("bindings") or []:
                 self.on_table.setdefault(binding["column"].lower(), set()).add(rep["table"].lower())
+        for table, report in view.reports.items():
+            for column in report_columns(report):
+                self.on_table.setdefault(column.lower(), set()).add(table)
 
     def of(self, ref) -> set:
         ref = str(ref or "")

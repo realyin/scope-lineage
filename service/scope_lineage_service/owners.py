@@ -59,10 +59,10 @@ def read_owners(path: str | Path) -> dict[str, list[str]]:
 
 
 def catalog_tables(ontology_path: str | Path) -> set[str]:
-    """The tables the catalog's representations name (lower-case ``db.table``)."""
+    """The tables the catalog represents or registers as reports (lower-case ``db.table``)."""
     try:
         document = json.loads(Path(ontology_path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return set()
-    return {str(rep.get("table", "")).lower() for rep in document.get("representations") or []
-            if rep.get("table")}
+    return {str(entry.get("table", "")).lower() for key in ("representations", "reports")
+            for entry in document.get(key) or [] if entry.get("table")}

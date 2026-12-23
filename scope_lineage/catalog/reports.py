@@ -7,6 +7,9 @@ each other (``additive_rows``), what the remaining rows repeat (``other_rows``),
 must be pinned before the rows mean anything (``fix``, one view for each layout the table
 holds), what its columns break down by, and which metric each measure column holds.
 
+A filter or formula of the table's task that holds for some of its rows or columns only is
+said where it holds, and ``rules`` there names the table-semantics rules it carries.
+
 It names the rows that *may* be added, not the totals to leave out: leaving out the totals
 still adds a special calculation to the member it repeats.
 """
@@ -181,7 +184,7 @@ def normalised_report(report: dict) -> dict:
         out["replaced_by"] = report["replaced_by"].lower()
     out["views"] = [_view(view) for view in report["views"]]
     out["measures"] = [_measure(measure) for measure in report["measures"]]
-    return out | _pick(report, "status", "source", "evidence", "notes")
+    return out | _pick(report, "rules", "status", "source", "evidence", "notes")
 
 
 def _pick(obj: dict, *keys: str) -> dict:
@@ -209,9 +212,9 @@ def _row(item: dict) -> dict:
     out.update(_pick(item, "rest", "covers"))
     if "overlaps" in item:
         out["overlaps"] = [row_text(value) for value in item["overlaps"]]
-    return {**out, **_pick(item, "definition", "constraints", "evidence", "notes")}
+    return {**out, **_pick(item, "definition", "constraints", "rules", "evidence", "notes")}
 
 
 def _measure(measure: dict) -> dict:
-    return _pick(measure, "column", "metric", "unmapped", "slice", "unit", "derivation",
+    return _pick(measure, "column", "metric", "unmapped", "slice", "unit", "derivation", "rules",
                  "status", "source", "evidence", "notes")

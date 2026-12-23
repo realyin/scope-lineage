@@ -57,6 +57,7 @@ from scope_lineage.semantics.names import bare_table
 
 from . import answers as records_file
 from . import probes as probes_file
+from . import report_tables
 
 
 @dataclass(frozen=True)
@@ -655,10 +656,15 @@ class CatalogState:
 
     def browse_index(self) -> answers.CatalogAnswer:
         current = self.inputs()
+        if report_tables.report_only(current.document):
+            return answers._browse(lambda: report_tables.browse_index(current.document, current.semantics))
         return answers.browse_index(current.document, current.semantics)
 
     def browse_list(self, kind: str, **request) -> answers.CatalogAnswer:
         current = self.inputs()
+        if kind == "tables" and report_tables.report_only(current.document):
+            return answers._browse(
+                lambda: report_tables.browse_tables(current.document, current.semantics, **request))
         return answers.browse_list(current.document, kind, current.semantics, **request)
 
     def table_units(self, table: str) -> answers.CatalogAnswer:

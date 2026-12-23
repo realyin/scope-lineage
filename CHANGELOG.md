@@ -8,6 +8,20 @@
   (info)** for a SUM, COUNT or AVG over a registered report. `catalog context` lists under a metric the report columns
   that hold it, and under a table the condition of the rows that add up. A table registered as a report with no representation is found by
   `catalog search`, answered by `catalog query` and `catalog context`, and listed on a new page `reports.md`.
+- **New (catalog): `variant_of` on a metric** names the metric it differs from and says how (`metric_variant` when it leads
+  nowhere). `catalog context` and the concept page show it from both sides. A report, its row groups and its measures can
+  name the table-semantics `rules` they carry.
+- **New (`catalog probes`): `report_rows` and `report_total`** check a registered report against one period of its data:
+  the rows it names, and whether a total equals the rows it covers. Four `observed_report_*` warnings; the result is shown
+  under the report.
+- **New (service): tables registered only as reports are listed, counted and marked 「报表」.** A metric's page lists the
+  report columns that already hold it, with period and unit; concept pages and the map name the related reports; the ask
+  panel considers those columns without claiming a grain for a report.
+- **New (ontology skill): drafting registers a report instead of inventing a concept for its row.** T5 tells the two kinds
+  of summary table apart and writes `reports/`; `catalog digest --catalog` no longer calls a registered report a table
+  without a representation; a later batch keeps, strips and guards reports as it does representations. `catalog_check.py`
+  gains `report_row_concept`, `metrics_differ_unsaid` and `report_column_left_out`, so an existing catalog may show new
+  findings (each can be cleared with a reason).
 - **New (catalog): `catalog changes preview | apply | undo | log | replay`** edit a run's merged catalog through an
   append-only ledger (`catalog-changes/1` in `RUN/changes/`). Each change is applied whole or not at all, can be undone,
   and is put back after the drafts are merged again. The ontology runbook uses it in S10e-S10g.

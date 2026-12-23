@@ -5,7 +5,7 @@ same few facts of every table: what one row is, its grain and time semantics, wh
 columns identify it or another object, which carry states, times and amounts, which
 tables it is built from, and what is still open. The digest (``catalog-digest/1``) is
 those facts and nothing else, one entry per table in table order. Given a catalog it
-also says what the catalog does not cover yet: tables with no representation, and
+also says what the catalog does not cover yet: tables with no representation (nor a report), and
 columns of represented tables with no binding. A table a code set's ``lookup`` names is
 a code-set source, not a gap: a dictionary table holds code values, not a concept. Given
 the lookup facts ``render.value_lookups`` read from a lineage corpus (``--lineage``), a
@@ -314,6 +314,7 @@ def _catalog_gaps(catalog: Catalog, tables: list[tuple[dict, list[str]]]) -> dic
     representations: dict[str, dict] = {}
     for _file, representation in catalog.records("mapping"):
         representations.setdefault(bare_table(representation.get("table")), representation)
+    reported = {bare_table(report.get("table")) for _file, report in catalog.records("reports")}
     lookups = _lookup_tables(catalog)
     missing, unbound, sources = [], {}, {}
     for entry, columns in tables:
@@ -325,7 +326,9 @@ def _catalog_gaps(catalog: Catalog, tables: list[tuple[dict, list[str]]]) -> dic
             entry["catalog"] = {"represented": False}
             if code_sets:
                 entry["catalog"]["code_sets"] = code_sets
-            else:
+            if entry["table"] in reported:
+                entry["catalog"]["report"] = True
+            elif not code_sets:
                 missing.append(entry["table"])
             continue
         bound = {
@@ -609,7 +612,8 @@ def _coverage_text(coverage: dict) -> str:
     codes = coverage.get("code_sets")
     source = f"code-set source of {', '.join(codes)}" if codes else ""
     if not coverage["represented"]:
-        return source or "no representation"
+        report = "registered as a report" if coverage.get("report") else ""
+        return "; ".join(filter(None, (report, source))) or "no representation"
     text = f"{coverage['concept']} / {coverage['kind']}"
     loose = coverage["unbound_columns"]
     text += f"; unbound: {', '.join(loose)}" if loose else "; every column bound"

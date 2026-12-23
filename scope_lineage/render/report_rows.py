@@ -318,8 +318,8 @@ def row_condition(view: Mapping, group: Mapping) -> str:
     others = list(dict.fromkeys(others))
     texts = [_quoted(v) for v in others if v is not None]
     kept = f"{column} NOT IN ({', '.join(texts)})" if texts else ""
-    if None in own and kept:
-        return f"({kept} OR {column} IS NULL)"
+    if kept and None not in others:
+        return f"({kept} OR {column} IS NULL)"  # NOT IN alone drops a NULL row, which is one of the rest
     if None in others and not kept:
         return f"{column} IS NOT NULL"
     return kept

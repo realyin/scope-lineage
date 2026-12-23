@@ -354,7 +354,8 @@ def _items(view: CatalogView, semantics: Mapping) -> list[dict]:
         place = [f"{view.name(on)}（{on}）"] if on else []
         metric_item = _item(
             "metric", metric, terms,
-            definition=[metric.get("definition"), metric.get("filter")],
+            definition=[metric.get("definition"), metric.get("filter"),
+                        (metric.get("variant_of") or {}).get("difference")],
             where="；".join(place + (["度量在：" + "、".join(held)] if held else [])) or None,
         )
         metric_item["tables"] = [column.rsplit(".", 1)[0] for column in held]

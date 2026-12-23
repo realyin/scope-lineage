@@ -8,7 +8,7 @@ owner confirmed and what this batch kept came through unchanged.
              as long as every element it had is still there -- listed under "appended" for the owner to see; any
              other change to its own fields is a finding. Drafting models append to notes of entries already there (the
              collaboration pilot saw it 5 times), which rewrites what the owner said.
-  kept       the representation of every table in --keep (redraft_set.py's classify/tables.keep.txt) is unchanged:
+  kept       the representation and the report of every table in --keep (redraft_set.py's classify/tables.keep.txt) are unchanged:
              those tables were not drafted again.
 
 With --ledger (RUN/changes) a difference this batch recorded on purpose -- a change numbered after the one PREV_MERGED
@@ -16,7 +16,7 @@ contains, whose outcome is exactly what RUN_MERGED says -- is listed under "by_c
 
 Prints {"ok", "confirmed": N, "appended": [{"file", "entry", "fields"}], "by_change": [{"file", "entry", "fields",
 "changes": [N]}] (with --ledger), "findings": [{"file", "entry", "what": changed | missing | kept_representation_changed
-| kept_representation_missing, "fields"}]}; exit 1 with findings, 2 when a catalog or the ledger does not read.
+| kept_representation_missing | kept_report_changed | kept_report_missing, "fields"}]}; exit 1 with findings, 2 when a catalog or the ledger does not read.
 The fix is S10f's: put the entry back as PREV_MERGED has it, with `catalog changes apply`.
 """
 import glob, json, os, sys
@@ -144,18 +144,20 @@ def gone_on_purpose(rel, name, old):
 
 
 for (rel, key), item in prev.items():
-    is_rep = "table" in item and "id" not in item and not key.startswith("report ")
-    if is_rep:
-        if key not in keep: continue
+    is_report = key.startswith("report ")
+    is_rep = "table" in item and "id" not in item and not is_report
+    if is_rep and key not in keep: continue
+    if is_rep or (is_report and key[len("report "):] in keep):
+        what = "kept_report" if is_report else "kept_representation"
         other = by_key.get(key)
         if other is None:
             if not gone_on_purpose(rel, key, item):
-                findings.append({"file": rel, "entry": item["table"], "what": "kept_representation_missing"})
+                findings.append({"file": rel, "entry": item["table"], "what": f"{what}_missing"})
         elif other[1] != item:
             fields = sorted(k for k in set(item) | set(other[1]) if item.get(k) != other[1].get(k))
             fields = unexplained(rel, key, item, other[1], fields)
             if fields:
-                findings.append({"file": rel, "entry": item["table"], "what": "kept_representation_changed",
+                findings.append({"file": rel, "entry": item["table"], "what": f"{what}_changed",
                                  "fields": fields})
         continue
     if not confirmed(item): continue

@@ -263,6 +263,30 @@ def replaced(view: "CatalogView", obj: Mapping) -> dict:
     return {"replaced_by": successor} if successor else {}
 
 
+def variant_refs(view: "CatalogView", metric: Mapping) -> dict:
+    """``variant_of``: the metric this one differs from; ``variants``: those that differ from
+    it. Each ``{id, name, difference}``; a key with nothing to say is left out."""
+    base = metric.get("variant_of")
+    names = {m["id"]: m.get("name") or m["id"] for m in view.metrics}
+    others = [m for m in view.metrics
+              if (m.get("variant_of") or {}).get("metric") == metric["id"] and m.get("status") != "deprecated"]
+    answer = {}
+    if base:
+        answer["variant_of"] = {
+            "id": base["metric"], "name": names.get(base["metric"], base["metric"]), "difference": base["difference"],
+        }
+    if others:
+        answer["variants"] = [{"id": m["id"], "name": names[m["id"]], "difference": m["variant_of"]["difference"]}
+                              for m in others]
+    return answer
+
+
+def variant_lines(entry: Mapping) -> list[str]:
+    base = entry.get("variant_of")
+    lines = [f"和 {base['name']}（{base['id']}）的差别：{base['difference']}"] if base else []
+    return lines + [f"另有口径不同的 {m['name']}（{m['id']}）：{m['difference']}" for m in entry.get("variants") or []]
+
+
 def replaced_text(entry: Mapping) -> Optional[str]:
     """The one line that sends a reader on from a deprecated object, or None."""
     successor = entry.get("replaced_by")

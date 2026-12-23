@@ -278,7 +278,7 @@ def _constraint(obj: dict) -> dict:
 
 
 def _metric(obj: dict) -> dict:
-    out = _pick(obj, ("id", "name", "definition", "on", "measure", "aggregation", "filter"))
+    out = _pick(obj, ("id", "name", "definition", "on", "measure", "aggregation", "variant_of", "filter"))
     out["constraints"] = list(obj.get("constraints") or [])
     out.update(_pick(obj, ("time_window",)))
     out["dimensions"] = list(obj.get("dimensions") or [])

@@ -81,7 +81,7 @@ export function hitContext(hit, names) {
   if (hit.kind === "column") {
     return `${tableName(names, hit.table)}${hit.attribute ? `，对应「${hit.attribute}」` : ""}`;
   }
-  if (hit.kind === "table") return owner ? `承载「${owner.name}」` : "";
+  if (hit.kind === "table") return owner ? `承载「${owner.name}」` : String(hit.where || "").startsWith("报表（") ? "报表" : "";
   if (hit.kind === "metric") return owner ? `在「${owner.name}」上` : "";
   if (hit.kind === "attribute") return owner ? `「${owner.name}」的属性` : "";
   if (hit.kind === "identifier") return owner ? `用来认出「${owner.name}」` : "";

@@ -6,7 +6,7 @@ that is a column of its table), ``rule`` (``rule:…``), ``summary`` (``summary:
 
 ``impact`` is three numbers, never folded into one score, so the page can say each:
 ``metrics`` -- how many metrics measure or group by an attribute the question's columns are
-bound to; ``downstream`` -- how many catalog tables list the question's table among their
+bound to, or a report's columns hold; ``downstream`` -- how many catalog tables list the question's table among their
 upstream tables (the lineage evidence ``catalog build`` attached); ``key`` -- 1 when one of
 its columns is a grain or identifier column. The 影响 order is that tuple descending, then
 table name and question id. Answers in the ask records do not count (W7: no real records
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from typing import Mapping
 
+from scope_lineage.render.report_context import report_columns
 from scope_lineage.semantics.names import bare_table
 
 ABOUT_KINDS = ("column", "rule", "summary", "other")
@@ -54,6 +55,20 @@ class Facts:
             keyed |= {name for name, b in columns.items()
                       if b.get("to") == "identifier" or (b.get("ref") in identifiers)}
             self.grain[table] = keyed
+        # a report's columns are bound too: a dimension to its attribute, a measure to its
+        # metric; it has no grain, so none of them is a key column
+        self.held: dict[str, dict[str, dict]] = {}
+        names = {metric.get("id"): metric.get("name") or metric.get("id") for metric in document.get("metrics") or []}
+        for report in document.get("reports") or []:
+            table = bare_table(report["table"]).lower()
+            columns = self.bindings.setdefault(table, {})
+            for name in report_columns(report):
+                columns.setdefault(name.lower(), {"column": name})
+            for dimension in (d for view in report["views"] for d in view["dimensions"]):
+                if dimension.get("ref"):
+                    columns[dimension["column"].lower()].setdefault("ref", dimension["ref"])
+            self.held[table] = {m["column"].lower(): {"id": m["metric"], "name": names[m["metric"]]}
+                                for m in report["measures"] if m.get("metric") in names}
         evidence = ((document.get("evidence") or {}).get("representations") or {})
         for table, found in evidence.items():
             for upstream in (found or {}).get("upstream_tables") or []:
@@ -93,6 +108,10 @@ class Facts:
         attributes = sorted({bound[c]["ref"] for c in columns
                              if c in bound and str(bound[c].get("ref", "")).startswith("attr:")})
         metrics = [m for a in attributes for m in self.metric_uses.get(a, [])]
+        held = self.held.get(table, {})
+        for metric in (held[c] for c in columns if c in held):
+            if metric not in metrics:
+                metrics.append(metric)
         return {"metrics": metrics, "downstream": sorted(self.downstream.get(table, [])),
                 "key_columns": [c for c in columns if c in self.grain.get(table, set())]}
 

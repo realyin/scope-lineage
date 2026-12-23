@@ -124,8 +124,8 @@ slpy "$SKILL/scripts/batch/redraft_set.py" "$RUN" "$PREV" > "$SCRATCH/redraft.js
 ```
 
 - `redraft` 是要重新起草的表和原因：`new`（新表）、`changed`（文档正文和搬过来时不同：重写或修过）、`no_representation`
-  （上一版目录里没有它的表现）。`keep` 里的表沿用上一版目录里的表现，不动。`retired` 是 `$PREV/tables.txt` 里有、这次 `tables.txt` 里没有的表，
-  它们的表现一起去掉。`outside` 是目录里有表现、两批都没列的表（别的域的、更早别人建的），原样留着。
+  （上一版目录里没有它的表现，也没把它登记为报表）。`keep` 里的表沿用上一版目录里的表现和报表登记，不动。`retired` 是 `$PREV/tables.txt` 里有、这次 `tables.txt` 里没有的表，
+  它们的表现和报表登记一起去掉。`outside` 是目录里有表现或登记为报表、两批都没列的表（别的域的、更早别人建的），原样留着。
 - 写出 `classify/` 下四个文件：`tables.redraft.txt`（S10b、S10c 用）、`tables.strip.txt`（S10a 用）、`tables.keep.txt`
   （`keep` 加 `outside`，下面的核对用）、`skips.carried.txt`（上一批 `catalog_changes.md` 里的 skip 行，去掉点名重新起草或退役的表的）。
 - `exit=2` 时看 `stop`：`not_a_later_batch`（这个运行没搬过文档，不是分批加表，S10a 照常）、`previous_run`（`$PREV` 没有

@@ -273,11 +273,21 @@ def _route_c(tmp_path: Path, catalog: dict[str, dict]):
 def test_route_c_strips_the_rewritten_tables_and_lists_what_names_them(tmp_path):
     run, done = _route_c(tmp_path, CATALOG)
     assert done.returncode == 0 and "exit=1" not in done.stdout, done.stderr
-    assert "STRIPPED 1 / 2" in done.stdout and "demo_dwd.t_new: 旧目录里没有它的表现（新表）" in done.stdout
+    assert "STRIPPED 1 / 2" in done.stdout and "demo_dwd.t_new: 旧目录里没有它的表现，也没登记为报表（新表）" in done.stdout
     kept = json.loads((run / "catalog/mapping/demo.json").read_text(encoding="utf-8"))
     assert kept == {"representations": [{"table": "demo_dwd.t_two"}]}
     touched = (run / "catalog_touched.txt").read_text(encoding="utf-8").splitlines()
     assert sorted(line.split("\t")[1] for line in touched) == ["attr:one.a", "concept:one", "id:one"]
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash is not installed")
+def test_route_c_strips_the_registration_of_a_report_too(tmp_path):
+    reports = {"reports": [{"table": "demo_dwd.T_new"}, {"table": "demo_dwd.t_two", "notes": "see demo_dwd.t_one"}]}
+    run, done = _route_c(tmp_path, {**CATALOG, "reports/demo.json": reports})
+    assert "STRIPPED 2 / 2" in done.stdout and "新表" not in done.stdout, done.stderr
+    kept = json.loads((run / "catalog/reports/demo.json").read_text(encoding="utf-8"))
+    assert [r["table"] for r in kept["reports"]] == ["demo_dwd.t_two"]
+    assert "reports/demo.json\tdemo_dwd.t_two\tdemo_dwd.t_one" in (run / "catalog_touched.txt").read_text(encoding="utf-8")
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash is not installed")

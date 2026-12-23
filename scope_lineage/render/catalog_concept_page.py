@@ -47,6 +47,8 @@ from .catalog_view import (
     time_text,
     translation_text,
     via_text,
+    variant_lines,
+    variant_refs,
 )
 from .catalog_view import CONSTRAINT_KINDS as _CONSTRAINT_KINDS
 from .catalog_view import RELATION_KIND_TEXT as _RELATION_KIND_TEXT
@@ -725,7 +727,7 @@ def _metrics(view: CatalogView, concept: dict) -> list[str]:
                 ADDITIVITY_TEXT.get(metric.get("additivity"), "—"),
                 "、".join(f"{view.name(ref)} {expr_span(ref)}" for ref in metric.get("dimensions") or []) or "—",
                 cell(metric.get("time_window") or "—"),
-                _scope_text(metric),
+                _scope_text(view, metric),
                 status_text(metric) + _successor(view, metric),
             )
         )
@@ -737,11 +739,13 @@ def _successor(view: CatalogView, obj: dict) -> str:
     return f"，改用 {cell(successor['name'])} {expr_span(successor['id'])}" if successor else ""
 
 
-def _scope_text(metric: dict) -> str:
-    """Which instances count: the metric's filter, then the constraints that scope it."""
+def _scope_text(view: CatalogView, metric: dict) -> str:
+    """Which instances count: the metric's filter, the constraints that scope it, and how it
+    differs from the metric it is a variant of."""
     parts = [cell(metric["filter"])] if metric.get("filter") else []
     if metric.get("constraints"):
         parts.append("约束 " + "、".join(expr_span(ref) for ref in metric["constraints"]))
+    parts += [cell(line) for line in variant_lines({**metric, **variant_refs(view, metric)})]
     return "；".join(parts) or "—"
 
 

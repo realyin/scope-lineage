@@ -80,7 +80,10 @@ class FakeModel:
 
     def _plan(self, question: str) -> dict:
         hits = self.state.search(question, None, 10).result["hits"]
-        tables = {rep["table"]: rep for rep in self.state.inputs().document.get("representations", [])}
+        document = self.state.inputs().document
+        # a table that is only a report has its measure columns to show
+        tables = {report["table"]: {"bindings": report["measures"]} for report in document.get("reports") or []}
+        tables.update({rep["table"]: rep for rep in document.get("representations", [])})
         table = next((hit["id"] for hit in hits if hit["kind"] == "table" and hit["id"] in tables), None)
         if table is None:
             for hit in hits:

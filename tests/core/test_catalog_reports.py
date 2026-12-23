@@ -17,6 +17,7 @@ from tests.core.catalog_demo import copy_demo, write_file
 from scope_lineage.catalog import build_ontology, load_catalog, validate_catalog
 from scope_lineage.catalog.build import ontology_findings
 from scope_lineage.catalog.merge import merge_fragments
+from scope_lineage.render.catalog_browse import questions_board, table_semantics
 from scope_lineage.render.catalog_context import context_pack, render_context_text
 from scope_lineage.render.catalog_pages import render_catalog_pages
 from scope_lineage.render.catalog_query import query_catalog, render_query_text
@@ -229,7 +230,8 @@ def test_the_message_names_the_rows_and_a_condition_that_passes(document: dict) 
     assert "「North (shared)」（与 「South」 重复计算）" in finding["message"]
     (group,) = finding["catalog"]["additive_rows"]
     assert group["condition"] in finding["message"]
-    assert _rules(document, _sum(f" AND r.{group['condition']}")) == []
+    assert group["condition"].endswith(" OR org_name IS NULL)")  # NOT IN alone drops the unnamed NULL row
+    assert _rules(document, _sum(f" AND {group['condition']}")) == []
 
 
 @pytest.mark.parametrize("sql", [
@@ -276,8 +278,8 @@ def test_a_table_pack_says_which_rows_add_up(tmp_path: Path) -> None:
     table = "demo_dws.dws_lending_loan_summary_1d"
     built = build_ontology(_catalog(tmp_path, {**REPORT, "table": table}))
     text = render_context_text(context_pack(built, {}, tables=[table]))
-    assert ("可以相加的行「organisations」：org_name NOT IN "
-            "('Total', 'Total excl. pilots', 'North (shared)')") in text
+    assert ("可以相加的行「organisations」：(org_name NOT IN "
+            "('Total', 'Total excl. pilots', 'North (shared)') OR org_name IS NULL)") in text
     assert "必须先固定 data_type = 'org'" in text
     json.dumps(built)
 
@@ -320,7 +322,7 @@ def test_context_opens_a_report_no_concept_is_represented_by(document: dict) -> 
     text = render_context_text(pack)
     assert "- 登记为报表：一行不是同一种东西的实例" in text
     assert "- 报表度量：q1_amt = disbursed amount（metric:disbursed）（Q1 of this year；单位 CNY）" in text
-    assert "- 可以相加的行「organisations」：org_name NOT IN" in text
+    assert "- 可以相加的行「organisations」：(org_name NOT IN" in text
     named = {c["column"]: c["report"] for c in pack["columns"]}
     assert named["org_name"]["mixed_rows"] is True
     assert named["q1_amt"]["measure"]["unit"] == "CNY"
@@ -357,8 +359,18 @@ def test_the_pages_list_reports_only_when_there_are_any(document: dict, tmp_path
     pages = render_catalog_pages(document)
     assert "[reports.md](reports.md)" in pages["index.md"]
     page = pages["reports.md"]
-    assert f"## `{WEEKLY}`" in page and "`org_name NOT IN" in page
+    assert f"## `{WEEKLY}`" in page and "`(org_name NOT IN" in page
     assert "| `q1_amt` | disbursed amount `metric:disbursed` | Q1 of this year；单位 CNY |" in page
     plain = build_ontology(load_catalog(copy_demo(tmp_path)))
     assert "reports.md" not in render_catalog_pages(plain)
     assert "报表" not in render_catalog_pages(plain)["index.md"]
+
+
+def test_a_question_on_a_report_is_about_a_table_the_catalog_has(document: dict) -> None:
+    alone = {**document, "representations": [r for r in document["representations"] if r["table"] != WEEKLY]}
+    semantics = {WEEKLY: {"table": WEEKLY, "summary": {"questions": [
+        {"id": "q1", "text": "?", "status": "open", "about": ["column:Q1_AMT", "column:nowhere"]}]}}}
+    (item,) = questions_board(alone, semantics)["items"]
+    assert item["in_catalog"] and item["concept"] is None
+    assert [c["bound"] for c in item["columns"]] == [True, False]
+    assert table_semantics(alone, semantics, WEEKLY)["in_catalog"]

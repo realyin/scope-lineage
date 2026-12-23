@@ -297,10 +297,13 @@ constraints:
 （`sum` / `count` / `count_distinct` / `avg` / `min` / `max` / `ratio` / `other`）。可选：`definition`、
 `measure`（被汇总的属性）、`filter`（哪些实例计入，文字）、`constraints`（限定口径的 `cons:` id）、
 `time_window`（文字）、`dimensions`（可下钻的维度：`on` 的属性，或与 `on` 相连的概念——事件的参与者、
-关系的另一端）、`additivity`（同属性）、`unit` 与通用字段。
+关系的另一端）、`additivity`（同属性）、`unit`、`variant_of` 与通用字段。
 `on` 必须是概念，`measure` 必须是属性，每个维度必须是属性或与 `on` 相连的概念，每个约束必须存在（`metric_on`、`metric_measure`、
 `metric_dimension`、`metric_constraint`）。用作 `measure` 或维度的属性必须属于 `on` 或与 `on` 相连的概念；相连的角色连同它的
 扮演者一起算，因为角色的表把扮演者的属性当作自己的来绑定。
+
+同一个数有几种口径时，每种一条指标：公式、过滤或系数与基础指标不同的，写 `variant_of: {metric, difference}`，`difference` 用一句话写差别。
+`metric` 必须是另一条指标，顺着找不能绕成一圈（`metric_variant`）。`context` 在变体下写出和基础指标的差别，在基础指标下列出它的变体。
 
 ```yaml
 metrics:
@@ -311,6 +314,14 @@ metrics:
     aggregation: sum
     filter: loans not settled
     dimensions: [attr:loan.loan_status, concept:borrower]
+    additivity: semi_additive
+    unit: CNY
+  - id: metric:principal_overdue
+    name: 逾期本金
+    on: concept:loan
+    measure: attr:loan.principal
+    aggregation: sum
+    variant_of: {metric: metric:principal_outstanding, difference: only loans past due}
     additivity: semi_additive
     unit: CNY
 ```
@@ -501,12 +512,13 @@ relations:
 | `views` | 是 | 表的各种排法，每种一份；只有一种时写一份、不写 `fix` |
 | `views[].fix` | 否 | 读这一份之前必须固定（或分组）的列和值；各份固定的列相同、值不同 |
 | `views[].dimensions` | 否 | `[{column, concept?, ref?, relation?, level?, notes?}]`：这一列是哪个概念、它的哪个属性或标识、经哪条关系归属、第几级 |
-| `views[].additive_rows` | 否 | `[{name, column, values?, rest?, definition?, constraints?}]`：同一组里的行可以相加；`rest: true` 表示这一份里没有点名的行也在组里（成员随数据增减时用） |
-| `views[].other_rows` | 否 | `[{column, values, covers?, overlaps?, definition?, constraints?}]`：`covers` 写它是哪一组的合计，`overlaps` 写它和哪些行重复；`values` 里的 `null` 是该列为空的行（ROLLUP 合计） |
-| `measures` | 是 | `[{column, metric 或 unmapped, slice?, unit?, derivation?}]`：这一列装的指标，或没有对应指标的原因 |
+| `views[].additive_rows` | 否 | `[{name, column, values?, rest?, definition?, constraints?, rules?}]`：同一组里的行可以相加；`rest: true` 表示这一份里没有点名的行也在组里（成员随数据增减时用） |
+| `views[].other_rows` | 否 | `[{column, values, covers?, overlaps?, definition?, constraints?, rules?}]`：`covers` 写它是哪一组的合计，`overlaps` 写它和哪些行重复；`values` 里的 `null` 是该列为空的行（ROLLUP 合计） |
+| `measures` | 是 | `[{column, metric 或 unmapped, slice?, unit?, derivation?, rules?}]`：这一列装的指标，或没有对应指标的原因 |
+| `rules` | 否 | 整张报表承接的表语义规则，每条 `<库.表>#<规则编号>`；只管某几行或某一列的，写在那几行或那一列上 |
 
-只管某几行的过滤条件写在那几行的 `definition` / `constraints` 上，不写进指标。`slice` 只表示指标的一部分（更短的期间 `period`，更少的
-成员 `members: [{of, values}]`）；公式、过滤或系数不同的是另一个指标。
+只管某几行的过滤条件写在那几行的 `definition` / `constraints` 上，不写进指标；它承接的规则写在同一处的 `rules`。`slice` 只表示指标的一部分（更短的期间 `period`，更少的
+成员 `members: [{of, values}]`）；公式、过滤或系数不同的是另一个指标（见上文 `variant_of`）。
 
 ```yaml
 reports:
@@ -530,7 +542,7 @@ reports:
 读者：`check-sql` 检查加在一起的行（见下文），`context` 在指标下列出已经算好它的报表列，在表下写出可以相加的行的条件。只登记为报表、
 没有表现的表也能用：`search` 按列名、行名和它装的指标找到它（类型仍是 `table`），`query table` / `query column` 与 `context` 给出
 它的行和度量列（`concept` 为 `null`，`kind` 为 `report`，不给连接写法），`render` 多写一页 `reports.md`。数据核对（`catalog probes`）
-还不读它。
+用 `report_rows` 核对点了名的行，用 `report_total` 核对 `covers` 写的合计。
 
 ## 校验
 
@@ -575,6 +587,7 @@ scope-lineage catalog validate examples/catalog-demo --json
 | `constraint_on` | `on` 不是概念、属性、关系或标识符 |
 | `metric_on` / `metric_measure` / `metric_dimension` / `metric_constraint` | 指标的 `on` 不是概念，`measure` 不是属性，某个维度既不是属性、也不是与 `on` 相连的概念，`constraints` 里某项不是约束；用作 `measure` 或维度的属性既不属于 `on`，也不属于与它相连的概念（相连的角色连同扮演者） |
 | `replaced_by` | 没废弃的对象写了 `replaced_by`；它指的对象不存在、不是同类，或绕成一圈 |
+| `metric_variant` | `variant_of` 指向的不是另一条指标，或绕成了一圈 |
 | `duplicate_report` / `report_reference` / `report_measure` / `report_views` / `report_rows` | 一张表登记了两次；引用的指标、概念、关系、属性或约束不存在，或 `ref` 不属于那个概念；一个度量列写了两次；各份 `views` 固定的列不同，或固定了同样的值；同一个取值既可相加又在 `other_rows`，`covers` 不是任何一组，`overlaps` 不是这一份的行 |
 | `term_refers_to` | `refers_to` 不存在 |
 | `representation_concept` | 表现的 `concept` 不是概念 |
@@ -623,6 +636,10 @@ scope-lineage catalog validate examples/catalog-demo --json
 | `observed_spellings_disjoint` | `overlap` 观测里一列（绑成本表自己的标识）有键、同一天读的、把该标识写成另一个列名的参照表也有键，却一个都对不上：两列绑的是同一个标识，却没有一个共同取值。单凭这一条不算矛盾：要么其中一个绑定错了，要么两张表各存这一标识不相交的实例（比如来自两个源系统） |
 | `observed_code_not_in_lookup` | `lookup` 观测里该列有取值不是字典表里的码（套上 `filter`、读到当天为止的全部分区）：按它查不到任何一行。只判列里存的就是码（`holds` 缺省或 `[code]`、无 `code_map`）、码值集都有 `lookup`、且该列与码列类型族相同的列。这样读到的字典只有在每个分区都是全量、或从没删过分区时才含全部的码：按天落变动、老分区又被清掉的字典缺旧码，目录与数据一致时也会报 |
 | `observed_attribute_values_disagree` | `agreement` 观测里绑到同一个 `descriptive` 或 `time` 属性的两列，在两边都读到的实例上一个相等的都没有、且有不相等的。类别只是「不随天变」的粗略代理：`measure`、`state` 属性比较、记录，但不判——两张表相隔几小时加载，每个实例的余额或状态都可能对不上；每天都变的 `time` 属性（如最后更新时间）也可能这样，仍会判 |
+| `observed_report_rows_missing` | `report_rows` 观测里没有报表点了名的行：写错了、不再产出，或这一期没有这一行。取值没列全时不判 |
+| `observed_report_rows_unnamed` | `report_rows` 观测里有报表没点名的行，而这一列没有哪组写了 `rest: true` |
+| `observed_report_rows_repeated` | `report_rows` 观测里某个取值在视角其他列取值相同时不止一行：可能少写了一个维度或要固定的列 |
+| `observed_report_total_differs` | `report_total` 观测里合计行与它 `covers` 的那组各行之和不相等，且差得比舍入能造成的多 |
 | `observation_stale` | 观测对应的核对已与目录不符（决定其 SQL 的输入变了）；保留但不读。同一核对（类、表、列）记了 current 观测后不再报；`catalog probes drop-stale` 删掉这类条目 |
 
 语义完整性——目录说得比它自己的结构要求的少：
@@ -886,6 +903,8 @@ scope-lineage catalog probes drop-stale catalog/
 | `overlap` | 绑成本表自己标识、列名却与该标识参照表（按 `reference` 的规则选）不同的列：对照把它写成别的列名的那些参照表，同一天读 | 同 `reference` |
 | `lookup` | 码值集都有 `lookup` 的列（列里存的就是码）：其不同取值对照字典表的码，套上各自的 `filter`，读到当天为止的全部分区（每个日期分区列 `<=`：任一现存分区有过的码都算）。该列与码列类型族不同时跳过（不转换：缺一个取值就报） | 同 `reference`（键换成取值） |
 | `agreement` | 绑到一个属性、另一张表也绑了的列，按实例的标识连接：`to: attribute` 且本表每个实例一行（快照、不留历史、粒度只有一个本概念标识），对照第一张同样键的这类表（核心表优先，再按表名）；`to: foreign_attribute` 对照第一张按其 `via` 列所存标识为键的这类表。对照表里出现多行的键不比较 | `rows, both_null, one_null, equal, differ` |
+| `report_rows` | 在用报表的每个视角（固定 `fix`）、每个行所在列：这一期有哪些取值；`repeated` 是视角其他列取值相同时该值不止一行的组合数 | `value, cnt, repeated`（至多 51 行） |
+| `report_total` | 每个写了 `covers` 的行：它的各个可加度量是否等于那组各行之和，按视角其他列的每个组合比；一条查询读完所有可加度量 | `compared, total_only, members_only, total_repeated`，第 n 个度量另有 `m<n>_both_null, m<n>_one_null, m<n>_equal, m<n>_rounding, m<n>_differ`（整数列没有 `m<n>_rounding`） |
 
 分区表都只读一天：每个 `--date-partition` 列按自己的占位符过滤（`dt = '${dt}'`；`COLUMN=NAME` 指定名字），
 其余分区列整读，写在 `reads_all` 里。没有日期分区的表跳过，分区情况不明的表也跳过：分区只认元数据——
@@ -907,10 +926,16 @@ scope-lineage catalog probes drop-stale catalog/
 不同概念上同名的属性（目录说它们是不同属性，取值同不同都不矛盾）、标识没有快照表的 `reference`（增量表
 或拉链表读一天不是全部实例，目录也没说从没删过分区）。`--kind unique` 只列第一种。
 
+报表的两类核对只读一期、一个分区：报表的 `time.column` 必须是日期分区列，其他分区列必须由 `fix` 固定，否则跳过。合计行恰好一条、
+且那组至少有一行的组合才比，其余只计数。NULL 不计入和；两边都为空、一边为空分别计数，都不算不相等。整数与小数按值比，`float`、`double`
+跳过；小数列的差不超过每个数舍入半个末位能造成的量时记入 `rounding`，不告警。指标写了 `additivity` 按它判断能不能加（读的是一期，
+`semi_additive` 也能加），没写时只有 `sum`、`count` 能加；没有对应指标或不可加的度量列入 `skipped`。行名里有引号、反斜杠或 `${` 时
+跳过 `report_total`。
+
 读到当天为止的分区，在核对和观测的 `partitions` 里写成 `"op": "<="`。这样读会扫字典到当天为止的全部分区；
 平台限制单次查询分区数时，可把码值集的 `lookup.table` 指向字典的不分区视图。
 
-`agreement` 核对排在最后，同一对表的挨在一起，可以一批跑；先跑 `overlap`、`lookup` 和带 `per` 的 `reference`、`fanout`。
+`agreement` 核对排在后面（报表的两类再往后），同一对表的挨在一起，可以一批跑；先跑 `overlap`、`lookup` 和带 `per` 的 `reference`、`fanout`。
 `generate` 把 `measure`、`state` 属性的 `agreement` 单独计数（只记录、从不告警）；
 `--attribute-category descriptive --attribute-category time` 只留校验会判的那些（其他类不受影响）。
 
@@ -946,6 +971,7 @@ scope-lineage catalog probes drop-stale catalog/
 | `code_sets.md`「数据中的取值」 | 每个存该码值集的码、有核对的列：取值与行数、空值行数；清单里没有的取值标「清单没有」，判据就是 `catalog validate` 的 observed_code_unlisted 用的那个函数；不判的列（存含义、经 `code_map`、查表、多个绑定）注明不逐个对照；只读了前 50 个取值时写明 |
 | `identifiers.md`「数据核对」 | 该标识每个外部标识列的参照命中 |
 | `catalog context` | 表的 `grain.observed`、每个关联列的 `observed.reference` / `observed.fanout`（JSON 只给数字，每类一个列表）；文字版在粒度行、关联列下各加一行「数据核对：…（核对读的是 …）」，只写严格成立的后果：在读到的分区里，找不到的那些行与参照表做 INNER JOIN 连不上（参照表不止一张时：与其中任何一张都连不上，只连一张时连不上的至少这么多）；可关联的表里没核对的那几张写明没核对；被多个持有方共用的键从对端连过来各对上不止一行；分区里就重复的键，按粒度当作一行一个键会重复。两表关联的「每个关联键一行」后面，若那一侧的粒度核对读到重复，附「（数据核对：有 p/k 个键不止一行，见上）」 |
+| `reports.md` 与 `catalog context` 的报表视角 | 每个视角下一行「实测：…（分区 …，日期 …）」：点名的行是否都读到、没点名的行、不止一行的取值；合计行与那组之和相等与否。JSON 在 `report.views[].observed` |
 | `catalog query`（JSON） | 表的 `observed.grain`；列的 `observed.reference` / `fanout` / `code_values`（判的列带 `unlisted`）。文字版不变 |
 | 浏览服务 | 关系详情的外键列（持有方写概念名）、表页「关联」、概览的「粒度」、列表的「含义」列用同样的文字（`static/checks.js`，与 Python 一侧用同一份用例文件测）显示上面这些 |
 
