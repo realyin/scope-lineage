@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -109,6 +110,12 @@ def test_a_fragment_carries_it_into_the_catalog(tmp_path: Path) -> None:
     f"SELECT AVG(principal_amt * 2) {FROM}",
     f"SELECT COUNT(*) {FROM}",
     f"SELECT COUNT(1) {FROM}",
+    f"SELECT COUNT(week_date) {FROM}",
+    f"SELECT SUM(1) {FROM}",
+    f"SELECT SUM(IF(loan_status = '1', 1, 0)) {FROM}",
+    f"SELECT AVG(CASE WHEN loan_status = '1' THEN 1.0 ELSE 0 END) {FROM}",
+    f"SELECT SUM(principal_amt) FROM (SELECT principal_amt, ROW_NUMBER() OVER (PARTITION BY loan_status "
+    f"ORDER BY principal_amt) AS rn {FROM}) a WHERE rn = 1",
     f"SELECT SUM(principal_amt) {FROM} AND week_date IN ('2024-01-05', '2024-01-12')",
     f"SELECT SUM(principal_amt) {FROM} AND ({PIN} OR loan_status = '1')",
     f"SELECT SUM(principal_amt) {FROM} AND ({PIN} OR week_date = '2024-01-12')",
@@ -125,6 +132,21 @@ def test_rows_of_several_copies_added_up_are_a_warning(document: dict, sql: str)
     f"SELECT SUM(principal_amt) {FROM} AND week_date IN (SELECT d FROM demo_tmp.days)",
     f"SELECT SUM(principal_amt) {FROM} AND week_date LIKE '2024-01%'",
     f"SELECT COUNT(DISTINCT loan_no) {FROM}",
+    f"WITH a AS (SELECT * {FROM}) SELECT COUNT(*) FROM a",
+    f"WITH a AS (SELECT l.* FROM {LOAN} l WHERE dt = '20240105' AND week_date >= '2024') SELECT COUNT(*) FROM a",
+    f"SELECT COUNT(*) FROM (SELECT 1 AS one {FROM}) a",
+    # several branches add several copies, whatever each one holds the column to
+    f"SELECT SUM(CASE WHEN {PIN} THEN principal_amt WHEN loan_status = '1' THEN principal_amt END) {FROM}",
+    f"SELECT SUM(IF({PIN}, principal_amt, 0) + IF(week_date = '2024-01-12', principal_amt, 0)) {FROM}",
+    f"SELECT SUM(l.principal_amt) FROM {LOAN} l LEFT ANTI JOIN {CUSTOMER} c ON l.{PIN} WHERE l.dt = '20240105'",
+    # the subtotal rows leave the column out of the group
+    f"SELECT week_date, loan_status, SUM(principal_amt) {FROM} GROUP BY week_date, loan_status "
+    f"GROUPING SETS ((week_date, loan_status), (loan_status))",
+    f"SELECT week_date, loan_status, SUM(principal_amt) {FROM} GROUP BY week_date, loan_status WITH ROLLUP",
+    # the latest copy of each record: right, and nothing here can prove it
+    f"SELECT SUM(principal_amt) FROM (SELECT principal_amt, ROW_NUMBER() OVER (PARTITION BY loan_no "
+    f"ORDER BY week_date DESC) AS rn {FROM}) a WHERE rn = 1",
+    f"SELECT COUNT(*) {FROM} QUALIFY ROW_NUMBER() OVER (PARTITION BY loan_no ORDER BY week_date DESC) = 1",
     f"SELECT SUM(x) FROM (SELECT IF(loan_status = '1', principal_amt, 0) AS x {FROM}) a",
     f"SELECT SUM(x) FROM (SELECT CASE WHEN loan_status = '1' THEN principal_amt END AS x {FROM}) a",
     f"SELECT SUM(x) FROM (SELECT principal_amt * 100 AS x {FROM}) a",
@@ -151,6 +173,14 @@ def test_what_the_check_cannot_settle_is_only_a_hint(document: dict, sql: str) -
     f"SELECT SUM(a.x) FROM (SELECT week_date, principal_amt * 1 AS x {FROM}) a WHERE a.{PIN}",
     f"SELECT week_date, SUM(principal_amt), COUNT(DISTINCT loan_no), COUNT(*) {FROM} GROUP BY week_date",
     f"SELECT w, SUM(x) FROM (SELECT week_date AS w, principal_amt * 1 AS x {FROM}) a GROUP BY w",
+    f"SELECT SUM(CASE week_date WHEN '2024-01-05' THEN principal_amt END) {FROM}",
+    f"SELECT SUM(IF({PIN}, 1, 0)) {FROM}",
+    f"SELECT SUM(principal_amt) {FROM} AND week_date <=> '2024-01-05'",
+    f"SELECT week_date, loan_status, SUM(principal_amt) {FROM} GROUP BY week_date, loan_status "
+    f"GROUPING SETS ((week_date, loan_status), (week_date))",
+    f"SELECT COUNT(*) FROM (SELECT customer_id, week_date AS w {FROM} UNION ALL SELECT customer_id, week_date AS w "
+    f"{FROM}) a JOIN (SELECT customer_id FROM {CUSTOMER} WHERE dt = '1' UNION ALL SELECT customer_id "
+    f"FROM {CUSTOMER} WHERE dt = '2') b ON a.customer_id = b.customer_id WHERE a.w = '2024-01-05'",
     f"SELECT MAX(week_date) {FROM}",
     f"SELECT COUNT(DISTINCT week_date) {FROM}",
     f"SELECT COUNT(*) FROM {CUSTOMER} c LEFT SEMI JOIN {LOAN} l ON c.customer_id = l.customer_id "
@@ -171,6 +201,16 @@ def test_a_value_taken_from_the_row_itself_picks_no_copy(document: dict) -> None
     sql = (f"SELECT SUM(l.principal_amt) FROM {LOAN} l WHERE l.dt = '20240105' AND l.week_date = "
            f"(SELECT MAX(t.d) FROM demo_tmp.days t WHERE t.k = l.loan_no)")
     assert _found(document, sql) == ["info"]
+
+
+def test_a_chain_of_self_joined_ctes_is_walked_once_a_level(document: dict) -> None:
+    ctes = [f"c0 AS (SELECT loan_no AS k {FROM})"] + [
+        f"c{i} AS (SELECT x.k FROM c{i - 1} x JOIN c{i - 1} y ON x.k = y.k)" for i in range(1, 25)]
+    facts = query_facts(f"WITH {', '.join(ctes)} SELECT COUNT(*) FROM c24")
+    started = time.process_time()
+    assert [f["rule"] for f in check_sql(document, facts)["findings"] if f["rule"] in RULES] == [
+        "inner_snapshot_unchecked"]
+    assert time.process_time() - started < 5
 
 
 def test_a_catalog_prefix_on_the_table_changes_nothing(document: dict) -> None:

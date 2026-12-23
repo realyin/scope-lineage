@@ -10,7 +10,7 @@ statement's facts (``scope.query_facts``) and reports, once a table:
 - ``inner_snapshot_unchecked``: the same, but it cannot be told for sure -- the column has a
   condition or a GROUP BY the check cannot evaluate, the aggregate adds a computed column or a
   bare name no source can be named for, it is a COUNT DISTINCT (a key may or may not repeat from
-  copy to copy), or the catalog itself says ``copies: unknown``.
+  copy to copy), a window reads the column (it may keep the latest copy of each record), or the catalog itself says ``copies: unknown``.
 
 One value is a literal, or an expression or subquery that reads no column of the query around
 it. A read that takes nothing but the column and the partition only looks the value up.
@@ -26,6 +26,8 @@ from .aggregate_reads import (
     AggregateRead,
     added_columns,
     grouped_by,
+    inner_scopes,
+    is_column,
     limits_on,
     own_column,
     reads_added,
@@ -56,12 +58,15 @@ def inner_snapshot_findings(
             return None
         return _Copies(rep["table"], found["column"], found["copies"], tuple(partitions_of(rep)))
 
+    if not any(copies_of(read["table"]) for read in statement["reads"]):
+        return []
     scopes = {scope["id"]: scope for scope in statement["scopes"]}
+    below: dict = {}
     sure: dict[str, tuple[_Copies, dict]] = {}
     unsure: dict[str, tuple[_Copies, dict]] = {}
     for scope in statement["scopes"]:
         for aggregate in scope["aggregates"]:
-            for copies, added, certain in _judge(scopes, scope, aggregate, copies_of):
+            for copies, added, certain in _judge(scopes, scope, aggregate, copies_of, below):
                 found = sure if certain and copies.copies == "many" else unsure
                 found.setdefault(copies.table, (copies, {}))[1][added] = None
     return [
@@ -71,36 +76,37 @@ def inner_snapshot_findings(
     ]
 
 
-def _judge(scopes: Mapping, scope: Mapping, aggregate: Mapping, copies_of) -> Iterator[tuple]:
+def _judge(scopes: Mapping, scope: Mapping, aggregate: Mapping, copies_of, below: dict) -> Iterator[tuple]:
     """``(copies, what is added up, whether that is certain)`` for each table one aggregate
     adds several copies of."""
     for ref, name in _added(scope, aggregate):
         if ref is not None and ref["targets"]:
             for table in dict.fromkeys(target["table"] for target in ref["targets"]):
                 copies = copies_of(table)
-                if copies is None or _is_about(ref, copies):
+                if copies is None or (aggregate["distinct"] and _is_about(ref, copies)):
                     continue
                 reads = reads_added(scopes, scope, aggregate, ref, table)
                 verdict = _verdict(reads, copies)
                 if verdict is not None:
-                    yield copies, name, verdict and not aggregate["distinct"]
+                    certain = verdict and not aggregate["distinct"] and not _ranked(scopes, reads, copies)
+                    yield copies, name, certain
             continue
         # no physical column to go by: every read the aggregate stands on
-        for table, read, direct in _reads_below(scopes, scope, aggregate, ref):
+        for table, read, direct in _reads_below(scopes, scope, aggregate, ref, below):
             copies = copies_of(table)
             if copies is None or (not direct and _only_looks_up(scopes, read, copies)):
                 continue
             verdict = _verdict([read], copies)
             if verdict is not None:
-                yield copies, name, verdict and direct and ref is None
+                yield copies, name, verdict and direct and ref is None and not _ranked(scopes, [read], copies)
 
 
 def _added(scope: Mapping, aggregate: Mapping) -> list[tuple[Optional[Mapping], str]]:
-    """Each column added up with its name in the finding; ``(None, 'COUNT(*)')`` for a count
-    that names no column."""
+    """Each column added up with its name in the finding; None as the column of an aggregate
+    that names none: ``COUNT(*)``, or a SUM of ones, which counts rows as well."""
     refs = added_columns(aggregate)
-    if not refs and aggregate["function"] == "COUNT":
-        return [(None, "COUNT(*)")]
+    if not refs:
+        return [(None, "COUNT(*)" if aggregate["function"] == "COUNT" else f"{aggregate['function']}(常数)")]
     what = "DISTINCT " if aggregate["distinct"] else ""
     return [
         (ref, f"{aggregate['function']}({what}{ref['alias'] + '.' if ref['alias'] else ''}{ref['column']})")
@@ -125,6 +131,13 @@ def _verdict(reads: list[AggregateRead], copies: _Copies) -> Optional[bool]:
     return grouped == "no" and not any(
         _unreadable(tree, copies.column, read, near) for read in loose for tree, near in read.trees
     )
+
+
+def _ranked(scopes: Mapping, reads: list[AggregateRead], copies: _Copies) -> bool:
+    """Whether a window on the way to the aggregate reads the column."""
+    within = [reads[0].scope, *inner_scopes(scopes, reads[0].scope)]
+    return any(ref.get("window") and is_column(ref, copies.column, reads)
+               for scope in within for ref in scope["refs"])
 
 
 def _held(read: AggregateRead, column: str) -> bool:
@@ -163,48 +176,53 @@ def _unreadable(tree: Mapping, column: str, read: AggregateRead, near: bool) -> 
 
 
 def _reads_below(
-    scopes: Mapping, scope: Mapping, aggregate: Mapping, ref: Optional[Mapping]
+    scopes: Mapping, scope: Mapping, aggregate: Mapping, ref: Optional[Mapping], below: dict
 ) -> Iterator[tuple[str, AggregateRead, bool]]:
     """``(table, read, whether the aggregate's own scope reads it)``, each read with the
-    conditions between it and the aggregate."""
+    conditions between it and the aggregate. ``below`` keeps what was walked."""
     filters = [(tree, True) for tree in aggregate["filters"]]
     dropped = {join["alias"] for join in scope["joins"] if "SEMI" in join["kind"] or "ANTI" in join["kind"]}
     for alias in scope["sources"]:
         if alias in dropped or (ref is not None and ref["alias"] not in (None, alias)):
             continue
         near = (*filters, *((tree, True) for tree in limits_on(scope, alias)))
-        for table, read_id, trees in _below(scopes, scope, alias, near, ()):
-            yield table, AggregateRead(read_id, scope, alias, trees), read_id == f"{scope['id']}:{alias}"
+        for table, read_id, trees in _below(scopes, scope, alias, below):
+            far = ((tree, False) for tree in trees)
+            yield table, AggregateRead(read_id, scope, alias, (*near, *far)), read_id == f"{scope['id']}:{alias}"
 
 
-def _below(scopes: Mapping, scope: Mapping, alias: str, trees: tuple, path: tuple) -> Iterator[tuple]:
+def _below(scopes: Mapping, scope: Mapping, alias: str, below: dict) -> list[tuple]:
+    """``(table, read, the conditions under this source)`` for each read behind one source,
+    each once: a CTE joined to itself again and again is still one read of the table."""
+    key = (scope["id"], alias)
+    if key in below:
+        return below[key]
+    below[key] = []  # what a recursive CTE finds when it comes back to itself
     source = scope["sources"][alias]
     if source.get("table"):
-        yield source["table"], f"{scope['id']}:{alias}", trees
-        return
-    for inner in _scopes_of(scopes, scope, source):
-        if inner["id"] in path:
-            continue  # a recursive CTE
+        below[key] = [(source["table"], f"{scope['id']}:{alias}", ())]
+        return below[key]
+    found: dict = {}
+    for inner in (scopes[name] for name in source.get("scopes") or [] if name in scopes):
         for name in inner["sources"]:
-            far = tuple((tree, False) for tree in limits_on(inner, name))
-            yield from _below(scopes, inner, name, (*trees, *far), (*path, inner["id"]))
-
-
-def _scopes_of(scopes: Mapping, scope: Mapping, source: Mapping) -> list[Mapping]:
-    """The SELECTs behind a source. A UNION has no entry of its own, only its branches among
-    ``inputs``: those no other source of the scope names."""
-    if source.get("scope") in scopes:
-        return [scopes[source["scope"]]]
-    named = {other.get("scope") for other in scope["sources"].values()}
-    return [scopes[name] for name in scope["inputs"] if name in scopes and name not in named]
+            limits = limits_on(inner, name)
+            for table, read_id, trees in _below(scopes, inner, name, below):
+                every = {id(tree): tree for tree in (*limits, *trees)}
+                found[(read_id, *sorted(every))] = (table, read_id, tuple(every.values()))
+    below[key] = list(found.values())
+    return below[key]
 
 
 def _only_looks_up(scopes: Mapping, read: AggregateRead, copies: _Copies) -> bool:
+    """Whether the scope takes nothing from the table but the column and the partition."""
     owner, _, alias = read.read.partition(":")
+    if scopes[owner]["star"]:
+        return False
     taken = {
         ref["column"].casefold() for ref in scopes[owner]["refs"] if ref["alias"] in (None, alias)
     }
-    return bool(taken) and taken <= {copies.column.casefold(), *(c.casefold() for c in copies.partitions)}
+    column = copies.column.casefold()
+    return column in taken and taken <= {column, *(c.casefold() for c in copies.partitions)}
 
 
 # ------------------------------------------------------------------- wording

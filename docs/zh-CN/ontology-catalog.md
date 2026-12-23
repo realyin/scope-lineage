@@ -1354,7 +1354,7 @@ echo "SELECT l.loan_no FROM demo_dwd.dwd_lending_loan_df l" | scope-lineage cata
 | `code_value_unknown` | warning | 绑定或属性列出了码值的列，用 `=` 或 `IN` 与不在其中的字面量比较；列出可用的值 | 值在列表里（`1` 与 `'1'` 相等）；码值集的值在查找表里；列存的是含义或代理键（`holds`） |
 | `partition_value_format` | warning | 分区列（`time_role: partition`）与日期字面量比较，字面量的格式（`yyyyMMdd` 或 `yyyy-MM-dd`）和表语义里这一列的格式不同：先看表语义里和这一列比较过的字面量（都是同一种格式时取它），没有字面量时看这一列自己那一条写的日期模式（只出现一种时取它） | 没给 `--semantics`；读不出格式或读出几种；字面量不像日期 |
 | `inner_snapshot_added_up` | warning | SUM、COUNT 或 AVG 加的是 `inner_snapshot` 写 `copies: many` 的表的行，而区分各份的列没有限定成一个值，也没有按它分组 | 限定成一个字面量，或等于一个不读本查询其他列的表达式、子查询；按它分组；只列明细；MAX / MIN；窗口聚合不判 |
-| `inner_snapshot_unchecked` | info | 同上，但定不了：这一列上有范围等读不出取值的条件；加的是算出来的列，或多个来源里说不清出处的裸列；COUNT DISTINCT；或目录写 `copies: unknown` | 同上；子查询只取这一列和分区列（只是查有哪几份）；同一张表已经报了上一条 |
+| `inner_snapshot_unchecked` | info | 同上，但定不了：这一列上有范围等读不出取值的条件；加的是算出来的列，或多个来源里说不清出处的裸列；COUNT DISTINCT；GROUPING SETS、ROLLUP、CUBE 的小计行没按它分组；窗口函数用到这一列（可能是在给每条记录取最新一份）；或目录写 `copies: unknown` | 同上；子查询只取这一列和分区列（只是查有哪几份）；同一张表已经报了上一条 |
 | `pending_definition` | info | 查询里有一个 `待确认` 占位（见下文）；写在 `<列> <比较符>` 或 `<列> IN (` 之后时带上这一列落到的物理表和列 | 注释不以 `待确认` 加冒号开头；标记写在字符串里 |
 
 完整的列清单在哪里：构建出的文档只以绑定的形式记录表的列，而目录可以只绑定一张表的部分列。说明一张表
