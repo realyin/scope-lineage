@@ -2,7 +2,8 @@
 ``context``, ``search``, ``check-sql``.
 
 ``digest`` and ``merge``, which draft a catalog from table semantics, live in
-``cli_catalog_draft``; ``pending``, which keeps the definitions an agent found missing for
+``cli_catalog_draft``; ``changes``, the ledger a merged catalog is edited through, in
+``cli_catalog_changes``; ``pending``, which keeps the definitions an agent found missing for
 the catalog's owner, lives in ``cli_catalog_pending``.
 
 Kept out of ``cli.py`` like the other corpus commands. Its first input is a catalog
@@ -33,6 +34,7 @@ from .catalog import (
     render_summary,
     validate_catalog,
 )
+from .cli_catalog_changes import add_changes_parser, run_changes
 from .cli_catalog_draft import add_draft_parsers, run_digest, run_merge
 from .cli_catalog_pending import add_pending_parser, run_pending
 from .cli_catalog_probes import add_probes_parser, run_probes
@@ -76,6 +78,7 @@ def add_catalog_parser(subcommands) -> None:
     add_pending_parser(actions)
     add_probes_parser(actions)
     add_draft_parsers(actions)
+    add_changes_parser(actions)
 
 
 def _add_query_parser(actions) -> None:
@@ -316,6 +319,8 @@ def run_catalog(args: argparse.Namespace) -> int:
         return run_pending(args)
     if args.catalog_action == "probes":
         return run_probes(args)
+    if args.catalog_action == "changes":
+        return run_changes(args)
     if args.catalog_action == "digest":
         return run_digest(args)
     if args.catalog_action == "merge":

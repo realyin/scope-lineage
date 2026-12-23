@@ -130,7 +130,9 @@ slpy "$SKILL/scripts/batch/redraft_set.py" "$RUN" "$PREV" > "$SCRATCH/redraft.js
   （`keep` 加 `outside`，下面的核对用）、`skips.carried.txt`（上一批 `catalog_changes.md` 里的 skip 行，去掉点名重新起草或退役的表的）。
 - `exit=2` 时看 `stop`：`not_a_later_batch`（这个运行没搬过文档，不是分批加表，S10a 照常）、`previous_run`（`$PREV` 没有
   `tables.txt`，`$PREV` 要写搬文档时的那个运行）、`no_document`（清单里有表还没文档，回 S9）、
-  `start_catalog`（`$PREV/merged` 不是全 JSON 目录，交 owner）。
+  `start_catalog`（`$PREV/merged` 不是全 JSON 目录，交 owner）、`ledger`（`$PREV` 的改动账现在带不过来，`hint` 说原因：
+  多半是那边重新合并后没重放，先在 `$PREV` 做完 S10f）。
+- `$PREV` 有改动账 `changes/` 时一起拷到 `$RUN/changes/`，输出里的 `changes` 是份数。
 
 然后：
 
@@ -146,16 +148,17 @@ slpy "$SKILL/scripts/batch/redraft_set.py" "$RUN" "$PREV" > "$SCRATCH/redraft.js
   不在 `$PREV/catalog_changes.md` 里的（别人写在自己的记录里），S10g 报出来时照 S10g 写一行理由。附录 E 是单人分批加表用的，
   多人协作时不用，换人接手和重验照协作规范。
 - S10b、S10c 用 `load_tables "$RUN/classify/tables.redraft.txt"`；S10d、S10e 照常。
-- S10e 之后、S10f 之前：
+- S10e 照它自己那一步先合并、再重放改动账（有 `changes/` 时）；重放 `exit=0` 之后、S10f 之前：
 
 ```bash
-slpy "$SKILL/scripts/batch/confirmed_kept.py" "$PREV/merged" "$RUN/merged" --keep "$RUN/classify/tables.keep.txt"; echo "exit=$?"
+LG=(); [ -d "$RUN/changes" ] && LG=(--ledger "$RUN/changes")
+slpy "$SKILL/scripts/batch/confirmed_kept.py" "$PREV/merged" "$RUN/merged" --keep "$RUN/classify/tables.keep.txt" "${LG[@]}"; echo "exit=$?"
 ```
 
   `exit=1` 时，`findings` 里每一条是起草改了或丢了的东西：owner 确认过的条目（`changed` 列出改了哪些字段，常见的是在
   notes 末尾追加了话）或沿用表的表现。确认过的条目里列表只是变长、原来的元素都在（给约束的 `rules` 加了新表的规则编号、
-  给标识符加了拼写），不算问题，列在 `appended` 里，抄进账本「给 owner 的待确认」。S10f 里照 `$PREV/merged` 的原样放回，每一条在 `catalog_changes.md` 记一行，再跑这一条到
-  `exit=0`。新表要说的话写在新表自己的条目里，或记进账本「给 owner 的待确认」，不写进已确认的条目。
+  给标识符加了拼写），不算问题，列在 `appended` 里，抄进账本「给 owner 的待确认」。S10f 里照 `$PREV/merged` 的原样用 `catalog changes apply` 放回，再跑这一条到
+  `exit=0`。带 `--ledger` 时，这一批记过的改动造成的差别列在 `by_change`，不算问题。新表要说的话写在新表自己的条目里，或记进账本「给 owner 的待确认」，不写进已确认的条目。
 - S10f、S10g 照常。
 
 `redraft` 为空、`retired` 也为空时，这一批没有哪张表的含义变了：目录不用重建，沿用上一次运行的 `merged/` 和页面，记进账本并告诉 owner。

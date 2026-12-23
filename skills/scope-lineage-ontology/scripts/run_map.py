@@ -46,7 +46,7 @@ ENTRIES: tuple[tuple[str, str, str, str], ...] = (
     ("validation.json", "全量校验报告", "S9", DELIVERABLE),
     ("owners.json", "表 → 任务负责人（export_owners.py 从 artifacts/ 导出）：页面的 --owners，只在本机用", "按需", DELIVERABLE),
     ("catalog_check.txt", "目录遗漏检查的报告（含单位的两段「供人看」）", "S10g", DELIVERABLE),
-    ("merged", "合并后的目录源文件：构建 onto/ 的输入，手工修正只改这里", "S10e、S10f", DELIVERABLE),
+    ("merged", "合并后的目录源文件：构建 onto/ 的输入，修正用 catalog changes 落在这里", "S10e、S10f", DELIVERABLE),
     ("confirmations", "owner 对待确认问题的回答，一天一个 <日期>.json", "S12", DELIVERABLE),
     ("probes", "给待确认问题写的平台查询、检查报告、贴回的结果", "S9b（可选）", DELIVERABLE),
     ("round[0-9]*", "回归验收：题目、作答、判分、score/（几套题就几个）", "S11", DELIVERABLE),
@@ -68,7 +68,8 @@ ENTRIES: tuple[tuple[str, str, str, str], ...] = (
     ("catalog_touched.txt", "旧目录里提到本轮表的条目", "S10a", PROCESS),
     ("fragments", "目录片段，一组一个 <组名>.json", "S10d", PROCESS),
     ("merge_report.txt", "合并的输出", "S10e", PROCESS),
-    ("catalog_changes.md", "合并后手工修正的记录", "S10f", PROCESS),
+    ("changes", "目录改动账：谁、何时、为什么、改了什么，一份改动一个文件；撤销和重新合并后的重放都靠它，不手改、不删", "S10f", DELIVERABLE),
+    ("catalog_changes.md", "S10f 的签收与 skip 行；没有 changes/ 时也是手工修正的记录", "S10f", PROCESS),
     ("tasks", "这次运行用的任务拷贝（分批加表的运行才有）", "build_run.sh（附录 E）", PROCESS),
     ("inputs", "这次运行用的每份输入的拷贝（分批加表的运行才有）", "build_run.sh（附录 E）", PROCESS),
     ("parse.log", "血缘解析的输出（分批加表的运行才有）", "build_run.sh（附录 E）", PROCESS),
@@ -100,7 +101,7 @@ def entry_for(name: str) -> tuple[str, str, str, str] | None:
 
 def _size(path: Path) -> str:
     if path.is_dir():
-        count = sum(1 for item in path.rglob("*") if item.is_file())
+        count = sum(1 for item in path.rglob("*") if item.is_file() and not item.name.startswith("."))
         return f"{count} 个文件"
     size = path.stat().st_size
     return f"{size} 字节" if size < 1024 else f"{size // 1024} KB"

@@ -17,13 +17,18 @@ Writes, under RUN/classify/:
   skips.carried.txt   the skip lines of PREV/catalog_changes.md, except those naming a table drafted again or
                       retired, or a concept or attribute such a table was bound to: S10g checks the whole catalog,
                       and what the previous batch settled stays settled unless this batch drafts it again.
-Prints {"ok", "redraft": {table: reason}, "keep", "retired", "outside"}.
+and copies PREV/changes (the record of what was changed in PREV/merged, when there is one) to RUN/changes, so that
+S10f can replay it onto this batch's merge.
+Prints {"ok", "redraft": {table: reason}, "keep", "retired", "outside"} and, with a ledger, "changes": records carried.
 Stops (exit 2, {"stop", ...}): not_a_later_batch (no carried_from.json: S10a A or B as usual), previous_run (PREV
 has no tables.txt), no_document (a table in tables.txt has no document: S9 is not done), start_catalog (PREV/merged
-has no JSON mapping/ files or a YAML one: S10a C takes an all-JSON catalog).
+has no JSON mapping/ files or a YAML one: S10a C takes an all-JSON catalog), ledger (PREV/changes cannot be
+carried as it is; the hint says why: unfinished, unreadable, not all of it in PREV/merged, or RUN/changes holds another).
 """
-import glob, json, os, sys
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import glob, json, os, shutil, sys
+from pathlib import Path
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
+import change_ledger as CL
 import doc_runs as DR
 
 
@@ -48,6 +53,18 @@ if missing:
 files = sorted(glob.glob(f"{start}/mapping/*.json"))
 if not files or glob.glob(f"{start}/**/*.y*ml", recursive=True):
     stop("start_catalog", hint="the starting catalog must be all JSON with mapping/*.json (the previous run's merged/)")
+try:
+    ledger, contained = CL.files(Path(prev, "changes")), CL.through(Path(start))
+    held = CL.files(Path(run, "changes"))
+except CL.Broken as error:
+    stop("ledger", hint=str(error))
+if os.path.exists(f"{prev}/changes/{CL.TXN}"):
+    stop("ledger", hint=f"a change of {prev} was interrupted: run `catalog changes log {prev}`, which finishes it")
+if contained != len(ledger):
+    stop("ledger", hint=f"{start} contains {contained} of {len(ledger)} recorded change(s): "
+                        "finish S10f there (catalog changes replay), or bring its changes/ back")
+if held and [(p.name, p.read_bytes()) for p in held[:len(ledger)]] != [(p.name, p.read_bytes()) for p in ledger]:
+    stop("ledger", hint=f"{run}/changes does not begin with the records of {prev}/changes")
 mapped, refs = {}, {}
 for f in files:
     for rep in json.load(open(f, encoding="utf-8")).get("representations") or []:
@@ -78,10 +95,13 @@ if os.path.isfile(f"{prev}/catalog_changes.md"):
         if " skip:" in line and line.split(" ", 1)[0] not in touched and not any(
                 head.startswith(t) and head[len(t):len(t) + 1] in ("#", ".", "") for t in gone):
             skips.append(line.rstrip("\n"))
+if ledger and not held:
+    os.makedirs(f"{run}/changes", exist_ok=True)
+    for record in ledger: shutil.copy2(record, f"{run}/changes/{record.name}")
 os.makedirs(f"{run}/classify", exist_ok=True)
 for name, rows in (("tables.redraft.txt", list(redraft)), ("tables.strip.txt", strip), ("tables.keep.txt", keep + outside),
                    ("skips.carried.txt", skips)):
     with open(f"{run}/classify/{name}", "w", encoding="utf-8") as f:
         f.write("".join(t + "\n" for t in rows))
 print(json.dumps({"ok": True, "redraft": redraft, "keep": keep, "retired": retired,
-                  "outside": outside}, ensure_ascii=False, indent=1))
+                  "outside": outside, **({"changes": len(ledger)} if ledger else {})}, ensure_ascii=False, indent=1))

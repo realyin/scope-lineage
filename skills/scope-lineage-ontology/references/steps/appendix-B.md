@@ -35,8 +35,9 @@ $RUN/
   catalog_plan.md            分组方案（S10c）
   fragments/<组名>.json       片段（S10d）
   merge_report.txt           合并输出（S10e）
-  merged/                    合并后的目录；手工修正只改这里（S10f）
-  catalog_changes.md         手工修正记录（不放进 merged/）
+  merged/                    合并后的目录；修正用 catalog changes 落在这里（S10f）
+  changes/                   改动账 NNNN-change|undo|replay.json（S10f；由命令写，不手改、不删）
+  catalog_changes.md         skip 行与「无改动」；没有 changes/ 的旧运行里也是手工修正记录（不放进 merged/）
   onto/ontology.json         构建结果（S10g）
   site/                      概念页、index.md（catalog render）
   site/semantics/            表语义页（semantic render）

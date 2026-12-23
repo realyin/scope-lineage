@@ -1,0 +1,104 @@
+# Recorded catalog changes (`catalog-changes/1`)
+
+`catalog changes` edits the merged [ontology catalog](ontology-catalog.md) of a run directory through a ledger. Every change says who asked for it, when, why and on what basis, keeps the values it replaced, can be taken back, and can be put back after the catalog was merged again from its drafts. Editing the files by hand leaves none of that, and the next merge drops the edit.
+
+## Commands
+
+```bash
+scope-lineage catalog changes preview RUN change.json
+scope-lineage catalog changes apply RUN change.json
+scope-lineage catalog changes log RUN concept:loan
+scope-lineage catalog changes undo RUN 1 --by demo-owner --reason "Withdrawn" --basis owner
+scope-lineage catalog changes replay RUN --by demo-editor
+```
+
+| Command | What it does |
+|---|---|
+| `preview` | Says what a change would do and who refers to what it touches. Writes nothing. |
+| `apply` | Applies the change and records it. The result must pass `catalog validate`; otherwise nothing is written. |
+| `log` | Lists the changes, or those of one object (an id, `db.table`, `db.table.column` or a term). |
+| `undo` | Takes one change back by appending a further change. An undo can itself be undone. |
+| `replay` | Puts the recorded changes back after `merged/` was merged again. |
+
+All of them take `--json`; `undo` and `replay` take `--preview`. Exit codes: `0` done; `1` refused or in conflict, nothing written; `2` the catalog or the ledger cannot be read or written, or another command holds it.
+
+## Files
+
+```text
+RUN/
+  merged/                  the catalog; replaced as a whole by every change
+    .changes-applied       which change it contains
+  changes/
+    0001-change.json       one file per change; never rewritten
+    0002-undo.json
+    0003-replay.json
+```
+
+Copy `changes/` along with `merged/` when a new round starts from an old catalog. The hidden file travels with the directory, so a change it already contains is not applied twice. A directory merged again does not have the file, and `apply` and `undo` then refuse until `replay` has run.
+
+A change is prepared beside the ledger and put in place by renames. If the process stops halfway, the next command finishes it or drops it: the catalog is never half of a change.
+
+## Writing a change
+
+```json
+{
+  "doc_format": "catalog-changes/1",
+  "by": "demo-owner",
+  "reason": "The owner answered: a loan is applied for through one channel.",
+  "basis": "owner",
+  "ops": [
+    {
+      "op": "add",
+      "target": {"kind": "relation", "id": "rel:loan_lent_through_channel"},
+      "item": {
+        "id": "rel:loan_lent_through_channel",
+        "kind": "association",
+        "from": "concept:loan",
+        "to": "concept:channel",
+        "name": "is lent through",
+        "cardinality": {"from": "0..*", "to": "0..1"}
+      }
+    },
+    {"op": "update", "target": {"kind": "concept", "id": "concept:loan"}, "field": "synonyms", "add": ["credit"]}
+  ]
+}
+```
+
+`basis` is `owner` (the person responsible said so: the objects become `status: confirmed`, `source: owner`) or `material` (`evidence` names the documents or tables; the objects stay drafts, and what the owner confirmed cannot be touched).
+
+| Operation | Fields |
+|---|---|
+| `add` | `item`: the whole object, as its catalog file holds it |
+| `update` | `field`, and one of `value`, `"unset": true`, or `add` / `remove` for the elements of a list |
+| `remove` | none; refused while something still refers to the object, unless the same change deals with the reference |
+
+| `kind` | Addressed by |
+|---|---|
+| `domain`, `identifier`, `code_set`, `concept`, `attribute`, `relation`, `constraint`, `metric` | `id` |
+| `code_value` | `code_set`, `value` |
+| `term` | `term`, `refers_to` |
+| `table` | `table` |
+| `binding` | `table`, `column` |
+
+## Undo
+
+An undo is refused, and the later changes are listed, when one of them touched the same field; elements of a list are taken back one by one, so other elements added since stay. What the owner said can only be taken back on the owner's word.
+
+## Replay
+
+Several changes to one field count as one: the value they ended on.
+
+| The newly merged catalog says | Replay |
+|---|---|
+| what the change says | leaves it: the drafts caught up |
+| a value the change went over | puts the change back |
+| something else | lists a conflict; nothing is written until each one is decided |
+| a removed object again | removes it again, and lists look-alikes under another id |
+
+Decide a conflict by its name, for the ledger (`--take-ledger`) or for the new drafts (`--take-base`); the decision is recorded and not asked again:
+
+```bash
+scope-lineage catalog changes replay RUN --by demo-owner --reason "The new wording is right" --take-base "concept:loan@name"
+```
+
+Replaying twice changes nothing the second time.
