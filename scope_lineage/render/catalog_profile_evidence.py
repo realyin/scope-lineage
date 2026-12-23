@@ -19,17 +19,22 @@ unique in the probed data. This module files both beside the catalog, in the sam
   counts only joins on a ``self_reference`` column realising it. Two relations between
   one pair of concepts that a join cannot tell apart (no binding names its
   ``relation``) get nothing; the join is listed in ``relation_pairs_unassigned``.
+  A pair carries ``cardinality_check`` when the platform counted its keys on both sides
+  (``join_checks``): ``from_unique`` / ``to_unique``, the partitions read, and ``covers``.
+  It is ``whole_table`` for an end only when that end was read whole; a check of one
+  partition is ``partition_only`` whatever the catalog declares, and no basis rests on it.
 - ``evidence.relations[rel].basis``: three facets, each with its strongest support.
   ``link``: ``owner`` (the relation is confirmed) > ``platform_sql`` > ``corpus_sql``
   (the corpus ``joins`` / ``source_joins``, when ``--lineage`` was given) > ``carried``
   (one end binds the other's identifier) > ``inferred``. ``cardinality``: ``owner`` >
   ``measured`` (a platform join's key on one end is that end's grain key, measured unique
-  over the whole table) > ``carried`` > ``inferred``. ``meaning``: ``owner`` or
+  over the whole table, or a join check read that end whole and found it unique) > ``carried`` > ``inferred``. ``meaning``: ``owner`` or
   ``inferred`` -- no SQL proves a verb.
 
 :func:`profile_findings` turns the same evidence into ``catalog validate`` findings:
 ``grain_not_unique_measured`` (error), ``relation_cardinality_measured`` (error),
-``relation_cardinality_measured_weak`` (warning) and ``grain_not_measured`` (one warning
+``relation_cardinality_measured_weak`` (warning; also for a join check of one partition
+that does not fit the catalog's cardinality) and ``grain_not_measured`` (one warning
 listing the tables whose grain no test matches).
 """
 
@@ -69,10 +74,11 @@ def attach_profile_evidence(ontology: Mapping, profiles: Mapping[str, Mapping]) 
             evidence["representations"].setdefault(table, {})["key_uniqueness"] = uniqueness
         evidence["representations"].setdefault(table, {}).update(_platform_facts(profiles[table]))
     joins, unassigned = _platform_joins(catalog, profiles)
+    checks = pair_checks(profiles)
     for relation in catalog.relations:
         entry = evidence["relations"].setdefault(relation["id"], {})
         if relation["id"] in joins:
-            entry["platform_joins"] = joins[relation["id"]]
+            entry["platform_joins"] = _with_checks(joins[relation["id"]], checks)
         entry["basis"] = _basis(catalog, relation, entry, evidence["representations"])
     document = {**ontology, "evidence": _ordered_evidence(evidence)}
     for table, entry in evidence["representations"].items():
@@ -264,6 +270,55 @@ def _platform_joins(catalog: _Catalog, profiles: Mapping) -> tuple[dict, list]:
     return found, pairs_out
 
 
+def pair_checks(profiles: Mapping[str, Mapping]) -> dict[tuple[str, str], dict]:
+    """``(column, column) -> {unique: {column: bool}, whole: {column: bool}, partitions}`` of
+    every join the platform counted on one key pair, partition columns aside. A check on
+    more columns says nothing of one of them, and is left out."""
+    found: dict[tuple[str, str], dict] = {}
+    for table, profile in sorted(profiles.items()):
+        own = {str(c).lower() for c in (profile.get("platform") or {}).get("partition_columns") or []}
+        for check in (profile.get("join_checks") or {}).get("verified") or []:
+            target = bare_table(check["target"])
+            theirs = {str(c).lower() for c in ((profiles.get(target) or {}).get("platform") or {})
+                      .get("partition_columns") or []}
+            pairs = [(str(a).lower(), str(b).lower()) for a, b in check["pairs"]]
+            pairs = [(a, b) for a, b in pairs if not (a in own and (b in theirs or target not in profiles))]
+            if len(pairs) != 1:
+                continue
+            left, right = f"{table}.{pairs[0][0]}", f"{target}.{pairs[0][1]}"
+            if left == right:
+                continue
+            found.setdefault(tuple(sorted((left, right))), {
+                "unique": {left: check["own_unique"], right: check["target_unique"]},
+                "whole": {left: not own, right: bool(check.get("target_whole_table"))},
+                "partitions": {left: check.get("own_partition"), right: check.get("target_partition")},
+                "as_of": check.get("checked_at"),
+            })
+    return found
+
+
+def _with_checks(joins: Mapping, checks: Mapping) -> dict:
+    by_pair = []
+    for pair in joins["by_pair"]:
+        near, far = pair["from_column"], pair["to_column"]
+        check = checks.get(tuple(sorted((near, far))))
+        if check:
+            whole = {"from": check["whole"][near], "to": check["whole"][far]}
+            pair = {**pair, "cardinality_check": {
+                "from_unique": check["unique"][near], "to_unique": check["unique"][far],
+                "covers": {end: "whole_table" if whole[end] else "partition_only" for end in ("from", "to")},
+                "partitions": {"from": check["partitions"][near], "to": check["partitions"][far]},
+                "as_of": check["as_of"]}}
+        by_pair.append(pair)
+    return {**joins, "by_pair": by_pair}
+
+
+def _checked_pairs(entry: Mapping) -> Iterable[tuple[Mapping, Mapping]]:
+    for pair in (entry.get("platform_joins") or {}).get("by_pair") or []:
+        if pair.get("cardinality_check"):
+            yield pair, pair["cardinality_check"]
+
+
 def _candidates(catalog: _Catalog, concept_of, table, target, pairs) -> Iterable[tuple]:
     """``(relation or None, from column, to column)`` for the identifying pairs of one join.
 
@@ -338,7 +393,10 @@ def _basis(catalog: _Catalog, relation: Mapping, entry: Mapping, reps: Mapping) 
     if owner:
         cardinality = "owner"
     elif any(m["status"] == "unique" and m["covers"] == "whole_table"
-             for m in _measured_ends(catalog, relation, entry, reps).values()):
+             for m in _measured_ends(catalog, relation, entry, reps).values()) or any(
+            check[f"{end}_unique"] and check["covers"][end] == "whole_table"
+            for _, check in _checked_pairs(entry) for end in ("from", "to")
+            if relation["from"] != relation["to"]):
         cardinality = "measured"
     else:
         cardinality = "carried" if carried else "inferred"
@@ -397,6 +455,27 @@ def _form(value: str) -> frozenset:
     return frozenset(kinds)
 
 
+def _check_findings(relation: Mapping, entry: Mapping, measured: Mapping) -> list[tuple[str, Finding]]:
+    """Warnings where a counted join does not fit the declared cardinality. An end the grain
+    test already speaks for is left to it."""
+    if relation["from"] == relation["to"]:
+        return []
+    found = []
+    for pair, check in _checked_pairs(entry):
+        for end in ("from", "to"):
+            said = (relation.get("cardinality") or {}).get(end)
+            unique = check[f"{end}_unique"]
+            if end in measured or not ((unique and said in MANY) or (not unique and said in SINGLE)):
+                continue
+            whole = check["covers"][end] == "whole_table"
+            where = "全表" if whole else f"分区 {check['partitions'][end] or '（未知）'} 内"
+            found.append(("warning", Finding(
+                "relation_cardinality_measured_weak", None, relation["id"],
+                f"平台实测关联键 {pair[end + '_column']} 在{where}{'唯一' if unique else '有重复'}，{end} 端的基数写 {said}："
+                + ("请复核" if whole else "只是这个分区的观察，不是全表结论，请复核"))))
+    return found
+
+
 def profile_findings(document: Mapping) -> list[tuple[str, Finding]]:
     """``[(level, finding)]`` for ``catalog validate --table-profiles``; level is
     ``error`` or ``warning``."""
@@ -433,6 +512,7 @@ def profile_findings(document: Mapping) -> list[tuple[str, Finding]]:
                     "relation_cardinality_measured_weak", None, relation["id"],
                     f"{end} 端的连接键 ({', '.join(measured['columns'])}) 实测有 "
                     f"{measured['duplicate_groups']} 个重复组，基数写 {said}：拉链、多版本或按来源多份都会这样，请复核")))
+        found += _check_findings(relation, entry, _measured_ends(catalog, relation, entry, reps))
     code_meanings = {
         c["id"]: {str(v.get("meaning")) for v in c.get("values") or [] if v.get("meaning")}
         for c in document.get("code_sets") or []

@@ -907,8 +907,8 @@ table) and files two more things beside the catalog; without the flag nothing ch
 | --- | --- | --- |
 | `representations["db.table"]` | `key_uniqueness` | the measurement of the grain key -- the columns bound to `grain.identifiers` plus `grain.extra`, matched to a grain test of exactly that column set: `status` (`unique`, `duplicates`, `keys_null`, `untested`), `duplicate_groups`, `as_of`, `partitions`, and `covers`: `whole_table` for an unpartitioned table, or a partitioned one the catalog declares a `snapshot` (then `premise: snapshot`), `partition_only` otherwise |
 | `representations["db.table"]` | `platform`, `platform_downstream` | the levels the platform states for the table (`sensitive_level`, `data_level`), and the tables its downstream SQL writes with task counts; `catalog context` names the sensitivity level in the table's fetch pack |
-| `relations["rel:..."]` | `platform_joins` | the platform's joins on a key pair whose two columns are bound to one identifier of either end, counted once per task and key pair: `tasks`, `by_pair[]` (`from_column`, `to_column`, `tasks`, `join_types`), `unresolved_tasks`. A self relation counts only joins on a `self_reference` column realising it |
-| `relations["rel:..."]` | `basis` | each facet's strongest support: `link` (`owner` > `platform_sql` > `corpus_sql` > `carried` > `inferred`), `cardinality` (`owner` > `measured`: a platform join meets one end on its grain key, measured unique over the whole table > `carried` > `inferred`), `meaning` (`owner` or `inferred`: no SQL proves a verb) |
+| `relations["rel:..."]` | `platform_joins` | the platform's joins on a key pair whose two columns are bound to one identifier of either end, counted once per task and key pair: `tasks`, `by_pair[]` (`from_column`, `to_column`, `tasks`, `join_types`), `unresolved_tasks`. A pair whose keys the platform counted on both sides also has `cardinality_check`: `from_unique`, `to_unique`, each end's `covers` (`whole_table` only for an unpartitioned end read whole, else `partition_only`), `partitions` and `as_of`; a check still on several columns once partition columns are dropped is left out (a set unique together says nothing of one column). A self relation counts only joins on a `self_reference` column realising it |
+| `relations["rel:..."]` | `basis` | each facet's strongest support: `link` (`owner` > `platform_sql` > `corpus_sql` > `carried` > `inferred`), `cardinality` (`owner` > `measured`: a platform join meets one end on its grain key, measured unique over the whole table, or a `cardinality_check` read an end whole and found it unique; a check of one partition raises nothing > `carried` > `inferred`), `meaning` (`owner` or `inferred`: no SQL proves a verb) |
 | `relation_pairs_unassigned` | -- | platform joins between two concepts with several relations that no binding's `relation` tells apart; attributed to none |
 | `bindings["db.table.column"]` | `nulls` | the NULL and empty-string rows the platform measured, for any bound column |
 | `bindings["db.table.column"]` | `measured` | for a column with codes (its code sets, or a `code_map`): each measured value with `rows`, `share` and whether a code set lists it (`listed`); `unlisted_values`; `complete` (every value was seen) and the same `covers` / `premise` as `key_uniqueness`; `not_seen` -- listed values no row holds, `scope: none` only when complete over the whole table, else `none_in_partition`; `multi_code` when values split on a character that is no letter or digit into pieces that are codes (`unknown_pieces` the rest) |
@@ -919,7 +919,9 @@ The concept page adds 「依据：连接 …；基数 …；含义 …」 to eac
 (error: a platform join meets an end on its grain key, measured unique over the whole table,
 and that end reads `0..*` / `1..*`; it replaces `relation_cardinality_reversed` on the same
 relation), `relation_cardinality_measured_weak` (warning: the key measured with duplicates and
-the end reads `1` / `0..1` -- zippers, versions or sources do that too) and `grain_not_measured`
+the end reads `1` / `0..1` -- zippers, versions or sources do that too; also a
+`cardinality_check` that does not fit the declared cardinality, with its partition in the
+message) and `grain_not_measured`
 (one warning listing the tables whose grain no test matches), and `code_value_form_mismatch`
 (error: every value of a column with codes was seen over the whole table, none is a listed
 code, and none is written in the same kinds of characters as one -- the column stores another
@@ -2002,7 +2004,8 @@ columns dropped, sorted by what `--catalog` already says -- `direct` (both colum
 identifier of either end, no relation yet), `self` (one concept joined to itself through a
 self-referencing column no self relation reads), `via` (a third concept's identifier: a path,
 not a relation), `gap` (no pair bound to one identifier) and `unmapped` (a table not yet
-represented); joins to tables outside the run and the catalog (`missing_tables`); key pairs
+represented); a pair whose keys the platform counted has `key_check` (`unique`, `covers` and
+`partition` a side; `partition_only` is an observation of that partition); joins to tables outside the run and the catalog (`missing_tables`); key pairs
 spelled differently on the two sides, with the values' shape (`identifier_alignment`);
 columns whose every value was seen and no code set covers (`codeable_columns`); measured
 values a bound code set does not list (`unlisted_values`); cells that may hold several codes

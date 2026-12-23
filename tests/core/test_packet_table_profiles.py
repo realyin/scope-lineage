@@ -181,6 +181,86 @@ def test_a_source_table_gets_section_seven_too(tmp_path, lineage) -> None:
     assert packet_of(packets, SOURCE_TABLE)["profile"]["status"] == "ok"
 
 
+# ------------------------------------------------------------------ facts and candidates
+
+
+def richer(partitions=("dt",)) -> dict:
+    """The profile with what an exporter counted besides, and what it guessed."""
+    doc = profile(partitions=partitions)
+    doc["columns"][1]["candidates"] = {"meanings": {
+        "values": {"F": "女", "M": "男"}, "source": "exporter_llm", "model": "m",
+        "confidence": "medium", "evidence": "性别代码"}}
+    numeric = {"type": "decimal(18,2)", "null_rows": 0, "empty_rows": 0, "distinct_exact": True, "flags": []}
+    doc["columns"] += [
+        {"column": "credit_amt", **numeric, "distinct": 90, "min": "0.00", "max": "20000000.00",
+         "distribution": {"p25": 0.0, "p50": 12345678.5, "p95": 0.00123, "mean": 10.0},
+         "top_values": [{"value": "0.00", "count": 7}]},
+        {"column": "fee_amt", **numeric, "null_rows": 3, "distinct": 1, "min": "0.00", "max": "0.00",
+         "distribution": {"p25": 0.0, "p50": 0.0, "p95": 0.0, "mean": 0.0},
+         "top_values": [{"value": "0.00", "count": 97}]},
+    ]
+    doc["join_checks"] = {
+        "verified": [{"target": "demo_dwd.other", "pairs": [["customer_id", "cust_no"]], "cardinality": "many_to_one",
+                      "own_unique": False, "target_unique": True, "own_null_keys": 2, "target_null_keys": 0,
+                      "own_partition": "20260101", "target_partition": "20260102", "target_whole_table": False,
+                      "checked_at": "2026-01-03"}],
+        "not_verified": [{"target": "demo_dwd.third", "pairs": [["customer_id", "id"]], "status": "failed",
+                          "reason": "query_error"},
+                         {"target": DEMO_TABLE, "pairs": [["customer_id", "parent_id"]], "status": "skipped",
+                          "reason": "self_join"}],
+    }
+    return doc
+
+
+def page(packets: Path) -> str:
+    return (packets / DEMO_TABLE / "packet.md").read_text(encoding="utf-8").split("## 7. 数据实测", 1)[1]
+
+
+def test_the_richer_profile_is_valid_and_leaves_the_digest_alone(tmp_path, lineage) -> None:
+    from scope_lineage.semantics.schema import TABLE_PROFILE_FORMAT, schema_errors
+
+    assert schema_errors(richer(), TABLE_PROFILE_FORMAT) == []
+    plain = richer()
+    plain.pop("join_checks")
+    for column in plain["columns"]:
+        for extra in ("candidates", "distribution", "top_values"):
+            column.pop(extra, None)
+    digests = [packet_of(packed(tmp_path, lineage, doc, name=name))["packet_digest"]
+               for name, doc in (("rich", richer()), ("plain", plain))]
+    assert digests[0] == digests[1]
+
+
+def test_section_seven_keeps_what_was_counted_apart_from_what_was_guessed(tmp_path, lineage) -> None:
+    text = page(packed(tmp_path, lineage, richer()))
+    assert "标「候选」的是导出方按列名、注释猜的，不是事实" in text
+    assert "候选含义（导出方推断，不是事实；置信度 medium，依据：性别代码）：`F`=女、`M`=男" in text
+    assert "候选" not in page(packed(tmp_path, lineage, profile(), name="plain"))
+
+
+def test_section_seven_shows_the_spread_and_the_frequent_values_of_a_measure(tmp_path, lineage) -> None:
+    line = next(x for x in page(packed(tmp_path, lineage, richer())).splitlines() if x.startswith("- `credit_amt`"))
+    assert "四分之一分位 0、中位数 12345678.5、95% 分位 0.00123、均值 10" in line
+    assert "出现最多的值（不是全部取值）`0.00` 7 行" in line
+
+
+def test_a_measure_that_is_all_zero_says_so_of_the_partition_and_concludes_nothing(tmp_path, lineage) -> None:
+    line = next(x for x in page(packed(tmp_path, lineage, richer())).splitlines() if x.startswith("- `fee_amt`"))
+    assert "该分区内全为 0（另有 NULL 3 行）" in line and "不说明业务上没有发生" in line
+    assert "分位" not in line and "出现最多" not in line
+    whole = page(packed(tmp_path, lineage, richer(partitions=()), name="whole"))
+    line = next(x for x in whole.splitlines() if x.startswith("- `fee_amt`"))
+    assert "全为 0" in line and "分区" not in line
+
+
+def test_section_seven_tells_a_counted_join_with_its_partitions(tmp_path, lineage) -> None:
+    text = page(packed(tmp_path, lineage, richer()))
+    line = next(x for x in text.splitlines() if x.startswith("- 关联基数实测"))
+    assert "本表（分区 20260101）对 `demo_dwd.other`（分区 20260102）是多对一" in line
+    assert "NULL 2 行" in line and "不是全表结论" in line
+    failed = [x for x in text.splitlines() if x.startswith("- 关联基数没测成")]
+    assert len(failed) == 1 and "demo_dwd.third" in failed[0] and "query_error" in failed[0]  # no self join
+
+
 # ------------------------------------------------------------------ validate
 
 
@@ -254,6 +334,26 @@ def test_a_marked_value_quiets_its_warning_and_none_needs_a_whole_table(tmp_path
     assert f"columns[{gi}].code_values[2]" not in profile_warnings(validate(tmp_path, packets, document))
     gender["code_values"][2]["observed"] = "none"           # partitioned, not judged a snapshot
     assert f"columns[{gi}].code_values[2]" in profile_warnings(validate(tmp_path, packets, document))
+
+
+def test_a_unit_the_evidence_disputes_or_contradicts_warns(tmp_path, lineage) -> None:
+    packets = packed(tmp_path, lineage, profile())
+    path = packets / DEMO_TABLE / "profile.json"
+    side = read_json(path)
+    document = example(packets)
+    first, second, third = document["columns"][:3]
+    side["unit_evidence"] = [
+        {"column": first["column"], "status": "conflict", "unit": None, "confidence": None, "evidence": []},
+        {"column": second["column"], "status": "suggested", "unit": "元", "confidence": "medium", "evidence": []},
+        {"column": third["column"], "status": "candidate", "unit": "元", "confidence": "low", "evidence": []},
+    ]
+    write_json(path, side)
+    first["unit"], second["unit"], third["unit"] = "元", "万元", "万元"
+    at = profile_warnings(validate(tmp_path, packets, document))
+    assert "columns[0].unit" in at and "columns[1].unit" in at and "columns[2].unit" not in at
+    first["sources"], second["unit"] = ["confirmed"], "元"
+    at = profile_warnings(validate(tmp_path, packets, document))
+    assert "columns[0].unit" not in at and "columns[1].unit" not in at
 
 
 def test_unique_yes_against_a_measured_duplicate_warns(tmp_path, lineage) -> None:

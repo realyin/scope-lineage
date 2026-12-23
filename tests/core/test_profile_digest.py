@@ -81,6 +81,22 @@ def test_joins_between_run_tables_are_sorted_by_what_the_catalog_already_says() 
     assert digest["covered_joins"] == {"relations": ["rel:loan_renews_loan"], "tasks": 1}
 
 
+def test_a_candidate_pair_says_what_the_platform_counted_and_where() -> None:
+    loan = _profile(LOAN, joins=[_join(CUSTOMER_EXT, [("customer_id", "customer_id")], [1])])
+    loan["join_checks"] = {"not_verified": [], "verified": [{
+        "target": CUSTOMER_EXT, "pairs": [["customer_id", "customer_id"]], "cardinality": "many_to_one",
+        "own_unique": False, "target_unique": True, "own_null_keys": 0, "target_null_keys": 0,
+        "own_partition": "20260101", "target_partition": "20260102", "target_whole_table": False,
+        "checked_at": None}]}
+    digest = _digest([loan, _profile(CUSTOMER_EXT)])
+    (pair,) = digest["relation_candidates"][0]["pairs"]
+    assert pair["key_check"] == [
+        {"column": f"{LOAN}.customer_id", "unique": False, "covers": "partition_only", "partition": "20260101"},
+        {"column": f"{CUSTOMER_EXT}.customer_id", "unique": True, "covers": "partition_only", "partition": "20260102"}]
+    page = render_profile_digest(digest)
+    assert "分区 20260101 内有重复" in page and "分区 20260102 内唯一" in page and "不是全表结论" in page
+
+
 def test_without_a_representation_a_join_is_listed_by_table_and_a_self_join_still_reads_as_one() -> None:
     digest = _digest([
         _profile(NEW, joins=[_join(LOAN, [("loan_ref", "loan_no")], [1, 2]),

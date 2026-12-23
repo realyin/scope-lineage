@@ -8,11 +8,20 @@ columns) as rich table metadata, ``{"table_name", "schema": [...]}``, which ``--
 
 The export dir holds one folder per table, each with ``表语义_<db.table>.json`` and, when
 the platform wrote them, ``实测/downstream_join/_tt.json`` (the downstream task list) and
-``_join_analysis.json``. The profile keeps what the platform states or measured and
-leaves out the rest:
+``_join_analysis.json``. The profile keeps what the platform states or measured, and the
+exporter's guesses apart from it:
 
-- people (owners, task owners; any e-mail address left in a text is masked) and the exporter's own inference (``llm.*``, meanings a
-  model guessed, units) never reach the profile;
+- people (owners, task owners; any e-mail address left in a text is masked) never reach the
+  profile;
+- the unit and the value meanings the exporter guessed go under ``columns[].candidates``
+  with their source, confidence and evidence, never among the facts. A guess that names no
+  unit, a meaning that only repeats its value, and a meaning of a value nobody saw are left
+  out; the exporter's other inference (``llm.*``) is too;
+- a numeric column keeps its quantiles and mean; a column without a value list keeps its
+  repeated values (two rows or more), unless it is masked, marked sensitive or, for text,
+  has more than ``MAX_TOP_DISTINCT`` distinct values;
+- ``join_checks`` holds the key uniqueness the platform counted for each join, with the
+  partitions it read; the joins it could not check stand apart, with the reason;
 - an ``empty`` probe read no rows, so every measurement is dropped (a zero-duplicate
   grain test on no rows proves nothing);
 - zero-width characters are removed from values and their counts merged; the string
@@ -32,6 +41,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import sys
 import unicodedata
@@ -46,6 +56,19 @@ EQ = re.compile(r"`(\w+)`\.`(\w+)`\s*=\s*`(\w+)`\.`(\w+)`")
 REF = re.compile(r"`(\w+)`\.`(\w+)`")
 DATE = re.compile(r"'\d{8}'|'\d{4}-\d{2}-\d{2}'")
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+NUMERIC = re.compile(r"^(decimal|numeric|double|float|real|tinyint|smallint|int|integer|bigint)\b", re.IGNORECASE)
+NO_UNIT = {"", "unknown", "none", "null", "n/a", "无", "未知", "日期", "时间", "date", "time"}  # a guess that names no unit
+RESTATED = re.compile(r"取值为\s*[“\"'「『]?(.*?)[”\"'」』]")  # "the rows whose value is X": no meaning
+CJK = re.compile(r"[\u4e00-\u9fff]")
+MAX_WRAPPING = 15
+INFERRED = "exporter_inference"
+MAX_TOP_VALUES = 10
+MAX_TOP_DISTINCT = 50
+MAX_EVIDENCE = 200
+SELF_TARGET = "本表自关联"
+WHOLE_TARGET = "unpartitioned_target_full_table"
+CARDINALITY = {(True, True): "one_to_one", (True, False): "one_to_many",
+               (False, True): "many_to_one", (False, False): "many_to_many"}
 CUT_FLAGS = ("high_card", "truncated", "total_distinct_approx", "forced_topn", "repair_pending", "count_failed")
 
 
@@ -99,7 +122,101 @@ def values_of(name: str, enum: dict, null_count, dropped: list) -> dict | None:
     return out
 
 
-def column_of(field: dict, measured: bool, dropped: list) -> dict:
+def number(value):
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    return value if ok else None
+
+
+def private(field: dict) -> bool:
+    """A column whose values the platform masked or marked sensitive: no more of them is taken."""
+    prof, enum = field.get("profile") or {}, field.get("enum") or {}
+    return bool(field.get("sensitivity_level") or prof.get("platform_masked") or enum.get("platform_masked"))
+
+
+def distribution_of(field: dict) -> dict | None:
+    prof = field.get("profile") or {}
+    if private(field) or not NUMERIC.match(str(field.get("type") or "")):
+        return None
+    found = {"p25": number(prof.get("p25")), "p50": number(prof.get("p50")), "p95": number(prof.get("p95")),
+             "mean": number(prof.get("avg"))}
+    return found if any(v is not None for v in found.values()) else None
+
+
+def top_values_of(field: dict) -> list:
+    prof = field.get("profile") or {}
+    if private(field) or (field.get("enum") or {}).get("values") is not None:
+        return []
+    if not NUMERIC.match(str(field.get("type") or "")) and (prof.get("distinct_approx") or 0) > MAX_TOP_DISTINCT:
+        return []
+    counts: Counter = Counter()
+    for item in prof.get("top_values") or []:
+        value = item.get("value")
+        if value is None or (value == "null" and item.get("count") == prof.get("null_count")):
+            continue
+        counts[clean(str(value))] += item.get("count") or 0
+    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    return [{"value": v, "count": c} for v, c in ranked if c > 1][:MAX_TOP_VALUES]
+
+
+def restates(value: str, meaning: str) -> bool:
+    """Whether the guess only says the value again: a value in words, wrapped in a phrase."""
+    quoted = RESTATED.search(meaning)
+    if meaning == value or (quoted and quoted.group(1) == value):
+        return True
+    return bool(CJK.search(value)) and value in meaning and len(meaning) - len(value) <= MAX_WRAPPING
+
+
+class Guesses:
+    """The exporter's own inference, as candidates: who guessed, how sure, from what."""
+
+    def __init__(self, doc: dict) -> None:
+        llm = doc.get("llm") or {}
+        self.model = llm.get("model")
+        self.meanings = (llm.get("inferences") or {}).get("enum_meanings") or {}
+        people = {(doc.get("platform") or {}).get("owner_name")}
+        for task in doc.get("quality_tasks") or []:
+            people |= {task.get(key) for key in ("taskOwner", "ownerName", "owner_name")}
+        self.people = sorted((p for p in people if isinstance(p, str) and len(p) > 1 and "@" not in p),
+                             key=lambda p: (-len(p), p))
+
+    def _signed(self, confidence, evidence) -> dict:
+        text = None if evidence is None else EMAIL.sub("<email>", clean(str(evidence)))
+        for person in self.people if text else ():
+            text = text.replace(person, "<person>")
+        if text and len(text) > MAX_EVIDENCE:
+            text = text[:MAX_EVIDENCE] + "…"
+        return {"source": INFERRED, "model": text_or_none(self.model), "confidence": text_or_none(confidence),
+                "evidence": text}
+
+    def of(self, field: dict, seen: set) -> dict:
+        found = {}
+        unit = field.get("unit_llm")
+        if isinstance(unit, dict) and str(unit.get("unit") or "").strip().lower() not in NO_UNIT:
+            found["unit"] = {"value": clean(str(unit["unit"])).strip(),
+                             **self._signed(unit.get("confidence"), unit.get("evidence"))}
+        guess = self.meanings.get(field["name"])
+        if isinstance(guess, dict) and isinstance(guess.get("meanings"), dict) and not private(field):
+            values = {}
+            for value, meaning in guess["meanings"].items():
+                value, meaning = clean(str(value)), clean(str(meaning or "")).strip()
+                if value in seen and meaning and not restates(value, meaning):
+                    values[value] = meaning
+            if values:
+                found["meanings"] = {"values": dict(sorted(values.items())),
+                                     **self._signed(guess.get("confidence"), guess.get("evidence"))}
+        return found
+
+
+def column_of(field: dict, measured: bool, dropped: list, guesses: Guesses) -> dict:
+    col = facts_of(field, measured, dropped)
+    seen = {item["value"] for item in (col.get("values") or {}).get("items") or []}
+    candidates = guesses.of(field, seen)
+    if candidates:
+        col["candidates"] = candidates
+    return col
+
+
+def facts_of(field: dict, measured: bool, dropped: list) -> dict:
     col = {"column": field["name"], "type": field.get("type")}
     if not measured:
         return col
@@ -113,6 +230,11 @@ def column_of(field: dict, measured: bool, dropped: list) -> dict:
                 "distinct": distinct, "distinct_exact": exact,
                 "min": text_or_none(prof.get("min")), "max": text_or_none(prof.get("max")),
                 "negative_rows": prof.get("negative_count"), "flags": list(prof.get("flags") or [])})
+    distribution, top_values = distribution_of(field), top_values_of(field)
+    if distribution:
+        col["distribution"] = distribution
+    if top_values:
+        col["top_values"] = top_values
     checks = prof.get("date_checks")
     if checks:
         col["dates"] = {"min": checks.get("min"), "max": checks.get("max"),
@@ -219,6 +341,39 @@ def usage_of(doc: dict, table: str, columns: set, side: Path) -> dict:
     }
 
 
+def join_checks_of(doc: dict, table: str, measured: bool) -> dict | None:
+    """What the platform counted about each join's keys, and what it could not count."""
+    summary = (doc.get("joins") or {}).get("summary") or []
+    verified: dict = {}
+    not_verified: dict = {}
+    for join in summary:
+        check = join.get("cardinality_check")
+        if not isinstance(check, dict):
+            continue
+        target = table if join.get("self_join") or join.get("target_table") == SELF_TARGET else join.get("target_table")
+        pairs = sorted([p["own_col"], p["target_col"]] for p in check.get("key_pairs") or join.get("key_pairs") or [])
+        key = (str(target), json.dumps(pairs))
+        own, other, scope = check.get("own_unique"), check.get("target_unique"), check.get("scope") or {}
+        if (check.get("status") == "verified" and check.get("verified") and isinstance(own, bool)
+                and isinstance(other, bool) and measured and pairs):
+            verified.setdefault(key, {
+                "target": key[0], "pairs": pairs, "cardinality": CARDINALITY[(own, other)],
+                "own_unique": own, "target_unique": other,
+                "own_null_keys": check.get("own_null_keys"), "target_null_keys": check.get("target_null_keys"),
+                "own_partition": text_or_none(scope.get("own_dt")),
+                "target_partition": text_or_none(scope.get("target_dt")),
+                "target_whole_table": scope.get("note") == WHOLE_TARGET,
+                "checked_at": text_or_none(check.get("checked_at"))})
+        else:
+            reason = check.get("reason") or (None if measured else "the probe read no rows")
+            not_verified.setdefault(key, {"target": key[0], "pairs": pairs, "status": str(check.get("status")),
+                                          "reason": text_or_none(reason)})
+    if not verified and not not_verified:
+        return None
+    return {"verified": [verified[k] for k in sorted(verified)],
+            "not_verified": [not_verified[k] for k in sorted(not_verified) if k not in verified]}
+
+
 def profile_of(path: Path) -> dict:
     data = path.read_bytes()
     doc = json.loads(data.decode("utf-8"))
@@ -248,6 +403,8 @@ def profile_of(path: Path) -> dict:
                           "duplicate_rows": test.get("dup_rows"),
                           "keys_have_null_or_empty": test.get("keys_have_null_or_empty")})
     fields = doc.get("fields") or []
+    guesses = Guesses(doc)
+    checks = join_checks_of(doc, table, measured)
     return {
         "doc_format": "table-profile/1",
         "table": table,
@@ -264,7 +421,8 @@ def profile_of(path: Path) -> dict:
                   "not_collected": [str(n) for n in over.get("not_collected") or []]},
         "grain_tests": grain,
         "source_coverage": coverage,
-        "columns": [column_of(f, measured, dropped) for f in fields],
+        "columns": [column_of(f, measured, dropped, guesses) for f in fields],
+        **({"join_checks": checks} if checks else {}),
         "usage": usage_of(doc, table, {f["name"] for f in fields}, path.parent / SIDE),
         "dropped": dropped,
     }

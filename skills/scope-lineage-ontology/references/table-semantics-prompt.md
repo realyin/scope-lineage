@@ -1,4 +1,4 @@
-# 表语义提示词（table-semantics-prompt@19）
+# 表语义提示词（table-semantics-prompt@20）
 
 用法：Agent 为每张目标表把这份提示词连同它的材料包 `<packets>/<db.table>/packet.md` 交给模型，
 模型输出一份 `table-semantics/1` JSON（格式见 `docs/zh-CN/table-semantics.md`，Schema 见
@@ -129,6 +129,11 @@ SQL 显示取的是员工 id）时，按实际写，加一条 `conflict` 的 `wa
 第 7 节是平台对这张表的实测（表详情导出）：某天、某个分区里数到的行数、键的重复、每列的取值，以及全平台
 （本语料之外）的 SQL 怎么读这张表。它是事实，不是定义；没有第 7 节时本节全部不适用。
 
+- **事实与候选**：数出来的是事实。标「候选」的（7.2「候选含义」、7.7 里「导出方推断为 …」）是导出方按列名、注释猜的，
+  不是事实：不因为它写了就写进 `code_values` 的 `meaning`、列的 `meaning` 或 `unit`。注释、SQL、字典已说明同一件事时照
+  那些来源写，`sources` 不写 `profile`；只有候选时按没有含义来源处理（值写「含义未知」并提问），可以在问题里附上候选
+  「导出方推断为 …，是否正确」。
+
 - **范围**：第 7 节开头写了实测覆盖什么。表无分区：实测覆盖全表。有分区：只是「最新分区 <值> 内」的观察；
   只有你按 SQL 判定本表每个分区都是全量快照（`refresh.time: snapshot` 且 `confidence: high`）时，才可把唯一性、
   取值集合写成全表结论，并在句子里带前提「按本表为全量快照」；这时把第 7 节给的 `profile_values_digest`
@@ -146,7 +151,16 @@ SQL 显示取的是员工 id）时，按实际写，加一条 `conflict` 的 `wa
 - **来源覆盖**（第 7.3 节）：直接回答「哪些来源真有数据」，写 `summary.scope` / `upstream` 时引用（`sources` 加
   `profile`）；与表注释说的来源不一致时记一条 `conflict` 的 `watch` 并提问。
 - **时间与数据状况**（第 7.4、7.5 节）：哨兵日期、格式错、未来日期、负数、全空 / 常量标记写进列的 `watch` 或
-  表的 `watch`（`kind: risk`），照写数字和探查日；不据此改列的含义。
+  表的 `watch`（`kind: risk`），照写数字和探查日；不据此改列的含义。写「该分区内全为 0」的列，`watch` 照写这句和探查日，
+  不写成「没有发生」「未启用」之类的业务结论；SQL 里这一列本来就是常量 0 时说明是 SQL 写死的。分位数、均值、出现最多的值
+  只用来判断量级和写法，不当口径、不当取值范围写。
+- **单位**（第 7.7 节）：「建议」的可以写 `unit`，`derivation` 里写依据（哪张来源表的注释写明什么单位、SQL 乘除了多少），
+  不说成已确认。「冲突」的不写 `unit`：两边依据都写进该列 `watch`，并在 `questions` 里问；几列是同一个冲突时合成一问。
+  「候选」的不写 `unit`；`good_for` 里要用到这些金额时，合成一问。数值量级只能说明可能不对，不能拿来定单位。
+  没有第 7.7 节、或它没列的列，按下面 `unit` 的一般规则。
+- **关联基数**（第 7.6 节「关联基数实测」）：是两侧各读一个分区数出来的。写关联会不会放大时可以引用，句子里带上分区
+  （「分区 <值> 内实测多对一」），`sources` 加 `profile`；不写成全表结论，不据此写「一定不放大」。「没测成」的什么也
+  说明不了，不引用。
 - **全平台用法**（第 7.6 节）：可以在 `summary.refresh.how_to_read`、`good_for`、`summary.downstream` 引用「别人这样用」。
   句子必须以「全平台 N 个任务…」开头、`sources` 带 `platform_sql`，单独成句，不和本表 SQL 证明的做法混在一句；
   不写成建议，不因此新增本表 SQL 证明不了的用途。例：「全平台 32 个任务按 `etl_beg_date <= <日期> < etl_end_date` 取本表。」
@@ -308,7 +322,7 @@ SQL 显示取的是员工 id）时，按实际写，加一条 `conflict` 的 `wa
      `code_values` 里。
    - 上游主表或来源列注释里的限定词（增值税、手续费、测试，以及领域配置里的限定词等）要写进 `what` 或相关列的
      `meaning` / `derivation`，不要把它写成一般口径。
-   - `unit`：金额、数量的单位，材料写明时才写。
+   - `unit`：金额、数量的单位，材料写明时才写；材料包有第 7.7 节时按「数据实测」一节的「单位」写。
    - `null_meaning`：会为空的情形（左关联没匹配上、某分支固定为空等）。MERGE 写入时，4.3「MERGE matched
      UPDATE 可能写入空值」里写「只在 USING 的 UNION 分支 N 来自 LEFT JOIN」的列，只对这些分支的行写「已有行
      在某次运行关联未命中时，会被覆盖成 NULL」，其余分支按各自的来源写。「MERGE matched UPDATE 关联未命中时
@@ -326,7 +340,7 @@ SQL 显示取的是员工 id）时，按实际写，加一条 `conflict` 的 `wa
    依据）、`cycle`、
    `outputs`、`upstream_tasks`、`downstream_tasks`。多个任务写同一张表时改用 `tasks` 列表。
 6. **其余键**：`doc_format` 写 `table-semantics/1`；`table` 写 `库.表`；`packet_digest` 从材料包照抄；
-   `generator` 写 `{"prompt": "table-semantics-prompt@19"}`。调用方给了本体目录里这张表对应的概念与
+   `generator` 写 `{"prompt": "table-semantics-prompt@20"}`。调用方给了本体目录里这张表对应的概念与
    表现类型时，写 `concept`（`{"concept": "concept:<id>", "representation_kind": "<kind>"}`）。
 
 ## 容易写错的地方（来自验收）

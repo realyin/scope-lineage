@@ -9,14 +9,18 @@ things come of a table's profile:
   without partitions, the values themselves), NULL and '' together, the exporter's flags,
   date issues, the source values, the platform's filters on the table and whether a
   platform task dedups it before joining. Counts, dates, task numbers and display order
-  are left out: re-exporting the same table tomorrow changes none of these.
+  are left out: re-exporting the same table tomorrow changes none of these. So are the
+  exporter's guesses, distributions, frequent values, join checks and the unit evidence
+  that rests on them: a quantile crossing a threshold makes no document stale.
 - ``profile.json`` beside the packet: the profile itself and ``values_digest``. A
   partitioned table's value sets speak of the measured partition only, so they are not
   conclusions; they are digested apart and bind a document only when it judges each
   partition a full snapshot (``refresh.time: snapshot``, ``confidence: high``), through
   the document's ``profile_values_digest``. A document whose judgement changes is held to
   the other rule at once.
-- packet.md section 7: every measurement with its partition and date, for the writer.
+  It also holds ``unit_evidence`` (:mod:`.unit_evidence`) when some column has any.
+- packet.md section 7: every measurement with its partition and date, for the writer, and
+  apart from them, marked 候选, what the exporter guessed.
 
 Without the option, or for a table no profile names, the packet is what it always was.
 """
@@ -24,11 +28,14 @@ Without the option, or for a table no profile names, the packet is what it alway
 from __future__ import annotations
 
 import json
+import math
+import re
 from pathlib import Path
 
 from .digests import canonical_digest
 from .names import bare_table
 from .schema import TABLE_PROFILE_FORMAT, schema_errors
+from .unit_evidence import all_zero
 
 SIDE_FILE = "profile.json"
 SIDE_FORMAT = "table-semantics-packet-profile/1"
@@ -36,6 +43,8 @@ SIDE_KEY = "_profile"  # where a reader of the packets directory puts the side f
 SECTION = "## 7. 数据实测（平台表详情）"
 MAX_VALUES = 30
 MAX_ROWS = 10
+MAX_TOP = 5
+MAX_EVIDENCE = 6
 _DATE_ISSUES = (("sentinel_present", "sentinel"), ("future_rows", "future"),
                 ("format_invalid_rows", "format_invalid"), ("mixed_format", "mixed_format"))
 
@@ -136,9 +145,10 @@ def values_digest(profile: dict) -> str | None:
     return canonical_digest(sets) if sets else None
 
 
-def side_file(profile: dict) -> dict:
+def side_file(profile: dict, units: list | None = None) -> dict:
     return {"doc_format": SIDE_FORMAT, "table": bare_table(profile["table"]),
-            "values_digest": values_digest(profile), "profile": profile}
+            "values_digest": values_digest(profile), "profile": profile,
+            **({"unit_evidence": units} if units else {})}
 
 
 def attach(packet: dict | None, directory: Path) -> dict | None:
@@ -192,9 +202,10 @@ def render(side: dict) -> list[str]:
     where = "、".join(f"{k}={v}" for k, v in probe["partitions"].items())
     lines = [SECTION, "",
              f"来源：平台表详情（`{profile['source']['file']}`），探查日 {probe.get('data_date') or '-'}，"
-             f"状态 {probe['status']}，模式 {probe['mode']}，行数 {probe.get('rows')}。只是事实，不含导出方的推断。", ""]
+             f"状态 {probe['status']}，模式 {probe['mode']}，行数 {probe.get('rows')}。" + _reading_note(side), ""]
     if not measured(profile):
-        return lines + ["> 探查没读到行：实测全部作废，本节没有可用的实测（空表证明不了唯一，也证明不了取值）。", ""]
+        return lines + ["> 探查没读到行：实测全部作废，本节没有可用的实测（空表证明不了唯一，也证明不了取值）。", "",
+                        *_units(side)]
     if partitioned(profile):
         lines += [f"> 范围：实测只覆盖分区 {where or '（未知）'}。下面的唯一性和取值都是「该分区内」的观察。"
                   "你按 SQL 判定本表每个分区是全量快照（`refresh.time: snapshot` 且 `confidence: high`）时，"
@@ -205,10 +216,17 @@ def render(side: dict) -> list[str]:
         lines += ["> 范围：表无分区，实测覆盖全表。", ""]
     rows = probe.get("rows")
     lines += _keys(profile) + _values(profile, rows) + _sources(profile, rows) + _dates(profile) \
-        + _quality(profile) + _usage(profile)
+        + _quality(profile) + _usage(profile) + _units(side)
     if profile["dropped"]:
         lines += ["导出转换时丢弃：" + "；".join(f"{d['what']}（{d['reason']}）" for d in profile["dropped"]), ""]
     return lines
+
+
+def _reading_note(side: dict) -> str:
+    if not side.get("unit_evidence") and not any(c.get("candidates") for c in side["profile"]["columns"]):
+        return "只是事实，不含导出方的推断。"
+    return ("数出来的是事实；标「候选」的是导出方按列名、注释猜的，不是事实，"
+            "没有别的依据时不写进文档。")
 
 
 def _keys(profile: dict) -> list[str]:
@@ -249,6 +267,10 @@ def _values(profile: dict, rows) -> list[str]:
             how = "平台登记" if dimension["linked_by"] == "declared" else "导出方推断出的维表"
             extra.append(f"维表 {_code(dimension['table'])} 的含义（{how}）："
                          + "、".join(f"{_code(k)}={v}" for k, v in list(dimension["meanings"].items())[:MAX_VALUES]))
+        guess = (column.get("candidates") or {}).get("meanings")
+        if guess:
+            extra.append(f"候选含义（导出方推断，不是事实；{_signed(guess)}）："
+                         + "、".join(f"{_code(k or '(空串)')}={v}" for k, v in list(guess["values"].items())[:MAX_VALUES]))
         lines += [f"  - {item}" for item in extra]
     return lines + ([""] if found else ["没有取值实测。", ""])
 
@@ -295,11 +317,105 @@ def _quality(profile: dict) -> list[str]:
             parts.append(f"负数 {column['negative_rows']} 行")
         if column.get("flags"):
             parts.append("导出方标记 " + "、".join(column["flags"]))
-        if column.get("min") is not None and column.get("max") is not None and not column.get("dates"):
+        if all_zero(column):
+            nulls = f"（另有 NULL {column['null_rows']} 行）" if column.get("null_rows") else ""
+            parts.append(f"{'该分区内' if partitioned(profile) else ''}全为 0{nulls}：只说明这次探查读到的行，"
+                         "不说明业务上没有发生，也可能是没写入")
+        elif column.get("min") is not None and column.get("max") is not None and not column.get("dates"):
             parts.append(f"最小 {column['min']}，最大 {column['max']}")
+            parts += _spread(column)
+        if column.get("top_values") and not all_zero(column) and not column.get("dates"):
+            parts.append("出现最多的值（不是全部取值）" + "、".join(
+                f"{_code(i['value'] if i['value'] != '' else '(空串)')} {i['count']} 行"
+                for i in column["top_values"][:MAX_TOP]))
         if parts:
             lines.append(f"- {_code(column['column'])}：" + "；".join(parts))
     return (["### 7.5 列的数据状况", ""] + lines + [""]) if lines else []
+
+
+def _spread(column: dict) -> list[str]:
+    """Quantiles of a measure; a whole-number column with no unit is as likely an id."""
+    spread = column.get("distribution")
+    fractional = re.match(r"decimal|numeric|double|float|real", str(column.get("type") or ""), re.IGNORECASE)
+    if not spread or not (fractional or (column.get("candidates") or {}).get("unit")):
+        return []
+    named = (("p25", "四分之一分位"), ("p50", "中位数"), ("p95", "95% 分位"), ("mean", "均值"))
+    return ["近似分布：" + "、".join(f"{label} {_plain_number(spread[key])}"
+                                for key, label in named if spread.get(key) is not None)]
+
+
+def _plain_number(value) -> str:
+    """A number in digits, never in powers of ten; small ones to four significant digits."""
+    if value == 0:
+        return "0"
+    if abs(value) >= 1:
+        return f"{value:.2f}".rstrip("0").rstrip(".")
+    return f"{value:.{3 - math.floor(math.log10(abs(value)))}f}".rstrip("0")
+
+
+def _signed(guess: dict) -> str:
+    basis = f"，依据：{guess['evidence']}" if guess.get("evidence") else ""
+    return f"置信度 {guess.get('confidence') or '未给'}{basis}"
+
+
+_CHECKED = {"one_to_one": "一对一", "one_to_many": "一对多", "many_to_one": "多对一", "many_to_many": "多对多"}
+
+
+def _join_checks(profile: dict) -> list[str]:
+    checks = profile.get("join_checks") or {}
+    lines = []
+    for check in checks.get("verified") or []:
+        pairs = "、".join(f"{_code(a)} = {_code(b)}" for a, b in check["pairs"])
+        target = "全表" if check.get("target_whole_table") else f"分区 {check.get('target_partition') or '（未知）'}"
+        own = f"分区 {check['own_partition']}" if check.get("own_partition") else "全表"
+        nulls = f"；本表键为 NULL {check['own_null_keys']} 行，不参与判断" if check.get("own_null_keys") else ""
+        lines.append(f"- 关联基数实测：按 {pairs}，本表（{own}）对 {_code(check['target'])}（{target}）是"
+                     f"{_CHECKED[check['cardinality']]}{nulls}。只对这次读到的分区成立，不是全表结论")
+    for check in checks.get("not_verified") or []:
+        if bare_table(check["target"]) == bare_table(profile["table"]):
+            continue  # the exporter never checks a self join
+        pairs = "、".join(f"{_code(a)} = {_code(b)}" for a, b in check["pairs"]) or "（键未解析）"
+        lines.append(f"- 关联基数没测成：对 {_code(check['target'])}，按 {pairs}（{check.get('reason') or check['status']}）；"
+                     "不能据此说多或一")
+    return lines
+
+
+def _units(side: dict) -> list[str]:
+    """7.7: the units the evidence suggests, disputes, or only hints at."""
+    entries = side.get("unit_evidence") or []
+    if not entries:
+        return []
+    lines = ["### 7.7 单位（建议与候选，没有一条经过确认）", ""]
+    for status, title in _UNIT_TITLES:
+        chosen = [e for e in entries if e["status"] == status]
+        if not chosen:
+            continue
+        lines += [f"**{title}**", ""]
+        plain: dict[tuple, list] = {}
+        for entry in chosen:
+            kinds = {e["kind"] for e in entry["evidence"]}
+            if status == "candidate" and kinds == {"guess"}:
+                plain.setdefault((entry["unit"],), []).append(entry["column"])
+                continue
+            unit = f"：{entry['unit']}" if entry["unit"] else ""
+            sure = "（依据是列注释）" if entry["confidence"] == "high" else ""
+            lines.append(f"- {_code(entry['column'])}{unit}{sure}")
+            shown = entry["evidence"][:MAX_EVIDENCE]
+            lines += [f"  - {item['text']}" for item in shown]
+            if len(entry["evidence"]) > MAX_EVIDENCE:
+                lines.append(f"  - 另有 {len(entry['evidence']) - MAX_EVIDENCE} 条依据，见同目录 profile.json")
+            lines += [f"  - 注意：{note}" for note in entry.get("notes") or []]
+        for (unit,), columns in plain.items():
+            lines.append(f"- 只有导出方按列名、注释的推断，{unit or '没有写明的单位'}：" + "、".join(map(_code, columns)))
+        lines.append("")
+    return lines
+
+
+_UNIT_TITLES = (
+    ("suggested", "建议：注释或 SQL 给出，几处依据一致，可以写 `unit`，并在 `derivation` 里写依据"),
+    ("conflict", "冲突：依据互相矛盾或与数值量级不合，不写 `unit`，两边依据都写进 `watch` 并提问"),
+    ("candidate", "候选：依据不够，不写 `unit`；要用到金额时合并成一个问题问"),
+)
 
 
 def _usage(profile: dict) -> list[str]:
@@ -315,6 +431,7 @@ def _usage(profile: dict) -> list[str]:
         lines.append(f"- 连 {_code(join['target'])}（{kind}）：{pairs}，{len(join['task_ids'])} 个任务{tail}")
     if len(usage["joins"]) > MAX_ROWS:
         lines.append(f"- 另有 {len(usage['joins']) - MAX_ROWS} 组连接")
+    lines += _join_checks(profile)
     for item in usage["filters"][:MAX_ROWS * 2]:
         lines.append(f"- 全平台 {item['tasks']} 个任务连接本表时按 {_code(item['condition'])} 取本表")
     if usage["dedup_before_join_tasks"]:

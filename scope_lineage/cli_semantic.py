@@ -404,17 +404,19 @@ def _run_packet(args: argparse.Namespace) -> int:
     for value in (cards, tasks, metadata):
         if isinstance(value, int):
             return value
+    units: dict[str, list] = {}
     try:
         packets = build_packets(
             documents,
             tasks=tasks, metadata=metadata, cards=cards, only=args.only,
             glossary=glossary, patched=_patched_comments(patch),
             name_convention=profile.name_convention, table_profiles=table_profiles,
+            unit_evidence=units,
         )
     except PacketRefused as error:
         print(str(error), file=sys.stderr)
         return 1
-    _write_packets(Path(args.out), packets, table_profiles or {})
+    _write_packets(Path(args.out), packets, table_profiles or {}, units)
     missing = sum(1 for p in packets for task in p["tasks"] if task["sql"] is None)
     sources = [p["table"] for p in packets if p.get("kind") == "source"]
     print(
@@ -485,7 +487,8 @@ def _parsed(paths: list[Path]) -> dict[Path, dict]:
     return parsed
 
 
-def _write_packets(out: Path, packets: list[dict], table_profiles: dict | None = None) -> None:
+def _write_packets(out: Path, packets: list[dict], table_profiles: dict | None = None,
+                   units: dict | None = None) -> None:
     from .semantics.packet_profile import SIDE_FILE, side_file
 
     for packet in packets:
@@ -495,7 +498,7 @@ def _write_packets(out: Path, packets: list[dict], table_profiles: dict | None =
             json.dumps(packet, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
         profile = (table_profiles or {}).get(packet["table"])
-        side = side_file(profile) if profile else None
+        side = side_file(profile, (units or {}).get(packet["table"])) if profile else None
         side_path = directory / SIDE_FILE
         if side is not None:
             side_path.write_text(json.dumps(side, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

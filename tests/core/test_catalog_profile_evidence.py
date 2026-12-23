@@ -250,3 +250,61 @@ def test_the_concept_page_tells_the_basis_facet_by_facet(tmp_path) -> None:
     assert "含义 推断" in page
     plain = render_catalog_pages(build_ontology(load_catalog(DEMO)))
     assert not any("依据：连接" in text for text in plain.values())
+
+
+# --------------------------------------------------------------------- counted joins
+
+
+def _checked(*, unique=(False, True), whole=False, pairs=(("customer_id", "customer_id"), ("dt", "dt"))):
+    """The loan table's join to the borrower, its keys counted on both sides."""
+    profiles = _profiles(borrower_partitions=() if whole else ("dt",))
+    profiles[BORROWER]["grain_tests"] = []
+    kinds = {(False, True): "many_to_one", (True, True): "one_to_one", (False, False): "many_to_many"}
+    profiles[LOAN]["join_checks"] = {"not_verified": [], "verified": [{
+        "target": BORROWER, "pairs": [list(p) for p in pairs], "cardinality": kinds[unique],
+        "own_unique": unique[0], "target_unique": unique[1], "own_null_keys": 0, "target_null_keys": 0,
+        "own_partition": "20260101", "target_partition": None if whole else "20260102",
+        "target_whole_table": whole, "checked_at": "20260103"}]}
+    return profiles
+
+
+def _counted(root, **kwargs):
+    return attach_profile_evidence(build_ontology(load_catalog(root)), _checked(**kwargs))
+
+
+def test_a_counted_join_is_filed_with_its_partitions_and_raises_no_basis(tmp_path) -> None:
+    entry = _counted(_drafted(tmp_path))["evidence"]["relations"][OWES]
+    (check,) = [p["cardinality_check"] for p in entry["platform_joins"]["by_pair"] if "cardinality_check" in p]
+    assert check == {"from_unique": True, "to_unique": False,
+                     "covers": {"from": "partition_only", "to": "partition_only"},
+                     "partitions": {"from": "20260102", "to": "20260101"}, "as_of": "20260103"}
+    assert entry["basis"]["cardinality"] != "measured"
+
+
+def test_a_side_read_whole_and_unique_measures_the_cardinality(tmp_path) -> None:
+    entry = _counted(_drafted(tmp_path), whole=True, pairs=(("customer_id", "customer_id"),))["evidence"]["relations"][OWES]
+    assert entry["basis"]["cardinality"] == "measured"
+
+
+def test_a_check_on_more_keys_says_nothing_of_one_of_them(tmp_path) -> None:
+    entry = _counted(_drafted(tmp_path), pairs=(("customer_id", "customer_id"), ("loan_no", "loan_ref")))
+    assert "cardinality_check" not in json.dumps(entry["evidence"]["relations"][OWES])
+
+
+def test_a_counted_join_against_the_declared_cardinality_is_a_warning_with_its_scope(tmp_path) -> None:
+    document = _counted(_drafted(tmp_path), unique=(False, False))
+    found = [(level, f) for level, f in profile_findings(document)
+             if f.at == OWES and f.rule.startswith("relation_cardinality_measured")]
+    assert [level for level, _ in found] == ["warning"]
+    assert found[0][1].rule == "relation_cardinality_measured_weak"
+    assert "分区 20260102 内" in found[0][1].message and "不是全表结论" in found[0][1].message
+    fits = _counted(_drafted(tmp_path / "fits"))
+    assert OWES not in [at for _, at in _rules(fits).get("relation_cardinality_measured_weak", [])]
+
+
+def test_the_concept_page_tells_a_counted_join_with_its_partition(tmp_path) -> None:
+    from scope_lineage.render.catalog_pages import render_catalog_pages
+
+    pages = render_catalog_pages(_counted(_drafted(tmp_path)))
+    page = next(text for path, text in pages.items() if path.endswith("borrower.md"))
+    assert "在分区 20260102 内无重复" in page and "只是该分区的观察" in page

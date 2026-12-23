@@ -793,8 +793,8 @@ scope-lineage catalog build examples/catalog-demo --out out/ \
 | --- | --- | --- |
 | `representations["db.table"]` | `key_uniqueness` | 粒度键的实测：`grain.identifiers` 所绑的列加 `grain.extra`，只认列集合完全相同的那组实测：`status`（`unique`、`duplicates`、`keys_null`、`untested`）、`duplicate_groups`、`as_of`、`partitions`，以及 `covers`：无分区表为 `whole_table`，有分区且目录声明为 `snapshot` 的也算（此时带 `premise: snapshot`），其余为 `partition_only` |
 | `representations["db.table"]` | `platform`、`platform_downstream` | 平台给表定的级别（`sensitive_level`、`data_level`），以及平台下游 SQL 写入的表与任务数；`catalog context` 在该表的取数包里写出敏感级别 |
-| `relations["rel:..."]` | `platform_joins` | 平台上按两端之一的同一标识连接的 join，每个任务、每个键对只计一次：`tasks`、`by_pair[]`（`from_column`、`to_column`、`tasks`、`join_types`）、`unresolved_tasks`。自关联只计实现它的 `self_reference` 列上的连接 |
-| `relations["rel:..."]` | `basis` | 每一面取最强的依据：`link`（`owner` > `platform_sql` > `corpus_sql` > `carried` > `inferred`）、`cardinality`（`owner` > `measured`：平台连接以某端的粒度键连上、且该键覆盖全表实测唯一 > `carried` > `inferred`）、`meaning`（`owner` 或 `inferred`：SQL 证明不了动词） |
+| `relations["rel:..."]` | `platform_joins` | 平台上按两端之一的同一标识连接的 join，每个任务、每个键对只计一次：`tasks`、`by_pair[]`（`from_column`、`to_column`、`tasks`、`join_types`）、`unresolved_tasks`。平台数过两侧关联键的键对另有 `cardinality_check`：`from_unique`、`to_unique`、每端的 `covers`（该端无分区、整表读过才是 `whole_table`，否则 `partition_only`）、`partitions`、`as_of`；去掉分区列后仍是多列的检查不记（联合唯一说明不了单列）。自关联只计实现它的 `self_reference` 列上的连接 |
+| `relations["rel:..."]` | `basis` | 每一面取最强的依据：`link`（`owner` > `platform_sql` > `corpus_sql` > `carried` > `inferred`）、`cardinality`（`owner` > `measured`：平台连接以某端的粒度键连上、且该键覆盖全表实测唯一，或 `cardinality_check` 整表读过某端且该端唯一；只读一个分区的检查不抬高依据 > `carried` > `inferred`）、`meaning`（`owner` 或 `inferred`：SQL 证明不了动词） |
 | `relation_pairs_unassigned` | -- | 两个概念之间有多条关系、又没有绑定的 `relation` 能分开时的平台连接；不归给任何一条 |
 | `bindings["db.table.column"]` | `nulls` | 平台实测的 NULL 行与空串行，任何绑定列都记 |
 | `bindings["db.table.column"]` | `measured` | 有码值的列（码值集或 `code_map`）：每个实测值的 `rows`、`share` 与是否在码值集里（`listed`）；`unlisted_values`；`complete`（看到了全部取值）以及与 `key_uniqueness` 相同的 `covers` / `premise`；`not_seen`——码值集有、没有一行取到的值，只在全部取值且覆盖全表时 `scope: none`，否则 `none_in_partition`；取值按一个非字母数字的字符拆开、片段是码时记 `multi_code`（其余片段在 `unknown_pieces`） |
@@ -802,7 +802,8 @@ scope-lineage catalog build examples/catalog-demo --out out/ \
 概念页的每条关系多一句「依据：连接 …；基数 …；含义 …」。`catalog validate --table-profiles DIR` 只在带这个选项时多四条：
 `grain_not_unique_measured`（error：粒度键覆盖全表实测不唯一）、`relation_cardinality_measured`（error：平台连接以某端的
 粒度键连上、该键覆盖全表实测唯一，该端却写 `0..*` / `1..*`；同一关系上它取代 `relation_cardinality_reversed`）、
-`relation_cardinality_measured_weak`（warning：键实测有重复、该端却写 `1` / `0..1`——拉链、多版本、按来源多份都会这样）、
+`relation_cardinality_measured_weak`（warning：键实测有重复、该端却写 `1` / `0..1`——拉链、多版本、按来源多份都会这样；`cardinality_check` 与目录写的基数对不上时也报，
+消息里带分区）、
 `grain_not_measured`（一条 warning，列出粒度键没有同列集实测的表），以及 `code_value_form_mismatch`（error：有码值的列覆盖全表看到了
 全部取值，没有一个是码值集的码，也没有一个与码的字符种类相同——列里存的是另一种写法，例如含义文字；字符种类相同、只是没登记的值不报）。
 `catalog context` 把 `measured` 与 `nulls` 作为事实带进该列的取数包，并点明哪些未登记的值写的是某个码的含义。
@@ -1646,7 +1647,8 @@ catalog 前缀）；某个码值集 `lookup` 所指的表算「码值来源」�
 （`--glossary` 加上字典含义与属性族，`--dictionary` 加上 owner 的口径定义原文；两者只在带 `--table-profiles` 时读）。
 它们只列事实与出处：本批表之间的平台连接，每个任务、每个键对只计一次，分区列与技术列已去掉，按 `--catalog` 已有的说法分成
 `direct`（两侧绑到两端之一的同一标识、两端还没有关系）、`self`（同一概念经一列自引用相连、还没有自关联读它）、`via`
-（第三个概念的标识：是连接路径，不是关系）、`gap`（没有一对键绑到同一标识）、`unmapped`（有一端还没有表现）；本批与目录之外
+（第三个概念的标识：是连接路径，不是关系）、`gap`（没有一对键绑到同一标识）、`unmapped`（有一端还没有表现）；平台数过两侧键的
+键对带 `key_check`（每侧 `unique`、`covers`、`partition`；`partition_only` 只是那个分区的观察）；本批与目录之外
 被连接的表（`missing_tables`）；两侧列名不同的键对及取值形态（`identifier_alignment`）；看到了全部取值、还没有码值集覆盖的列
 （`codeable_columns`）；实测有、所绑码值集没有的值（`unlisted_values`）；可能一格多码的列（`multi_code_cells`）；属性族、
 口径定义原文与来源覆盖。页面列缺表候选与标识对齐的前 40 条，JSON 里是全部。不带这个选项什么都不变。

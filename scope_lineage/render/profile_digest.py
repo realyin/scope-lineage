@@ -17,7 +17,9 @@ where it comes from; which become catalog objects is the drafter's call:
 - ``missing_tables``: tables outside the run and the catalog that the run's tables are
   joined to, with the task count.
 - ``identifier_alignment``: key pairs whose two columns are spelled differently, with the
-  values' shape on each side and what each is bound to.
+  values' shape on each side and what each is bound to. A pair of ``relation_candidates``
+  carries ``key_check`` where the platform counted its keys: unique or not on each side, in
+  the partition read (``partition_only``) or the whole table.
 - ``codeable_columns``: columns whose every value was seen (the export says so) and that
   no code set covers, with the values, the rows and the dictionary's meanings.
 - ``unlisted_values``: measured values a bound code set does not list.
@@ -35,6 +37,7 @@ from typing import Optional
 
 from ..catalog.digest import bare_table
 from .catalog_evidence import IDENTIFYING_BINDINGS, _Catalog
+from .catalog_profile_evidence import pair_checks
 from .catalog_view import realises
 
 PROFILE_DIGEST_FORMAT = "profile-digest/1"
@@ -96,6 +99,7 @@ class _Joins:
         self.covered_tasks: set = set()
         self.outside: dict[str, dict] = {}
         self.pairs: dict[tuple, dict] = {}        # (column, column) -> {tasks, types}
+        self.checks = pair_checks(profiles)
         seen: set = set()
         for table in run:
             profile = profiles.get(table)
@@ -223,11 +227,22 @@ class _Joins:
                 entry["through"] = group["extra"]["through"]
             entry["pairs"] = [
                 {"columns": list(key), "tasks": len(slot["tasks"]), "join_types": sorted(slot["types"]),
-                 **({"identifier": slot["identifier"]} if slot["identifier"] else {})}
+                 **({"identifier": slot["identifier"]} if slot["identifier"] else {}),
+                 **self._checked(key)}
                 for key, slot in sorted(group["pairs"].items(), key=lambda kv: (-len(kv[1]["tasks"]), kv[0]))
             ]
             found.append(entry)
         return sorted(found, key=lambda e: (CLASS_ORDER.index(e["class"]), -e["tasks"], e["tables"]))
+
+    def _checked(self, key: tuple) -> dict:
+        """How many rows a key value has on each side, where the platform counted it."""
+        check = self.checks.get(key)
+        if not check:
+            return {}
+        return {"key_check": [
+            {"column": column, "unique": check["unique"][column],
+             "covers": "whole_table" if check["whole"][column] else "partition_only",
+             "partition": check["partitions"][column]} for column in key]}
 
     def covered(self) -> dict:
         return {"relations": sorted(self.covered_relations), "tasks": len(self.covered_tasks)}
@@ -388,6 +403,18 @@ def _shown(entries: list) -> str:
     return f"共 {len(entries)} 条，按任务数列前 {SHOWN_ROWS} 条，全部在 `profile-digest.json`。"
 
 
+def _key_check(pair: Mapping) -> str:
+    if not pair.get("key_check"):
+        return ""
+    sides = []
+    for side in pair["key_check"]:
+        whole = side["covers"] == "whole_table"
+        where = "全表" if whole else f"分区 {side['partition'] or '（未知）'} 内"
+        sides.append(f"{_code(side['column'])} {where}{'唯一' if side['unique'] else '有重复'}")
+    partial = any(side["covers"] == "partition_only" for side in pair["key_check"])
+    return "；关联键实测：" + "，".join(sides) + ("（只是该分区的观察，不是全表结论）" if partial else "")
+
+
 def render_profile_digest(digest: Mapping) -> str:
     lines = [
         "# 平台材料摘要",
@@ -417,7 +444,7 @@ def render_profile_digest(digest: Mapping) -> str:
             for pair in entry["pairs"]:
                 bound = f"，标识 {_code(pair['identifier'])}" if pair.get("identifier") else ""
                 lines.append(f"  - {_code(pair['columns'][0])} = {_code(pair['columns'][1])}："
-                             f"{pair['tasks']} 个任务，{'/'.join(pair['join_types'])}{bound}")
+                             f"{pair['tasks']} 个任务，{'/'.join(pair['join_types'])}{bound}{_key_check(pair)}")
     if digest["missing_tables"]:
         lines += ["", "## 缺表候选", "", "本批与目录之外、被本批的表连接的表（不建关系，供决定是否加表）。"
                   + _shown(digest["missing_tables"]), ""]
