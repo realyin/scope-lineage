@@ -21,6 +21,9 @@
 - **New (catalog): `catalog changes preview | apply | undo | log | replay`** edit a run's merged catalog through an
   append-only ledger (`catalog-changes/1` in `RUN/changes/`). Each change is applied whole or not at all, can be undone,
   and is put back after the drafts are merged again. The ontology runbook uses it in S10e-S10g.
+- **New (`catalog changes`): `merge` and `move`** make two objects one, or give one another id, and every reference
+  follows. Attributes of one name are never taken for the same: the change has to say. An undo gives both objects back,
+  and a replay carries the merge out again, so that references only the new drafts contain follow too.
 - **New (catalog): `replaced_by` on a deprecated concept, attribute or metric** names what to use instead (a new
   `replaced_by` error when it leads nowhere). **Changed: `catalog search` no longer offers deprecated objects, deprecated
   tables included**; the closest are listed apart under `deprecated` with what replaces them. `context` leaves a
