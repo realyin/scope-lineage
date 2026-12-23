@@ -11,7 +11,8 @@ holds and prints:
     (S2a, the optional domain-profile step, is skipped when env.sh names a profile;
     S9b, the optional platform queries, is never current: ``[-]`` without
     ``probes/question-probes.json``, ``[x]`` when ``probes/check.txt`` is newer than it,
-    otherwise ``[ ]`` with the check command printed under the checklist);
+    otherwise ``[ ]`` with the check command printed under the checklist; S11b, the optional
+    evaluation, is treated the same way after ``evaluation/REPORT.md``);
   - the current step, why it is current, and the file of that step to follow
     (``references/steps/<step>.md``);
   - while table semantics is in progress (S4–S9), each table's next action and template,
@@ -75,6 +76,7 @@ STEPS = [
     ("S10f", "合并后的手工修正"),
     ("S10g", "构建与渲染"),
     ("S11", "回归验收"),
+    ("S11b", "评价目录（可选）"),
     ("S12", "确认回写（可选）"),
     ("S13", "交付"),
 ]
@@ -412,6 +414,27 @@ def _probes_hint(state: str | None) -> list[str]:
     ]
 
 
+def _evaluation_state(run: Path) -> str | None:
+    """S11b: None without a statement list, ``done`` when the report has nothing open and is not older
+    than the list or any reviewer's file, else why it has to be written again. Optional, like S9b."""
+    folder = run / "evaluation"
+    if not (folder / "statements.json").is_file():
+        return None
+    report = folder / "REPORT.md"
+    if not report.is_file():
+        return "evaluation/ 里列了陈述，还没有报告"
+    if report.stat().st_mtime < max(path.stat().st_mtime for path in [folder / "statements.json", *folder.glob("*/*.jsonl")]):
+        return "评审结果比 evaluation/REPORT.md 新"
+    return "evaluation/REPORT.md 第五节还有没做完的" if "**还没做完**" in report.read_text(encoding="utf-8") else "done"
+
+
+def _evaluation_hint(state: str | None) -> list[str]:
+    if state in (None, "done"):
+        return []
+    return [f"S11b（可选，不影响当前步）：{state}。照 {STEP_FILES}/S11b.md 接着做，最后重写报告：",
+            '  python3 "$SKILL/scripts/eval_report.py" report "$RUN"', ""]
+
+
 def _mark_fix(run: Path, current: str) -> list[str]:
     """A run built by build_run.sh (appendix E: it has inputs.json) records, before S9, the run each table's document
     was written and reviewed in (doc_runs.py mark). Tables not recorded against this run are listed; the next batch
@@ -458,11 +481,13 @@ def main(argv: list[str]) -> int:
     current, reason, lines, skipped = _assess(run)
     position = ORDER["S4"] if current == REFRESH else ORDER.get(current, len(STEPS))
 
-    probes = _probes_state(run)
+    probes, evaluation = _probes_state(run), _evaluation_state(run)
     out = [f"运行目录：{run}", *_env_fix(run), *_confirmations_fix(run, current), *_mark_fix(run, current), "进度："]
     for step, title in STEPS:
         if step == "S9b":
             mark = "[-]" if probes is None else "[x]" if probes == "checked" else "[ ]"
+        elif step == "S11b":
+            mark = "[-]" if evaluation is None else "[x]" if evaluation == "done" else "[ ]"
         elif step in skipped:
             mark = "[-]"
         elif current == REFRESH and step in TABLE_STEPS:
@@ -474,6 +499,7 @@ def main(argv: list[str]) -> int:
         out.append(f"  {mark} {step} {title}" + ("  ← 当前" if step == current else ""))
     out.append("")
     out.extend(_probes_hint(probes))
+    out.extend(_evaluation_hint(evaluation))
     if current == "完成":
         out.append("当前：完成")
         out.append(f"原因：{reason}")

@@ -35,6 +35,7 @@
 | S9 | 全量校验与渲染表语义页 | 编排者 | `site/semantics/` |
 | S10 | 本体目录：起点、digest、起草、片段、合并、修正、构建渲染 | 编排者和子代理 | `catalog/`、`merged/`、`onto/`、`site/concepts/` |
 | S11 | 回归验收 | 编排者和子代理 | `round1/score/` |
+| S11b | 评价目录：对照原始材料核对、查漏、建模评审（可选，试用中） | 编排者和子代理 | `evaluation/REPORT.md` |
 | S12 | 确认回写（可选） | 编排者 | 带确认的文档；已有目录的重跑 digest（S10b，带 `- Answered` 行）、在 S10f 手改目录（不重新起草），再做 S10g |
 | S13 | 交付 | 编排者 | `RESULT.md` |
 

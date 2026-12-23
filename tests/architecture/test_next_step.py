@@ -413,7 +413,7 @@ def test_rounds_that_were_scored_count_even_when_env_names_no_question_set(run):
     _write(run / "round1" / "score" / "score.json", "{}")
     _write(run / "round2" / "score" / "score.json", "{}")
     out = _drive(run).stdout
-    assert "[x] S11" in out and "[-] S11" not in out
+    assert "[x] S11 " in out and "[-] S11 " not in out
     assert _current(out) == "S13"
 
 
