@@ -29,6 +29,9 @@ what the two together settle; where they cannot tell, it says nothing or says ``
   leaves ``unknown`` (or of a zipper): an agent acts on every line it reads, and a line
   that cannot say whether to add a partition predicate pushes it to add one. ``context``
   says in those cases how to read the partition.
+- ``inner_snapshot_added_up`` (warning) and ``inner_snapshot_unchecked`` (info): a SUM, COUNT or
+  AVG over a table whose one partition holds several copies (the representation's
+  ``inner_snapshot``) adds the copies up (``inner_snapshot_rows``).
 - ``fan_out_unaggregated`` (warning): a SUM or COUNT (not DISTINCT, not windowed, not
   ``COUNT(*)``) whose columns all belong to one table A read directly in a SELECT, and another
   table B read directly in the same SELECT and joined to A (not SEMI / ANTI) whose recorded
@@ -71,12 +74,14 @@ from .catalog_joins import (
     backed_pairs,
     grain_columns,
     pair_backed,
+    partition_columns,
     pin_window,
     time_groups,
     uncovered,
 )
 from .catalog_view import CatalogView
 from .date_shapes import date_shape, semantic_date_shape
+from .inner_snapshot_rows import inner_snapshot_findings
 from .report_rows import report_findings
 
 __all__ = ["CHECK_FORMAT", "RULES", "check_sql", "placeholders_of", "render_check_sql_text"]
@@ -87,6 +92,7 @@ RULES = {
     "unknown_column": "error",
     "join_not_recorded": "warning",
     "missing_partition_filter": "warning",
+    "inner_snapshot_added_up": "warning",
     "fan_out_unaggregated": "warning",
     "report_view_not_fixed": "warning",
     "report_rows_overlap": "warning",
@@ -96,6 +102,7 @@ RULES = {
     "table_not_in_catalog": "info",
     "column_unchecked": "info",
     "report_rows_unchecked": "info",
+    "inner_snapshot_unchecked": "info",
     "pending_definition": "info",
 }
 SEVERITY_TEXT = {"error": "错误", "warning": "警告", "info": "提示"}
@@ -124,6 +131,7 @@ def check_sql(document: Mapping, statements: Iterable[Mapping],
         found += _columns(view, statement)
         found += _joins(view, statement)
         found += _partition_filters(view, statement)
+        found += inner_snapshot_findings(view.representation, partition_columns, statement)
         found += _fan_out(view, statement)
         found += report_findings(view.report, statement)
         found += _code_values(view, statement)

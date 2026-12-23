@@ -17,7 +17,9 @@ UDTF output -- reaches nothing, and a reader must treat an empty ``targets`` as 
 tell", not as "no table". A bare column in a scope with more than one source is not
 attributed to any of them (``ambiguous``): without a schema, picking one would be a guess.
 Each reference says the clause it sits in (``clause``); one in the condition of a CASE WHEN
-or IF also carries ``condition: True`` -- a filter written inside an aggregate.
+or IF also carries ``condition: True`` -- a filter written inside an aggregate; one inside a
+window carries ``window: True``. A scope that selects ``*`` says so (``star``): what it hands
+on is more than its references.
 
 Which rows an aggregate adds up is told by ``filters``: the scope's own, one condition tree
 for each WHERE and JOIN ON (``row_filters``), those of the scopes it reads (``inputs``), and
@@ -191,7 +193,8 @@ def _scope(scope: Scope, ids: dict) -> dict:
         if isinstance(source, exp.Table):
             sources[alias] = {"table": _table_name(source)}
         elif isinstance(source, Scope):
-            sources[alias] = {"scope": ids.get(id(source))}
+            sources[alias] = {"scope": ids.get(id(source)),
+                              "scopes": [ids[id(leaf)] for leaf in _leaf_scopes(source) if id(leaf) in ids]}
         else:
             sources[alias] = {}
     refs = {id(column): _ref(scope, column, ids) for column in scope.columns}
@@ -203,17 +206,30 @@ def _scope(scope: Scope, ids: dict) -> dict:
         "sources": sources,
         "inputs": [ids[id(leaf)] for _node, source in scope.selected_sources.values()
                    if isinstance(source, Scope) for leaf in _leaf_scopes(source) if id(leaf) in ids],
+        "star": bool(select.args.get("expressions")) and select.is_star,
         "refs": list(refs.values()),
         "joins": _joins(select, refs),
         "aggregates": _aggregates(select, refs),
         "group_by": [
-            {**refs[id(c)], "expression": not isinstance(c.parent, exp.Group)}
+            {**refs[id(c)], "expression": not isinstance(c.parent, exp.Group) or _left_out(c, select)}
             for c in (select.args.get("group") or exp.Group()).find_all(exp.Column)
             if id(c) in refs
         ],
         "comparisons": _comparisons(select, refs),
         "filters": scope_filters(select, refs),
     }
+
+
+def _left_out(column: exp.Column, select: exp.Select) -> bool:
+    """Whether some rows of a GROUP BY with GROUPING SETS, ROLLUP or CUBE are not grouped by
+    the column: the subtotal rows add up every value of it."""
+    group = select.args["group"]
+    if any(not part.expressions for name in ("rollup", "cube") for part in group.args.get(name) or []):
+        return True  # WITH ROLLUP / WITH CUBE: over all the columns listed
+    sets = [one for part in group.args.get("grouping_sets") or [] for one in part.expressions]
+    return any(
+        column.name.casefold() not in {c.name.casefold() for c in one.find_all(exp.Column)} for one in sets
+    )
 
 
 def _cte_name(scope: Scope) -> Optional[str]:
@@ -235,6 +251,8 @@ def _ref(scope: Scope, column: exp.Column, ids: dict) -> Optional[dict]:
     # only on a reference in the condition of a CASE WHEN / IF: a filter written inside the
     # aggregate, which reads like a WHERE to whoever asks what the rows are limited by
     condition = {"condition": True} if _in_case_condition(column, scope.expression) else {}
+    if isinstance(column.find_ancestor(exp.Window, exp.Select), exp.Window):
+        condition["window"] = True  # numbered or ranked by it: a dedup may go by this column
     if owner == _AMBIGUOUS:
         return {"alias": None, "column": column.name, "clause": clause, "targets": [],
                 "ambiguous": True, **condition}

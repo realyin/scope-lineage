@@ -307,7 +307,7 @@ def _representation(obj: dict, index: Index) -> dict:
         "extra": list(grain.get("extra") or []),
         "source": grain["source"],
     }
-    out.update(_pick(obj, ("time",)))
+    out.update(_pick(obj, ("time", "inner_snapshot")))
     out["scope"] = list(obj.get("scope") or [])
     out.update(_pick(obj, ("refresh", "table_status")))
     if "replaced_by" in obj:
