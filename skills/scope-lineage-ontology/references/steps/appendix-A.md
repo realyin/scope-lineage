@@ -7,6 +7,8 @@
 | `no_packet` | — | S3：核对 `tables.txt` 拼写（不带 catalog 前缀）后建材料包 | 编排者 |
 | `packet` | 没写过，或写作被中断 | S4 新写 | T1 |
 | `drafted packet_stale` | — | S4 重写准备 → 修正点清单 → T1 新写（带清单）；之后首审带旧审读 | T1 → T2 |
+| 任何阶段 + `leads_unread` | 刚按 T1 写完 | 漏抄了 `profile_leads_digest`：用 T1（补失败）交回，写明「照第 7 节判断后补抄」 | T1（补失败） |
+| 任何阶段 + `leads_unread` | 其他 | 不影响这张表原来的下一步；要不要重写照 S3「重建材料包」定 | 编排者 |
 | `drafted invalid` | 写作第 1 轮 | S5 补失败 | T1（补失败） |
 | `drafted invalid` | 写作第 2 轮，或修订两轮后 | S5 标 blocked | 编排者 |
 | `valid` | 没有 `.prior.md` | S6 首审 | T2 |

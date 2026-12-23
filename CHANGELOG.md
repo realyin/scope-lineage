@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased
+- **New (`semantic status`): `leads_unread` names finished documents that were not read against dates or units the packet
+  now shows.** Those stay out of `packet_digest`, so a run packed again by a newer version kept reading as done. The flag
+  lists the columns: a date column with more than one value inside one partition (which may hold several copies of the
+  data), and a unit a comment or the SQL states. It moves no stage and puts no table in a `--next` batch; `next_step.py`
+  shows it and S3 says when to write the table again. `profile.json` carries `leads` and `leads_digest`, names only, so a
+  daily export changes nothing; a document copies the digest as `profile_leads_digest` (optional; older versions refuse a
+  document that has it).
 - **New (ontology skill, on trial): an optional step S11b that evaluates a catalog against the raw material.**
   `eval_facts.py` states what the run was given and what the catalog leaves unknown (tables left out, columns the
   dictionary bound, unexplained codes); a number it cannot read is 「读不到」, never 0. `eval_list.py` numbers what the

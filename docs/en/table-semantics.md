@@ -470,7 +470,13 @@ schema ships as `scope_lineage/schemas/table-profile.schema.json`). A table it n
   table's complete value sets. Those speak of the measured partition only; they bind a
   document only when it judges each partition a full snapshot (`refresh.time: snapshot`,
   `confidence: high`): it then copies `values_digest` into `profile_values_digest`, and
-  check 8 holds it to it. It also has `unit_evidence` when a column has any (below).
+  check 8 holds it to it. It also has `unit_evidence` when a column has any (below), and
+  `leads` with `leads_digest`: the columns with material that bears on the document but makes
+  none stale -- `dates` (in a partitioned table, a date column other than the partition columns
+  that holds more than one value in the partition) and `units` (a comment or the SQL states the
+  unit). Only names are kept, never a count, so a daily re-export changes nothing; with neither
+  kind both keys are absent. A document read against them copies `leads_digest` into
+  `profile_leads_digest`; see the `leads_unread` flag.
 - packet.md section 7: every measurement with its partition and date, and how the
   platform's other SQL reads the table. A date column shows its first and last value and
   how many distinct ones the partition holds (「约」 when estimated). A numeric column shows approximate quantiles and its
@@ -846,6 +852,7 @@ does each table's `doc_digest` in the status report.
 | `review_unparsed` | the review file has no complete front matter | stage `reviewed`, and no step dispatches it again; add the front matter or delete the review to review again |
 | `review_malformed` | beside `review_unparsed`: the front matter is complete, but `reviewed_doc_digest` or `reviewed_packet_digest` is not sixteen lower-case hex digits (a copied placeholder such as `<doc_digest>` or `TODO`) | as `review_unparsed`; write the real digests or delete the review to review again |
 | `render_stale` | `fixed`, and the page is older than the document | stage `fixed`; render again |
+| `leads_unread` | a document that is not `drafted`: its `profile_leads_digest` is not the `leads_digest` of `profile.json` (or is absent), and some of those columns are unanswered -- a `units` column has no `unit`; `dates` count only when `refresh.time` is `snapshot` and there is no `inner_snapshot` | none -- it only informs, and puts the table in no batch: the entry's `unread_leads` and the last line of the text name the columns, and whoever runs the tables decides whether to write it again. A packet built by an older version has no `leads` until it is built again |
 | `doc_misfiled` | a document file is named for another table than the `table` it holds (both tables are flagged), or two files hold this table | none -- a warning at any stage. The table the file is named for looks unwritten (`packet`), and of two files the first by path is read; put each document back as `docs/<db.table>.json` with that `table` |
 
 ### How a review is judged
@@ -932,7 +939,7 @@ scope-lineage semantic fixed <run> --only <db.table> ... [--confirmations <path>
 scope-lineage semantic digest <doc.json> ...
 ```
 
-By default it prints one line of stage counts, then one line per table (its stage and flags), then one line per flag naming its tables:
+By default it prints one line of stage counts, then one line per table (its stage and flags), then one line per flag naming its tables (`leads_unread` adds the columns in brackets, a date column with its number of values):
 
 ```text
 Status of 3 table(s): no_packet 0, packet 1, drafted 1, valid 1, reviewed 0, fixed 0, rendered 0
@@ -964,14 +971,15 @@ Status of 3 table(s): no_packet 0, packet 1, drafted 1, valid 1, reviewed 0, fix
   "summary": {
     "tables": 1,
     "stages": {"no_packet": 0, "packet": 0, "drafted": 0, "valid": 1, "reviewed": 0, "fixed": 0, "rendered": 0},
-    "flags": {"packet_stale": [], "invalid": [], "review_packet_stale": [], "review_stale": [], "fix_unconfirmed": [], "review_unparsed": [], "review_malformed": [], "render_stale": [], "doc_misfiled": []}
+    "flags": {"packet_stale": [], "invalid": [], "review_packet_stale": [], "review_stale": [], "fix_unconfirmed": [], "review_unparsed": [], "review_malformed": [], "render_stale": [], "leads_unread": [], "doc_misfiled": []}
   }
 }
 ```
 
 `review` is the parsed front matter (`reviewed_doc_digest`, `reviewed_packet_digest`,
 `fixed_doc_digest`, `high`, `medium`, `low`; the two optional keys are `null` when absent),
-or `null` with no review or one that does not parse; `failures` counts the failed cross checks
+or `null` with no review or one that does not parse; `unread_leads` is there only with
+`leads_unread` (`{"dates": [{"column", "distinct"}], "units": [column]}`); `failures` counts the failed cross checks
 other than check 8.
 
 ### `--next`: batches and resuming

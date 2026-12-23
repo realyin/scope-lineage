@@ -26,6 +26,10 @@
       "description": "Copied from packet section 7 when the packet has a measurement of a partitioned table and the document judges each partition a full snapshot (`summary.refresh.time: snapshot`, `confidence: high`): the digest of the measured value sets the document was written against. A snapshot document without it, or with another, is stale.",
       "type": "string", "minLength": 1
     },
+    "profile_leads_digest": {
+      "description": "Copied from packet section 7 when it gives one: the digest of the columns whose measured dates or stated unit the document was read against. It makes no document stale; one without it, or with another, is `leads_unread` in `semantic status` while it leaves some of them unanswered.",
+      "type": "string", "minLength": 1
+    },
     "generator": {
       "type": "object",
       "required": ["prompt"],
