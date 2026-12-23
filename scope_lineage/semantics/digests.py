@@ -3,7 +3,7 @@
 Sixteen hex digits of SHA-256 over canonical JSON (sorted keys, no whitespace, UTF-8), so
 a digest names content, not layout: re-indenting a file or reordering its keys keeps it,
 changing any value changes it. A packet's ``packet_digest`` is this over the packet
-without the digest itself; a document's digest is this over the whole document -- what a
+without the digest itself and its readers' conditions (:mod:`.packet_readers`); a document's digest is this over the whole document -- what a
 review's ``reviewed_doc_digest`` records and ``semantic status`` compares.
 """
 

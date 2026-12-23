@@ -31,6 +31,7 @@ from .packet_notes import (
     mark_unfiltered_rankings,
     mark_verdict_paths,
 )
+from .packet_readers import READER_FILTERS, reader_filters
 from .packet_sections import inputs_section, lineage_section, target_section, tasks_section
 
 PACKET_FORMAT = "table-semantics-packet/1"
@@ -73,8 +74,8 @@ def build_packets(
     task JSON records ``{name, source_file, sql}``; ``metadata`` answers
     ``{comment, layer, domain, columns, partitioned, partition_columns}`` for a
     ``db.table`` or None; ``cards`` a ``tables-json/1`` document, built from
-    ``documents`` when not given. Only the documents that write a selected table are
-    profiled for the packets; the others serve the cards alone.
+    ``documents`` when not given. Only the documents that write or read a selected
+    table are profiled for the packets; the others serve the cards alone.
 
     ``glossary`` (a ``glossary-json/1`` document) and ``patched`` (the reviewed metadata
     patch as plain data, see :class:`~.packet_confirmed.Confirmed`) mark what the owner
@@ -99,7 +100,6 @@ def build_packets(
     ]
     sources = sorted(wanted - set().union(*(document_writes(d) for d, _ in documents))) \
         if wanted else []
-    readers = [pair for pair in documents if document_reads(pair[0]) & set(sources)]
     profiles, cards = _profiles(producers, documents, cards, metadata)
     produced = _produced_statements(profiles)
     statements = _lineage_statements(producers)
@@ -113,14 +113,35 @@ def build_packets(
     corpus.name_convention = name_convention
     corpus.table_profiles = table_profiles or {}
     corpus.unit_evidence = unit_evidence if unit_evidence is not None else {}
-    reading = _reading_statements(_profiles(readers, documents, cards, metadata)[0], set(sources))
+    packed = set(produced if wanted is None else wanted)
+    # A producer that also reads a packed table is profiled already.
+    profiled = {id(pair[0]): profile for pair, profile in zip(producers, profiles)}
+    others = [pair for pair in documents
+              if id(pair[0]) not in profiled and document_reads(pair[0]) & packed]
+    profiled.update(zip((id(pair[0]) for pair in others),
+                        _profiles(others, documents, cards, metadata)[0]))
+    reading = _reading_statements(
+        [profiled[id(pair[0])] for pair in documents if id(pair[0]) in profiled], packed)
+    corpus.filtered_later = _filtered_through_sessions(
+        list(profiled.values()), _session_reads(producers + others))
     _check_sources(sources, corpus, tasks, reading)
     selected = _selected({**produced, **{table: [] for table in sources}}, only)
     return [
         _source_packet(table, reading.get(table, []), corpus) if table in sources
-        else _packet(table, produced[table], corpus)
+        else _with_reader_filters(
+            _packet(table, produced[table], corpus), produced[table], reading.get(table, []), corpus)
         for table in selected
     ]
+
+
+def _with_reader_filters(packet: dict, statements: list, reading: list, corpus) -> dict:
+    """``packet`` with the conditions other tasks filter its table by (4.4.1), when some task
+    reads it. Added after the digest is taken: no fact of the table."""
+    found = reader_filters(
+        packet["table"], reading, {task for task, _ in statements}, corpus.metadata,
+        {column["name"] for column in packet["target"]["columns"] if column.get("partition")},
+        corpus.filtered_later.get(packet["table"], set()))
+    return {**packet, READER_FILTERS: scrub(found)} if found else packet
 
 
 def _check_sources(sources: list[str], corpus, tasks: list[dict],
@@ -268,7 +289,8 @@ def _right_side_shapes(statements: Mapping[tuple, dict]) -> dict[tuple, RightSid
 
 def packet_digest(packet: Mapping) -> str:
     """Sixteen hex digits over every fact in the packet but the digest itself."""
-    return canonical_digest({key: value for key, value in packet.items() if key != "packet_digest"})
+    return canonical_digest({key: value for key, value in packet.items()
+                             if key not in ("packet_digest", READER_FILTERS)})
 
 
 def _target_partitions(metadata):
@@ -337,6 +359,19 @@ def _session_reads(documents: list, answer=session_reads) -> dict[str, dict[str,
                 bare_table(name): _dedupe_names(bare_table(table) for table in tables)
                 for name, tables in reads.items()
             }
+    return found
+
+
+def _filtered_through_sessions(profiles: list[dict], session: dict) -> dict[str, set[str]]:
+    """``table -> tasks`` with a statement that filters a session relation built from it."""
+    found: dict[str, set[str]] = {}
+    for task, statements in _task_statements(profiles).items():
+        for statement in statements:
+            if not any(facts.is_filter(rule) for rule in statement.get("rules") or []):
+                continue
+            for tables in session.get(task, {}).get(statement.get("statement_id"), {}).values():
+                for table in tables:
+                    found.setdefault(table, set()).add(task)
     return found
 
 
@@ -424,6 +459,8 @@ class _Corpus:
         # review-v3 I1: the same shape, only for reads not resolved in full -- the session
         # names (definition reads no table, loop, too many hops) left in the answer.
         self.session_unresolved: dict[str, dict[str, dict[str, list[str]]]] = {}
+        # `table -> tasks` that filter a session view built from it (4.4.1).
+        self.filtered_later: dict[str, set[str]] = {}
         # WP11: the caller's table-name convention, or None (set by `build_packets`).
         self.name_convention: Optional[Mapping] = None
         # `db.table -> table-profile/1`, and the unit evidence built from them (set by

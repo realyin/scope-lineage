@@ -9,8 +9,8 @@ usage: restamp.py RUN TABLE --verdict CLASSIFY_JSON [--digest-only] [--review]
   Refused (exit 2) unless, in this order:
    1. the classification calls TABLE fixed (review-v21 I2 b: "equal with the noise left out" is also met by a start
       table whose packet does not show its change, rv8:X4_twowriter, and by tables to recheck);
-   2. both packets' digests, recomputed from their content (canonical_digest of the packet without packet_digest, the
-      tool's rule), equal the digest each one states (review-v21 I2 a: a packet whose digest field was edited);
+   2. both packets' digests, recomputed from their content (the tool's own
+      packet_digest), equal the digest each one states (review-v21 I2 a: a packet whose digest field was edited);
    3. the document was written against PREV_PACKET (its packet_digest = PREV_PACKET's recomputed digest);
    4. the two packets are equal with the classification's noise left out (classify.strip_packet, the same code);
    5. (unless --digest-only) the document's task is exactly one task of the new packet.
@@ -24,7 +24,8 @@ H = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, H)
 src = open(os.path.join(H, "classify.py"), encoding="utf-8").read()           # the classification's own strip_packet
 ns = {}; exec(compile(ast.Module([n for n in ast.parse(src).body if (isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "PACKET_TASK_NOISE" for t in n.targets))
                                   or (isinstance(n, ast.FunctionDef) and n.name == "strip_packet")], []), "classify.py", "exec"), ns)
-from scope_lineage.semantics.digests import document_digest, canonical_digest
+from scope_lineage.semantics.digests import document_digest
+from scope_lineage.semantics.packet import packet_digest as digest
 args = [a for a in sys.argv[1:] if not a.startswith("--")]; flags = {a for a in sys.argv[1:] if a.startswith("--")}
 if "--verdict" in sys.argv: vi = sys.argv.index("--verdict"); verdict_p = sys.argv[vi + 1]; args.remove(verdict_p)
 else: verdict_p = None
@@ -48,7 +49,6 @@ if (vj.get("doc_run") or {}).get(table) != doc_run_dir: stop("the classification
 prev_path = f"{doc_run_dir}/packets/{table}/packet.json"
 doc, new, prev = (json.load(open(p, encoding="utf-8")) for p in (doc_p, pkt_p, prev_path))
 if prev.get("packet_digest") != e.get("packet_digest"): stop("the recorded run's packet is not the recorded one (rebuilt?)")
-def digest(p): return canonical_digest({k: v for k, v in p.items() if k != "packet_digest"})
 for name, p in (("PREV_PACKET", prev), ("the new packet", new)):
     if digest(p) != p.get("packet_digest"): stop(f"{name}'s stated digest is not its content's")
 if doc.get("packet_digest") != digest(prev): stop("the document was not written against PREV_PACKET")

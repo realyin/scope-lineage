@@ -443,3 +443,27 @@ def test_runlib_gives_the_review_step_the_identity_only_in_a_batch_run(first: Pa
     for run, want in ((first, H.run_id(first)), (plain, "")):
         r = subprocess.run(["bash", "-c", f'export TOOL= SKILL="{skill}" RUN="{run}"; . "{lib}"; batch_run_id'], capture_output=True, text=True, env=H.env())
         assert r.stdout.strip() == want, r.stderr
+
+
+def _reader_filters_by(tmp: Path, name: str, value: str) -> Path:
+    """task set A whose repayment task filters the loan table by STATUS"""
+    d = tmp / name
+    shutil.copytree(H.FIX / "tasks_a", d)
+    p = d / "dwd_lending_repayment_daily.json"
+    t = json.loads(p.read_text(encoding="utf-8"))
+    t["meta"]["sql"] = t["meta"]["sql"].replace("WHERE r.dt", f"WHERE l.loan_status <> '{value}' AND r.dt", 1)
+    p.write_text(json.dumps(t, ensure_ascii=False, indent=1), encoding="utf-8")
+    return d
+
+
+def test_a_reader_that_moves_its_filter_does_not_rewrite_the_table_it_reads(tmp_path: Path):
+    a = tmp_path / "a"
+    H.build(a, _reader_filters_by(tmp_path, "src_1", "Z"))
+    H.seed(a)
+    b = H.next_batch(a, tmp_path / "b", tmp_path, batch=_reader_filters_by(tmp_path, "src_2", "W"))
+    before, after = (json.loads((r / "packets" / L / "packet.json").read_text(encoding="utf-8")) for r in (a, b))
+    assert before["reader_filters"] != after["reader_filters"]      # 4.4.1 shows the reader's new condition
+    H.py("carry_over.py", a, b, check=True)
+    c = H.classify(b)
+    assert H.work(c)["dwd_lending_repayment_di"] == "rewrite"
+    assert H.work(c)["dwd_lending_loan_df"] == "move_record"

@@ -438,19 +438,17 @@ def _related_paths(paths: list[Path], only: list[str], *, input_producers: bool)
 
     A document that writes or reads a table names it, so a byte search for the table's
     last name segment finds every candidate (identifiers are lower-case in the contract);
-    only those are parsed. With ``--tables`` the cards already hold the consumers and the
-    input producers, so only the producers are kept. Without it the cards are built from
-    what is kept: the producers, every document that names the table (its consumers),
-    and, found by a second search, the producers of the producers' input tables.
+    only those are parsed. The producers and the readers are kept: 4.4.1 quotes the readers'
+    conditions. With ``--tables`` the cards already hold the input producers. Without it
+    the cards are built from what is kept: every document that names the table, and,
+    found by a second search, the producers of the producers' input tables.
     """
     from .semantics.packet import document_reads, document_writes
 
     wanted = {bare_table(name) for name in only}
     first = _parsed(_mentioning(paths, wanted))
     producers = {path: doc for path, doc in first.items() if document_writes(doc) & wanted}
-    # A table nothing here writes is a source table: its packet is how its readers read it.
-    sources = wanted - set().union(*(document_writes(doc) for doc in first.values()))
-    readers = {path for path, doc in first.items() if document_reads(doc) & sources}
+    readers = {path for path, doc in first.items() if document_reads(doc) & wanted}
     if not input_producers:
         return sorted({*producers, *readers})
     inputs = set().union(*(document_reads(doc) for doc in producers.values())) - wanted
@@ -576,14 +574,15 @@ def _task_records(directory: str, templates: dict[str, dict[str, int]] | None = 
 
 
 def _tables_described(documents: list, only) -> set[str] | None:
-    """With ``--only``, the tables a packet describes: the targets and their inputs."""
+    """With ``--only``, the tables a packet describes -- the targets and their inputs --
+    and those its readers read, whose metadata judges the readers' partition conditions."""
     from .semantics.packet import document_reads, document_writes
 
     if not only:
         return None
     wanted = {bare_table(name) for name in only}
-    producers = [doc for doc, _ in documents if document_writes(doc) & wanted]
-    return wanted.union(*(document_reads(doc) for doc in producers))
+    near = [doc for doc, _ in documents if (document_writes(doc) | document_reads(doc)) & wanted]
+    return wanted.union(*(document_reads(doc) for doc in near))
 
 
 def metadata_lookup(
