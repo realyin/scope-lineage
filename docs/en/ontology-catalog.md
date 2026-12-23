@@ -107,7 +107,7 @@ A business number that uniquely identifies one entity or event **within a scope*
 | `identifies` | yes | the entity or event it identifies |
 | `scope` | yes | `global`, or `{per?: [<concept id>, ...], by?: [{column, table?}]}` (at least one): `per`, unique only within each combination of those concepts; `by`, unique only within each value of these physical columns (a discriminator that is no business concept, such as a source system or an environment; the shape of `spellings`) |
 | `arises_when` | no | the condition under which the identifier exists: text, or `{condition, state: <concept id>#<state value>}` |
-| `spellings` | no | physical spellings: `[{column, table?}]`; no `table` means "this column name, wherever it appears" |
+| `spellings` | no | physical spellings: `[{column, table?, codes_unconfirmed?}]`; no `table` means "this column name, wherever it appears"; `codes_unconfirmed: true` means it is taken for this identifier for now, while nobody has confirmed that it is written in the same codes as the other columns |
 | `maps_to` | no | correspondences: `[{identifier, cardinality, via?: [table]}]`, cardinality `one_to_one` / `one_to_many` / `many_to_one` / `many_to_many` |
 | `format` | no | what a value looks like |
 
@@ -151,6 +151,22 @@ code_sets:
       - {value: "3", meaning: settled, retired: false}
       - {value: "9", meaning: 待确认，疑似核销}
       - {value: "0", meaning: "", unconfirmed: true}
+```
+
+`value_kind?` says what the values are: a `code` (the default) stands for a meaning somebody has to say; a `label` is a
+name that says itself, so its `meaning` may stay empty and is not counted as unconfirmed. A value that differs from its
+set says so with its own `kind`. When the labels name the instances of a concept, `members_of` names that concept. A
+column people write freely (several spellings of one thing) gets no code set: write `free_text: true` on the attribute.
+
+```yaml
+code_sets:
+  - id: code:branch_name
+    name: 网点名称
+    value_kind: label
+    members_of: concept:branch
+    values:
+      - {value: 城东网点, meaning: ""}
+      - {value: 城西网点, meaning: 原名河西网点}
 ```
 
 When the values live in a code table (a dictionary table) and the catalog does not list
@@ -238,7 +254,7 @@ concepts:
 One business property of a concept, written inside the concept. `id:
 attr:<concept slug>.<slug>` (the concept slug must be the owning concept's), `name`,
 `definition`, `category` (`descriptive` / `state` / `measure` / `time`), `type`, `unit?`,
-`code_set?`, `derivation?` (how it is computed, in words), `additivity?` (`additive` — adds
+`code_set?`, `free_text?` (`true`: people write it freely; not together with `code_set`), `derivation?` (how it is computed, in words), `additivity?` (`additive` — adds
 up over every dimension / `semi_additive` — over some, not over time, like a balance /
 `non_additive` — never, like a ratio or a rate).
 
@@ -683,6 +699,8 @@ directory, no manifest, YAML without PyYAML).
 | `state_value` | a transition's `from` / `to` is not one of the state values |
 | `attribute_code_set` | an attribute's `code_set` is not a code set |
 | `duplicate_code_value` | a code set lists the same value twice |
+| `code_set_members_of` | `members_of` names no concept, or the code set does not say `value_kind: label` |
+| `attribute_free_text` | an attribute has both `free_text: true` and a `code_set` |
 | `relation_endpoint` | a relation's `from` / `to` is not a concept |
 | `constraint_on` | `on` is not a concept, attribute, relation or identifier |
 | `metric_on` / `metric_measure` / `metric_dimension` / `metric_constraint` | a metric's `on` is not a concept, its `measure` not an attribute, a dimension neither an attribute nor a concept linked to `on`, a `constraints` entry not a constraint; an attribute used as `measure` or dimension belongs to neither `on` nor a concept linked to it (a linked role with its player) |
@@ -1011,6 +1029,7 @@ table) and files two more things beside the catalog; without the flag nothing ch
 | `relation_pairs_unassigned` | -- | platform joins between two concepts with several relations that no binding's `relation` tells apart; attributed to none |
 | `bindings["db.table.column"]` | `nulls` | the NULL and empty-string rows the platform measured, for any bound column |
 | `bindings["db.table.column"]` | `measured` | for a column with codes (its code sets, or a `code_map`): each measured value with `rows`, `share` and whether a code set lists it (`listed`); `unlisted_values`; `complete` (every value was seen) and the same `covers` / `premise` as `key_uniqueness`; `not_seen` -- listed values no row holds, `scope: none` only when complete over the whole table, else `none_in_partition`; `multi_code` when values split on a character that is no letter or digit into pieces that are codes (`unknown_pieces` the rest) |
+| `bindings["db.table.column"]` | `seen_values` | for an attribute's column without codes whose every value the platform listed: each value's `rows`, with `covers` / `as_of` as above; none for a `free_text` attribute |
 
 The concept page adds 「依据：连接 …；基数 …；含义 …」 to each relation. `catalog validate
 --table-profiles DIR` adds four findings, only with the flag: `grain_not_unique_measured`
@@ -1316,6 +1335,7 @@ scope-lineage catalog query out/ontology.json table spark_catalog.demo_dwd.dwd_l
 | `carriers` | a concept's id, name, synonym or term | every column, in the tables of any concept, binding one of its identifiers: table, the table's concept, column, identifier, and how |
 | `scope` | a kind of filter (`validity`/有效记录, `deletion`/删除, `dedup`/去重, `partition`/分区, `other`/其他; the label or either half of it works too) or a keyword | the tables whose scope lines or cited rules state it, each with those lines (and their kinds), the rules and how to read the table |
 | `readers` | `db.table` of any table, in the catalog or not (the bare table name works when one table the catalog knows has it) | which catalog tables read it: those whose lineage evidence lists it in `upstream_tables` (`readers`), each with its concept and the metrics whose measure is bound to one of its columns; then, hop after hop, the catalog tables reading those (`further`, each with `via`, the table it reads); for a catalog table also the tables outside the catalog that read it (`outside_catalog`). Without lineage evidence `lineage: false`: it cannot tell |
+| `value` | a stored value as the data writes it (when it is none, what a code means) | the columns that hold it: the code sets listing it with the columns they code, a column's `code_map`, the report rows it names (`report`; `adds_up` says whether they add up with the detail rows), and columns where it was read though the catalog lists it nowhere (`matched_by: seen`). Each column's `read` says which partitions were read and whether it was there. With no match, `nearest` lists similar values |
 
 Names match exactly, ignoring case and surrounding spaces, in that order (id, then name,
 then synonym, then term); nothing is guessed. Table and column names in `table`, `column`
@@ -1392,10 +1412,13 @@ entries both keep are left.
 | --- | --- | --- |
 | `concept` | name, synonyms, terms referring to it, id, definition | its representation tables |
 | `metric` | name, terms, id, definition and filter | the concept it is computed on |
-| `attribute` | name, terms, id, definition, the names of the columns bound to it | its concept and the bound table columns |
+| `attribute` | name, terms, id, definition, the names of the columns bound to it, the meanings of their known values and the values written in words | its concept and the bound table columns |
 | `identifier` | name, terms, id, physical spellings, notes | the concept it identifies |
-| `code_set` | name, terms, id, the meaning of each value | none |
+| `code_set` | name, terms, id, the meaning of each value, and the values written in words | the columns that store them |
 | `table` | table name, table comment, the name of the concept it carries; with `--semantics`, also what the table-semantics document says it is and is good for | the concept it carries |
+
+A value is "written in words" when it has a CJK character or two letters together; `1` or `Y` takes no part. When the
+text spells out a whole value, the entry carries it in `values_named`.
 
 A table registered as a report also matches on the report's name, definition and columns, the rows it names and the
 names of the metrics it holds.
@@ -1641,7 +1664,10 @@ nothing or says `info`:
 | `report_view_not_fixed` | warning | a SUM, COUNT or AVG over a column of a table registered as a report that has several layouts (`fix`), and the query pins none | the column is pinned to one value, or grouped by |
 | `report_rows_overlap` | warning | the same aggregates add up rows that are not all in one `additive_rows` group; lists those rows and a condition that works | the rows selected are in one group, or a single row; grouped by the row column; DISTINCT, windows, MAX / MIN |
 | `report_rows_unchecked` | info | one of the two above would be reported, but the column also has a condition or grouping that cannot be read (a function, a subquery, a join to another table) | -- |
-| `code_value_unknown` | warning | a column whose binding or attribute lists code values is compared with `=` or `IN` to a literal not among them; lists the values | the value is listed (`1` matches `'1'`); the code set's values live in a lookup table; the column stores meanings or keys (`holds`) |
+| `code_value_unknown` | warning | a column whose binding or attribute lists code values is compared with `=` or `IN` to a literal not among them; lists the values, and says whether the partitions read hold it | the value is listed (`1` matches `'1'`); the code set's values live in a lookup table; the column stores meanings or keys (`holds`) |
+| `free_text_compared` | warning | a column whose attribute is `free_text` compared with `=` or `IN`: its other spellings are missed | another condition such as `LIKE`; the attribute is not `free_text` |
+| `value_not_seen` | info | a column whose values the catalog does not list, compared with a value absent from what was read; names the partitions read | no read saw every value; the column has codes (then `code_value_unknown`) |
+| `identifier_codes_unconfirmed` | warning | two columns joined as one identifier, one of them spelt with `codes_unconfirmed` | both sides are one column of one table; no such mark on the spelling |
 | `partition_value_format` | warning | a partition column (`time_role: partition`) compared with a date literal whose shape (`yyyyMMdd` or `yyyy-MM-dd`) differs from the column's shape in the table semantics: the one shape every literal compared with that column there shares, or, with no such literal, the one date pattern the column's own entry writes | no `--semantics`; no shape or several shapes found; the literal is not a date |
 | `inner_snapshot_added_up` | warning | a SUM, COUNT or AVG adds up rows of a table whose `inner_snapshot` says `copies: many`, and nothing holds the column that tells the copies apart to one value or groups by it | held to a literal, or equal to an expression or subquery that reads no other column of the query; grouped by it; rows listed, not added up; MAX / MIN; window aggregates are not judged |
 | `inner_snapshot_unchecked` | info | the same, but it cannot be settled: the column has a condition whose values cannot be read (a range), what is added is a computed column or a bare name among several sources, a COUNT DISTINCT, subtotal rows of GROUPING SETS, ROLLUP or CUBE leave the column out, a window reads the column (it may keep the latest copy of each record), or the catalog says `copies: unknown` | as above; a subquery that takes only this column and the partition (it looks up which copies exist); the table already has the finding above |

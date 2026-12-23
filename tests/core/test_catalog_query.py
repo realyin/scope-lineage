@@ -40,6 +40,7 @@ def test_the_query_kinds() -> None:
         "carriers",
         "scope",
         "readers",
+        "value",
     )
 
 

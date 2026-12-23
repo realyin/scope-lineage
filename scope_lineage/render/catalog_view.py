@@ -110,10 +110,16 @@ def realises(binding: Mapping, relation_id: str) -> bool:
     return binding.get("relation", relation_id) == relation_id
 
 
+# An attribute with ``free_text``, as every reader is told of it.
+FREE_TEXT = "人工随意填写的文字：同一件事有多种写法，写成 = 或 IN 会漏掉别的写法，不能当精确的筛选条件"
+
+
 def is_unconfirmed(value: Mapping) -> bool:
-    """A code value whose meaning is still a guess: flagged, empty, or starting 待确认."""
+    """A code value whose meaning is still a guess: flagged, empty, or starting 待确认. A label
+    (``kind``) says itself, so an empty meaning is no guess."""
     meaning = str(value.get("meaning") or "").strip()
-    return bool(value.get("unconfirmed")) or not meaning or meaning.startswith(UNCONFIRMED)
+    empty = not meaning and value.get("kind") != "label"
+    return bool(value.get("unconfirmed")) or empty or meaning.startswith(UNCONFIRMED)
 
 
 def unconfirmed_guess(value: Mapping) -> str:
@@ -125,9 +131,12 @@ def unconfirmed_guess(value: Mapping) -> str:
 
 
 def code_value_text(value: Mapping) -> str:
-    """``1=normal``, or ``9（含义待确认：guess）`` when the meaning is not confirmed; a
-    value carrying its dictionary's surrogate key adds ``（代理键 k）``."""
+    """``1=normal``, or ``9（含义待确认：guess）`` when the meaning is not confirmed; a label
+    alone when nothing more is said of it; a value carrying its dictionary's surrogate key
+    adds ``（代理键 k）``."""
     key = f"（代理键 {value['key']}）" if value.get("key") not in (None, "") else ""
+    if value.get("kind") == "label" and not value.get("meaning") and not value.get("unconfirmed"):
+        return f"{value['value']}{key}"
     if not is_unconfirmed(value):
         return f"{value['value']}={value['meaning']}{key}"
     guess = unconfirmed_guess(value)

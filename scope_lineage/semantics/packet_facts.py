@@ -268,6 +268,11 @@ def _profile_rule(task: str, statement: dict, rule: dict) -> dict:
     return entry
 
 
+def is_filter(rule: Mapping) -> bool:
+    """Whether a profile rule is a WHERE / HAVING conjunct."""
+    return _RULE_KINDS.get(str(rule.get("kind"))) == "filter"
+
+
 def _on_no_table(rule: Mapping) -> bool:
     """Whether a profile filter conjunct is shown to be on no table: it names no column at
     all (`1 = 1`, `'${flag}' = '1'`); every column it names is one the lineage resolves to
@@ -587,6 +592,19 @@ def _join_partition_reads(rule: dict, metadata) -> list[dict]:
     (:func:`partition_column`); and the join does not keep every right row -- a RIGHT or
     FULL OUTER join's ON never removes a right row, so it reads them all.
     """
+    table = rule.get("right")
+    reads = []
+    for expression, column in right_side_comparisons(rule):
+        verdict, basis = partition_column(f"{table}.{column}", expression, metadata)
+        if verdict:
+            reads.append({"table": table, "expression": expression, "basis": basis,
+                          READ_COLUMN: column})
+    return reads
+
+
+def right_side_comparisons(rule: dict) -> list[tuple[str, str]]:
+    """``(ON condition, column)`` of each comparison of the JOIN's right table with a constant
+    that decides which of its rows can match (see :func:`_join_partition_reads`)."""
     if rule.get("join_type") in NULLABLE_LEFT_JOIN_TYPES:
         return []
     table = rule.get("right")
@@ -602,10 +620,7 @@ def _join_partition_reads(rule: dict, metadata) -> list[dict]:
         text = f"{match.group(2)}{match.group(3)}"
         if not (_COMPARISON.match(text) or _BETWEEN.match(text)):
             continue
-        verdict, basis = partition_column(f"{table}.{match.group(2)}", expression, metadata)
-        if verdict:
-            reads.append({"table": table, "expression": expression, "basis": basis,
-                          READ_COLUMN: match.group(2)})
+        reads.append((expression, match.group(2)))
     return reads
 
 

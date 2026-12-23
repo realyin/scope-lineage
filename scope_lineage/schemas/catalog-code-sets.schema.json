@@ -98,9 +98,28 @@
               "unconfirmed": {
                 "description": "The value is seen in the data but its meaning is not confirmed",
                 "type": "boolean"
+              },
+              "kind": {
+                "description": "Of this value alone, when it is not what the set's value_kind says",
+                "enum": [
+                  "code",
+                  "label"
+                ]
               }
             }
           }
+        },
+        "value_kind": {
+          "description": "What each listed value is: `code` stands for a meaning somebody has to say; `label` is a name that says itself, so no meaning is asked for. Absent: code",
+          "enum": [
+            "code",
+            "label"
+          ]
+        },
+        "members_of": {
+          "description": "The concept whose instances the labels name",
+          "type": "string",
+          "pattern": "^concept:.+"
         },
         "lookup": {
           "description": "Where the values live when they are not listed: a table, its code and meaning columns, and how this set's rows are picked out",

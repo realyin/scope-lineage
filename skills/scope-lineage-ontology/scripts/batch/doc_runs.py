@@ -57,7 +57,7 @@ the flag asserts. Erratum 31: adopt writes nothing (digests, records) until ever
 restamp.py moves an entry; nothing else writes it."""
 import glob, hashlib, json, os, re, sys
 from scope_lineage.semantics.digests import canonical_digest, document_digest
-def digest(p): return canonical_digest({k: v for k, v in p.items() if k != "packet_digest"})
+from scope_lineage.semantics.packet import packet_digest as digest      # the tool's own: it leaves out what is no fact of the table
 def sha(path): return hashlib.sha256(open(path, "rb").read()).hexdigest()
 def load(run):
     p = f"{run}/doc_runs.json"

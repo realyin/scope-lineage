@@ -81,7 +81,7 @@ scope-lineage catalog render out/catalog/ontology.json --out out/pages \
 任务照样打包、只是没有 SQL；摘要行以 `tasks_without_sql` 计数。
 
 给了 `--only` 时不再为整个语料建画像。写或读一张表的文档一定写着它的名字，所以只解析字节里含有所请求表名的
-血缘文档：有 `--tables` 时只留写这张表的文档；没有时再加上它各输入表的生产文档，用这些文档建表卡。材料包与
+血缘文档：有 `--tables` 时只留写或读这张表的文档；没有时再加上它各输入表的生产文档，用这些文档建表卡。材料包与
 全量运行完全一致；摘要行的任务数就是读了多少份文档。
 
 ### 源表
@@ -257,6 +257,7 @@ R6）与 `values`（过滤所在 scope 沿单输入链读到内联 VALUES 列表
 | `lineage.partition[]` | `merge_columns` | 只在 `merge_row_values` 时出现：`{分区列: {update, key, pinned?}}`。`update` 为 `none`（没有 UPDATE 子句）、`keeps`（列在 `insert_only_columns` 里，或只更新的 MERGE 的 `update_columns` 没有它：被更新的行留在原分区）或 `writes`（UPDATE 也写它：值变了行就换分区）；`key` 表示它是合并键的目标列（ON 保证 matched 行上值不变）；`pinned` 是每个 matched WHEN 条件都把它钉成的值（画像的 `matched_target_pins`），此时只有该分区的已有行会被更新，其他分区的同键行既不更新也不再插入。`packet.md` 4.3 的「分区写入」按列写这些后果，带 `pinned` 的写明旧分区不被本语句改写 |
 | `inputs[]` | `producer_columns` | 语料里生产该输入的任务怎么写本表关联、过滤、开窗所用的那些列：表卡 `produced_by[].fields` 的摘要，`[{task, statement_id, column, summary, comment?}]`；是别的任务的 SQL 摘要，不是本任务的。`comment` 是摘要开头那段元数据注释（拼摘要时用的那一条，从表卡带下来），`packet.md` 据此写「元数据注释原文「…」；写法：…」，注释未知时写「无元数据注释；写法：…」；摘要开头与 `comment` 对不上时原样输出、不加标记（已知局限）。输入即目标表本身时不出现 |
 | `lineage.downstream[]` | `columns` | 语料里该下游任务按本表哪些列关联、过滤（表卡 `consumed_by[].columns`）：`{join_key: [...], filter: [...]}`；`packet.md` 4.4 多一列「按哪些列读（关联 / 过滤）」 |
+| `reader_filters` | `readers`、`conditions[]` | 有血缘的其他任务读本表时才有（源表没有，它的第 6 节已列出全部规则）：`readers` 是这些任务，`conditions[]` 是它们过滤本表的条件 `{expression, columns, other_tables?, tasks}`，相同的只列一次，较多读者过滤的列排在前面。关联右表在 ON 里与常量的比较也列；只限定分区列的条件不列。`not_listed` 只在有时出现：还有条件列不出来的读者（写在聚合、排名、LIMIT 或会话视图之后，针对算出来的列，或在其他关联条件里），不能当成没有限定。`packet.md` 写成 4.4.1「下游过滤本表的条件」，最多显示 40 条，每条最多写 8 个任务名。不进 `packet_digest` |
 | `lineage.columns[].producers[]` | `literal_outputs` | 本列 SQL 字面写出的值（SQL 写法：`''`、`'web'`、`0`、`NULL`）：链上最后一步计算之后只有直传时，取常量、COALESCE / NVL 的末参数、CASE / IF 各分支的字面量；UNION 每个分支各按自己的最后一步计算。只出现在条件里的字面量不算，LEFT JOIN 未命中带来的 NULL 归 `nullable_by_join`。`constant_only: true` 表示每个分支最后都是常量，列只取这些值 |
 | `lineage.columns[].producers[]` | `union_segments` | 列的值经由一个 UNION 离开时，各分支在 `steps` 里的区间：`[{branch, label?, from, to, segments?}]`，`from` / `to` 左闭右开；分支里还有自己的 UNION 时用 `segments` 嵌套。只按契约的作用域和步骤类型切（UNION 之后只剩直接投影 / 合并、各分支恰好一次、最后一支紧挨 UNION），UNION 之上还有计算、同一 UNION 读两次、两个 UNION 并列时不出。与 `literal_outputs` 的切法不同：那里按每个叶子分支 |
 
@@ -314,7 +315,7 @@ R6）与 `values`（过滤所在 scope 沿单输入链读到内联 VALUES 列表
 ### 摘要
 
 `packet_digest` 是对材料包全部事实计算的十六位十六进制摘要。输入相同摘要就相同；元数据、SQL 或任何血缘事实
-变了，摘要就变。文档照抄它所依据的材料包的摘要，第 8 项检查拿它与当前材料包比较。
+变了，摘要就变。`reader_filters`（4.4.1）不算在内：它是读者自己的口径，读者改过滤条件不会让这张表的文档过期。文档照抄它所依据的材料包的摘要，第 8 项检查拿它与当前材料包比较。
 
 ### 平台实测（`--table-profiles`）
 
@@ -328,7 +329,8 @@ R6）与 `values`（过滤所在 scope 沿单输入链读到内联 VALUES 列表
   只约束判本表每个分区为全量快照（`refresh.time: snapshot`，`confidence: high`）的文档：文档把 `values_digest`
   照抄进 `profile_values_digest`，第 8 项检查据此核对。
   本表有单位依据的列时另有 `unit_evidence`（见下）。
-- packet.md 第 7 节：全部实测（带分区与日期），以及平台上其他 SQL 怎么读这张表。数值列给近似分位数与出现最多的值；只有
+- packet.md 第 7 节：全部实测（带分区与日期），以及平台上其他 SQL 怎么读这张表。数值列给近似分位数与出现最多的值；
+  日期列给起止和该分区内有几个不同取值（估算的写「约」）；只有
   0 一个值的写「该分区内全为 0」；平台数过的关联写基数和两侧各读的分区。导出方的推断单独标「候选」。
 
 **单位依据（7.7 与 `unit_evidence[]`）。** 每个数值列把能找到的依据放在一起比：列注释；表注释（只管金额列）；来源列的

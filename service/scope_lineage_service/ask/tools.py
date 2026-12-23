@@ -100,7 +100,7 @@ QUERY = {
     "description": (
         "Answer one exact lookup from the catalog: a concept, a table, a column, an "
         "identifier, an attribute, a concept's one-hop neighbours, or (readers) which catalog "
-        "tables read a table, in the catalog or not. An answer with no match "
+        "tables read a table, in the catalog or not, or (value) which columns hold a stored value. An answer with no match "
         "says so. Same as `scope-lineage catalog query`."
     ),
     "input_schema": _schema({

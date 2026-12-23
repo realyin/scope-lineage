@@ -68,6 +68,9 @@ class Catalog:
             self.NAME[c["id"]] = c.get("name")
         self.CODES = {c["id"]: {v["value"]: v.get("meaning") for v in c.get("values") or []}
                       for c in o.get("code_sets") or []}
+        # values that are names: they say themselves, so no meaning is missing
+        self.LABELS = {(c["id"], v["value"]) for c in o.get("code_sets") or []
+                       for v in c.get("values") or [] if v.get("kind") == "label"}
         self.BIND = {}
         self.BIND_ANY = {}
         self.GRAIN = {}
@@ -660,7 +663,7 @@ def val(v, a):
         mean = C.CODES.get(cs, {}).get(s)
         if mean:
             return f"「{mean}」（{s}）", False
-        return f"「{s}」", True
+        return f"「{s}」", (cs, s) not in C.LABELS
     if attr_kind(a) == "state":
         return f"「{s}」", True
     if re.fullmatch(r"-?\d+(\.\d+)?", s):

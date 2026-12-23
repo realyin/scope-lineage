@@ -96,7 +96,7 @@ without SQL; the summary line counts them as `tasks_without_sql`.
 
 With `--only` the corpus is not profiled as a whole. A document that writes or reads a
 table names it, so only the lineage documents whose bytes contain a requested table's name
-are parsed: with `--tables`, just the ones that write it; without, those plus the
+are parsed: with `--tables`, just the ones that write or read it; without, those plus the
 producers of its input tables, from which the cards are built. The packet is the same as a
 full run's; the summary line's task count says how many documents were read.
 
@@ -370,6 +370,7 @@ when it has content:
 | `lineage.partition[]` | `merge_columns` | with `merge_row_values` only: `{partition column: {update, key, pinned?}}`. `update` is `none` (no UPDATE clause), `keeps` (the column is in `insert_only_columns`, or missing from an UPDATE-only MERGE's `update_columns`: an updated row stays in its partition) or `writes` (the UPDATE writes it too: a row whose value changes moves to another partition); `key` says it is a merge key's target column (ON keeps it equal on a matched row); `pinned` is the value every matched WHEN condition pins it to (the profile's `matched_target_pins`): only that partition's rows are updated, and a same-key row elsewhere is neither updated nor inserted again. The 4.3 「分区写入」 line of `packet.md` says these per column, and says for a pinned one that no old partition is rewritten |
 | `inputs[]` | `producer_columns` | how each corpus task producing the input writes the columns this table joins, filters or windows on: its table card's `produced_by[].fields` summaries, `[{task, statement_id, column, summary, comment?}]`; another task's SQL, summarised, never this task's. `comment` is the metadata comment the summary opens with (the one the summary was built from, carried from the table card); `packet.md` reads 「元数据注释原文「…」；写法：…」 from it, or 「无元数据注释；写法：…」 when the comment is unknown. A summary that does not open with its `comment` is printed as it is, unmarked (a known limitation). Absent for an input the target writes itself |
 | `lineage.downstream[]` | `columns` | the columns of this table the downstream task joins and filters on (its table card's `consumed_by[].columns`): `{join_key: [...], filter: [...]}`; `packet.md`'s 4.4 gains a column 按哪些列读（关联 / 过滤） |
+| `reader_filters` | `readers`, `conditions[]` | present when another task with lineage reads the table (never on a source table, whose section 6 has every rule): `readers` are those tasks, `conditions[]` the conditions they filter it by, `{expression, columns, other_tables?, tasks}`, each once, columns more readers filter on first. What an ON compares with a constant on its right table is listed too; a condition on partition columns alone is not. `not_listed`, only when there are some, names the readers with a condition that cannot be listed (above an aggregate, ranking, LIMIT or session view, on a computed column, or in any other ON): they must not be read as having none. `packet.md` shows up to 40 of them as 4.4.1, eight task names a row. Not part of `packet_digest` |
 | `lineage.columns[].producers[]` | `literal_outputs` | the values the column's SQL writes as literals (SQL spelling: `''`, `'web'`, `0`, `NULL`): when only pass-throughs follow the last computing step of the chain, a constant, the last argument of a COALESCE / NVL, the literal outputs of a CASE / IF; each UNION branch by its own last computing step. A literal only in a condition is none, and a NULL a missed LEFT JOIN brings is `nullable_by_join`'s. `constant_only: true` says every branch ends in a constant, so these are all the column holds |
 | `lineage.columns[].producers[]` | `union_segments` | where each branch's steps are in `steps` when the column's value leaves by a UNION: `[{branch, label?, from, to, segments?}]`, `from` / `to` half-open; `segments` nests a branch's own union. Cut from the contract's scopes and step types only (after the union only direct projections / merges, each branch once, the last one right before the union); absent when a computation sits above the union, a union is read twice, or two unions stand side by side. Not `literal_outputs`' cut, which goes to every leaf branch |
 
@@ -446,7 +447,8 @@ meaning only, never the dictionary's confirmer.
 
 ### The digest
 
-`packet_digest` is sixteen hex digits over every fact in the packet. The same inputs give
+`packet_digest` is sixteen hex digits over every fact in the packet (`reader_filters`, 4.4.1, is left out: it is the
+readers' own choice, and a reader moving its filter does not make this table's document stale). The same inputs give
 the same digest; any change to the metadata, the SQL or a lineage fact changes it. A
 document copies the digest of the packet it was written from, and check 8 compares it with
 the current packet.
@@ -470,7 +472,8 @@ schema ships as `scope_lineage/schemas/table-profile.schema.json`). A table it n
   `confidence: high`): it then copies `values_digest` into `profile_values_digest`, and
   check 8 holds it to it. It also has `unit_evidence` when a column has any (below).
 - packet.md section 7: every measurement with its partition and date, and how the
-  platform's other SQL reads the table. A numeric column shows approximate quantiles and its
+  platform's other SQL reads the table. A date column shows its first and last value and
+  how many distinct ones the partition holds (「约」 when estimated). A numeric column shows approximate quantiles and its
   most frequent values, one holding only 0 reads 「该分区内全为 0」, and a join the platform
   counted reads its cardinality with the partition of each side. The exporter's guesses are
   marked 「候选」, apart from the rest.

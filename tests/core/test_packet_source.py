@@ -42,7 +42,7 @@ def test_a_source_table_gets_a_packet_of_kind_source(demo, tmp_path) -> None:
     packet = read_json(out / SOURCE / "packet.json")
     written = read_json(_packed(demo, tmp_path / "w", DEMO_TABLE)[1] / DEMO_TABLE / "packet.json")
     assert packet["kind"] == "source"
-    assert set(packet) == set(written) | {"kind", "readers"}
+    assert set(packet) == set(written) - {"reader_filters"} | {"kind", "readers"}
     assert set(packet["lineage"]) >= {"columns", "rules", "keys", "upstream_tables"}
     assert packet["tasks"] == [] and packet["inputs"] == []
     assert packet["lineage"]["rules"] == [] and packet["lineage"]["upstream_tables"] == []

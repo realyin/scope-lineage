@@ -243,6 +243,26 @@ def test_section_seven_shows_the_spread_and_the_frequent_values_of_a_measure(tmp
     assert "出现最多的值（不是全部取值）`0.00` 7 行" in line
 
 
+@pytest.mark.parametrize("counted, said", [
+    ({"distinct": 24, "distinct_exact": False}, "最晚 2026-01-01；约 24 个不同取值；有哨兵日期"),
+    ({"distinct": 24}, "最晚 2026-01-01；约 24 个不同取值；有哨兵日期"),
+    ({"distinct": 24, "distinct_exact": True}, "最晚 2026-01-01；24 个不同取值；有哨兵日期"),
+    ({"distinct": 0, "distinct_exact": True}, "最晚 2026-01-01；有哨兵日期"),
+    ({"distinct": None}, "最晚 2026-01-01；有哨兵日期"),
+])
+def test_a_date_column_says_how_many_values_it_holds(tmp_path, lineage, counted, said) -> None:
+    doc = profile()
+    dated = next(c for c in doc["columns"] if c.get("dates"))
+    for key in ("distinct", "distinct_exact"):
+        dated.pop(key, None)
+    before = packed(tmp_path, lineage, doc, name="before")
+    dated.update(counted)
+    after = packed(tmp_path, lineage, doc, name="after")
+    assert said in page(after)
+    digests = [json.loads((d / DEMO_TABLE / "packet.json").read_text())["packet_digest"] for d in (before, after)]
+    assert digests[0] == digests[1]
+
+
 def test_a_measure_that_is_all_zero_says_so_of_the_partition_and_concludes_nothing(tmp_path, lineage) -> None:
     line = next(x for x in page(packed(tmp_path, lineage, richer())).splitlines() if x.startswith("- `fee_amt`"))
     assert "该分区内全为 0（另有 NULL 3 行）" in line and "不说明业务上没有发生" in line

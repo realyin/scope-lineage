@@ -38,6 +38,7 @@ from .catalog_view import (
     STRENGTH_TEXT,
     TABLE_STATUS_TEXT,
     CatalogView,
+    FREE_TEXT,
     code_value_text,
     scope_by_text,
     concept_filename,
@@ -199,6 +200,7 @@ def spellings_text(identifier: dict) -> str:
     return (
         "；".join(
             expr_span(f"{s['table']}.{s['column']}" if s.get("table") else s["column"])
+            + ("（是否同一套编码未确认）" if s.get("codes_unconfirmed") else "")
             for s in identifier["spellings"]
         )
         or NONE
@@ -391,6 +393,8 @@ def codes_text(view: CatalogView, attribute: dict) -> str:
     """The attribute's codes (rule R1). Several code sets are listed one after another,
     each after its name: they may be split by source or be one column's lookup order,
     and listing them side by side is true of both."""
+    if attribute.get("free_text"):
+        return FREE_TEXT
     code_sets = view.attribute_code_sets(attribute)
     if len(code_sets) == 1:
         return _set_codes_text(code_sets[0])
