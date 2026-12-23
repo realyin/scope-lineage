@@ -28,7 +28,11 @@ Three parts, all code (no extra model call):
   version and to ``recall`` that turn before building on it. When a new 当前版 reads other
   tables than the topic's previous version (check-sql of both), the answer gets one line
   naming the tables removed and added and the previous version, unless its prose already
-  names every removed table (``table_switch``).
+  names every removed table (``table_switch``). A segment marked ``另一问（新：<名称>；…）`` or
+``另一问（#n <名称>；…）`` is another ask of the same message: it becomes a new version of its own
+topic (``_other_asks``), checked by code like the current one, so a follow-up on the second
+ask changes that ask's SQL. The block's 表 / 条件 lines stay the current topic's. The card
+carries the SQL of the topics first asked in the same turn as the current one.
 
 **Unverified claims do not travel.** A 条件's 依据 is the model's prose about the catalog from an
 earlier turn; the card shows it as 「上轮写的依据，复述前要在本轮材料里核对」 (the condition itself
@@ -94,6 +98,7 @@ _NEW_TOPIC = re.compile(r"^新\s*[：:]?\s*(?:#\s*\d+\s*)?[：:]?\s*(.*)$")
 # message is kept as a 待定说法 (generic words, no business term).
 _CORRECTION_WORDS = ("纠正", "更正", "按你说的", "按你的说法", "按提问者")
 CURRENT = "当前版"
+OTHER_ASK = "另一问"
 
 
 # ---------------------------------------------------------------------- today
@@ -492,7 +497,8 @@ def apply_turn(
     with its role and the version code gave the 当前版), ``sql`` (the segment to show: the
     当前版, else the first), ``check`` and ``check_error`` (of that SQL), ``guard`` (the lines
     the guard adds), ``statements_over`` (a line when the statements passed their reserve),
-    ``new_statements``.
+    ``new_statements``, ``asks`` (the other asks' SQL: topic, version, ``sql``, ``check``,
+    ``check_error``, one per segment marked 另一问).
 
     ``plan`` is the question's last ``plan`` tool input, if any: its items become the topic's
     elements, which the next card shows so a follow-up can mark each kept, new or changed.
@@ -540,31 +546,29 @@ def apply_turn(
             previous_sql = current
             previous_tables = (set(current["tables"]) if "tables" in current
                                else _sql_tables(check(current["text"])[0]))
-        if current is None or current["text"] != text:
-            number = len(topic["versions"]) + 1
-            topic["versions"].append({"v": number, "turn": turn, "note": roles[current_index]["note"]})
-            topic["sql"] = {"v": number, "text": text, "turn": turn}
-            new_version = number
+        new_version = _new_version(topic, text, turn, roles[current_index]["note"])
         topic["tables"] = _dedupe(block["tables"])
         topic["joins"] = _dedupe(block["joins"])
         topic["conditions"] = _dedupe(block["conditions"])
         topic["params"] = _dedupe(block["params"])
+    others, asks, notes = _other_asks(state, topic, roles, segments, turn, check, elements)
+    problems = problems + notes
     for index, text in enumerate(segments, start=1):
         role = roles.get(index)
+        owner = topic if index == current_index else others.get(index)
         shown_segments.append({
             "index": index, "sql": text, "role": role["role"] if role else None,
             "note": role["note"] if role else None,
-            "version": topic["sql"]["v"] if index == current_index else None,
-            "topic": topic["id"] if index == current_index else None,
+            "version": owner["sql"]["v"] if owner else None,
+            "topic": owner["id"] if owner else None,
+            **({"topic_name": owner["name"], "placeholders": [{"text": p} for p in owner["sql"]["placeholders"]]}
+               if index in others else {}),
         })
 
     # the check-sql of the topic's current SQL, run again by code
     current_check = current_error = None
     if topic.get("sql"):
-        current_check, current_error = check(topic["sql"]["text"])
-        topic["sql"]["check"] = _check_summary(current_check, current_error)
-        topic["sql"]["placeholders"] = [p.get("text") for p in (current_check or {}).get("placeholders", [])]
-        topic["sql"]["tables"] = sorted(_sql_tables(current_check))
+        current_check, current_error = _check_topic_sql(topic, check)
     table_switch = None
     if previous_sql is not None and new_version is not None:
         table_switch = _table_switch(previous_tables, set(topic["sql"]["tables"]), answer,
@@ -641,8 +645,68 @@ def apply_turn(
         "sql_missing": sql_missing, "sql": shown, "check": shown_check, "check_error": shown_error,
         "guard": guard_lines, "statements_over": over, "new_statements": added,
         "gaps": block["gaps"] if valid else [],
-        "table_switch": table_switch,
+        "table_switch": table_switch, "asks": asks,
     }
+
+
+def _new_version(topic: dict, text: str, turn: int, note: str) -> int | None:
+    """``text`` as the topic's SQL: its new version number, None when it is the same SQL."""
+    if topic.get("sql") is not None and topic["sql"]["text"] == text:
+        return None
+    number = len(topic["versions"]) + 1
+    topic["versions"].append({"v": number, "turn": turn, "note": note})
+    topic["sql"] = {"v": number, "text": text, "turn": turn}
+    return number
+
+
+def _check_topic_sql(topic: dict, check: Callable[[str], tuple]) -> tuple:
+    """The topic's SQL checked by code; what the card says of it is kept on the topic."""
+    result, error = check(topic["sql"]["text"])
+    topic["sql"]["check"] = _check_summary(result, error)
+    topic["sql"]["placeholders"] = [p.get("text") for p in (result or {}).get("placeholders", [])]
+    topic["sql"]["tables"] = sorted(_sql_tables(result))
+    return result, error
+
+
+def _other_asks(state: dict, main: dict, roles: dict, segments: list[str], turn: int,
+                check: Callable[[str], tuple], elements: list[dict]) -> tuple[dict, list[dict], list[str]]:
+    """The segments marked 另一问, each recorded on its own topic: ``{segment: topic}``, what
+    the answer shows of each (``apply_turn``'s ``asks``) and notes. The role's note is ``新：<名称>`` or ``#n <名称>``, then ``；`` and what to say of the
+    version. A topic this turn already wrote is not written again. The block's 表 / 关联 / 条件 /
+    假设 lines are the main topic's, so a changed SQL drops the ones this topic had: the card
+    then names its tables from the SQL."""
+    found, asks, notes, written = {}, [], [], {main["id"]}
+    for index in sorted(roles):
+        if not roles[index]["role"].startswith(OTHER_ASK):
+            continue
+        name, _, note = re.sub(r"[；;]", "；", roles[index]["note"]).partition("；")
+        name, note = name.strip(), note.strip()
+        old, new = _TOPIC.match(name), _NEW_TOPIC.match(name)
+        given = int(old.group(1)) if old else None
+        label = (old.group(2) if old else new.group(1) if new else name).strip()
+        known = _topic(state, state["topic_aliases"].get(str(given), given)) if old else None
+        if known is not None and known["id"] in written:
+            notes.append(f"段{index} 标的话题 #{given} 这一轮已经有 SQL：这一段没有记成新版")
+            continue
+        topic = known
+        if topic is None:
+            topic = _new_topic(state, label or f"第 {turn} 轮第 {index} 段的问题", turn)
+            if old and topic["id"] != given:
+                state["topic_aliases"][str(given)] = topic["id"]
+        written.add(topic["id"])
+        topic["last"], topic["archived"] = turn, False
+        if elements:
+            topic["elements"] = elements
+        new_version = _new_version(topic, segments[index - 1], turn, note)
+        if new_version:
+            topic.update(tables=[], joins=[], conditions=[], params=[])
+        result, error = _check_topic_sql(topic, check)
+        topic["sql_tables"] = {"turn": turn, "tables": sorted(_sql_tables(result))}
+        found[index] = topic
+        asks.append({"index": index, "topic": topic["id"], "topic_name": topic["name"], "note": note,
+                     "version": topic["sql"]["v"], "new_version": new_version, "sql": topic["sql"]["text"],
+                     "check": result, "check_error": error})
+    return found, asks, notes
 
 
 def _table_switch(before: set[str], after: set[str], answer: str, topic: int,
@@ -879,6 +943,16 @@ def render_card(state: dict, *, turn: int, catalog: str | None = None,
         for item in current.get("asker_values") or []:
             lines.append(f"提问者给的取值：第 {item['turn']} 轮「{item['value']}」（服务从提问者原话和那一轮的 SQL 认出；"
                          "那一轮的增量块缺失或没通过校验，条件没入卡，接着改时要保留）")
+        others = [topic for topic in state["topics"] if topic is not current and not topic["archived"]
+                  and topic["first"] == current["first"] and topic.get("sql")]
+        if others:
+            lines.append("和当前话题同一轮一起问的（追问哪一问，就以哪一问的 SQL 为底，增量块的话题写它的号）：")
+        for topic in others:
+            sql = topic["sql"]
+            lines += [f"#{topic['id']} {topic['name']} 的 SQL（#{topic['id']} v{sql['v']}，第 {sql['turn']} 轮；"
+                      f"check-sql：{sql.get('check', '没跑')}）：", "```sql", sql["text"], "```"]
+            if sql.get("placeholders"):
+                lines.append("待确认占位：" + "；".join(sql["placeholders"]))
     if state["statements"]:
         lines.append("提问者的说法（逐字；落在范围内的题要沿用，条件的依据写「提问者第 N 轮」）：")
         lines.extend(_statement_line(item) for item in state["statements"])

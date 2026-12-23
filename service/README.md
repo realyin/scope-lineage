@@ -615,7 +615,10 @@ from one question to the next, all kept by the service's code -- no extra model 
   time); when it changes between questions the card says so. Code keeps the turn number, the topic index
   (turn range, SQL versions), the current SQL -- only the segment the answer's increment block marks
   `当前版`, versioned v1, v2, … by code; a segment left unmarked keeps the previous version and the turn is
-  counted as 缺失 -- its check-sql result (run again by code), its placeholders, the asker's statements word for
+  counted as 缺失; a segment marked `另一问（新：<name>；…）` or `另一问（#n <name>；…）` is another ask of the
+  same message and becomes a version of its own topic, whose SQL the card carries beside the current one (the
+  page, `ask` over MCP and `add_pending` show and record every ask's SQL and placeholders) --
+  its check-sql result (run again by code), its placeholders, the asker's statements word for
   word (code copies them out of the asker's message; the model only points at the sentence -- a quote that is
   not word for word, or a correction with no statement marked, stores the whole message as a 待定说法 scoped to
   the current topic), withdrawn statements and the open question (cleared after the next question). The

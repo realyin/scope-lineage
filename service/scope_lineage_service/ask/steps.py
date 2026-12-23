@@ -208,9 +208,13 @@ def _pair(line: str) -> dict:
 
 # ------------------------------------------------------------------ build
 
-def build(events, block: dict | None, answer: str, sql: str | None, check: dict | None, state) -> dict | None:
+def build(events, block: dict | None, answer: str, sql: str | None, check: dict | None, state,
+          asks: list[dict] | None = None) -> dict | None:
     """The four-step view, or None when the run has neither a plan nor any new block line
-    (an answer written in the older format keeps the older view)."""
+    (an answer written in the older format keeps the older view). ``asks``: the SQL of the
+    message's other asks (``memory.apply_turn``); the plan and the block's findings cover
+    every ask, so their tables, placeholders and check errors count too."""
+    asks = asks or []
     block = block or {}
     calls = _calls(events)
     plan = plan_of(events)
@@ -279,7 +283,8 @@ def build(events, block: dict | None, answer: str, sql: str | None, check: dict 
 
     # step 3: requirements x candidate tables, filled from the catalog
     sql_tables = [str(t.get("table") if isinstance(t, dict) else t).lower()
-                  for t in (check or {}).get("tables") or []]
+                  for result in [check, *(ask.get("check") for ask in asks)]
+                  for t in (result or {}).get("tables") or []]
     chosen = [_TABLE.search(c).group(1).lower() for c in block.get("choices") or [] if _TABLE.search(c)]
     chosen = chosen or [t for t in sql_tables if t]
     unchosen = [_TABLE.search(c).group(1).lower() for c in block.get("unchosen") or [] if _TABLE.search(c)]
@@ -334,7 +339,7 @@ def build(events, block: dict | None, answer: str, sql: str | None, check: dict 
             "searches": len([c for c in calls if c["tool"] in ("search_catalog", "query_catalog", "catalog_context")]),
             "untagged": len([c for c in calls if c["tool"] in ("search_catalog", "query_catalog", "catalog_context")
                              and c["item"] is None])}
-    view["verdict"] = _verdict(view, items, check, sql, block)
+    view["verdict"] = _verdict(view, items, check, sql, block, asks)
     view["format"] = _format(plan, block, items, findings, sql)
     return view
 
@@ -373,20 +378,33 @@ def _about(text, item: dict) -> bool:
     return any(len(w) >= 2 and w.lower() in text for w in words)
 
 
-def _verdict(view: dict, items: list, check: dict | None, sql: str | None, block: dict) -> dict:
-    """The closing line: can the SQL run as it is, what is still open, what it does to the
-    number. Fixed order: a placeholder or a check error stops it; an item found only
-    approximately or not at all, a sum over a table whose rows are not proven unique, or a
-    question waiting for the asker asks for a confirmation."""
-    stop, confirm = [], []
-    check = check or {}
+def _stops(owner: str, check: dict) -> list[dict]:
+    """Why one checked SQL cannot run as it is: its placeholders and check errors."""
+    stop = []
     for holder in check.get("placeholders") or []:
-        stop.append({"text": "还没定：" + _short(holder.get("text"), 60),
+        stop.append({"text": f"{owner}还没定：" + _short(holder.get("text"), 60),
                      "effect": "占位列表里没有，查询会报错" if _missing_column(check, holder) else "填上之前按示意值取数"})
     for finding in check.get("findings") or []:
         if finding.get("severity") == "error" and not any(
                 finding.get("column") == h.get("column") for h in check.get("placeholders") or []):
-            stop.append({"text": _short(finding.get("message"), 80), "effect": "查询会报错"})
+            stop.append({"text": owner + _short(finding.get("message"), 80), "effect": "查询会报错"})
+    return stop
+
+
+def _verdict(view: dict, items: list, check: dict | None, sql: str | None, block: dict,
+             asks: list[dict]) -> dict:
+    """The closing line: can the SQL run as it is, what is still open, what it does to the
+    number. Fixed order: a placeholder or a check error stops it; an item found only
+    approximately or not at all, a sum over a table whose rows are not proven unique, or a
+    question waiting for the asker asks for a confirmation. With several asks each line says
+    whose SQL it is about."""
+    confirm: list = []
+    checked = [("当前版：" if asks else "", check or {})]
+    checked += [(f"#{ask['topic']} {ask['topic_name']}：", ask.get("check") or {}) for ask in asks]
+    stops = [_stops(owner, result) for owner, result in checked]
+    stop = [line for lines in stops for line in lines]
+    held = any(result.get("placeholders") for _, result in checked)
+    sql = "\n".join(text for text in [sql, *(ask.get("sql") for ask in asks)] if text)
     if sql:
         for found, item in zip(view["found"], items):
             if item["category"] in ("口径偏好",):
@@ -395,7 +413,7 @@ def _verdict(view: dict, items: list, check: dict | None, sql: str | None, block
                 # which object the answer used is in step 2; the first related one is not always it
                 confirm.append({"item": item["id"], "text": f"「{item['phrase']}」目录里没有完全对得上的，答案用了近似的做法（见第 2 步 {item['id']}）",
                                 "effect": "对应错了，数就不对"})
-            elif found["verdict"] == "没找到" and not (check.get("placeholders") or []):
+            elif found["verdict"] == "没找到" and not held:
                 # with a placeholder in the SQL, the placeholder line above already says it
                 confirm.append({"item": item["id"], "text": f"「{item['phrase']}」目录里没找到",
                                 "effect": "查询没有按它处理"})
@@ -409,7 +427,7 @@ def _verdict(view: dict, items: list, check: dict | None, sql: str | None, block
                     confirm.append({"text": f"对「{table['label']}」直接求和：{why}", "effect": "同一笔重复时合计偏大"})
     waiting = bool(block.get("open_question"))  # the question card above the steps asks it
     if stop:
-        level, head = "stop", "不能直接跑"
+        level, head = "stop", "不能直接跑" if all(stops) else "有的 SQL 不能直接跑"
     elif confirm:
         level, head = "confirm", f"能跑，先确认 {len(confirm)} 处"
     elif waiting:

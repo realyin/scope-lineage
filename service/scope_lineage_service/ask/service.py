@@ -48,7 +48,7 @@ from .loop import Limits, Model, Run, final_brief, run_question
 from .models import ModelEntry, ModelSet
 from .store import MAX_TURNS, Store, not_saved, summary
 from .store import SCHEMA as STORE_SCHEMA
-from .tools import ConversationTools, ToolBox
+from .tools import ConversationTools, ToolBox, placeholders_of
 from . import steps
 from .walk import system_blocks
 
@@ -498,6 +498,8 @@ class AskService:
                 "gaps": [{k: gap[k] for k in ("missing", "column", "proposed", "turn")}
                          for gap in outcome["gaps"]],
                 "view": memory.view(state),
+                "asks": [{**item, "check": memory._check_summary(item["check"], item["check_error"]),
+                          "placeholders": placeholders_of(item["check"] or {})} for item in outcome["asks"]],
             }
             run.note("memory", turn=number, block=outcome["block_status"], problems=outcome["problems"],
                      sql_missing=outcome["sql_missing"], card_chars=card_chars,
@@ -559,7 +561,7 @@ class AskService:
             if check is None and sql:
                 check, _ = self._check(sql)
             return steps.build(run.events, record.get("block"), record.get("answer") or "", sql, check,
-                               self.tools.state)
+                               self.tools.state, ((run.memory or {}).get("outcome") or {}).get("asks"))
         except Exception:  # noqa: BLE001 -- a view the rules cannot draw is left out, logged
             logging.getLogger(__name__).exception("steps view failed for turn %s", record.get("turn"))
             return None
@@ -596,6 +598,7 @@ class AskService:
                     "reasoning": record.get("reasoning"), "steps": record.get("steps"),
                     "verdicts": record.get("verdicts") or {},
                     "compare": compare_turns.compare(turns, record),
+                    "compare_asks": compare_turns.compare_asks(turns, record),
                     "topic_label": compare_turns.topic_label(turns, record),
                     "latest": record is turns[-1],
                     "answered_by": next((t.get("question") for t in turns

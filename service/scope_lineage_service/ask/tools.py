@@ -196,6 +196,9 @@ PLAN = {
                 "terms": {**_STRINGS, "description": "Search words to try, synonyms included"},
                 "carry": {"type": "string", "enum": ["沿用", "新", "改"],
                           "description": "On a follow-up: kept from the last answer, new, or changed"},
+                "ask": {"type": "integer", "minimum": 1,
+                        "description": "Only when the message asks several things: which one (1, 2, ...) "
+                                       "this item is for; leave it out for an item they all need"},
             }}},
     }, ("kind", "approach", "items")),
 }
@@ -242,13 +245,16 @@ SEARCH_NOTE_AT = 3
 SEARCH_NOTE = ("\n（{item} 这一项已搜 {n} 次：改用限定表的检索（tables=度量那一项全部候选所在的表；状态、类型的说法加 "
                "kinds=[\"code_set\"]），或者按近似列加占位、只留占位处理，不再换说法重搜。）\n")
 ITEM_ARG = {"type": "string", "description": "The plan item (E1, E2, ...) this call is for"}
+ASKS_ARG = {"type": "array", "items": {"type": "integer", "minimum": 1},
+            "description": "Only when the message asks several things and gets several SQLs: which of them "
+                           "this SQL answers, as numbered in plan's ask; only their items are then checked"}
 ITEM_TOOLS = ("search_catalog", "query_catalog", "catalog_context")
 
 
-def with_item(tool: dict) -> dict:
-    """A catalog tool's definition with the panel-only ``item`` argument added."""
+def with_argument(tool: dict, name: str, spec: dict) -> dict:
+    """A catalog tool's definition with one panel-only argument added."""
     schema = tool["input_schema"]
-    return {**tool, "input_schema": {**schema, "properties": {**schema["properties"], "item": ITEM_ARG}}}
+    return {**tool, "input_schema": {**schema, "properties": {**schema["properties"], name: spec}}}
 
 
 @dataclass
@@ -526,7 +532,8 @@ class ConversationTools:
         self.choice: dict = {}  # the last choose that was accepted
 
     def definitions(self) -> list[dict]:
-        catalog = [with_item(tool) if tool["name"] in ITEM_TOOLS else tool
+        catalog = [with_argument(tool, "item", ITEM_ARG) if tool["name"] in ITEM_TOOLS
+                   else with_argument(tool, "asks", ASKS_ARG) if tool["name"] == "check_sql" else tool
                    for tool in self.toolbox.definitions()]
         return ([dict(PLAN)] + catalog + [dict(CHOOSE), dict(RECALL)]
                 + ([dict(SEARCH_CASES)] if self.cases else []))
@@ -578,10 +585,17 @@ class ConversationTools:
             ok, text, data = self.cases(args["text"])
             return ToolOutcome(ok, text, data, 0 if data.get("cases") else 1)
         if name == "check_sql":
+            asks = None
+            if isinstance(args, dict) and "asks" in args:
+                asks = [args["asks"]] if isinstance(args["asks"], int) else args["asks"]
+                args = {key: value for key, value in args.items() if key != "asks"}
+                problem = _check_value("asks", ASKS_ARG, asks) if asks is not None else None
+                if problem:
+                    return ToolOutcome(False, f"check_sql: {problem}")
             outcome = self.toolbox.call(name, args)
             if self.asker is not None:
                 outcome = _asker_values_kept(outcome, self.asker())
-            return _items_checked(self, outcome)
+            return _items_checked(self, outcome, asks)
         if name != "recall":
             return self.toolbox.call(name, args)
         args = without_nulls(RECALL["input_schema"], args)
@@ -618,8 +632,10 @@ def _asker_values_kept(outcome: ToolOutcome, asker: str) -> ToolOutcome:
     return ToolOutcome(outcome.ok, text, {**data, "findings": findings}, outcome.exit_code)
 
 
-def _items_checked(tools: "ConversationTools", outcome: ToolOutcome) -> ToolOutcome:
-    """``check_sql`` with 问题的各项 added once choose has run: the plan items the SQL left out."""
+def _items_checked(tools: "ConversationTools", outcome: ToolOutcome, asks: list[int] | None = None) -> ToolOutcome:
+    """``check_sql`` with 问题的各项 added once choose has run: the plan items the SQL left out.
+    With ``asks``, only the items of those asks and the ones every ask shares; numbers no item
+    has are ignored, so a wrong one hides nothing."""
     from scope_lineage.render.catalog_view import CatalogView
 
     from .items_check import items_not_in_sql, render_items
@@ -627,13 +643,17 @@ def _items_checked(tools: "ConversationTools", outcome: ToolOutcome) -> ToolOutc
     sql = (outcome.data or {}).get("sql")
     if not tools.choice or not outcome.ok or not sql:
         return outcome
-    missing = items_not_in_sql(CatalogView(tools.state.inputs().document), tools.plan_items, tools.choice, sql)
+    owners = {item["ask"] for item in tools.plan_items if item.get("ask")}
+    named = owners & set(asks or [])
+    items = [item for item in tools.plan_items if not named or not item.get("ask") or item["ask"] in named]
+    missing = items_not_in_sql(CatalogView(tools.state.inputs().document), items, tools.choice, sql)
     if not missing:
         return outcome
-    return ToolOutcome(outcome.ok, outcome.text + render_items(missing),
+    return ToolOutcome(outcome.ok, outcome.text + render_items(missing) + (ASKS_NOTE if len(owners) > 1 and not named else ""),
                        {**outcome.data, "items_missing": missing}, outcome.exit_code)
 
 
+ASKS_NOTE = "这次问了几件事：这段 SQL 只答其中几问时，check_sql 加上 asks（第几问），就只查那几问的项。\n"
 _COMPARED = re.compile(r"与 '((?:[^']|'')*)' 比较")
 
 

@@ -92,6 +92,20 @@ def test_a_same_topic_turn_further_back_is_the_one_compared() -> None:
     assert compare.compare(turns, turns[2])["against"] == 1
 
 
+def test_a_follow_up_on_the_second_ask_is_compared_with_that_asks_sql() -> None:
+    other = "SELECT COUNT(*) AS n FROM demo_dwd.loan l WHERE l.dt = '20261130' AND l.kind = '1'"
+    turns = [_turn(1, BASE, segments=[
+        {"index": 1, "sql": BASE, "role": "当前版", "topic": 1, "version": 1},
+        {"index": 2, "sql": other, "role": "另一问", "topic": 2, "version": 1, "placeholders": [{"text": "类别"}]}]),
+        _turn(2, other.replace("'1'", "'3'"), topic=2)]
+    cmp = compare.compare(turns, turns[1])
+
+    assert compare.topic_label(turns, turns[1]) == "追问（话题 #2）"
+    assert cmp["against"] == 1 and cmp["previous"]["sql"] == other
+    assert [line for op, line in cmp["sql"]["lines"] if op == "-"] and "gender_cd" not in str(cmp["sql"]["lines"])
+    assert cmp["placeholders"]["removed"] == ["类别"]
+
+
 def test_the_service_returns_the_comparison_with_the_reasoning(inputs, tmp_path) -> None:
     state = CatalogState(str(inputs["ontology"]), semantics=str(inputs["semantics"]), pending=str(inputs["pending"]))
     service = _service(state, Store(tmp_path / "s"))

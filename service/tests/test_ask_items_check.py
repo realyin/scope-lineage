@@ -135,3 +135,40 @@ def test_the_ask_search_tool_takes_concepts(state) -> None:
     scoped = tools.call("search_catalog", {"text": "状态 性别", "concepts": ["concept:loan"], "limit": 30})
     assert scoped.ok and "attr:loan.loan_status" in scoped.data["hit_ids"]
     assert "attr:customer.gender" not in scoped.data["hit_ids"]
+
+
+def test_a_sql_for_one_of_several_asks_is_checked_against_that_asks_items(state) -> None:
+    tools = ConversationTools(ToolBox(state, max_sql=8192), lambda **_: (True, "", {}))
+    items = [{"id": "E1", "category": "度量", "phrase": "本金合计", "find": "本金", "ask": 1},
+             {"id": "E2", "category": "筛选", "phrase": "逾期的", "find": "状态", "ask": 1},
+             {"id": "E3", "category": "分组", "phrase": "按状态", "find": "状态", "ask": 2},
+             {"id": "E4", "category": "时间", "phrase": "一月底", "find": "日期"}]
+    assert tools.call("plan", {"kind": "写取数 SQL", "approach": "两问", "items": items}).ok
+    assert tools.call("choose", {"tables": [{"table": LOAN}], "items": [
+        {"item": "E1", "verdict": "找到", "use": ["attr:loan.principal"]},
+        {"item": "E2", "verdict": "找到", "use": ["attr:loan.loan_status"]},
+        {"item": "E3", "verdict": "找到", "use": ["attr:loan.loan_status"]},
+        {"item": "E4", "verdict": "找到", "use": [LOAN + ".dt"]}]}).ok
+    first = f"SELECT SUM(l.principal_amt) FROM {LOAN} l WHERE l.dt = '2024-01-31' AND l.loan_status = 'OVD'"
+
+    def missed(**args):
+        outcome = tools.call("check_sql", args)
+        assert outcome.ok, outcome.text
+        return [m["item"] for m in outcome.data.get("items_missing") or []], outcome.text
+
+    assert missed(sql=first, asks=[1])[0] == [] and missed(sql=first, asks=1)[0] == []
+    # an item no ask owns belongs to every ask; two asks in one SQL are both checked
+    assert missed(sql=first.replace("l.dt = '2024-01-31'", "1 = 1"), asks=[1])[0] == ["E4"]
+    assert missed(sql=first, asks=[1, 2])[0] == ["E3"]
+    # without asks every item is checked, and the note says how to name the ask
+    found, text = missed(sql=first)
+    assert found == ["E3"] and "asks" in text
+    assert missed(sql=first, asks=[7])[0] == ["E3"]  # no item is of that ask: nothing is hidden
+
+
+def test_asks_is_a_panel_argument_the_catalog_tool_never_sees(state) -> None:
+    tools = ConversationTools(ToolBox(state, max_sql=8192), lambda **_: (True, "", {}))
+    def props(box):
+        return next(t for t in box.definitions() if t["name"] == "check_sql")["input_schema"]["properties"]
+    assert "asks" in props(tools) and "asks" not in props(tools.toolbox)
+    assert not tools.call("check_sql", {"sql": "SELECT 1", "asks": "one"}).ok

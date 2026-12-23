@@ -108,10 +108,10 @@ def run_pending(service: AskService):
     def record(conversation: str, run: str, placeholder: int | None, proposed: str | None) -> str:
         state = service.tools.state
         turn = _turn(service, conversation, run)
-        sql = _current_sql(turn)
-        if not sql:
+        sqls = _answer_sqls(turn)
+        if not sqls:
             raise ToolError("that answer has no SQL, so it has no 待确认 placeholder to record")
-        holes = placeholders_of(state.check_sql(sql).result)
+        holes = [hole for sql in sqls for hole in placeholders_of(state.check_sql(sql).result)]
         if not holes:
             raise ToolError("that answer's SQL has no 待确认 placeholder")
         if placeholder is not None:
@@ -241,7 +241,10 @@ def _result(service: AskService, conversation: str, run: Run, steps: int, last: 
     if isinstance(check, dict):
         severities = [f.get("severity") for f in check.get("findings") or []]
         lines.append(f"check-sql（服务重跑）：错误 {severities.count('error')}，警告 {severities.count('warning')}")
-    holes = (answer or {}).get("placeholders") or []
+    holes = list((answer or {}).get("placeholders") or [])
+    for ask in ((answer or {}).get("memory") or {}).get("asks") or []:
+        lines.append(f"check-sql（服务重跑，另一问 #{ask['topic']} {ask['topic_name']}）：{ask['check']}")
+        holes += ask["placeholders"]
     if holes:
         lines.append(f"待确认占位 {len(holes)} 处：要记入待确认，先问提问者，同意后用 "
                      f"add_pending(conversation={conversation}, run={run.id})")
@@ -289,10 +292,13 @@ def _turn_or_none(service: AskService, conversation: str, run_id: str, refuse: b
         return None
 
 
-def _current_sql(turn: dict) -> str | None:
+def _answer_sqls(turn: dict) -> list[str]:
+    """The SQL of every ask of the turn: the current one first, then the other asks', in the
+    order the answer's placeholders are counted; the first segment when none is marked."""
     segments = [s for s in turn.get("segments") or [] if isinstance(s, dict) and s.get("sql")]
     current = [s for s in segments if s.get("role") == "当前版"] or segments
-    return current[0]["sql"] if current else None
+    others = [s for s in segments if s.get("role") == "另一问" and s.get("topic") is not None]
+    return [s["sql"] for s in current[:1] + [s for s in others if s is not current[0]]] if current else []
 
 
 def _refusal(error: AskError) -> str:

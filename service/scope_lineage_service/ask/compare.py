@@ -2,7 +2,8 @@
 
 Pure over stored turn records (no model, no catalog): computed when the page reads a turn.
 
-* Against what: the last earlier turn of the same topic that had a shown SQL (``view.sql``),
+* Against what: the last earlier turn of the same topic that had a shown SQL (``view.sql``, or
+  the SQL of the segment that turn gave the topic as another ask),
   when this turn's brief named its topic; otherwise -- no brief, or a brief without a topic
   line -- the turn right before, and the title says so. A turn that opened a new topic, or
   where either side has no shown SQL, has no comparison.
@@ -61,6 +62,16 @@ def _sql(record: dict) -> str | None:
     return ((record.get("view") or {}).get("sql") or None) if record.get("status") == "done" else None
 
 
+def _on_topic(record: dict, topic) -> dict | None:
+    """What the turn showed for ``topic``: ``{sql, placeholders}`` of its shown SQL, or of the
+    segment another ask of that turn has (role 另一问). None when it has no such topic."""
+    if record.get("topic") == topic:
+        return {"sql": _sql(record), "placeholders": (record.get("view") or {}).get("placeholders")}
+    segment = next((s for s in record.get("segments") or []
+                    if s.get("topic") is not None and s.get("topic") == topic), None)
+    return segment and {"sql": segment.get("sql"), "placeholders": segment.get("placeholders")}
+
+
 def _named_topic(record: dict) -> bool:
     block = record.get("block")
     return isinstance(block, dict) and bool(block.get("topic")) and record.get("topic") is not None
@@ -70,9 +81,28 @@ def topic_label(turns: list[dict], record: dict) -> str:
     """追问（话题 #k）, 新话题, or 话题未知 (no brief naming the topic)."""
     if not _named_topic(record):
         return "话题未知"
-    earlier = [t for t in turns if (t.get("turn") or 0) < record["turn"] and t.get("topic") == record["topic"]
+    earlier = [t for t in turns if (t.get("turn") or 0) < record["turn"] and _on_topic(t, record["topic"])
                and t.get("status") == "done"]
     return f"追问（话题 #{record['topic']}）" if earlier else "新话题"
+
+
+def compare_asks(turns: list[dict], record: dict) -> list[dict]:
+    """The same comparison for each other ask this turn changed (role 另一问), each against its
+    own topic's last SQL; one asked for the first time has none."""
+    found = []
+    for segment in record.get("segments") or []:
+        if segment.get("role") != "另一问" or segment.get("topic") is None:
+            continue
+        # the ask as a turn of its own: its SQL, its topic, no notice of the first ask's
+        own = {"turn": record.get("turn"), "status": record.get("status"), "topic": segment["topic"],
+               "block": {"topic": {"id": segment["topic"]}}, "segments": [{**segment, "role": "当前版",
+                             "note": (segment.get("note") or "").replace(";", "；").partition("；")[2].strip()}],
+               "view": {"sql": segment.get("sql"), "placeholders": segment.get("placeholders")}}
+        cmp = compare(turns, own)
+        if cmp is not None:
+            found.append({**cmp, "title": f"#{segment['topic']} {segment.get('topic_name') or ''}".rstrip()
+                                          + f"：{cmp['title']}"})
+    return found
 
 
 def compare(turns: list[dict], record: dict) -> dict | None:
@@ -82,21 +112,23 @@ def compare(turns: list[dict], record: dict) -> dict | None:
                      key=lambda t: t["turn"])
     label = topic_label(turns, record)
     if _named_topic(record):
-        same = [t for t in earlier if t.get("topic") == record["topic"]]
+        same = [(t, _on_topic(t, record["topic"])) for t in earlier if _on_topic(t, record["topic"])]
         if not same:
             return None  # a new topic: nothing to compare with
-        previous, adjacent = next((t for t in reversed(same) if _sql(t)), None), False
+        previous, before = next(((t, held) for t, held in reversed(same) if held["sql"]), (None, None))
+        adjacent = False
     else:
         previous, adjacent = (earlier[-1] if earlier else None), True
+        before = previous and _on_topic(previous, previous.get("topic"))
     now = _sql(record)
-    if previous is None or now is None or not _sql(previous):
+    if previous is None or now is None or not before["sql"]:
         return None
     current = next((s for s in record.get("segments") or [] if s.get("role") == "当前版"), None)
     switch = record.get("table_switch")
     switch_line = (switch or {}).get("line") or next(
         (n for n in record.get("notices") or [] if isinstance(n, str) and n.startswith("这一版换了表")), None)
-    diff = sql_diff(_sql(previous), now)
-    places = placeholder_diff((previous.get("view") or {}).get("placeholders"),
+    diff = sql_diff(before["sql"], now)
+    places = placeholder_diff(before["placeholders"],
                               (record.get("view") or {}).get("placeholders"))
     return {
         "format": FORMAT, "turn": number, "against": previous["turn"], "adjacent": adjacent, "label": label,
@@ -105,5 +137,5 @@ def compare(turns: list[dict], record: dict) -> dict | None:
         "sql": diff, "placeholders": places,
         "unchanged": not diff["changed"] and not (places and (places["added"] or places["removed"])),
         "previous": {"turn": previous["turn"], "question": previous.get("question"),
-                     "answer": previous.get("answer"), "sql": _sql(previous)},
+                     "answer": previous.get("answer"), "sql": before["sql"]},
     }

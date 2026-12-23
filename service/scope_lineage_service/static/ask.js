@@ -277,10 +277,15 @@ class Panel {
       const { status, body } = await api("/api/ask/reasoning", { conversation, run: runId }).catch(() => ({ status: 0 }));
       if (status !== 200 || !body) return;
       if (body.pending && tries > 0) { setTimeout(() => load(tries - 1), 700); return; }
-      const compare = body.compare ? drawCompare(body.compare, {
-        readOnly: readOnly || body.read_only,
-        ask: (question) => { this.question.value = question; this.showLength(); this.send(); },
-      }) : null;
+      // the other asks' comparisons have no 「回到第 N 轮」 button: it names no ask
+      const compared = [
+        body.compare ? drawCompare(body.compare, {
+          readOnly: readOnly || body.read_only,
+          ask: (question) => { this.question.value = question; this.showLength(); this.send(); },
+        }) : null,
+        ...(body.compare_asks || []).map((cmp) => drawCompare(cmp, { readOnly: true })),
+      ].filter(Boolean);
+      const compare = compared.length ? h("div", {}, compared) : null;
       if (body.steps) {
         drawSteps(box, body.steps, {
           compare,
@@ -1065,6 +1070,12 @@ function drawAnswer(vm, panel) {
       memory.assumptions.length ? [h("p", {}, h("strong", {}, "当前话题的条件与假设")),
         h("ul", { class: "plain" }, memory.assumptions.map((line) => h("li", {}, text(line))))] : null)));
   }
+  for (const other of (memory && memory.asks) || []) {
+    parts.push(h("h3", {}, "另一问", other.tag ? badge(other.tag) : null),
+      other.note ? h("p", { class: "muted" }, other.note) : null,
+      h("pre", { class: "sql" }, other.sql),
+      other.check ? h("p", { class: "muted" }, `check-sql：${other.check}`) : null);
+  }
   parts.push(drawPlaceholders(vm, panel));
   if (answer.briefMissing && !memory) parts.push(h("p", { class: "error" }, "模型没有交回简报：追问会带上答案的开头。"));
   parts.push(fold("答案全文", false, h("div", { class: "ask-note" }, answer.text)));
@@ -1073,7 +1084,9 @@ function drawAnswer(vm, panel) {
 }
 
 function drawPlaceholders(vm, panel) {
-  const holes = vm.answer.placeholders || [];
+  const asks = (vm.answer.memory && vm.answer.memory.asks) || [];
+  const holes = [...(vm.answer.placeholders || []),
+    ...asks.flatMap((other) => other.placeholders.map((hole) => ({ ...hole, of: other.tag })))];
   const parts = [h("h3", {}, "待确认")];
   if (!holes.length) {
     parts.push(h("p", { class: "muted" }, "SQL 里没有待确认的占位。"));
@@ -1092,7 +1105,8 @@ function drawPlaceholders(vm, panel) {
 function drawHole(hole, vm, panel) {
   const where = hole.table && hole.column ? `${hole.table}.${hole.column}` : null;
   const head = h("div", {}, h("span", { class: "badge warn" }, "待确认"), " ", text(hole.text),
-    where ? [" — ", code(where)] : h("span", { class: "muted" }, "（不归某一列）"));
+    where ? [" — ", code(where)] : h("span", { class: "muted" }, "（不归某一列）"),
+    hole.of ? h("span", { class: "muted" }, `（${hole.of}）`) : null);
   if (!panel.info.pending) return head;
   const input = h("input", { type: "text", maxlength: "2000",
     placeholder: "（可不填）你知道的定义，比如：只算状态为 A 的", "aria-label": `${hole.text} 的定义（可不填）` });

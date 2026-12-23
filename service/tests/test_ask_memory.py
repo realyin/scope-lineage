@@ -448,6 +448,88 @@ def test_recall_by_turn_and_by_topic_and_version() -> None:
     assert not memory.recall(turns, topic=1, version=5)[0]
 
 
+# ---------------------------------------------------------------------- several asks in one turn
+
+TWO_ASKS = "SQL角色：段1=当前版（第①问）；段2=另一问（新：借据数；第②问，粒度不同）"
+
+
+def two_asks():
+    return apply(memory.new_state(), 1, "客户数是多少？另外借据数是多少？",
+                 answer(block("新：客户数", TWO_ASKS, f"表：{CUSTOMER} — 一行是 客户"), SQL1, LOAN_SQL))
+
+
+def test_each_ask_of_a_turn_is_a_topic_with_its_own_sql() -> None:
+    out = two_asks()
+
+    assert out["block_status"] == "ok" and out["topic"] == 1 and out["sql"] == SQL1
+    assert [(s["topic"], s["version"]) for s in out["segments"]] == [(1, 1), (2, 1)]
+    first, second = out["state"]["topics"]
+    assert out["state"]["current_topic"] == 1
+    assert (second["name"], second["sql"]["text"]) == ("借据数", LOAN_SQL)
+    assert second["sql"]["check"] == "错误 0，警告 0，提示 0"  # run by code, as for the first
+    assert second["sql"]["tables"] == [LOAN] and first["sql"]["tables"] == [CUSTOMER]
+    card = memory.render_card(out["state"], turn=2)
+    assert "#2 借据数" in card and "第②问，粒度不同" in card
+    assert "#2 v1" in card and card.count(LOAN_SQL) == 1 and card.count(SQL1) == 1
+    assert "同一轮一起问的" in card
+
+
+def test_a_follow_up_on_the_second_ask_builds_on_its_sql_and_leaves_the_first_alone() -> None:
+    changed = LOAN_SQL.replace("2024-01-31", "2024-02-29")
+    out = apply(two_asks()["state"], 2, "第二问换成二月底",
+                answer(block("#2", "SQL角色：段1=当前版（换日期）"), changed))
+
+    assert (out["topic"], out["version"], out["new_version"]) == (2, 2, 2)
+    first, second = out["state"]["topics"]
+    assert first["sql"]["text"] == SQL1 and first["sql"]["v"] == 1
+    assert second["sql"]["text"] == changed
+    assert out["table_switch"] is None  # against the second ask's own v1, not the first ask's tables
+    # the first ask is still at hand for the turn after
+    card = memory.render_card(out["state"], turn=3)
+    assert "当前 SQL（#2 v2，第 2 轮）" in card and SQL1 in card and LOAN_SQL not in card
+
+
+def test_one_turn_can_change_both_asks() -> None:
+    first, second = SQL1.replace("01-31", "02-29"), LOAN_SQL.replace("01-31", "02-29")
+    out = apply(two_asks()["state"], 2, "两问都换成二月底",
+                answer(block("#1", "SQL角色：段1=当前版（换日期）；段2=另一问（#2 借据数；换日期）"), first, second))
+
+    assert [(s["topic"], s["version"]) for s in out["segments"]] == [(1, 2), (2, 2)]
+    assert len(out["state"]["topics"]) == 2
+
+
+def test_an_other_ask_naming_the_current_topic_is_not_recorded_over_it() -> None:
+    out = apply(memory.new_state(), 1, "q", answer(
+        block("新：客户数", "SQL角色：段1=当前版；段2=另一问（#1 客户数）"), SQL1, LOAN_SQL))
+
+    assert out["state"]["topics"][0]["sql"]["text"] == SQL1 and len(out["state"]["topics"]) == 1
+    assert out["segments"][1]["version"] is None
+    assert any("段2" in problem for problem in out["problems"])
+
+
+def test_an_other_ask_without_a_name_still_gets_its_topic() -> None:
+    for role in ("段2=另一问", "段2=另一问（#7）"):
+        out = apply(memory.new_state(), 1, "q", answer(
+            block("新：客户数", f"SQL角色：段1=当前版；{role}"), SQL1, LOAN_SQL))
+        assert out["state"]["topics"][1]["sql"]["text"] == LOAN_SQL and out["state"]["topics"][1]["name"]
+
+
+def test_an_alternative_is_still_no_topic() -> None:
+    out = apply(memory.new_state(), 1, "q", answer(
+        block("新：客户数", "SQL角色：段1=当前版；段2=备选（去重）"), SQL1, SQL_ALT))
+    assert len(out["state"]["topics"]) == 1 and "同一轮一起问的" not in memory.render_card(out["state"], turn=2)
+
+
+def test_over_budget_the_other_ask_is_archived_and_recall_still_finds_it() -> None:
+    out = two_asks()
+    state, archived, card = memory.compact(out["state"], turn=2, budget=500)
+
+    assert archived == [2] and LOAN_SQL not in card and "#2 借据数" in card
+    turns = [{"turn": 1, "status": "done", "question": "q", "answer": "a", "topic": 1, "segments": out["segments"]}]
+    ok, text, _ = memory.recall(turns, topic=2, version=1)
+    assert ok and LOAN_SQL in text.split("要取的这一版", 1)[1]
+
+
 # ---------------------------------------------------------------------- the service
 
 
@@ -791,3 +873,40 @@ def test_only_adding_a_table_is_not_a_switch():
     from scope_lineage_service.ask import memory
     assert memory._table_switch({"a.t1"}, {"a.t1", "a.t2"}, "answer", 1, 1) is None
     assert memory._table_switch({"a.t1"}, {"a.t2"}, "answer", 1, 1)["removed"] == ["a.t1"]
+
+
+HELD = LOAN_SQL + " AND l.x_flag IN (/* 待确认：标识对应哪一列 */ 'A')"
+
+
+def _two_ask_service(toolbox, tmp_path, *more):
+    first = answer(block("新：客户数", TWO_ASKS), SQL1, HELD)
+    return AskService(toolbox, Replay(first, *more), store=Store(tmp_path / "s"))
+
+
+def test_the_page_gets_every_asks_sql_and_placeholders_live_and_from_the_store(toolbox, tmp_path) -> None:
+    service = _two_ask_service(toolbox, tmp_path)
+    conv, run = ask(service, "客户数？另外借据数？")
+    live = next(e for e in run.events if e["type"] == "answer")
+
+    assert live["sql"] == SQL1 and live["placeholders"] == []
+    (other,) = live["memory"]["asks"]
+    assert (other["topic"], other["topic_name"], other["version"], other["sql"]) == (2, "借据数", 1, HELD)
+    assert [p["text"] for p in other["placeholders"]] == ["标识对应哪一列"]
+    assert other["check"].startswith("错误 ")
+    again = AskService(toolbox, Replay(), store=Store(tmp_path / "s"))
+    assert again.conversation(conv.id)["turns"][0]["view"]["memory"]["asks"] == [other]
+
+
+def test_a_turn_changing_both_asks_compares_each_with_its_own_sql(toolbox, tmp_path) -> None:
+    second = answer(block("#1", "SQL角色：段1=当前版；段2=另一问（#2 借据数；换日期）"),
+                    SQL1.replace("01-31", "02-29"), HELD.replace("01-31", "02-29"))
+    service = _two_ask_service(toolbox, tmp_path, second)
+    conv, first_run = ask(service, "客户数？另外借据数？")
+    assert service.reasoning(conv.id, first_run.id)["compare_asks"] == []  # both new
+    conv, run = ask(service, "都换成二月底", conv.id)
+    read = service.reasoning(conv.id, run.id)
+
+    assert read["compare"]["previous"]["sql"] == SQL1
+    (other,) = read["compare_asks"]
+    assert other["previous"]["sql"] == HELD and other["title"].startswith("#2 借据数：")
+    assert other["role_note"] == "换日期" and other["placeholders"]["same"] == ["标识对应哪一列"]
