@@ -250,18 +250,38 @@ export const AGGREGATION_WORDS = { sum: "求和", count: "计数", count_distinc
   min: "最小值", max: "最大值", ratio: "比率", other: "其他" };
 export const TABLE_KIND_WORDS = { core: "核心表", extension: "扩展表", dependent: "从属表", event_detail: "事件明细表",
   state_history: "状态历史表", identifier_map: "标识对照表", role_view: "角色视图", summary: "汇总表",
-  intermediate: "中间表" };
+  intermediate: "中间表", report: "报表" };
 export const TIME_WORDS = { snapshot: "每日快照", incremental: "增量", zipper: "拉链", unknown: "时间形态未知" };
 export const RULE_KIND_WORDS = { unique: "唯一", cardinality: "数量", mandatory: "必填", value_domain: "取值范围",
   referential: "引用", temporal: "时间范围", state_transition: "状态变化", derivation: "算法",
   business_rule: "业务规则" };
+
+/** A table's time shape in words; a report's snapshot is one whole report a period, not a day. */
+export function timeWord(kind, time) {
+  return kind === "report" && time === "snapshot" ? "每期一份" : TIME_WORDS[time] || time;
+}
+
+/** How many tables the catalog holds: the represented ones and those that are only reports. */
+export function tableCount(counts) {
+  const { representations, report_tables: reports } = counts || {};
+  return reports ? (representations || 0) + reports : representations;
+}
+
+/** A report's readable name: the one the catalog gives it, else the table's. */
+export const reportName = (report, names) => report.name || tableName(names, report.table);
+
+/** What a report says of a concept (``/api/graph``'s ``reports`` of its node). */
+export function reportText(report) {
+  return [report.metrics ? `有它的 ${report.metrics} 个指标` : null, report.breaks_down ? "按它分组" : null]
+    .filter(Boolean).join("，");
+}
 
 /** Table rows (``/api/list?kind=tables`` items): the readable name, then what it is. */
 export function tableList(items, names, { concept = true } = {}) {
   return h("div", { class: "card" }, h("ul", { class: "list" }, items.map((row) => h("li", {},
     h("a", { class: "row-link", href: href("table", row.table) },
       h("div", { class: "row-main" }, h("div", { class: "title" }, tableName(names, row.table)),
-        h("div", { class: "meta muted" }, [TABLE_KIND_WORDS[row.kind] || "表", TIME_WORDS[row.time] || null,
+        h("div", { class: "meta muted" }, [TABLE_KIND_WORDS[row.kind] || "表", TIME_WORDS[row.time] ? timeWord(row.kind, row.time) : null,
           row.columns !== undefined ? `${row.columns} 列` : null,
           concept && row.concept ? `承载「${row.concept.name}」` : null].filter(Boolean).join("，"))),
       row.table_status === "deprecated" ? statusBadge("deprecated")

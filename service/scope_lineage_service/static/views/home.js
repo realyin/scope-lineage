@@ -5,7 +5,7 @@ import { answer, domainClass, emptyState, h, href, svg } from "../dom.js";
 import { listed, pageFacts, recentSeen } from "../views.js";
 import {
   actionLink, catalogGraph, catalogIndex, conceptChip, domainLinks, domainPairs, pageHead,
-  sectionHead, tableName, tableNameMap,
+  sectionHead, tableCount, tableName, tableNameMap,
 } from "./shared.js";
 
 export const PROGRESS = [
@@ -86,7 +86,7 @@ function stats(index, open) {
   return h("section", { class: "card stats-card" },
     h("div", { class: "stats" },
       stat(counts.concepts, "业务概念", "#/map"),
-      stat(counts.representations, "数据表", "#/tables"),
+      stat(tableCount(counts), "数据表", "#/tables"),
       stat(counts.metrics, "指标", "#/metrics"),
       stat(open, "待确认问题", href("questions", null, { status: "open" }), true)),
     small ? h("p", { class: "stats-more muted" }, `另有 ${small}`) : null);
@@ -212,7 +212,7 @@ export async function home() {
   const progress = facets ? facets.status : null;
   const openOf = (id) => (facets ? facets.domain[id] || 0
     : nodesOf(id).reduce((sum, n) => sum + (n.open || 0), 0));
-  const tables = (index.counts || {}).representations;
+  const tables = tableCount(index.counts);
   const statusCounts = (conceptFacets && conceptFacets.status) || {};
   const confirmed = statusCounts.confirmed || 0;
   const concepts = (index.counts || {}).concepts || 0;

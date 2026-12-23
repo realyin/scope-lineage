@@ -14,13 +14,45 @@
   it builds, reads and checks byte-for-byte as before. Older versions refuse a catalog that has it.
 - **New (`catalog check-sql`): `inner_snapshot_added_up` (warning) and `inner_snapshot_unchecked` (info)** when a SUM,
   COUNT or AVG over such a table neither holds that column to one value nor groups by it. `catalog context` says so under
-  the table, and the join skeleton pins the column. Drafting it from table semantics is not automatic yet.
+  the table, and the join skeleton pins the column.
+- **New (table semantics): `refresh.inner_snapshot`** says the same in a document, with its `sources`
+  (table-semantics-prompt@21). `semantic validate` checks the column, and warns when the reader is not told or the open
+  question is missing; the page and `catalog digest` carry it; `catalog_check.py --digest` reports a representation that
+  left it out (`inner_snapshot_not_carried`). Optional; older versions refuse a document that has it.
 - **New (catalog): `reports/` registers summary tables whose rows may not all be added up.** A report names the rows
   that add up (`additive_rows`, with `rest` for members that come and go), what the other rows repeat, the columns to pin
   first (`fix`), and the metric each measure column holds. Optional: a catalog without one builds byte-for-byte as before.
 - **New (`catalog check-sql`): `report_view_not_fixed`, `report_rows_overlap` (warnings) and `report_rows_unchecked`
   (info)** for a SUM, COUNT or AVG over a registered report. `catalog context` lists under a metric the report columns
-  that hold it, and under a table the condition of the rows that add up. Pages and search do not read reports yet.
+  that hold it, and under a table the condition of the rows that add up. A table registered as a report with no representation is found by
+  `catalog search`, answered by `catalog query` and `catalog context`, and listed on a new page `reports.md`.
+- **New (catalog): `variant_of` on a metric** names the metric it differs from and says how (`metric_variant` when it leads
+  nowhere). `catalog context` and the concept page show it from both sides. A report, its row groups and its measures can
+  name the table-semantics `rules` they carry.
+- **New (`catalog probes`): `report_rows` and `report_total`** check a registered report against one period of its data:
+  the rows it names, and whether a total equals the rows it covers. Four `observed_report_*` warnings; the result is shown
+  under the report.
+- **New (service): tables registered only as reports are listed, counted and marked 「报表」.** A metric's page lists the
+  report columns that already hold it, with period and unit; concept pages and the map name the related reports; the ask
+  panel considers those columns without claiming a grain for a report.
+- **New (ontology skill): drafting registers a report instead of inventing a concept for its row.** T5 tells the two kinds
+  of summary table apart and writes `reports/`; `catalog digest --catalog` no longer calls a registered report a table
+  without a representation; a later batch keeps, strips and guards reports as it does representations. `catalog_check.py`
+  gains `report_row_concept`, `metrics_differ_unsaid` and `report_column_left_out`, so an existing catalog may show new
+  findings (each can be cleared with a reason).
+- **New (catalog): `catalog changes preview | apply | undo | log | replay`** edit a run's merged catalog through an
+  append-only ledger (`catalog-changes/1` in `RUN/changes/`). Each change is applied whole or not at all, can be undone,
+  and is put back after the drafts are merged again. The ontology runbook uses it in S10e-S10g.
+- **New (`catalog changes`): `merge` and `move`** make two objects one, or give one another id, and every reference
+  follows. Attributes of one name are never taken for the same: the change has to say. An undo gives both objects back,
+  and a replay carries the merge out again, so that references only the new drafts contain follow too.
+- **New (catalog): `replaced_by` on a deprecated concept, attribute or metric** names what to use instead (a new
+  `replaced_by` error when it leads nowhere). **Changed: `catalog search` no longer offers deprecated objects, deprecated
+  tables included**; the closest are listed apart under `deprecated` with what replaces them. `context` leaves a
+  deprecated metric out of its concept's list and says what to use. A name shared with an object in use means that one.
+- **New (ask): one turn can answer several asks.** The walk writes one SQL unless the grain differs, no join path exists
+  or a person must look first, and says which asks it can give, must confirm or cannot give. Each ask with its own SQL
+  is a topic of its own: versions, checks, comparison and follow-ups no longer mix.
 - **New (ontology skill): `table_detail_to_profile.py` keeps more of a platform's table details.** `table-profile/1`
   gains optional quantiles and mean, frequent values of low-cardinality columns, and the join cardinality the platform
   counted, apart from the joins it could not check. The exporter's guessed units and code meanings are kept under

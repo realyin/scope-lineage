@@ -13,7 +13,8 @@
   are looked up by, the attributes it codes and the columns that consult it, in order;
 - ``governance.md`` -- every gap of every concept, one table per kind of gap;
 - ``scopes.md`` -- every table's record scope grouped by the kind of filter it states,
-  and the business rules and value domains that cite a table (``catalog_scopes``).
+  and the business rules and value domains that cite a table (``catalog_scopes``);
+- ``reports.md`` -- the tables registered as reports, when there are any (``report_page``).
 
 Only the document is read, never the catalog directory: the pages show exactly what was
 built, including the evidence ``catalog build --lineage/--tables`` attached. Headings are
@@ -55,6 +56,7 @@ from .catalog_view import (
     via_text,
 )
 from .markdown_text import cell, expr_span
+from .report_page import REPORTS_FILENAME, render_reports, reports_summary
 
 CONCEPTS_DIR = "concepts"
 INDEX_FILENAME = "index.md"
@@ -92,6 +94,8 @@ def render_catalog_pages(
         GOVERNANCE_FILENAME: render_governance(view),
         SCOPES_FILENAME: render_scopes(view),
     }
+    if view.reports:
+        pages[REPORTS_FILENAME] = render_reports(view)
     for concept_id in sorted(view.concepts):
         pages[f"{CONCEPTS_DIR}/{concept_filename(concept_id)}"] = render_concept_page(
             view, concept_id
@@ -122,6 +126,8 @@ def render_index(view: CatalogView, docs: Optional[Mapping[str, Mapping]] = None
     lines += ["", "## 标识符", "", *_identifier_summary(view)]
     lines += ["", "## 码值集", "", _code_set_summary(view)]
     lines += ["", "## 记录范围与有效性", "", _scope_summary(view)]
+    if view.reports:
+        lines += ["", "## 报表", "", reports_summary(view)]
     return "\n".join(lines) + "\n"
 
 

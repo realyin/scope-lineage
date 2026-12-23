@@ -63,9 +63,55 @@ def check_references(catalog: Catalog) -> list[Finding]:
         if index.get(term["refers_to"]) is None:
             checks.fail("term_refers_to", file, term["term"], f"{term['refers_to']!r} does not exist")
     _representations(checks, catalog)
+    _replacements(checks, catalog)
+    _variants(checks, catalog)
     checks.findings += report_findings(catalog, index)
     _derived_ids(checks, catalog)
     return index.findings + checks.findings
+
+
+# --- replacements ----------------------------------------------------------------------
+
+
+def _replacements(checks: _Checks, catalog: Catalog) -> None:
+    """``replaced_by`` names another object of the same kind, only on a deprecated object,
+    and following it from any object comes to an end."""
+    held = []  # (file, object, its type, its status)
+    for file, concept in catalog.records("concepts"):
+        held.append((file, concept, "concept", concept.get("status")))
+        for attribute in concept.get("attributes") or []:
+            held.append((file, attribute, "attribute", attribute.get("status", concept.get("status"))))
+    held += [(file, metric, "metric", metric.get("status")) for file, metric in catalog.records("metrics")]
+    next_of = {obj["id"]: obj["replaced_by"] for _f, obj, _t, _s in held if "replaced_by" in obj}
+    for file, obj, kind, status in held:
+        if "replaced_by" not in obj:
+            continue
+        at, ref = obj["id"], obj["replaced_by"]
+        if status != "deprecated":
+            checks.fail("replaced_by", file, at, "replaced_by is only said of a deprecated object")
+        noun = f"{'an' if kind == 'attribute' else 'a'} {kind}"
+        if checks.expect("replaced_by", file, at, ref, (kind,), noun):
+            seen = [at]
+            while ref in next_of and ref not in seen:
+                seen.append(ref)
+                ref = next_of[ref]
+            if ref in seen:
+                checks.fail("replaced_by", file, at, f"replaced_by goes round in a circle at {ref!r}")
+
+
+def _variants(checks: _Checks, catalog: Catalog) -> None:
+    """``variant_of`` names the metric this one differs from, and ends at one that is no variant."""
+    base_of = {m["id"]: m["variant_of"]["metric"] for _file, m in catalog.records("metrics") if "variant_of" in m}
+    for file, metric in catalog.records("metrics"):
+        at, ref = metric["id"], base_of.get(metric["id"])
+        if ref is None or not checks.expect("metric_variant", file, at, ref, ("metric",), "a metric"):
+            continue
+        seen = [at]
+        while ref in base_of and ref not in seen:
+            seen.append(ref)
+            ref = base_of[ref]
+        if ref in seen:
+            checks.fail("metric_variant", file, at, f"variant_of goes round in a circle at {ref!r}")
 
 
 # --- identifiers and code sets ---------------------------------------------------------

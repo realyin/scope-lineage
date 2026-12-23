@@ -5,14 +5,14 @@ PREV is the previous run (the one carry_over.py carried from); its merged/ is wh
   new                a table in tables.txt with no document carried from the previous run (carried_from.json);
   changed            a carried document whose body (doc_runs.body: without packet_digest and the registrations
                      restamp.py copies) differs from the body it was carried with -- rewritten or fixed here;
-  no_representation  the starting catalog has no representation of it.
-Every other table keeps the representation the starting catalog holds. retired: a table in PREV/tables.txt that is
-not in this tables.txt; its representation is stripped too. outside: a table the catalog maps that neither batch
+  no_representation  the starting catalog has no representation of it and does not register it as a report.
+Every other table keeps the representation (and the report) the starting catalog holds. retired: a table in PREV/tables.txt that is
+not in this tables.txt; its representation and report are stripped too. outside: a table the catalog maps that neither batch
 lists (another domain's, an earlier owner's); it is kept as it is.
 
 Writes, under RUN/classify/:
   tables.redraft.txt  S10b's and S10c's table list;
-  tables.strip.txt    S10a: the representations to take out of the starting catalog (empty: S10a goes A);
+  tables.strip.txt    S10a: the representations and reports to take out of the starting catalog (empty: S10a goes A);
   tables.keep.txt     confirmed_kept.py: representations that must come through unchanged (keep + outside);
   skips.carried.txt   the skip lines of PREV/catalog_changes.md, except those naming a table drafted again or
                       retired, or a concept or attribute such a table was bound to: S10g checks the whole catalog,
@@ -66,8 +66,9 @@ if contained != len(ledger):
 if held and [(p.name, p.read_bytes()) for p in held[:len(ledger)]] != [(p.name, p.read_bytes()) for p in ledger]:
     stop("ledger", hint=f"{run}/changes does not begin with the records of {prev}/changes")
 mapped, refs = {}, {}
-for f in files:
-    for rep in json.load(open(f, encoding="utf-8")).get("representations") or []:
+for f in files + sorted(glob.glob(f"{start}/reports/*.json")):
+    document = json.load(open(f, encoding="utf-8"))
+    for rep in [*(document.get("representations") or []), *(document.get("reports") or [])]:
         key = str(rep.get("table")).lower()
         mapped.setdefault(key, str(rep.get("table")))
         refs.setdefault(key, set()).update([rep.get("concept")] + [b.get("ref") for b in rep.get("bindings") or []])

@@ -102,6 +102,14 @@ class _Catalog:
                     column = f"{table}.{binding['column'].lower()}"
                     if column not in self.objects[ref]["columns"]:
                         self.objects[ref]["columns"].append(column)
+        self.reports = {r["table"].lower(): r for r in document.get("reports") or []}
+        for table, report in self.reports.items():
+            held = [(m["column"], m.get("metric")) for m in report["measures"]]
+            held += [(d["column"], d.get("ref")) for view in report["views"] for d in view["dimensions"]]
+            for column, ref in held:
+                place = f"{table}.{column.lower()}"
+                if ref in self.objects and place not in self.objects[ref]["columns"]:
+                    self.objects[ref]["columns"].append(place)
         self.docs = {d["table"].lower(): d for d in semantics.values() if isinstance(d, dict) and d.get("table")}
 
     def columns_of(self, table: str) -> set:
@@ -110,7 +118,8 @@ class _Catalog:
 
     def label(self, table: str) -> str:
         doc = self.docs.get(table)
-        return (table_label(doc) if doc else None) or table.split(".")[-1]
+        return (table_label(doc) if doc else None) or (self.reports.get(table) or {}).get("name") \
+            or table.split(".")[-1]
 
     def facts(self, table: str) -> dict:
         doc = self.docs.get(table) or {}
@@ -121,7 +130,10 @@ class _Catalog:
         first = re.split(r"[。；：:]", text, maxsplit=1)[0].strip()
         unique = row.get("unique")
         refresh = summary.get("refresh") or {}
-        time = refresh.get("time") or rep.get("time")
+        report = self.reports.get(table)
+        time = refresh.get("time") or rep.get("time") or (report["time"]["kind"] if report else None)
+        if report and not rep:  # its rows are not instances of one thing: no grain to state
+            first, unique = "登记为报表，没有粒度", None
         how = re.split(r"[。；]", refresh.get("how_to_read") or "", maxsplit=1)[0].strip()
         return {"row": _short(first, SHORT) or None,
                 "unique": {"yes": "已证明唯一", "no": "不唯一", "unknown": "唯一性未证明"}.get(str(unique), None),
@@ -314,7 +326,7 @@ def build(events, block: dict | None, answer: str, sql: str | None, check: dict 
         additivity = next((catalog.objects.get(_object_id(r["text"]), {}).get("additivity")
                            for r in measure if any(c.rsplit(".", 1)[0] == table for c in r["columns"])), None)
         tables.append({"table": table, "label": catalog.label(table), "chosen": table in chosen,
-                       "known": bool(own) or table in catalog.reps, "cells": cells,
+                       "known": bool(own) or table in catalog.reps or table in catalog.reports, "cells": cells,
                        "facts": {**catalog.facts(table), "additivity": additivity}})
     choice = {"tables": tables,
               "reasons": [_pair(c) for c in block.get("choices") or []],

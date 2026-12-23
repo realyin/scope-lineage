@@ -34,10 +34,12 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Optional
 
+from . import report_probes
 from .observations import _CONSISTENT, MAX_VALUES, code_judge, latest_current
 
 __all__ = ["KINDS", "NOT_SHOWN", "Observed", "along_text", "fanout_text", "grain_text",
-           "rate_text", "reference_text", "reference_words", "values_text", "when_text"]
+           "rate_text", "reference_text", "reference_words", "report_check_text", "report_checks",
+           "values_text", "when_text"]
 
 
 # ------------------------------------------------------------------ the kinds shown
@@ -145,6 +147,46 @@ def _code_values(o: Mapping, judge) -> dict:
     return summary
 
 
+def _report_rows(o: Mapping, judge) -> dict:
+    about = o["about"]
+    return {**_when(o), "column": about["column"], "fix": about["fix"], "with": about["with"],
+            "values": [dict(v) for v in o["result"]["values"]], "complete": o["result"]["complete"]}
+
+
+def _report_total(o: Mapping, judge) -> dict:
+    about, r = o["about"], o["result"]
+    return {**_when(o), "column": about["column"], "fix": about["fix"], "total": about["total"],
+            "with": about["with"], **{name: r[name] for name in report_probes.TOTAL_COUNTS},
+            "measures": [dict(m) for m in r["measures"]]}
+
+
+def _report_rows_shape(result: Mapping) -> bool:
+    values = result.get("values")
+    return (isinstance(values, list) and bool(values) and isinstance(result.get("complete"), bool)
+            and all(isinstance(v, Mapping) and isinstance(v.get("value"), (str, type(None)))
+                    and _count(v.get("cnt")) and _count(v.get("repeated")) for v in values))
+
+
+def _report_total_shape(result: Mapping) -> bool:
+    measures = result.get("measures")
+    return (isinstance(measures, list) and bool(measures)
+            and all(isinstance(m, Mapping) and isinstance(m.get("column"), str)
+                    and all(_count(m.get(name)) for name in report_probes.MEASURE_COUNTS)
+                    for m in measures)
+            and report_probes.total_problem(result) is None)
+
+
+def _report_about(about: Mapping) -> bool:
+    fix = about.get("fix")
+    return (isinstance(fix, Mapping) and _names(about.get("with"))
+            and all(isinstance(v, (str, type(None))) for v in fix.values()))
+
+
+def _report_total_about(about: Mapping) -> bool:
+    return (_report_about(about) and "total" in about
+            and isinstance(about["total"], (str, type(None))))
+
+
 def _names(value, empty=True) -> bool:
     return isinstance(value, list) and (empty or bool(value)) and all(
         isinstance(c, str) and c for c in value)
@@ -198,6 +240,12 @@ KINDS: dict[str, Kind] = {
                   lambda about: _names(about.get("columns"), empty=False), _consistent("grain")),
     "code_values": Kind((), True, frozenset({"table", "column"}), _code_values,
                         shape=_values_shape),
+    "report_rows": Kind((), True, frozenset({"table", "column", "fix", "with", "time"}),
+                        _report_rows, _report_about, _report_rows_shape),
+    "report_total": Kind(report_probes.TOTAL_COUNTS, True,
+                         frozenset({"table", "column", "fix", "with", "time", "total", "rows",
+                                    "measures"}),
+                         _report_total, _report_total_about, _report_total_shape),
 }
 # Kinds the observation schema has that readers deliberately do not show yet: counted on
 # the governance page. Showing one takes its own words (``overlap``'s and ``lookup``'s "not
@@ -433,3 +481,73 @@ def reference_words(summary: Mapping) -> str:
             f"{', '.join(summary['found_in'])}{together}, {summary['unmatched_rows']} of "
             f"{summary['rows']} row(s) read not found ({', '.join(summary['partitions']) or 'every partition'}, "
             f"run {summary['on']})")
+
+
+def report_checks(observed: Observed, table: str, view: Mapping) -> list[dict]:
+    """The checks shown of one view of a report, each with ``kind``: the value list read
+    against the rows the view names now (``report_probes.row_verdict``), and each total."""
+    fix = {column.lower(): value for column, value in (view.get("fix") or {}).items()}
+    found = []
+    columns = dict.fromkeys(i["column"].lower() for i in (*view["additive_rows"], *view["other_rows"]))
+    for column in columns:
+        for summary in observed.get("report_rows", table, column):
+            if summary["fix"] == fix:
+                kept = {k: v for k, v in summary.items() if k not in ("fix", "values")}
+                found.append({"kind": "report_rows", **kept, "values_read": len(summary["values"]),
+                              **report_probes.row_verdict(view, column, summary)})
+        for summary in observed.get("report_total", table, column):
+            group = report_probes.total_group(view, column, summary["total"])
+            if summary["fix"] == fix and group is not None:
+                kept = {k: v for k, v in summary.items() if k != "fix"}
+                found.append({"kind": "report_total", **kept, "covers": group})
+    return found
+
+
+def report_check_text(check: Mapping) -> str:
+    """「实测：…（分区 …，日期 …）」: what one period held, never what the rows mean."""
+    said = _report_rows_words(check) if check["kind"] == "report_rows" else _report_total_words(check)
+    return f"实测：{said}（分区 {'、'.join(check['partitions']) or '不分区'}，日期 {check['on']}）"
+
+
+def _row_names(values: list) -> str:
+    more = f"等 {len(values)} 个" if len(values) > _ROWS_NAMED else ""
+    return "、".join("空值" if v is None else f"「{v}」" for v in values[:_ROWS_NAMED]) + more
+
+
+_ROWS_NAMED = 10
+
+
+def _report_rows_words(check: Mapping) -> str:
+    says = [f"{check['column']} 读到 {check['values_read']} 个取值" if check["complete"]
+            else f"{check['column']} 只读了 {check['values_read']} 个取值，没读到哪些点名的行不作判断"]
+    if check["missing"] is not None:
+        says.append(f"没读到点名的 {_row_names(check['missing'])}" if check["missing"]
+                    else "点名的行都读到了")
+    if check["unnamed"]:
+        says.append(f"{_row_names(check['unnamed'])} 没有点名")
+    if check["repeated"]:
+        along = f"同一 {'、'.join(check['with'])} 下" if check["with"] else ""
+        says.append(f"{_row_names(check['repeated'])} {along}不止一行")
+    return "；".join(says)
+
+
+def _report_total_words(check: Mapping) -> str:
+    name = "空值" if check["total"] is None else f"「{check['total']}」"
+    head = f"{check['column']} 为{name}的行与「{check['covers']}」各行之和相比，"
+    apart = [f"{check[key]} 组{text}" for key, text in (
+        ("total_only", "只有这一行"), ("members_only", "没有这一行"), ("total_repeated", "这一行不止一条"))
+        if check[key]]
+    along = f"（按 {'、'.join(check['with'])} 分 {check['compared']} 组）" if check["with"] else ""
+    if not check["compared"]:
+        return head + "没有可比的组：" + "，".join(apart)
+    says = [f"{m['column']} {_measure_words(m, check['compared'])}" for m in check["measures"]]
+    return head + "；".join(says) + along + (f"；没有比的：{'，'.join(apart)}" if apart else "")
+
+
+def _measure_words(measure: Mapping, compared: int) -> str:
+    words = (("equal", "相等"), ("rounding", "只差在舍入以内"), ("differ", "不相等"),
+             ("one_null", "一边为空"), ("both_null", "两边都为空"))
+    held = [(measure[key], text) for key, text in words if measure[key]]
+    if len(held) == 1:
+        return held[0][1]
+    return "，".join(f"{n}/{compared} 组{text}" for n, text in held)

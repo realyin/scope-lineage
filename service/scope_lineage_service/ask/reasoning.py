@@ -26,6 +26,7 @@ from sqlglot.optimizer.scope import traverse_scope
 
 from scope_lineage.scope.scope_builder import _restore_shielded_columns, _shield_where_alias_collisions
 
+from ..report_tables import measure_name
 from .memory import parse_open_question as _parse_open_question
 
 FORMAT = 1
@@ -76,6 +77,19 @@ class Catalog:
             for b in t.get("bindings") or []:
                 self.BIND[(tn, b["column"].lower())] = b.get("ref")
                 self.BIND_ANY[(tn, b["column"].lower())] = b.get("ref") or b.get("to")
+        reports = {r["table"].lower(): r for r in o.get("reports") or []}
+        for tn, report in reports.items():  # no grain: its rows are not instances of one thing
+            for m in report["measures"]:
+                name = measure_name(m, self.NAME.get(m.get("metric")))
+                if name and (tn, m["column"].lower()) not in self.BIND:
+                    ref = f"report:{tn}.{m['column'].lower()}"
+                    self.NAME[ref] = name
+                    self.BIND[(tn, m["column"].lower())] = self.BIND_ANY[(tn, m["column"].lower())] = ref
+            for d in (d for view in report["views"] for d in view["dimensions"]):
+                ref = d.get("ref") or d.get("concept")
+                if ref:
+                    self.BIND.setdefault((tn, d["column"].lower()), ref)
+                    self.BIND_ANY.setdefault((tn, d["column"].lower()), ref)
         self.ALLC = sorted({n.lower() for c in o.get("concepts") or []
                             for n in [c.get("name") or ""] + list(c.get("synonyms") or []) if len(n) >= 2},
                            key=len, reverse=True)
@@ -90,7 +104,7 @@ class Catalog:
                 continue
             tn = d["table"].lower()
             self.DOCS[tn] = d
-            self.TL[tn] = table_label(d) or d["table"].split(".")[-1] + "（目录未起中文名）"
+            self.TL[tn] = table_label(d) or (reports.get(tn) or {}).get("name") or d["table"].split(".")[-1] + "（目录未起中文名）"
             for q in (d.get("summary") or {}).get("questions") or []:
                 if q.get("status", "open") == "open":
                     for a in q.get("about") or []:
@@ -98,7 +112,9 @@ class Catalog:
                             self.QS[(tn, a[7:].lower())].append(q)
         for t in o.get("representations") or []:  # a table with no semantics document
             tn = t["table"].lower()
-            self.TL.setdefault(tn, t["table"].split(".")[-1] + "（目录未起中文名）")
+            self.TL.setdefault(tn, (reports.get(tn) or {}).get("name") or t["table"].split(".")[-1] + "（目录未起中文名）")
+        for tn, report in reports.items():
+            self.TL.setdefault(tn, report.get("name") or tn.split(".")[-1] + "（目录未起中文名）")
         count = collections.Counter(self.TL.values())
         for k in self.TL:
             if count[self.TL[k]] > 1:

@@ -229,10 +229,13 @@ constraints:
 （`sum` / `count` / `count_distinct` / `avg` / `min` / `max` / `ratio` / `other`）。可选：`definition`、
 `measure`（被汇总的属性）、`filter`（哪些实例计入，文字）、`constraints`（限定口径的 `cons:` id）、
 `time_window`（文字）、`dimensions`（可下钻的维度：`on` 的属性，或与 `on` 相连的概念——事件的参与者、
-关系的另一端）、`additivity`（同属性）、`unit` 与通用字段。
+关系的另一端）、`additivity`（同属性）、`unit`、`variant_of` 与通用字段。
 `on` 必须是概念，`measure` 必须是属性，每个维度必须是属性或与 `on` 相连的概念，每个约束必须存在（`metric_on`、`metric_measure`、
 `metric_dimension`、`metric_constraint`）。用作 `measure` 或维度的属性必须属于 `on` 或与 `on` 相连的概念；相连的角色连同它的
 扮演者一起算，因为角色的表把扮演者的属性当作自己的来绑定。
+
+同一个数有几种口径时，每种一条指标：公式、过滤或系数与基础指标不同的，写 `variant_of: {metric, difference}`，`difference` 用一句话写差别。
+`metric` 必须是另一条指标，顺着找不能绕成一圈（`metric_variant`）。`context` 在变体下写出和基础指标的差别，在基础指标下列出它的变体。
 
 ```yaml
 metrics:
@@ -243,6 +246,14 @@ metrics:
     aggregation: sum
     filter: loans not settled
     dimensions: [attr:loan.loan_status, concept:borrower]
+    additivity: semi_additive
+    unit: CNY
+  - id: metric:principal_overdue
+    name: 逾期本金
+    on: concept:loan
+    measure: attr:loan.principal
+    aggregation: sum
+    variant_of: {metric: metric:principal_outstanding, difference: only loans past due}
     additivity: semi_additive
     unit: CNY
 ```
@@ -288,7 +299,8 @@ terms:
 - `one`：这一列看着像，但表里只留一份。
 
 `column` 必须是本表现绑定过的列，不能是分区列本身，并且要有另一列绑 `time_role: partition`，否则 `validate` 报 `inner_snapshot`。
-没有这种情况的表不写这个字段。
+没有这种情况的表不写这个字段。表语义文档写了 `refresh.inner_snapshot` 时，`catalog digest` 在 Time 下多出「Inner snapshot」一行，照抄即可；
+漏抄或抄错由 `catalog_check.py --digest` 报 `inner_snapshot_not_carried`。
 
 绑定可选的 `time_role` 说明这一列承载哪种时间：`valid_from` / `valid_to`（拉链行的有效期起止）、
 `partition`（分区）、`event_time`（事件发生时间）、`record_time`（行写入时间）、`business_date`（所属业务日）。
@@ -445,12 +457,13 @@ relations:
 | `views` | 是 | 表的各种排法，每种一份；只有一种时写一份、不写 `fix` |
 | `views[].fix` | 否 | 读这一份之前必须固定（或分组）的列和值；各份固定的列相同、值不同 |
 | `views[].dimensions` | 否 | `[{column, concept?, ref?, relation?, level?, notes?}]`：这一列是哪个概念、它的哪个属性或标识、经哪条关系归属、第几级 |
-| `views[].additive_rows` | 否 | `[{name, column, values?, rest?, definition?, constraints?}]`：同一组里的行可以相加；`rest: true` 表示这一份里没有点名的行也在组里（成员随数据增减时用） |
-| `views[].other_rows` | 否 | `[{column, values, covers?, overlaps?, definition?, constraints?}]`：`covers` 写它是哪一组的合计，`overlaps` 写它和哪些行重复；`values` 里的 `null` 是该列为空的行（ROLLUP 合计） |
-| `measures` | 是 | `[{column, metric 或 unmapped, slice?, unit?, derivation?}]`：这一列装的指标，或没有对应指标的原因 |
+| `views[].additive_rows` | 否 | `[{name, column, values?, rest?, definition?, constraints?, rules?}]`：同一组里的行可以相加；`rest: true` 表示这一份里没有点名的行也在组里（成员随数据增减时用） |
+| `views[].other_rows` | 否 | `[{column, values, covers?, overlaps?, definition?, constraints?, rules?}]`：`covers` 写它是哪一组的合计，`overlaps` 写它和哪些行重复；`values` 里的 `null` 是该列为空的行（ROLLUP 合计） |
+| `measures` | 是 | `[{column, metric 或 unmapped, slice?, unit?, derivation?, rules?}]`：这一列装的指标，或没有对应指标的原因 |
+| `rules` | 否 | 整张报表承接的表语义规则，每条 `<库.表>#<规则编号>`；只管某几行或某一列的，写在那几行或那一列上 |
 
-只管某几行的过滤条件写在那几行的 `definition` / `constraints` 上，不写进指标。`slice` 只表示指标的一部分（更短的期间 `period`，更少的
-成员 `members: [{of, values}]`）；公式、过滤或系数不同的是另一个指标。
+只管某几行的过滤条件写在那几行的 `definition` / `constraints` 上，不写进指标；它承接的规则写在同一处的 `rules`。`slice` 只表示指标的一部分（更短的期间 `period`，更少的
+成员 `members: [{of, values}]`）；公式、过滤或系数不同的是另一个指标（见上文 `variant_of`）。
 
 ```yaml
 reports:
@@ -471,8 +484,10 @@ reports:
       - {column: q1_rate, unmapped: a ratio the catalog defines no metric for}
 ```
 
-读者：`check-sql` 检查加在一起的行（见下文），`context` 在指标下列出已经算好它的报表列，在表下写出可以相加的行的条件。页面、检索与
-探查问题还不读它；所以已有表现的汇总表先保留表现。
+读者：`check-sql` 检查加在一起的行（见下文），`context` 在指标下列出已经算好它的报表列，在表下写出可以相加的行的条件。只登记为报表、
+没有表现的表也能用：`search` 按列名、行名和它装的指标找到它（类型仍是 `table`），`query table` / `query column` 与 `context` 给出
+它的行和度量列（`concept` 为 `null`，`kind` 为 `report`，不给连接写法），`render` 多写一页 `reports.md`。数据核对（`catalog probes`）
+用 `report_rows` 核对点了名的行，用 `report_total` 核对 `covers` 写的合计。
 
 
 ## 起草：`catalog digest` 与 `catalog merge`

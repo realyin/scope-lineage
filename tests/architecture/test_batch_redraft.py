@@ -172,3 +172,31 @@ def test_a_previous_run_without_its_table_list_stops(tmp_path: Path) -> None:
     (prev / "tables.txt").unlink()
     code, out = _call(run, prev)
     assert code == 2 and out["stop"] == "previous_run"
+
+
+def _reports(root: Path, *reports: dict) -> None:
+    (root / "reports").mkdir(exist_ok=True)
+    (root / "reports" / "main.json").write_text(json.dumps({"reports": list(reports)}), encoding="utf-8")
+
+
+def test_a_table_known_only_as_a_report_is_kept_or_stripped_like_a_represented_one(tmp_path: Path) -> None:
+    run, prev = _run(tmp_path)
+    _reports(prev / "merged", {"table": UNMAPPED.upper()}, {"table": GONE})
+    code, out = _call(run, prev)
+    assert code == 0 and out["redraft"] == {CHANGED: "changed", NEW: "new"}
+    assert out["keep"] == [KEPT, UNMAPPED]
+    assert GONE in (run / "classify" / "tables.strip.txt").read_text(encoding="utf-8").split()
+
+
+def test_a_kept_report_changed_or_gone_is_reported(tmp_path: Path) -> None:
+    prev = _catalog(tmp_path / "prev", concept=CONCEPT, constraint=CONSTRAINT, reps=[])
+    now = _catalog(tmp_path / "now", concept=CONCEPT, constraint=CONSTRAINT, reps=[])
+    _reports(prev, {"table": KEPT, "refresh": "daily"}, {"table": NEW, "refresh": "daily"})
+    keep = tmp_path / "keep.txt"
+    keep.write_text(KEPT + "\n", encoding="utf-8")
+    for reports, what in (([{"table": KEPT, "refresh": "weekly"}], "kept_report_changed"), ([], "kept_report_missing")):
+        _reports(now, *reports)
+        r = subprocess.run([sys.executable, str(GUARD), str(prev), str(now), "--keep", str(keep)],
+                           capture_output=True, text=True)
+        assert r.returncode == 1
+        assert [(f["entry"], f["what"]) for f in json.loads(r.stdout)["findings"]] == [(KEPT, what)]

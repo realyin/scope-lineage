@@ -257,6 +257,44 @@ def status_text(obj: Mapping) -> str:
     return f"{status}（{obj['source']}）" if obj.get("source") else status
 
 
+def replaced(view: "CatalogView", obj: Mapping) -> dict:
+    """``{"replaced_by": {id, name}}`` for a deprecated object that names its successor."""
+    successor = view.replacement(obj)
+    return {"replaced_by": successor} if successor else {}
+
+
+def variant_refs(view: "CatalogView", metric: Mapping) -> dict:
+    """``variant_of``: the metric this one differs from; ``variants``: those that differ from
+    it. Each ``{id, name, difference}``; a key with nothing to say is left out."""
+    base = metric.get("variant_of")
+    names = {m["id"]: m.get("name") or m["id"] for m in view.metrics}
+    others = [m for m in view.metrics
+              if (m.get("variant_of") or {}).get("metric") == metric["id"] and m.get("status") != "deprecated"]
+    answer = {}
+    if base:
+        answer["variant_of"] = {
+            "id": base["metric"], "name": names.get(base["metric"], base["metric"]), "difference": base["difference"],
+        }
+    if others:
+        answer["variants"] = [{"id": m["id"], "name": names[m["id"]], "difference": m["variant_of"]["difference"]}
+                              for m in others]
+    return answer
+
+
+def variant_lines(entry: Mapping) -> list[str]:
+    base = entry.get("variant_of")
+    lines = [f"和 {base['name']}（{base['id']}）的差别：{base['difference']}"] if base else []
+    return lines + [f"另有口径不同的 {m['name']}（{m['id']}）：{m['difference']}" for m in entry.get("variants") or []]
+
+
+def replaced_text(entry: Mapping) -> Optional[str]:
+    """The one line that sends a reader on from a deprecated object, or None."""
+    successor = entry.get("replaced_by")
+    if successor:
+        return f"已废弃，改用 {successor['name']}（{successor['id']}）"
+    return "已废弃，没有登记替代者" if entry.get("status") == "deprecated" else None
+
+
 class CatalogView:
     """Read-only lookups over one built document."""
 
@@ -287,6 +325,12 @@ class CatalogView:
         self.metrics = list(document.get("metrics") or [])
         self.terms = list(document.get("terms") or [])
         self.representations = {r["table"]: r for r in document.get("representations") or []}
+        # a deprecated concept, attribute or metric -> the id that replaces it
+        self._replaced_by = {
+            obj["id"]: obj["replaced_by"]
+            for obj in (*self.concepts.values(), *(a for a, _ in self.attributes.values()), *self.metrics)
+            if obj.get("replaced_by")
+        }
         # tables whose rows mix levels, totals and special calculations, by db.table
         self.reports = {r["table"].lower(): r for r in document.get("reports") or []}
         # Table names ignore case: `build` writes them lower-case, a reader may not.
@@ -345,6 +389,22 @@ class CatalogView:
         return str(reference)
 
     # -------------------------------------------------------------- concepts
+
+    def replacement(self, obj: Mapping) -> Optional[dict]:
+        """``{id, name}`` of what a deprecated object ends up replaced by, or None: the end of
+        the chain, so a reader is never sent to another deprecated object that has a successor."""
+        ref = obj.get("replaced_by")
+        seen: set[str] = set()
+        while ref and ref not in seen:
+            seen.add(ref)
+            onward = self._replaced_by.get(ref)
+            if not onward:
+                break
+            ref = onward
+        if not ref:
+            return None
+        metric = next((m for m in self.metrics if m["id"] == ref), None)
+        return {"id": ref, "name": (metric or {}).get("name") or self.name(ref)}
 
     def representation(self, name) -> Optional[dict]:
         """The representation of a table however it is spelled: case, a catalog prefix."""

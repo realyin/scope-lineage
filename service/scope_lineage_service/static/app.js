@@ -8,6 +8,7 @@ import * as views from "./views.js";
 import { ask } from "./ask.js";
 import { dropGraphs } from "./map.js";
 import { attachSuggest, searchWords } from "./views/search.js";
+import { tableCount } from "./views/shared.js";
 
 // view name -> function(id, URLSearchParams) returning the nodes of <main>
 const ROUTES = {
@@ -96,7 +97,7 @@ async function drawCatalog() {
     catalogShown = false; // tried again on the next route
     return;
   }
-  const tables = index.counts && index.counts.representations;
+  const tables = tableCount(index.counts);
   const sub = document.getElementById("brand-sub");
   sub.textContent = tables ? `依据 ${tables} 张表整理` : "";
   drawNotice();

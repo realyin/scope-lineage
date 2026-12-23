@@ -130,6 +130,11 @@
         "status": {
           "$ref": "#/definitions/status"
         },
+        "replaced_by": {
+          "type": "string",
+          "pattern": "^concept:.+",
+          "description": "Of a deprecated object: the object of the same kind to use instead."
+        },
         "source": {
           "$ref": "#/definitions/source"
         },
@@ -275,6 +280,11 @@
         },
         "status": {
           "$ref": "#/definitions/status"
+        },
+        "replaced_by": {
+          "type": "string",
+          "pattern": "^attr:.+",
+          "description": "Of a deprecated object: the object of the same kind to use instead."
         },
         "source": {
           "$ref": "#/definitions/source"

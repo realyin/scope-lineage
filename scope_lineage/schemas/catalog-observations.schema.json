@@ -35,7 +35,7 @@
       "properties": {
         "probe": {
           "type": "string",
-          "pattern": "^(cv|ref|fan|grn|ovl|lkp|agr)_[0-9a-f]{12}$"
+          "pattern": "^(cv|ref|fan|grn|ovl|lkp|agr|rrw|rtl)_[0-9a-f]{12}$"
         },
         "kind": {
           "enum": [
@@ -45,7 +45,9 @@
             "grain",
             "overlap",
             "lookup",
-            "agreement"
+            "agreement",
+            "report_rows",
+            "report_total"
           ]
         },
         "about": {
@@ -327,6 +329,145 @@
                   "equal",
                   "differ"
                 ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "report_rows"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "type": "object",
+                "required": [
+                  "values",
+                  "complete"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "values": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "value",
+                        "cnt",
+                        "repeated"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "value": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "cnt": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "repeated": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  },
+                  "complete": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "report_total"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "type": "object",
+                "required": [
+                  "compared",
+                  "total_only",
+                  "members_only",
+                  "total_repeated",
+                  "measures"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "compared": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "total_only": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "members_only": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "total_repeated": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "measures": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "column",
+                        "both_null",
+                        "one_null",
+                        "equal",
+                        "rounding",
+                        "differ"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "column": {
+                          "type": "string"
+                        },
+                        "both_null": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "one_null": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "equal": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "rounding": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "differ": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  }
+                }
               }
             }
           }

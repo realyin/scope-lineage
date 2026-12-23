@@ -112,7 +112,7 @@ def search(
     concepts = list(concepts) if concepts else None
     result = search_catalog(document, text, semantics, kinds=kinds, limit=limit, tables=tables,
                             concepts=concepts)
-    return CatalogAnswer(result, 0 if result["hits"] else 1, render_search_text)
+    return CatalogAnswer(result, 0 if result["hits"] or result.get("deprecated") else 1, render_search_text)
 
 
 def query(document: dict, kind: str, term: str) -> CatalogAnswer:

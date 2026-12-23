@@ -10,8 +10,8 @@ import {
   slotMarks, summaryValue, value,
 } from "../views.js";
 import {
-  RULE_KIND_WORDS, TABLE_KIND_WORDS, TIME_WORDS, clamped, copyable, crumbs, detailActions, domainsById,
-  factCard, lastSegment, railCard, statusBadge, tableName, tableNameMap, tabs, techCard,
+  RULE_KIND_WORDS, TABLE_KIND_WORDS, clamped, copyable, crumbs, detailActions, domainsById,
+  factCard, lastSegment, railCard, statusBadge, tableName, tableNameMap, tabs, techCard, timeWord,
 } from "./shared.js";
 import { checkWhenText, grainCheckText, joinCheckLines, valuesCheckText } from "../checks.js";
 
@@ -28,9 +28,10 @@ const SOURCE_NOTE = "源表：这份语料里没有解析到写入它的任务�
 /**
  * The columns of the 列 tab: the catalog's bound columns in their order, each with its
  * table-semantics column, then the columns only the document has. ``kind`` is bound,
- * unbound (unmapped, or not in the catalog) or technical.
+ * unbound (unmapped, or not in the catalog) or technical. A report's columns that no
+ * representation binds carry what the report says of them (``reported``).
  */
-export function mergedColumns(catalogColumns, semanticsColumns) {
+export function mergedColumns(catalogColumns, semanticsColumns, report, timeColumns) {
   const semantics = new Map((semanticsColumns || []).map((c) => [c.column, c]));
   const out = (catalogColumns || []).map((c) => ({ name: c.column, catalog: c, semantics: semantics.get(c.column) || null,
     kind: c.to === "technical" ? "technical" : BOUND.has(c.to) ? "bound" : "unbound" }));
@@ -39,7 +40,29 @@ export function mergedColumns(catalogColumns, semanticsColumns) {
     if (seen.has(c.column)) continue;
     out.push({ name: c.column, catalog: null, semantics: c, kind: c.category === "technical" ? "technical" : "unbound" });
   }
+  for (const [name, [reported, kind]] of reportColumnTexts(report, timeColumns)) {
+    const at = out.find((c) => c.name.toLowerCase() === name.toLowerCase());
+    if (!at) out.push({ name, catalog: null, semantics: null, kind, reported });
+    else if (!at.catalog) Object.assign(at, { reported, kind });
+  }
   return out;
+}
+
+/** ``{column: [what a report says of it, its kind]}``: the period, the pinned columns, the
+ * dimensions and the measures; one mapped to a concept or a metric is bound. */
+export function reportColumnTexts(report, timeColumns) {
+  const says = new Map();
+  if (!report) return says;
+  for (const c of timeColumns || []) says.set(c.column, ["报表的期次", "unbound"]);
+  for (const view of report.views) {
+    for (const column of Object.keys(view.fix || {})) says.set(column, ["报表视角：要先固定成一个值", "unbound"]);
+    for (const d of view.dimensions) says.set(d.column, [`报表维度${d.concept ? ` · ${d.concept.name}` : ""}`, d.concept ? "bound" : "unbound"]);
+    for (const row of [...view.additive_rows, ...view.other_rows]) {
+      if (!says.has(row.column)) says.set(row.column, ["报表的行：混着明细和合计", "unbound"]);
+    }
+  }
+  for (const m of report.measures) says.set(m.column, [`报表度量 · ${m.metric ? m.metric.name : "没有对应的指标"}`, m.metric ? "bound" : "unbound"]);
+  return says;
 }
 
 /** The positions of the merged columns a filter keeps: in ``kind`` (all keeps every one)
@@ -50,7 +73,7 @@ export function keptColumns(columns, needle, kind, units) {
   columns.forEach((c, index) => {
     if (kind && kind !== "all" && c.kind !== kind) return;
     if (wanted) {
-      const hay = [c.name, c.catalog ? columnHaystack(c.catalog, units ? units.get(c.name) : null) : "",
+      const hay = [c.name, c.reported || "", c.catalog ? columnHaystack(c.catalog, units ? units.get(c.name) : null) : "",
         c.semantics ? [c.semantics.meaning, c.semantics.derivation].filter(Boolean).join("\n") : ""].join("\n").toLowerCase();
       if (!hay.includes(wanted)) return;
     }
@@ -102,7 +125,7 @@ function columnsTab(table, columns, units, marks) {
         c.catalog && c.catalog.derivation ? h("div", { class: "muted small" }, `口径：${c.catalog.derivation}`) : null,
         ((c.catalog && c.catalog.observed && c.catalog.observed.code_values) || []).map((s) => h("div", { class: "muted small" },
           `数据核对取值：${valuesCheckText(s)}（${checkWhenText(s)}）`))),
-      h("td", { class: COLUMN_CLASSES[2] }, boundTo(c.catalog, unit),
+      h("td", { class: COLUMN_CLASSES[2] }, c.reported || boundTo(c.catalog, unit),
         c.catalog && c.catalog.evidence && c.catalog.evidence.expression
           ? h("div", { class: "lineage mono small", title: c.catalog.evidence.expression }, `血缘 ${c.catalog.evidence.expression}`) : null),
       h("td", { class: COLUMN_CLASSES[3] }, button));
@@ -121,7 +144,7 @@ function columnsTab(table, columns, units, marks) {
       button.textContent = "收起";
       button.setAttribute("aria-expanded", "true");
       if (!c.catalog) {
-        cell.replaceChildren(semanticsDetail(c.semantics));
+        cell.replaceChildren(semanticsDetail(c.semantics || {}));
         return;
       }
       try {
@@ -248,6 +271,27 @@ function tall(nodes) {
   return [box, button];
 }
 
+const rowText = (value) => (value === null ? "（空）" : `「${value}」`);
+
+/** How a report's rows may be added up, one card a layout, then what each measure column is. */
+export function reportCards(report) {
+  const layouts = report.views.map((view) => {
+    const fixed = Object.entries(view.fix || {}).map(([c, v]) => `${c} = ${v === null ? "NULL" : `'${v}'`}`).join("、");
+    const lines = [
+      ...view.additive_rows.map((g) => h("li", {}, `可以相加「${g.name}」：`, h("code", {}, g.condition || `${g.column} 的全部行`))),
+      ...view.other_rows.map((o) => h("li", {}, `不要和别的行相加：${o.column} 为 ${o.values.map(rowText).join("、")}`
+        + (o.covers ? `（是「${o.covers}」的合计）` : "") + (o.overlaps ? `（与 ${o.overlaps.map(rowText).join("、")} 重复）` : ""))),
+    ];
+    return factCard(`哪些行可以相加${view.name ? `：${view.name}` : ""}`, [
+      fixed ? h("p", {}, "先固定 ", h("code", {}, fixed)) : null,
+      h("ul", { class: "plain" }, lines)], "warn");
+  });
+  const measures = report.measures.map((m) => h("li", {}, h("code", {}, m.column), " ",
+    m.metric ? m.metric.name : `没有对应的指标（${m.unmapped || "未说明"}）`,
+    m.slice && m.slice.period ? `，${m.slice.period}` : "", m.unit ? `，单位 ${m.unit}` : ""));
+  return h("div", { class: "section" }, layouts, factCard(`度量列（${measures.length}）`, h("ul", { class: "plain" }, measures)));
+}
+
 function overviewTab(match, entry, doc, marks) {
   const summary = (doc && doc.summary) || {};
   const grain = entry ? entry.grain : null;
@@ -278,6 +322,7 @@ function overviewTab(match, entry, doc, marks) {
   ].filter(([, v]) => v);
   return [
     h("div", { class: "facts" }, facts),
+    match && match.report ? reportCards(match.report) : null,
     paired.length ? h("div", { class: "facts section" }, paired) : null,
     summary.watch !== undefined ? h("div", { class: "section" }, factCard(`取数时注意${countOf(summary.watch)}`, tall(summaryValue("watch", summary.watch, marks)), "warn")) : null,
     scope.length ? h("div", { class: "section" }, factCard("包含哪些记录", h("ul", { class: "plain" }, scope))) : null,
@@ -346,11 +391,13 @@ export async function table(name, params) {
     domainsById(),
   ]);
   const found = (query.matches || [])[0] || null;
-  const dictionary = found && !found.concept && (found.code_sets || []).length ? found : null;
-  const match = found && found.concept ? found : null;
+  const dictionary = found && !found.concept && found.kind !== "report" && (found.code_sets || []).length ? found : null;
+  // a table registered as a report may carry no concept: it is in the catalog all the same
+  const match = found && (found.concept || found.kind === "report") ? found : null;
   const [pack, units] = match ? await Promise.all([
     answer("/api/context", { table: match.table, brief: "true" }, { notFoundOk: true }).catch(() => ({ tables: [] })),
-    answer("/api/units", { table: match.table }, { notFoundOk: true }).catch(() => null),
+    // a table that is only a report has its units on its measure columns
+    match.concept ? answer("/api/units", { table: match.table }, { notFoundOk: true }).catch(() => null) : null,
   ]) : [{ tables: [] }, null];
   const entry = match ? (pack.tables || [])[0] || null : null;
   // a catalog table's pack says whether it has a document; any other table has to ask
@@ -372,7 +419,7 @@ export async function table(name, params) {
   ]);
   const marks = pageMarks(semantics);
   const unitMap = new Map(((units && units.columns) || []).map((u) => [u.column, u]));
-  const columns = mergedColumns(match ? match.columns : [], doc ? doc.columns : []);
+  const columns = mergedColumns((match && match.columns) || [], doc ? doc.columns : [], match && match.report, match && match.time_columns);
   const open = board ? board.total : 0;
   const constraints = [...((entry && entry.constraints) || [])];
   for (const rule of (match && match.constraints) || []) {
@@ -400,7 +447,8 @@ export async function table(name, params) {
       warn: Boolean(open), render: () => questionsTab(doc, marks, board, physical) },
   ].filter(Boolean), params.get("tab"));
   const note = !found ? "这张表还没进目录：下面只有表语义文档里写的内容，没有绑定、关联和目录规则。"
-    : dictionary ? "这是一张码值表：它存放码值和含义，不承载业务概念。" : null;
+    : dictionary ? "这是一张码值表：它存放码值和含义，不承载业务概念。"
+      : match.report ? "这是一张报表：行里混着明细、合计和专算行，不能直接求和。先看「哪些行可以相加」。" : null;
   return [h("div", { class: "v2" }, h("div", { class: "detail" },
     h("div", {},
       crumbs(h("a", { href: "#/tables" }, "数据表"), concept ? h("a", { href: href("concept", concept.id) }, concept.name) : null,
@@ -409,7 +457,7 @@ export async function table(name, params) {
         h("h1", {}, title),
         h("div", { class: "badges" },
           match && match.kind ? h("span", { class: "kind-tag" }, TABLE_KIND_WORDS[match.kind] || match.kind) : null,
-          match && match.time ? h("span", { class: "kind-tag" }, TIME_WORDS[match.time] || match.time) : null,
+          match && match.time ? h("span", { class: "kind-tag" }, timeWord(match.kind, match.time)) : null,
           match && match.table_status === "deprecated" ? statusBadge("deprecated") : match ? statusBadge(match.status) : null,
           open ? h("span", { class: "badge warn" }, `${open} 个待确认`) : null,
           !found ? h("span", { class: "badge warn" }, "未进目录") : null),
@@ -423,7 +471,7 @@ export async function table(name, params) {
       railCard("基本信息", h("dl", { class: "kv" }, [
         concept ? [h("dt", {}, "承载概念"), h("dd", {}, chip)] : null,
         match && match.kind ? [h("dt", {}, "表的种类"), h("dd", {}, TABLE_KIND_WORDS[match.kind] || match.kind)] : null,
-        match && match.time ? [h("dt", {}, "时间形态"), h("dd", {}, TIME_WORDS[match.time] || match.time)] : null,
+        match && match.time ? [h("dt", {}, "时间形态"), h("dd", {}, timeWord(match.kind, match.time))] : null,
         match && match.refresh ? [h("dt", {}, "更新"), h("dd", {}, REFRESH_WORDS[match.refresh] || match.refresh)] : null,
         columns.length ? [h("dt", {}, "列数"), h("dd", {}, String(columns.length))] : null,
         match && match.table_status ? [h("dt", {}, "表状态"), h("dd", {}, match.table_status === "deprecated" ? "已停用" : "在用")] : null,

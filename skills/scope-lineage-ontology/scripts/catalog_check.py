@@ -61,10 +61,16 @@ these kinds of omission:
                                      event and the named one an entity or a role). Such columns naming no concept are listed after
                                      the findings for a look and do not count;
   unabsorbed_rule                    (with ``--digest``) a filter, dedup or derive rule of a
-                                     table in ``digest.json`` that no constraint names in its
+                                     table in ``digest.json`` that no constraint and no report (nor
+                                     one of its row groups or measures) names in its
                                      ``rules`` (``db.table#rN``) and that ``catalog_changes.md``
                                      (``--changes``) does not name either -- each such rule wants
                                      a constraint or a line ``db.table#rN skip: <reason>``;
+  inner_snapshot_not_carried         (with ``--digest``; cleared by ``<db.table> snapshot skip: …``)
+                                     the digest has an ``inner_snapshot`` for a table and its
+                                     representation has another column or ``copies``, or none
+                                     (``one`` may be left out): ``check-sql`` then lets a sum
+                                     over every copy pass, or warns about a right one;
   measure_repeats_within_grain       (with ``--digest``) an ``additive`` measure attribute bound
                                      to a column whose digest ``joined_in`` names a JOIN whose
                                      keys do not cover that table's grain (a grain column is not
@@ -116,6 +122,20 @@ these kinds of omission:
                                      is in the ``spellings`` of another identifier X (a spelling
                                      with a ``table`` counts only on that table) and not in Y's.
 
+  report_row_concept                 (cleared by ``<concept id> summary skip: …``) a concept all of
+                                     whose tables are summaries or registered reports, and that
+                                     nothing else in the catalog refers to: no foreign identifier,
+                                     relation, participant or role. Probably a report's row drafted
+                                     as a business object;
+  metrics_differ_unsaid              (cleared by ``<metric id> variant skip: …`` on all but one)
+                                     metrics on one concept with the same measure and aggregation
+                                     (or both counting it), not joined by ``variant_of``: a reader
+                                     cannot tell which one is asked for;
+  report_column_left_out             (with ``--digest``; cleared by ``<db.table.column> report
+                                     skip: …``) columns of a table that is registered as a report
+                                     only, which the report names nowhere: with no representation
+                                     nothing else in the catalog says what they hold.
+
 With ``--profile-digest`` (``digest/profile-digest.json``, written by ``catalog digest
 --table-profiles``):
 
@@ -162,6 +182,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import change_ledger  # noqa: E402
+import report_check  # noqa: E402
 
 CODE_SUFFIXES = ("_cd", "_code", "_id", "_no", "_key")
 POINTER_SUFFIXES = ("_cd", "_id", "_no", "_code")
@@ -214,8 +235,10 @@ def check(
     findings += _carrier_findings(ontology, concepts, changes)
     findings += _metric_findings(ontology)
     findings += _metric_evidence_findings(ontology)
+    findings += report_check.findings(ontology, digest, changes)
     if digest is not None:
         findings += _rule_findings(ontology, digest, changes)
+        findings += _inner_snapshot_findings(ontology, digest, changes)
         findings += _repeat_findings(ontology, digest, changes)
     return findings
 
@@ -751,8 +774,9 @@ def _spelling_findings(ontology: dict, changes: str) -> list[str]:
 
 
 def _rule_findings(ontology: dict, digest: dict, changes: str) -> list[str]:
-    """``unabsorbed_rule``: a digest rule no constraint carries and no skip line names."""
+    """``unabsorbed_rule``: a digest rule neither a constraint nor a report carries and no skip line names."""
     carried = {ref.lower() for c in ontology.get("constraints") or [] for ref in c.get("rules") or []}
+    carried |= report_check.rules_carried(ontology)
     named = {m.lower() for m in re.findall(r"([\w.]+#r\d+)`?\s+skip", changes)}
     findings = []
     for table in digest.get("tables") or []:
@@ -762,9 +786,33 @@ def _rule_findings(ontology: dict, digest: dict, changes: str) -> list[str]:
             ref = f"{table['table']}#{rule['id']}"
             if ref.lower() not in carried and ref.lower() not in named:
                 findings.append(
-                    f"unabsorbed_rule  {ref} {rule['kind']}：{rule.get('text', '')} —— 没有约束的 rules 引用它，"
+                    f"unabsorbed_rule  {ref} {rule['kind']}：{rule.get('text', '')} —— 没有约束或报表的 rules 引用它，"
                     f"catalog_changes.md 也没写 skip 理由"
                 )
+    return findings
+
+
+def _inner_snapshot_findings(ontology: dict, digest: dict, changes: str) -> list[str]:
+    """``inner_snapshot_not_carried``: copies inside a partition the digest names and the
+    table's representation does not, or not the same way."""
+    held = {r["table"].lower(): r.get("inner_snapshot") for r in ontology.get("representations") or []}
+    skipped = {m.lower() for m in re.findall(r"([\w.]+)`?\s+snapshot\s+skip", changes)}
+    findings = []
+    for table in digest.get("tables") or []:
+        name, said = str(table.get("table") or "").lower(), table.get("inner_snapshot")
+        if not said or name not in held or name in skipped:
+            continue
+        has = held[name]
+        if said["copies"] == "one" and not has:
+            continue  # nothing is judged by a single copy: leaving it out loses nothing
+        if has and (has["column"].lower(), has["copies"]) == (said["column"].lower(), said["copies"]):
+            continue
+        now = f"写的是 {has['column']} / {has['copies']}" if has else "没有写"
+        findings.append(
+            f"inner_snapshot_not_carried  {name}：digest 写着分区内快照列（column {said['column']}，"
+            f"copies {said['copies']}），表现的 inner_snapshot {now}——照 digest 抄，或在 catalog_changes.md"
+            f" 写一行 `{name} snapshot skip: <理由>`"
+        )
     return findings
 
 

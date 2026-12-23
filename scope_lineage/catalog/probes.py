@@ -23,7 +23,9 @@ data can check:
   keys);
 - ``agreement`` -- whether two columns bound to one attribute of one instance hold the same
   value, joined on the instance's identifier (``rows, both_null, one_null, equal,
-  differ``).
+  differ``);
+- ``report_rows``, ``report_total`` -- which rows a report holds, and whether its totals are
+  the sums the catalog says (``report_probes``).
 
 ``unique`` constraints are listed in ``skipped`` only: their key is the identifier a grain
 probe already reads alone, an identifier no probe reads alone, or none a query can read.
@@ -71,7 +73,8 @@ from dataclasses import dataclass
 from .index import Index, binding_carries, named_by
 
 PROBES_FORMAT = "catalog-probes/1"
-KINDS = ("code_values", "reference", "fanout", "grain", "overlap", "lookup", "agreement")
+KINDS = ("code_values", "reference", "fanout", "grain", "overlap", "lookup", "agreement",
+         "report_rows", "report_total")
 SKIPPED_ONLY = ("unique",)  # listed in skipped, never generated
 # the attribute categories an agreement probe can warn on (validation's _disagree): the
 # others are compared and recorded, never judged
@@ -88,9 +91,10 @@ COLUMNS = {
     "overlap": _MATCH,
     "lookup": _MATCH,
     "agreement": ("rows", "both_null", "one_null", "equal", "differ"),
-}
+}  # the columns of a report's kinds are ``report_probes``' to say
 _PREFIX = {"code_values": "cv", "reference": "ref", "fanout": "fan", "grain": "grn",
-           "overlap": "ovl", "lookup": "lkp", "agreement": "agr"}
+           "overlap": "ovl", "lookup": "lkp", "agreement": "agr",
+           "report_rows": "rrw", "report_total": "rtl"}
 _ONE = {"1", "0..1"}
 _KEY_BINDINGS = ("identifier", "foreign_identifier")
 _REFERENCE_TIERS = ("core_in_grain", "in_grain", "core", "any")
@@ -132,6 +136,19 @@ HOW_TO_READ = {
         "same day; equal / differ: both values non-null and equal (text as written, numbers by "
         "value) or not; both_null / one_null: NULL on both sides or on one. Fill every date "
         "placeholder with the same day. Run on {engine}."),
+    "report_rows": (
+        "One row per value the row column holds in the period read, with the view's columns "
+        "pinned; NULL is a row of its own. repeated: how many combinations of the view's other "
+        "columns (about.with) hold the value on more than one row. 51 rows back means the list "
+        "is not complete. Run on {engine}."),
+    "report_total": (
+        "compared: the combinations of the view's other columns (about.with; one when there is "
+        "none) holding the total row once and at least one row of the group it covers; "
+        "total_only / members_only / total_repeated: the total without the group, the group "
+        "without the total, the total more than once -- not compared. m<n>_*: the n-th of "
+        "about.measures, the total against the sum of the group (NULL figures left out): "
+        "both_null / one_null, equal, rounding (no further apart than rounding each figure can "
+        "make) or differ. Run on {engine}."),
 }
 # added to the how_to_read of a probe whose identifier is unique only per another (``per``)
 PER_HOW_TO_READ = (
@@ -188,6 +205,7 @@ class _View:
         index.bindings = [b for r in self.representations for b in r.get("bindings") or []]
         self.index = index
         self.relations = list(document.get("relations") or [])
+        self.reports = list(document.get("reports") or [])
         self._named: dict[str, set[str]] = {}
         self._carried: dict[tuple[str, str], list[dict]] = {}
         self._spellings: dict[str, set[str]] | None = None
@@ -369,7 +387,10 @@ def plan(document: Mapping) -> tuple[list[Target], list[dict]]:
     # one table pair after another: each pair can be run as one batch
     targets += sorted(agreements, key=lambda t: (t.about["table"], t.about["against"]["table"]))
     skipped += _unique_constraints(view) + _same_names(document)
-    return targets, skipped
+    from . import report_probes  # it reads this module's rules for names, types and literals
+
+    of_reports, not_checked = report_probes.plan(document)
+    return targets + of_reports, skipped + not_checked
 
 
 def _candidate(view: _View, kind: str, binding: dict) -> bool:
@@ -446,6 +467,10 @@ def resolve(document: Mapping, kind: str, about: Mapping, view: _View | None = N
     generated today -- or the reason it resolves to nothing. An observation is current
     exactly when this returns its ``about`` unchanged. ``view`` is ``document`` already read
     (one per batch)."""
+    from . import report_probes
+
+    if kind in report_probes.REPORT_KINDS:
+        return report_probes.resolve(document, kind, about)
     view = view or _View(document)
     table = about.get("table")
     representation = next((r for r in _active(view.representations) if r["table"] == table), None)
@@ -820,6 +845,8 @@ class Probe:
     sql: str
     partitions: list[dict]
     reads_all: list[dict]
+    columns: tuple[str, ...]
+    skips: tuple[dict, ...] = ()  # parts of the target the query leaves out
 
     def item(self) -> dict:
         kind = self.target.kind
@@ -829,7 +856,7 @@ class Probe:
             "about": self.target.about,
             "sql": self.sql,
             "engine": ENGINE,
-            "columns": list(COLUMNS[kind]),
+            "columns": list(self.columns),
             "partitions": self.partitions,
             "reads_all": self.reads_all,
             "how_to_read": HOW_TO_READ[kind].format(engine=ENGINE)
@@ -868,11 +895,17 @@ def render(target: Target, facts: Mapping[str, TableFacts], dates: Mapping[str, 
     """The probe's SQL over ``facts`` (bare ``db.table`` -> ``TableFacts``), or the reason
     there is none. ``dates`` maps each date partition column to its placeholder name
     (``dt`` -> ``dt`` writes ``dt = '${dt}'``); ``prefix`` goes before every table name."""
+    from . import report_probes
+
+    of_report = target.kind in report_probes.REPORT_KINDS
     try:
         partitions, reads_all, filters = [], [], {}
         through = read_through(target.kind, target.about)
         for table in tables_read(target.kind, target.about):
             dated, whole = _read(table, facts, dates)
+            if of_report:
+                report_probes.one_period(target.about, dated, whole)
+                whole = []  # the others are pinned by the view
             op = "<=" if table in through else "="
             filters[table] = [f"{c} {op} '${{{dates[c]}}}'" for c in dated]
             partitions += [{"table": table, "column": c, "want": f"${{{dates[c]}}}",
@@ -884,10 +917,15 @@ def render(target: Target, facts: Mapping[str, TableFacts], dates: Mapping[str, 
             return f" WHERE {' AND '.join(conditions)}" if conditions else ""
 
         whole = {t: [r["column"] for r in reads_all if r["table"] == t] for t in filters}
-        sql = _SQL[target.kind](target.about, facts, _Read(where, whole), prefix)
+        read = _Read(where, whole)
+        if of_report:
+            sql, columns, skips = report_probes.sql(target.kind, target.about, facts, read, prefix)
+        else:
+            sql, columns, skips = _SQL[target.kind](target.about, facts, read, prefix), \
+                COLUMNS[target.kind], []
     except _Skip as skip:
         return skip.reason
-    return Probe(target, sql, partitions, reads_all)
+    return Probe(target, sql, partitions, reads_all, columns, tuple(skips))
 
 
 @dataclass(frozen=True)
@@ -1211,6 +1249,7 @@ def generate(
             skips.append(_skip(target.kind, target.about, found))
         else:
             probes.append(found)
+            skips += [s for s in found.skips if s not in skips]
     return probes, skips
 
 

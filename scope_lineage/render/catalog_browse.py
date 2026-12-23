@@ -58,6 +58,7 @@ from .catalog_pages import ANSWERING_USES, STRUCTURE_ONLY, USE_FIRST_HEADING, us
 from .catalog_query import find_concepts
 from .catalog_units import material_documents
 from .catalog_view import REPRESENTATION_KINDS, CatalogView, catalog_table_name, realises
+from .report_context import report_columns
 
 __all__ = [
     "BOARD_PAGE_STATUSES",
@@ -688,7 +689,7 @@ def table_semantics(
         "doc_format": SEMANTICS_FORMAT,
         "query": {"table": table},
         "table": name,
-        "in_catalog": rep is not None,
+        "in_catalog": rep is not None or view.report(table) is not None,
         "document": dict(found) if found else None,
     }
 
@@ -724,7 +725,7 @@ def table_units(
         "doc_format": UNITS_FORMAT,
         "query": {"table": table},
         "table": rep["table"] if rep else catalog_table_name(str(table).strip()),
-        "in_catalog": rep is not None,
+        "in_catalog": rep is not None or view.report(table) is not None,
         "checked": semantics is not None,
         "columns": columns,
     }
@@ -816,6 +817,8 @@ def _semantics_items(view: CatalogView, semantics, states: Optional[Mapping] = N
     for key, document in sorted(_documents(semantics).items()):
         rep = view.representation(key)
         bound = {b["column"].casefold() for b in (rep or {}).get("bindings") or []}
+        report = view.report(key)
+        bound |= set(report_columns(report)) if report else set()
         table = rep["table"] if rep else str(document.get("table") or key)
         concept = _ref(view, rep["concept"]) if rep else None
         for question in (document.get("summary") or {}).get("questions") or []:
@@ -833,7 +836,7 @@ def _semantics_items(view: CatalogView, semantics, states: Optional[Mapping] = N
                 "columns": [{"column": c, "bound": c.casefold() in bound} for c in columns],
                 "concept": concept,
                 "concepts": [concept] if concept else [],
-                "in_catalog": rep is not None,
+                "in_catalog": rep is not None or report is not None,
             }
             found.append(mark_question(item, question, states.get((key, str(question.get("id"))))))
     return found

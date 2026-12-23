@@ -95,9 +95,27 @@ from .catalog_joins import (
 from .catalog_query import find_concepts, find_metrics, reader_index
 from .catalog_scopes import constraint_tables
 from .catalog_units import SUPPORTED, UNJUDGED, material_documents, unit_support
-from .catalog_view import CatalogView, catalog_table_name, realises
+from .catalog_view import (
+    CatalogView,
+    catalog_table_name,
+    realises,
+    replaced,
+    replaced_text,
+    variant_lines,
+    variant_refs,
+)
 from .date_shapes import semantic_date_shape
-from .report_context import metric_report_lines, metric_reports, report_entry, report_lines
+from .report_context import (
+    column_report_lines,
+    metric_report_lines,
+    metric_reports,
+    report_column,
+    report_columns,
+    report_entry,
+    report_head_lines,
+    report_lines,
+    report_only,
+)
 
 __all__ = [
     "CONTEXT_FORMAT",
@@ -184,15 +202,23 @@ def context_pack(
     for term in pack["query"]["tables"]:
         rep = view.representation(term)
         if rep is None:
-            pack["missing"].append({"kind": "table", "term": term})
+            report = view.report(term)
+            if report is None:
+                pack["missing"].append({"kind": "table", "term": term})
+                continue
+            pack["tables"].append(_report_table(
+                view, report, documents.get(report["table"]),
+                brief=brief, focus=focused.get(report["table"]), states=states,
+            ))
             continue
         pack["tables"].append(_table(
             view, rep, documents.get(rep["table"].lower()),
             brief=brief, focus=focused.get(rep["table"].lower()), states=states,
         ))
     found = list({entry["table"]: entry for entry in pack["tables"]})
-    if len(found) > 1:
-        reps = [view.representation(table) for table in found]
+    # a report is not joined row by row: no link is worked out for it
+    reps = [rep for rep in map(view.representation, found) if rep is not None]
+    if len(reps) > 1:
         pack["links"] = [
             _link(view, a, b) for i, a in enumerate(reps) for b in reps[i + 1:]
         ]
@@ -268,7 +294,8 @@ def _table_columns(
             add(f"{tables[0]}.{name}")
         return found, unplaced
     reps = list({
-        rep["table"]: rep for rep in (view.representation(t) for t in tables) if rep is not None
+        rep["table"]: rep for rep in (view.representation(t) or view.report(t) for t in tables)
+        if rep is not None
     }.values())
     tried = [rep["table"] for rep in reps]
     for name in names:
@@ -321,19 +348,24 @@ def _spelled_columns(columns: list, table_columns: list, has_tables: bool) -> tu
 def _nearest_columns(view: CatalogView, documents: Mapping, term: str) -> list[str]:
     """Up to three columns of the term's table whose names look closest, else []."""
     table, _, column = str(term).rpartition(".")
-    rep = view.representation(table) if table else None
+    rep = (view.representation(table) or view.report(table)) if table else None
     if rep is None or not column:
         return []
-    names = {b["column"] for b in rep["bindings"]} | {
+    names = set(_catalog_columns(rep)) | {
         str(c.get("column")) for c in (documents.get(rep["table"].lower()) or {}).get("columns") or []
         if c.get("column")}
     return difflib.get_close_matches(column, sorted(names), n=3, cutoff=0.6)
 
 
+def _catalog_columns(rep: Mapping) -> list[str]:
+    """The columns the catalog names on a table: a representation's, or a report's."""
+    return [b["column"] for b in rep["bindings"]] if "bindings" in rep else list(report_columns(rep).values())
+
+
 def _has_column(rep: Mapping, document: Optional[Mapping], column: str) -> bool:
     """Whether the catalog binds the column on the table or its semantics document has it."""
     folded = column.casefold()
-    return any(b["column"].casefold() == folded for b in rep["bindings"]) or any(
+    return any(name.casefold() == folded for name in _catalog_columns(rep)) or any(
         str(c.get("column", "")).casefold() == folded for c in (document or {}).get("columns") or []
     )
 
@@ -376,8 +408,10 @@ def _concept(
 ) -> dict:
     """A concept's entry; reached through the metric ``via``, that metric comes first."""
     concept_id = concept["id"]
-    metrics = view.metrics_on(concept_id)
+    retired = [m for m in view.metrics_on(concept_id) if m.get("status") == "deprecated"]
+    metrics = [m for m in view.metrics_on(concept_id) if m not in retired]
     if via is not None:
+        retired = [m for m in retired if m["id"] != via["id"]]
         metrics = [via] + [m for m in metrics if m["id"] != via["id"]]
     answer = {
         "id": concept_id,
@@ -395,6 +429,12 @@ def _concept(
     }
     if via is not None:
         answer["via_metric"] = _metric_ref(via)
+    if concept.get("status") == "deprecated":
+        answer.update({"status": "deprecated", **replaced(view, concept)})
+    if retired:
+        answer["deprecated_metrics"] = [
+            {**_metric_ref(m), "status": "deprecated", **replaced(view, m)} for m in retired
+        ]
     if concept.get("notes"):
         answer["notes"] = concept["notes"]
     return answer
@@ -548,6 +588,8 @@ def _metric(view: CatalogView, metric: Mapping, material: Optional[Mapping] = No
     reports = metric_reports(view, metric["id"])
     if reports:
         answer["reports"] = reports
+    answer.update(replaced(view, metric))
+    answer.update(variant_refs(view, metric))
     answer["dimensions"] = [_ref(view, d) for d in metric.get("dimensions") or []]
     answer["constraints"] = [
         {"id": c, "expression": (by_id.get(c) or {}).get("expression")}
@@ -914,6 +956,7 @@ def _table(
         answer["constraints_unrelated_derivations"] = formulas
     answer["metrics"] = [
         {"id": m["id"], "name": m["name"]} for m in view.metrics_on(concept_id)
+        if m.get("status") != "deprecated"
     ]
     conflicts = view.rep_evidence(rep["table"]).get("conflicts")
     if conflicts:
@@ -940,6 +983,31 @@ def _table(
     answer["semantics"] = _semantics(
         document, brief=brief, focus=focus, states=_table_states(states, rep["table"])
     )
+    return answer
+
+
+def _report_table(
+    view: CatalogView,
+    report: Mapping,
+    document: Optional[Mapping],
+    *,
+    brief: bool,
+    focus: Optional[list[str]],
+    states: Optional[Mapping],
+) -> dict:
+    """``_table`` for a table the catalog knows only as a report."""
+    table = report["table"]
+    answer = {
+        **report_only(report),
+        "joins": [],
+        **report_entry(view, table),
+        "constraints": [],
+        "metrics": [],
+        "upstream": _upstream(view, report, document, brief=brief),
+    }
+    if not view.lineage_checked():
+        answer["lineage"] = False
+    answer["semantics"] = _semantics(document, brief=brief, focus=focus, states=_table_states(states, table))
     return answer
 
 
@@ -981,7 +1049,7 @@ def _upstream(
     index = reader_index(view)
     found = []
     for key, entry in entries.items():
-        entry["in_catalog"] = view.representation(key) is not None
+        entry["in_catalog"] = view.representation(key) is not None or view.report(key) is not None
         others = [t for t in index.get(key, []) if t != rep["table"]]
         if others:
             entry["also_read_by"] = others
@@ -1401,9 +1469,10 @@ def _column(
         ),
         None,
     )
-    if binding is None and described is None:
+    reported = report_column(view, table, column_name)
+    if binding is None and described is None and reported is None:
         return None
-    name = (binding or described)["column"]
+    name = (binding or described or reported)["column"]
     summary = (document or {}).get("summary") or {}
     tag = f"column:{name}".casefold()
     own = _table_states(states, table)
@@ -1411,6 +1480,7 @@ def _column(
         "table": table,
         "column": name,
         "catalog": _binding(view, table, binding, material) if binding else None,
+        **({"report": reported} if reported else {}),
         "semantics": _mark_column(_described(described), own, described.get("column"))
         if described else None,
         "watch": [
@@ -1615,6 +1685,9 @@ def _missing_why(item: Mapping) -> str:
 
 def _concept_text(concept: Mapping) -> list[str]:
     lines = [f"# 概念 {concept['name']}（{concept['id']}，{concept['kind']}）", ""]
+    says = replaced_text(concept)
+    if says:
+        lines.append(f"- **{says}**")
     via = concept.get("via_metric")
     if via:
         lines.append(f"- 由指标 {via['name']}（{via['id']}）找到：它是下面「指标」的第一条")
@@ -1636,12 +1709,18 @@ def _concept_text(concept: Mapping) -> list[str]:
             lines += _metric_lines(metric, asked=bool(via) and metric["id"] == via["id"])
     else:
         lines += ["", "## 指标", "目录没有为这个概念定义指标。"]
+    for metric in concept.get("deprecated_metrics") or []:
+        lines.append(f"- 不要用 {metric['name']}（{metric['id']}）：{replaced_text(metric)}")
     return lines + [""]
 
 
 def _metric_lines(metric: Mapping, asked: bool = False) -> list[str]:
     mark = "（所问）" if asked else ""
     lines = [f"- {mark}{metric['name']}（{metric['id']}）：{metric.get('definition') or ''}"]
+    says = replaced_text(metric)
+    if says:
+        lines.append(f"  - **{says}**")
+    lines += [f"  - {line}" for line in variant_lines(metric)]
     measure = metric.get("measure")
     if measure:
         columns = "、".join(measure["columns"]) or "没有绑定的列"
@@ -1761,7 +1840,10 @@ def _sourced_line(constraint: Mapping, table: str) -> str:
 def _table_text(table: Mapping, brief: bool = False) -> list[str]:
     lines = [f"# 表 {table['table']}", "", "## 目录"]
     concept = table["concept"]
-    lines.append(f"- 承载概念：{concept['name']}（{concept['id']}），表的种类 {table['kind']}")
+    if concept is None:
+        lines += report_head_lines(table)
+    else:
+        lines.append(f"- 承载概念：{concept['name']}（{concept['id']}），表的种类 {table['kind']}")
     grain = table["grain"]
     if grain["columns"]:
         lines.append(f"- 粒度：{'、'.join(grain['columns'])}（{grain.get('source') or '未说明'}）")
@@ -2193,7 +2275,9 @@ def _measured_lines(catalog: Mapping) -> list[str]:
 def _column_text(column: Mapping, shown_in: Optional[str] = None) -> list[str]:
     lines = [f"# 字段 {column['table']}.{column['column']}", ""]
     catalog = column.get("catalog")
-    if catalog is None:
+    if catalog is None and column.get("report"):
+        lines.append("- 目录：登记在报表里")
+    elif catalog is None:
         lines.append("- 目录：没有绑定这一列")
     else:
         ref = catalog.get("ref")
@@ -2221,6 +2305,7 @@ def _column_text(column: Mapping, shown_in: Optional[str] = None) -> list[str]:
             )
             lines.append(f"  - 码值集 {code_set['code_set']}：{pairs}")
         lines += _measured_lines(catalog)
+    lines += column_report_lines(column.get("report") or {})
     sem = column.get("semantics")
     if sem is None:
         lines.append("- 表语义：没有这一列的说明")

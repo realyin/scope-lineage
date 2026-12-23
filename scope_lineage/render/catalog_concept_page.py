@@ -47,6 +47,8 @@ from .catalog_view import (
     time_text,
     translation_text,
     via_text,
+    variant_lines,
+    variant_refs,
 )
 from .catalog_view import CONSTRAINT_KINDS as _CONSTRAINT_KINDS
 from .catalog_view import RELATION_KIND_TEXT as _RELATION_KIND_TEXT
@@ -118,7 +120,7 @@ def _identity(view: CatalogView, concept: dict) -> list[str]:
     lines += table_head("项", "内容")
     lines.append(table_row("编号", expr_span(concept["id"])))
     lines.append(table_row("种类", KIND_TEXT[concept["kind"]]))
-    lines.append(table_row("状态", status_text(concept)))
+    lines.append(table_row("状态", status_text(concept) + _successor(view, concept)))
     lines.append(table_row("同义词", cell("、".join(concept["synonyms"])) or NONE))
     primary = concept.get("primary_identifier")
     if primary:
@@ -725,18 +727,25 @@ def _metrics(view: CatalogView, concept: dict) -> list[str]:
                 ADDITIVITY_TEXT.get(metric.get("additivity"), "—"),
                 "、".join(f"{view.name(ref)} {expr_span(ref)}" for ref in metric.get("dimensions") or []) or "—",
                 cell(metric.get("time_window") or "—"),
-                _scope_text(metric),
-                status_text(metric),
+                _scope_text(view, metric),
+                status_text(metric) + _successor(view, metric),
             )
         )
     return lines
 
 
-def _scope_text(metric: dict) -> str:
-    """Which instances count: the metric's filter, then the constraints that scope it."""
+def _successor(view: CatalogView, obj: dict) -> str:
+    successor = view.replacement(obj)
+    return f"，改用 {cell(successor['name'])} {expr_span(successor['id'])}" if successor else ""
+
+
+def _scope_text(view: CatalogView, metric: dict) -> str:
+    """Which instances count: the metric's filter, the constraints that scope it, and how it
+    differs from the metric it is a variant of."""
     parts = [cell(metric["filter"])] if metric.get("filter") else []
     if metric.get("constraints"):
         parts.append("约束 " + "、".join(expr_span(ref) for ref in metric["constraints"]))
+    parts += [cell(line) for line in variant_lines({**metric, **variant_refs(view, metric)})]
     return "；".join(parts) or "—"
 
 

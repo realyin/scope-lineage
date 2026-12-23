@@ -13,7 +13,7 @@
    `<group>` = `main`，`<catalog-dir>` = `/RUN/catalog`，`<digest-dir>` = `/RUN/digest`，`<docs-dir>` = `/RUN/docs`，
    `<packets-dir>` = `/RUN/packets`，`<fragments-dir>` = `/RUN/fragments`，`<scratch-dir>` = `/SCRATCH`。
    它点名的格式文档只读那三节，示例只看形状。
-2. 分配：`/RUN/catalog_plan.md` 的「通用约定」「码值来源表」「组 main」「跨组属性」「已建在目录里的共用码值集」五节。
+2. 分配：`/RUN/catalog_plan.md` 的「通用约定」「码值来源表」「报表」「组 main」「跨组属性」「已建在目录里的共用码值集」六节。
 3. 目录里已有的码值集、属性直接引用，不要用同一个 id 写不同的内容。
    **义务清单**（逐条做，回复里报数）：
    - 你新建的每个 `category: measure` 属性都写 `additivity`（`additive` / `semi_additive` / `non_additive`，含义同 T5）。
@@ -31,6 +31,7 @@
    - 分给本组的拉链表（分组方案时间语义写 `zipper`）：有效期开始列、结束列的绑定加 `time_role: valid_from` / `valid_to`，列名取自
      分组方案的说明或 digest 的 Time 一节；两处都没写就读那张表的文档，不要按常见列名猜；
      任何表的分区列绑定加 `time_role: partition`；事件表里事件发生时间列的绑定加 `time_role: event_time`。
+   - digest 里这张表有「Inner snapshot」一行的，表现写 `inner_snapshot`，列和 `copies` 原样抄；没有这一行就不写。
    - 分组方案或 owner 决定与本清单不一致时，以 owner 决定为准；`foreign_attribute` 的 `via` 必须是本表已绑 `foreign_identifier` 的列，
      找不到这样的列，就把编码列绑 `foreign_identifier`、名称列按普通属性绑，并在回复「需要编排者处理」里写明。
    - 列名以 `_cd`、`_id`、`_no`、`_code` 结尾、指向另一个概念（有那个概念的标识符）的列绑成 `foreign_identifier`，不要绑成普通属性；
@@ -60,7 +61,8 @@
 . /RUN/env.sh && rm -rf "$SCRATCH/check-main" && sl catalog merge "$RUN/catalog" "$RUN/fragments/main.json" --out "$SCRATCH/check-main"; echo "exit=$?"
 ```
 
-每次重跑都先删掉自检目录（目录非空时退出 2）。`Coverage:` 下每张分给本组的表都要有表现（码值来源表除外）。
+每次重跑都先删掉自检目录（目录非空时退出 2）。`Coverage:` 下每张分给本组的表都要有表现（码值来源表和报表本来就不分给组）。分给你的表其实是报表（一列里混着成员和合计、几种排法，或一行只是
+维度组合，没有概念承载得了）时，不要造概念或硬绑，在回复「需要编排者处理」里写明，由 T5 登记。
 
 **返工模式**：只改下面这些问题涉及的条目，别的不动：
 

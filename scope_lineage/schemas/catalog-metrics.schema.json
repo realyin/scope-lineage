@@ -89,6 +89,25 @@
             "other"
           ]
         },
+        "variant_of": {
+          "description": "Another metric this one differs from in its formula, filter or factor, and how",
+          "type": "object",
+          "required": [
+            "metric",
+            "difference"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "metric": {
+              "type": "string",
+              "pattern": "^metric:.+"
+            },
+            "difference": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
         "filter": {
           "description": "Which instances count, in words",
           "type": "string",
@@ -131,6 +150,11 @@
         },
         "status": {
           "$ref": "#/definitions/status"
+        },
+        "replaced_by": {
+          "type": "string",
+          "pattern": "^metric:.+",
+          "description": "Of a deprecated object: the object of the same kind to use instead."
         },
         "source": {
           "$ref": "#/definitions/source"

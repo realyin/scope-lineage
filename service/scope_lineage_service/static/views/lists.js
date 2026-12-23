@@ -6,8 +6,9 @@
 import { answer, emptyState, errorState, h, href, paramPairs, skeleton } from "../dom.js";
 import { TABLE_LIST_CLASSES, TABLE_SORT_CHOICES } from "../views.js";
 import {
-  AGGREGATION_WORDS, STATUS_WORDS, TABLE_KIND_WORDS, TIME_WORDS, conceptChip, copyable, crumbs,
+  AGGREGATION_WORDS, STATUS_WORDS, TABLE_KIND_WORDS, conceptChip, copyable, crumbs,
   domainsById, metricList, openBadge, pageHead, statusBadge, tableList, tableName, tableNameMap,
+  timeWord,
 } from "./shared.js";
 
 export const LIST_PAGE = 50;
@@ -206,7 +207,7 @@ function tableGrid(page, names) {
       h("div", { class: "tech" }, copyable(rep.table))],
     rep.concept ? conceptChip(rep.concept) : "—",
     TABLE_KIND_WORDS[rep.kind] || rep.kind || "—",
-    TIME_WORDS[rep.time] || rep.time || "—",
+    timeWord(rep.kind, rep.time) || "—",
     String(rep.columns),
     rep.table_status === "deprecated" ? statusBadge("deprecated") : rep.open_questions ? openBadge(rep.open_questions) : "0",
     ...columns.map((column) => rep.by_table ? rep.by_table.cells[column.key] : "—"),
