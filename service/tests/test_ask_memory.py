@@ -873,3 +873,40 @@ def test_only_adding_a_table_is_not_a_switch():
     from scope_lineage_service.ask import memory
     assert memory._table_switch({"a.t1"}, {"a.t1", "a.t2"}, "answer", 1, 1) is None
     assert memory._table_switch({"a.t1"}, {"a.t2"}, "answer", 1, 1)["removed"] == ["a.t1"]
+
+
+HELD = LOAN_SQL + " AND l.x_flag IN (/* 待确认：标识对应哪一列 */ 'A')"
+
+
+def _two_ask_service(toolbox, tmp_path, *more):
+    first = answer(block("新：客户数", TWO_ASKS), SQL1, HELD)
+    return AskService(toolbox, Replay(first, *more), store=Store(tmp_path / "s"))
+
+
+def test_the_page_gets_every_asks_sql_and_placeholders_live_and_from_the_store(toolbox, tmp_path) -> None:
+    service = _two_ask_service(toolbox, tmp_path)
+    conv, run = ask(service, "客户数？另外借据数？")
+    live = next(e for e in run.events if e["type"] == "answer")
+
+    assert live["sql"] == SQL1 and live["placeholders"] == []
+    (other,) = live["memory"]["asks"]
+    assert (other["topic"], other["topic_name"], other["version"], other["sql"]) == (2, "借据数", 1, HELD)
+    assert [p["text"] for p in other["placeholders"]] == ["标识对应哪一列"]
+    assert other["check"].startswith("错误 ")
+    again = AskService(toolbox, Replay(), store=Store(tmp_path / "s"))
+    assert again.conversation(conv.id)["turns"][0]["view"]["memory"]["asks"] == [other]
+
+
+def test_a_turn_changing_both_asks_compares_each_with_its_own_sql(toolbox, tmp_path) -> None:
+    second = answer(block("#1", "SQL角色：段1=当前版；段2=另一问（#2 借据数；换日期）"),
+                    SQL1.replace("01-31", "02-29"), HELD.replace("01-31", "02-29"))
+    service = _two_ask_service(toolbox, tmp_path, second)
+    conv, first_run = ask(service, "客户数？另外借据数？")
+    assert service.reasoning(conv.id, first_run.id)["compare_asks"] == []  # both new
+    conv, run = ask(service, "都换成二月底", conv.id)
+    read = service.reasoning(conv.id, run.id)
+
+    assert read["compare"]["previous"]["sql"] == SQL1
+    (other,) = read["compare_asks"]
+    assert other["previous"]["sql"] == HELD and other["title"].startswith("#2 借据数：")
+    assert other["role_note"] == "换日期" and other["placeholders"]["same"] == ["标识对应哪一列"]

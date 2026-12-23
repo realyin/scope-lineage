@@ -86,6 +86,25 @@ def topic_label(turns: list[dict], record: dict) -> str:
     return f"追问（话题 #{record['topic']}）" if earlier else "新话题"
 
 
+def compare_asks(turns: list[dict], record: dict) -> list[dict]:
+    """The same comparison for each other ask this turn changed (role 另一问), each against its
+    own topic's last SQL; one asked for the first time has none."""
+    found = []
+    for segment in record.get("segments") or []:
+        if segment.get("role") != "另一问" or segment.get("topic") is None:
+            continue
+        # the ask as a turn of its own: its SQL, its topic, no notice of the first ask's
+        own = {"turn": record.get("turn"), "status": record.get("status"), "topic": segment["topic"],
+               "block": {"topic": {"id": segment["topic"]}}, "segments": [{**segment, "role": "当前版",
+                             "note": (segment.get("note") or "").replace(";", "；").partition("；")[2].strip()}],
+               "view": {"sql": segment.get("sql"), "placeholders": segment.get("placeholders")}}
+        cmp = compare(turns, own)
+        if cmp is not None:
+            found.append({**cmp, "title": f"#{segment['topic']} {segment.get('topic_name') or ''}".rstrip()
+                                          + f"：{cmp['title']}"})
+    return found
+
+
 def compare(turns: list[dict], record: dict) -> dict | None:
     """This turn against the one it follows, or None (first turn, new topic, no SQL)."""
     number = record.get("turn") or 0

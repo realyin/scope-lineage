@@ -290,15 +290,18 @@ export function storedViewModel(turn) {
  * What the page shows of a turn's memory (the answer event's memory, read from the state
  * card): {tag, notices, statements, assumptions, problem}. tag names the topic and the SQL
  * version of this answer; notices are the lines the server added to the answer (guard,
- * archive, budget); statements and assumptions are what is in effect after the turn; problem
+ * archive, budget); asks are the other asks of the same message, each with its own topic,
+ * version, SQL and placeholders; statements and assumptions are what is in effect after the turn; problem
  * says when the model's increment block was missing or did not check out. null without
  * memory (an older server).
  */
 export function memoryView(memory) {
   if (!memory) return null;
   const view = memory.view || {};
-  const topic = memory.topic ? `话题 #${memory.topic}${memory.topic_name ? ` ${memory.topic_name}` : ""}` : null;
-  const version = memory.version ? `SQL v${memory.version}${memory.new_version ? "（新版）" : ""}` : null;
+  const tagOf = (item) => [
+    item.topic ? `话题 #${item.topic}${item.topic_name ? ` ${item.topic_name}` : ""}` : null,
+    item.version ? `SQL v${item.version}${item.new_version ? "（新版）" : ""}` : null,
+  ].filter(Boolean).join(" · ") || null;
   const statements = (view.statements || []).map((item) =>
     `${item.pending ? "待定 " : ""}第 ${item.turn} 轮「${item.text}」`);
   const assumptions = [...(view.params || []), ...(view.conditions || [])];
@@ -308,8 +311,9 @@ export function memoryView(memory) {
     problem = `增量块没通过校验（${(memory.problems || []).join("；")}）：状态卡里由模型给的字段沿用上一版。`;
   } else if (memory.sql_missing) problem = "答案里的 SQL 没标哪一段是当前版：当前 SQL 没有更新。";
   return {
-    tag: [topic, version].filter(Boolean).join(" · ") || null, notices: memory.notices || [],
-    statements, assumptions, problem,
+    tag: tagOf(memory), notices: memory.notices || [], statements, assumptions, problem,
+    asks: (memory.asks || []).map((item) => ({ tag: tagOf(item), note: item.note || null, sql: item.sql,
+      check: item.check || null, placeholders: item.placeholders || [] })),
   };
 }
 

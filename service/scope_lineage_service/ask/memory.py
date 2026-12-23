@@ -497,7 +497,8 @@ def apply_turn(
     with its role and the version code gave the 当前版), ``sql`` (the segment to show: the
     当前版, else the first), ``check`` and ``check_error`` (of that SQL), ``guard`` (the lines
     the guard adds), ``statements_over`` (a line when the statements passed their reserve),
-    ``new_statements``.
+    ``new_statements``, ``asks`` (the other asks' SQL: topic, version, ``sql``, ``check``,
+    ``check_error``, one per segment marked 另一问).
 
     ``plan`` is the question's last ``plan`` tool input, if any: its items become the topic's
     elements, which the next card shows so a follow-up can mark each kept, new or changed.
@@ -550,7 +551,7 @@ def apply_turn(
         topic["joins"] = _dedupe(block["joins"])
         topic["conditions"] = _dedupe(block["conditions"])
         topic["params"] = _dedupe(block["params"])
-    others, notes = _other_asks(state, topic, roles, segments, turn, check, elements)
+    others, asks, notes = _other_asks(state, topic, roles, segments, turn, check, elements)
     problems = problems + notes
     for index, text in enumerate(segments, start=1):
         role = roles.get(index)
@@ -560,7 +561,8 @@ def apply_turn(
             "note": role["note"] if role else None,
             "version": owner["sql"]["v"] if owner else None,
             "topic": owner["id"] if owner else None,
-            **({"placeholders": [{"text": p} for p in owner["sql"]["placeholders"]]} if index in others else {}),
+            **({"topic_name": owner["name"], "placeholders": [{"text": p} for p in owner["sql"]["placeholders"]]}
+               if index in others else {}),
         })
 
     # the check-sql of the topic's current SQL, run again by code
@@ -643,7 +645,7 @@ def apply_turn(
         "sql_missing": sql_missing, "sql": shown, "check": shown_check, "check_error": shown_error,
         "guard": guard_lines, "statements_over": over, "new_statements": added,
         "gaps": block["gaps"] if valid else [],
-        "table_switch": table_switch,
+        "table_switch": table_switch, "asks": asks,
     }
 
 
@@ -667,13 +669,13 @@ def _check_topic_sql(topic: dict, check: Callable[[str], tuple]) -> tuple:
 
 
 def _other_asks(state: dict, main: dict, roles: dict, segments: list[str], turn: int,
-                check: Callable[[str], tuple], elements: list[dict]) -> tuple[dict, list[str]]:
-    """The segments marked 另一问, each recorded on its own topic: ``{segment: topic}`` and
-    notes. The role's note is ``新：<名称>`` or ``#n <名称>``, then ``；`` and what to say of the
+                check: Callable[[str], tuple], elements: list[dict]) -> tuple[dict, list[dict], list[str]]:
+    """The segments marked 另一问, each recorded on its own topic: ``{segment: topic}``, what
+    the answer shows of each (``apply_turn``'s ``asks``) and notes. The role's note is ``新：<名称>`` or ``#n <名称>``, then ``；`` and what to say of the
     version. A topic this turn already wrote is not written again. The block's 表 / 关联 / 条件 /
     假设 lines are the main topic's, so a changed SQL drops the ones this topic had: the card
     then names its tables from the SQL."""
-    found, notes, written = {}, [], {main["id"]}
+    found, asks, notes, written = {}, [], [], {main["id"]}
     for index in sorted(roles):
         if not roles[index]["role"].startswith(OTHER_ASK):
             continue
@@ -695,12 +697,16 @@ def _other_asks(state: dict, main: dict, roles: dict, segments: list[str], turn:
         topic["last"], topic["archived"] = turn, False
         if elements:
             topic["elements"] = elements
-        if _new_version(topic, segments[index - 1], turn, note):
+        new_version = _new_version(topic, segments[index - 1], turn, note)
+        if new_version:
             topic.update(tables=[], joins=[], conditions=[], params=[])
-        result, _ = _check_topic_sql(topic, check)
+        result, error = _check_topic_sql(topic, check)
         topic["sql_tables"] = {"turn": turn, "tables": sorted(_sql_tables(result))}
         found[index] = topic
-    return found, notes
+        asks.append({"index": index, "topic": topic["id"], "topic_name": topic["name"], "note": note,
+                     "version": topic["sql"]["v"], "new_version": new_version, "sql": topic["sql"]["text"],
+                     "check": result, "check_error": error})
+    return found, asks, notes
 
 
 def _table_switch(before: set[str], after: set[str], answer: str, topic: int,

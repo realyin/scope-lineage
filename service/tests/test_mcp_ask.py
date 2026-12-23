@@ -196,3 +196,28 @@ def test_the_stdio_server_keeps_http_client_logs_quiet(state, tmp_path) -> None:
     build_server(state, _service(state, tmp_path), catalog_tools=False)
     quiet_http_logs()
     assert all(logging.getLogger(name).level == logging.WARNING for name in HTTP_LOGGERS)
+
+
+def test_every_asks_gaps_are_told_and_recorded(state, tmp_path) -> None:
+    from service_paths import CUSTOMER, LOAN
+    from test_ask_memory import Replay, answer, block
+
+    held = (f"SELECT COUNT(*) AS n FROM {CUSTOMER} c WHERE c.dt = '2024-01-31' AND c.a_flag IN (/* 待确认：甲标识 */ 'A')",
+            f"SELECT COUNT(*) AS n FROM {LOAN} l WHERE l.dt = '2024-01-31' AND l.b_flag IN (/* 待确认：乙标识 */ 'B')")
+    text = answer(block("新：客户数", "SQL角色：段1=当前版；段2=另一问（新：借据数；第②问，粒度不同）"), *held)
+    service = AskService(ToolBox(state, max_sql=8192), Replay(text), store=Store(tmp_path), via="mcp")
+
+    async def steps(client):
+        first = (await client.call_tool("ask", {"question": "客户数？另外借据数？"})).content[0].text
+        conversation, run = _ids(first)
+        ids = {"conversation": conversation, "run": run}
+        second = (await client.call_tool("add_pending", {**ids, "placeholder": 2})).content[0].text
+        both = (await client.call_tool("add_pending", ids)).content[0].text
+        beyond = await client.call_tool("add_pending", {**ids, "placeholder": 3})
+        return first, second, both, beyond
+
+    first, second, both, beyond = _session(build_server(state, service, catalog_tools=False), steps)
+    assert "待确认占位 2 处" in first and "另一问 #2 借据数" in first
+    assert "Appended 1 missing" in second
+    assert "Appended 1 missing" in both and "乙标识" in both  # the second was already recorded
+    assert beyond.is_error

@@ -236,7 +236,7 @@ def test_the_answer_shows_its_topic_version_notices_and_what_is_in_effect() -> N
 
     assert shown == {"tag": "话题 #1 客户数 · SQL v3（新版）", "notices": memory["notices"],
                      "statements": ["第 2 轮「只算有效客户」", "待定 第 3 轮「整句」"],
-                     "assumptions": ["期间 = 2026-10", "c.dt — 本体"], "problem": None}
+                     "assumptions": ["期间 = 2026-10", "c.dt — 本体"], "problem": None, "asks": []}
     missing = _call("memoryView", {**memory, "block": "missing"})
     assert "没有交回增量块" in missing["problem"]
     assert _call("memoryView", None) is None
@@ -244,6 +244,18 @@ def test_the_answer_shows_its_topic_version_notices_and_what_is_in_effect() -> N
               {"seq": 2, "type": "answer", "text": "x", "sql": None, "brief": "话题：#1\n问题：q",
                "brief_missing": False, "placeholders": [], "memory": memory, "t": 1}]
     assert _call("viewModel", events)["answer"]["memory"]["tag"] == shown["tag"]
+
+
+def test_the_answer_shows_every_ask_with_its_topic_version_sql_and_placeholders() -> None:
+    hole = {"text": "口径", "table": "d.t", "column": "c"}
+    memory = {"turn": 1, "topic": 1, "topic_name": "客户数", "version": 1, "new_version": 1, "block": "ok",
+              "notices": [], "view": {}, "asks": [
+                  {"topic": 2, "topic_name": "借据数", "version": 1, "new_version": 1, "note": "第②问，粒度不同",
+                   "sql": "SELECT 2", "placeholders": [hole], "check": "错误 0，警告 0，提示 0"}]}
+    shown = _call("memoryView", memory)
+
+    assert shown["asks"] == [{"tag": "话题 #2 借据数 · SQL v1（新版）", "note": "第②问，粒度不同", "sql": "SELECT 2",
+                              "check": "错误 0，警告 0，提示 0", "placeholders": [hole]}]
 
 
 def test_the_increment_blocks_new_lines_do_not_run_into_the_conclusion() -> None:

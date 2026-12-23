@@ -222,7 +222,8 @@ scope-lineage catalog check-sql <O> query.sql --semantics <S>
   或拉链有效期条件；`code_value_unknown` 换成消息列出的值（提问者原话里给的值除外：保留它，答案里说目录没登记这个值、列出已登记的值请提问者确认）；`fan_out_unaggregated` 先在子查询里按粒度聚合或去重；`join_not_recorded`
   换成第 2 步关联一节的列对；`partition_value_format` 按消息给的格式改分区值。
 - 提示不用改：`pending_definition` 是你的占位；`placeholder_value_compared` 提醒你在答案里说清占位填上之前 SQL 的结果；`table_not_in_catalog`、`column_unchecked` 在答案里说这张表或这列目录没有覆盖。
-- 改完再跑。每段 SQL 各自跑，最多三次；第三次还有错误或警告就停，原样写进答案。提示说漏了的项属于另一问时，不用补进这一段。
+- 改完再跑。每段 SQL 各自跑，最多三次；第三次还有错误或警告就停，原样写进答案。拆成几段、或追问同时改几问时，`plan` 每项写 `ask`
+  （第几问，几问共用的不写），`check_sql` 写 `asks`（这段答第几问），提示就只查这几问的项；没有这两个参数时，提示的项属于另一问就不用补进这一段。
 - `check-sql` 只对照目录：没报不等于对。「取数」说只取一个分区的表，没报也只取一个。
 
 **6. 列出缺口，问提问者记不记。** SQL 里有占位时，把每个占位要记的缺口列在答案的「待确认」里（第 7 步第 8 条），问提问者

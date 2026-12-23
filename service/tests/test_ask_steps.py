@@ -262,3 +262,15 @@ def test_a_code_value_the_asker_gave_is_kept_and_said_so(state) -> None:
     assert finding["asker_value"] is True and "提问者给的" in finding["message"]
     other = f"SELECT COUNT(*) FROM {LOAN} l WHERE l.dt = '2024-01-31' AND l.loan_status = 'YYY'"
     assert "提问者给的" not in asked.call("check_sql", {"sql": other}).text  # a value the asker never wrote
+
+
+def test_a_placeholder_in_another_asks_sql_stops_the_answer_too(tools, state) -> None:
+    clean = f"SELECT COUNT(*) FROM {LOAN} l WHERE l.dt = '2024-01-31'"
+    held = clean + " AND l.x_flag IN (/* 待确认：标识对应哪一列 */ 'A')"
+    events = _events(tools, [("plan", PLAN_INPUT)])
+    asks = [{"topic": 2, "topic_name": "借据数", "sql": held, "check": state.check_sql(held).result}]
+    view = steps.build(events, {}, "", clean, state.check_sql(clean).result, state, asks)
+
+    assert view["verdict"]["level"] == "stop"
+    assert view["verdict"]["head"] == "有的 SQL 不能直接跑"
+    assert all(line["text"].startswith("#2 借据数：") for line in view["verdict"]["stop"])
