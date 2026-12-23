@@ -12,7 +12,18 @@
   first (`fix`), and the metric each measure column holds. Optional: a catalog without one builds byte-for-byte as before.
 - **New (`catalog check-sql`): `report_view_not_fixed`, `report_rows_overlap` (warnings) and `report_rows_unchecked`
   (info)** for a SUM, COUNT or AVG over a registered report. `catalog context` lists under a metric the report columns
-  that hold it, and under a table the condition of the rows that add up. Pages and search do not read reports yet.
+  that hold it, and under a table the condition of the rows that add up. A table registered as a report with no representation is found by
+  `catalog search`, answered by `catalog query` and `catalog context`, and listed on a new page `reports.md`.
+- **New (catalog): `catalog changes preview | apply | undo | log | replay`** edit a run's merged catalog through an
+  append-only ledger (`catalog-changes/1` in `RUN/changes/`). Each change is applied whole or not at all, can be undone,
+  and is put back after the drafts are merged again. The ontology runbook uses it in S10e-S10g.
+- **New (catalog): `replaced_by` on a deprecated concept, attribute or metric** names what to use instead (a new
+  `replaced_by` error when it leads nowhere). **Changed: `catalog search` no longer offers deprecated objects, deprecated
+  tables included**; the closest are listed apart under `deprecated` with what replaces them. `context` leaves a
+  deprecated metric out of its concept's list and says what to use. A name shared with an object in use means that one.
+- **New (ask): one turn can answer several asks.** The walk writes one SQL unless the grain differs, no join path exists
+  or a person must look first, and says which asks it can give, must confirm or cannot give. Each ask with its own SQL
+  is a topic of its own: versions, checks, comparison and follow-ups no longer mix.
 - **New (ontology skill): `table_detail_to_profile.py` keeps more of a platform's table details.** `table-profile/1`
   gains optional quantiles and mean, frequent values of low-cardinality columns, and the join cardinality the platform
   counted, apart from the joins it could not check. The exporter's guessed units and code meanings are kept under

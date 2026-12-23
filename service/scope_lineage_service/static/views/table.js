@@ -248,6 +248,27 @@ function tall(nodes) {
   return [box, button];
 }
 
+const rowText = (value) => (value === null ? "（空）" : `「${value}」`);
+
+/** How a report's rows may be added up, one card a layout, then what each measure column is. */
+export function reportCards(report) {
+  const layouts = report.views.map((view) => {
+    const fixed = Object.entries(view.fix || {}).map(([c, v]) => `${c} = ${v === null ? "NULL" : `'${v}'`}`).join("、");
+    const lines = [
+      ...view.additive_rows.map((g) => h("li", {}, `可以相加「${g.name}」：`, h("code", {}, g.condition || `${g.column} 的全部行`))),
+      ...view.other_rows.map((o) => h("li", {}, `不要和别的行相加：${o.column} 为 ${o.values.map(rowText).join("、")}`
+        + (o.covers ? `（是「${o.covers}」的合计）` : "") + (o.overlaps ? `（与 ${o.overlaps.map(rowText).join("、")} 重复）` : ""))),
+    ];
+    return factCard(`哪些行可以相加${view.name ? `：${view.name}` : ""}`, [
+      fixed ? h("p", {}, "先固定 ", h("code", {}, fixed)) : null,
+      h("ul", { class: "plain" }, lines)], "warn");
+  });
+  const measures = report.measures.map((m) => h("li", {}, h("code", {}, m.column), " ",
+    m.metric ? m.metric.name : `没有对应的指标（${m.unmapped || "未说明"}）`,
+    m.slice && m.slice.period ? `，${m.slice.period}` : "", m.unit ? `，单位 ${m.unit}` : ""));
+  return h("div", { class: "section" }, layouts, factCard(`度量列（${measures.length}）`, h("ul", { class: "plain" }, measures)));
+}
+
 function overviewTab(match, entry, doc, marks) {
   const summary = (doc && doc.summary) || {};
   const grain = entry ? entry.grain : null;
@@ -278,6 +299,7 @@ function overviewTab(match, entry, doc, marks) {
   ].filter(([, v]) => v);
   return [
     h("div", { class: "facts" }, facts),
+    match && match.report ? reportCards(match.report) : null,
     paired.length ? h("div", { class: "facts section" }, paired) : null,
     summary.watch !== undefined ? h("div", { class: "section" }, factCard(`取数时注意${countOf(summary.watch)}`, tall(summaryValue("watch", summary.watch, marks)), "warn")) : null,
     scope.length ? h("div", { class: "section" }, factCard("包含哪些记录", h("ul", { class: "plain" }, scope))) : null,
@@ -346,8 +368,9 @@ export async function table(name, params) {
     domainsById(),
   ]);
   const found = (query.matches || [])[0] || null;
-  const dictionary = found && !found.concept && (found.code_sets || []).length ? found : null;
-  const match = found && found.concept ? found : null;
+  const dictionary = found && !found.concept && found.kind !== "report" && (found.code_sets || []).length ? found : null;
+  // a table registered as a report may carry no concept: it is in the catalog all the same
+  const match = found && (found.concept || found.kind === "report") ? found : null;
   const [pack, units] = match ? await Promise.all([
     answer("/api/context", { table: match.table, brief: "true" }, { notFoundOk: true }).catch(() => ({ tables: [] })),
     answer("/api/units", { table: match.table }, { notFoundOk: true }).catch(() => null),
@@ -372,7 +395,7 @@ export async function table(name, params) {
   ]);
   const marks = pageMarks(semantics);
   const unitMap = new Map(((units && units.columns) || []).map((u) => [u.column, u]));
-  const columns = mergedColumns(match ? match.columns : [], doc ? doc.columns : []);
+  const columns = mergedColumns((match && match.columns) || [], doc ? doc.columns : []);
   const open = board ? board.total : 0;
   const constraints = [...((entry && entry.constraints) || [])];
   for (const rule of (match && match.constraints) || []) {
@@ -400,7 +423,8 @@ export async function table(name, params) {
       warn: Boolean(open), render: () => questionsTab(doc, marks, board, physical) },
   ].filter(Boolean), params.get("tab"));
   const note = !found ? "这张表还没进目录：下面只有表语义文档里写的内容，没有绑定、关联和目录规则。"
-    : dictionary ? "这是一张码值表：它存放码值和含义，不承载业务概念。" : null;
+    : dictionary ? "这是一张码值表：它存放码值和含义，不承载业务概念。"
+      : match.report ? "这是一张报表：行里混着明细、合计和专算行，不能直接求和。先看「哪些行可以相加」。" : null;
   return [h("div", { class: "v2" }, h("div", { class: "detail" },
     h("div", {},
       crumbs(h("a", { href: "#/tables" }, "数据表"), concept ? h("a", { href: href("concept", concept.id) }, concept.name) : null,

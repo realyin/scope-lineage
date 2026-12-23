@@ -56,12 +56,14 @@ from .catalog_observed import column_observed
 from .catalog_overview import concept_overview
 from .catalog_query_text import render_query_text
 from .catalog_scopes import query_scopes, rules_citing
+from .report_context import report_column, report_entry, report_only
 from .catalog_view import (
     CatalogView,
     catalog_table_name,
     concept_filename,
     lookup_columns,
     realises,
+    replaced,
     usage_hint,
 )
 
@@ -220,7 +222,7 @@ def table_candidates(view: CatalogView, term, *, known: bool = False) -> list[st
     bare = _bare(term)
     if bare is None:
         return []
-    names = _known_tables(view) if known else [r["table"] for r in view.representations.values()]
+    names = _known_tables(view) if known else [*view.representations, *view.reports]
     return sorted({name for name in names if name.rpartition(".")[2].lower() == bare})
 
 
@@ -230,7 +232,7 @@ def resolve_table(view: CatalogView, term) -> Optional[dict]:
     rep = view.representation(term)
     if rep is not None:
         return rep
-    found = table_candidates(view, term)
+    found = [name for name in table_candidates(view, term) if view.representation(name)]
     return view.representation(found[0]) if len(found) == 1 else None
 
 
@@ -255,13 +257,31 @@ def _ref(view: CatalogView, object_id: str) -> dict:
 
 
 def _first_level(candidates: list, term: str, levels) -> list[tuple[dict, str]]:
-    """The candidates the first matching level finds, each with that level's name."""
+    """The candidates the first matching level finds, each with that level's name.
+
+    An id is always answered. A word an object in use and a deprecated one share is the one in
+    use, at whatever level it is found; deprecated objects answer when nothing else does."""
     key = _fold(term)
+    retired: list[tuple[dict, str]] = []
     for matched_by, values in levels:
-        found = [c for c in candidates if key in {_fold(v) for v in values(c)}]
-        if found:
-            return [(c, matched_by) for c in found]
-    return []
+        found = [(c, matched_by) for c in candidates if key in {_fold(v) for v in values(c)}]
+        live = found if matched_by == "id" else _in_use(found)
+        if live:
+            return live
+        retired = retired or found
+    return retired
+
+
+def _in_use(found: list) -> list:
+    return [entry for entry in found if entry[0].get("status") != "deprecated"]
+
+
+def _or_term(found: list, by_term: list) -> list[tuple[dict, str]]:
+    """``found``, unless it is only deprecated objects and a registered term names one in use."""
+    if found and (found[0][1] == "id" or _in_use(found)):
+        return found
+    termed = [(obj, "term") for obj in by_term]
+    return _in_use(termed) or found or termed
 
 
 def _by_term(view: CatalogView, term: str, index: Mapping) -> list:
@@ -279,7 +299,7 @@ def find_concepts(view: CatalogView, term: str) -> list[tuple[dict, str]]:
         ("synonym", lambda c: c["synonyms"]),
     )
     found = _first_level(list(view.concepts.values()), term, levels)
-    return found or [(c, "term") for c in _by_term(view, term, view.concepts)]
+    return _or_term(found, _by_term(view, term, view.concepts))
 
 
 def find_metrics(view: CatalogView, term: str) -> list[tuple[dict, str]]:
@@ -287,7 +307,7 @@ def find_metrics(view: CatalogView, term: str) -> list[tuple[dict, str]]:
     levels = (("id", lambda m: [m["id"]]), ("name", lambda m: [m.get("name") or ""]))
     found = _first_level(view.metrics, term, levels)
     by_id = {m["id"]: m for m in view.metrics}
-    return found or [(m, "term") for m in _by_term(view, term, by_id)]
+    return _or_term(found, _by_term(view, term, by_id))
 
 
 def _concept_matches(view: CatalogView, term: str) -> list[dict]:
@@ -320,7 +340,8 @@ def _concept_answer(view: CatalogView, concept: dict, matched_by: str) -> dict:
         "page": f"{CONCEPTS_DIR}/{concept_filename(concept['id'])}",
         "overview": concept_overview(view, concept["id"]),
     }
-    return answer
+    return {**answer, **replaced(view, concept)}
+
 
 
 def _tables(view: CatalogView, concept_id: str) -> list[dict]:
@@ -335,6 +356,13 @@ def _table_matches(view: CatalogView, term: str) -> list[dict]:
     held = view.code_sets_in(rep["table"] if rep else term)
     sources = [_code_set_source(code_set) for code_set in held]
     if rep is None:
+        named = view.report(term) or next(iter(
+            view.reports[name] for name in table_candidates(view, term) if name in view.reports), None)
+        if named is not None and len(table_candidates(view, term)) <= 1:
+            answer = {**report_only(named), "status": named["status"], **report_entry(view, named["table"])}
+            evidence = view.rep_evidence(named["table"])
+            return [{**answer, **({"evidence": evidence} if evidence else {}),
+                     **({"code_sets": sources} if sources else {})}]
         # A dictionary table: it holds code values, not a concept.
         return [{"table": held[0]["lookup"]["table"], "code_sets": sources}] if held else []
     keys = (
@@ -353,6 +381,7 @@ def _table_matches(view: CatalogView, term: str) -> list[dict]:
     hint = usage_hint(rep)
     if hint:
         answer["usage"] = hint
+    answer.update(report_entry(view, rep["table"]))
     answer["columns"] = [_column(view, rep, binding) for binding in rep["bindings"]]
     answer["constraints"] = rules_citing(view, rep["table"])
     evidence = view.rep_evidence(rep["table"])
@@ -450,8 +479,12 @@ def _column_matches(view: CatalogView, term: str) -> list[dict]:
     rep = view.representation(table_part)
     table = rep["table"] if rep else catalog_table_name(table_part).lower()
     bound = [b for b in (rep or {}).get("bindings") or [] if _same(b["column"], column)]
+    reported = report_column(view, table, column)
     if bound:
-        return [_bound_column(view, rep, binding) for binding in bound]
+        return [{**_bound_column(view, rep, binding), **({"report": reported} if reported else {})}
+                for binding in bound]
+    if reported:
+        return [{"table": table, "column": reported["column"], "report": reported}]
     served = [
         {**_code_set_source(code_set), "role": role}
         for code_set in view.code_sets_in(table_part)
@@ -532,9 +565,8 @@ def _attribute_matches(view: CatalogView, term: str) -> list[dict]:
     attributes = [attribute for attribute, _ in view.attributes.values()]
     levels = (("id", lambda a: [a["id"]]), ("name", lambda a: [a["name"]]))
     found = _first_level(attributes, term, levels)
-    if not found:
-        index = {key: attribute for key, (attribute, _) in view.attributes.items()}
-        found = [(attribute, "term") for attribute in _by_term(view, term, index)]
+    index = {key: attribute for key, (attribute, _) in view.attributes.items()}
+    found = _or_term(found, _by_term(view, term, index))
     return [_attribute_answer(view, attribute, how) for attribute, how in found]
 
 
@@ -547,6 +579,7 @@ def _attribute_answer(view: CatalogView, attribute: dict, matched_by: str) -> di
         "concept": _ref(view, view.attributes[attribute["id"]][1]["id"]),
     }
     answer.update({key: attribute[key] for key in keys if key in attribute})
+    answer.update(replaced(view, attribute))
     code_sets = view.attribute_code_sets(attribute)
     if attribute.get("code_set"):
         # Its own code set: ``code_set``, one object (none when the id names no set).

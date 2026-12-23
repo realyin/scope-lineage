@@ -77,6 +77,10 @@ Every object carries these fields in addition to its own.
 Attributes inherit `status` and `source` from their concept, bindings from their
 representation, unless they set their own.
 
+A deprecated concept, attribute or metric may carry `replaced_by`: the id of the object of the same kind to use
+instead. An object that is not deprecated may not, and it must not lead round in a circle (`replaced_by`). Search no
+longer offers deprecated objects as candidates; an id still finds one, and points on to the last of what replaces it.
+
 ## The elements
 
 ### Domain
@@ -615,8 +619,11 @@ reports:
 ```
 
 Readers: `check-sql` checks the rows added up (below); `context` lists, under a metric, the report columns that already
-hold it, and under a table the condition of the rows that add up. Pages, search and the data probes do not read it yet,
-so a summary table that has a representation keeps it for now.
+hold it, and under a table the condition of the rows that add up. A table registered as
+a report only, with no representation, is usable too: `search` finds it by its columns, the rows it names and the metrics
+it holds (its kind is still `table`); `query table` / `query column` and `context` give its rows and measure columns
+(`concept` is `null`, `kind` is `report`, and no join is worked out); `render` adds a page `reports.md`. The data probes
+(`catalog probes`) do not read it yet.
 
 ## Validation
 
@@ -662,6 +669,7 @@ directory, no manifest, YAML without PyYAML).
 | `relation_endpoint` | a relation's `from` / `to` is not a concept |
 | `constraint_on` | `on` is not a concept, attribute, relation or identifier |
 | `metric_on` / `metric_measure` / `metric_dimension` / `metric_constraint` | a metric's `on` is not a concept, its `measure` not an attribute, a dimension neither an attribute nor a concept linked to `on`, a `constraints` entry not a constraint; an attribute used as `measure` or dimension belongs to neither `on` nor a concept linked to it (a linked role with its player) |
+| `replaced_by` | an object that is not deprecated has `replaced_by`; what it names does not exist, is of another kind, or leads round in a circle |
 | `duplicate_report` / `report_reference` / `report_measure` / `report_views` / `report_rows` | a table is registered twice; a metric, concept, relation, attribute or constraint does not exist, or `ref` does not belong to the concept; a measure column is listed twice; the `views` fix different columns, or the same values; a value is both additive and in `other_rows`, `covers` names no group, `overlaps` no row of the view |
 | `term_refers_to` | `refers_to` does not exist |
 | `representation_concept` | the representation's `concept` is not a concept |
@@ -1355,6 +1363,9 @@ entries both keep are left.
 | `code_set` | name, terms, id, the meaning of each value | none |
 | `table` | table name, table comment, the name of the concept it carries; with `--semantics`, also what the table-semantics document says it is and is good for | the concept it carries |
 
+A table registered as a report also matches on the report's name, definition and columns, the rows it names and the
+names of the metrics it holds.
+
 The match is lexical and needs no extra dependency: Chinese is cut into windows of two adjacent characters, so a
 business word matches inside a longer name; letters and digits are cut into words, ignoring case. A match in a
 name scores above one in a definition, a rare word above a common one, a name the text spells out whole above
@@ -1370,6 +1381,10 @@ that concept's own name, synonym, term or id) is listed; the waiting members the
 about one thing, or a `--kind` list without `concept`, has nothing waiting and keeps plain score order; a
 column name still finds its attribute or identifier first. The JSON shape does not change.
 
+A deprecated object (`status: deprecated`, or a table whose `table_status` is `deprecated`; the attributes of a
+deprecated concept go with it) is no candidate. When the text is close to some, the result gains `deprecated`, the
+closest few (3 at most) each with its `replaced_by`, and the text output adds a line saying what to use instead.
+
 Scores only order the list and are not comparable across searches. `search` offers
 candidates; it does not choose for the reader and never changes the catalog: once chosen, take the id to
 `query` or `context`.
@@ -1380,7 +1395,7 @@ candidates; it does not choose for the reader and never changes the catalog: onc
 ```
 
 `--kind` is repeatable and keeps only those kinds; `--json` prints `{"query": {"text", "kinds", "limit"}, "hits": [...]}`.
-Exit codes: `0` there are candidates, `1` nothing is close, `2` the file or the `--semantics` directory cannot be read.
+Exit codes: `0` there are candidates (or only deprecated objects are close), `1` nothing is close, `2` the file or the `--semantics` directory cannot be read.
 
 ## Context pack: `catalog context`
 
