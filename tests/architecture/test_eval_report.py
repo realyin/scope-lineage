@@ -384,6 +384,29 @@ def test_a_quote_inside_another_one_is_shown_once(run):
     assert _section(_report(run)[1], "三").count("is_test = 0") == 1
 
 
+def test_one_file_spelled_two_ways_is_quoted_once(run):
+    make_list(run)
+    folder = next(path for path in run.parent.rglob("t_loan.json")).parent.name
+    _judge(run, "a", {"S001": _wrong("S001")})
+    _judge(run, "b", {"S001": _wrong("S001", evidence=[{**QUOTE, "file": f"{folder}/t_loan.json"}])})
+    assert _check(run, "verdicts/b.jsonl").returncode == 0
+    assert _section(_report(run)[1], "三").count("WHERE is_test = 0") == 1
+
+
+def test_a_sentence_repeated_in_many_statements_does_not_fill_the_report(run):
+    """The first few are told whole; the rest by number and object, with the way to their text."""
+    same = _of_kind(make_list(run), "属性定义")[:5]
+    assert len(same) == 5
+    for name in "ab":
+        _judge(run, name, {s["id"]: _wrong(s["id"]) for s in same})
+    part = _section(_report(run)[1], "三")
+    assert "、".join(s["id"] for s in same) in part
+    assert [f"    - {s['id']}：{' '.join(s['text'].split())}" in part for s in same] == [True] * 3 + [False] * 2
+    rest = next(line for line in part.splitlines() if "statements.md" in line)
+    assert all(s["id"] in rest and s["object"] in rest for s in same[3:])
+    assert "1 处（5 条陈述）" in part
+
+
 def test_a_binding_one_reviewer_reported_alone_does_not_stand(run):
     make_list(run)
     _judge(run, "a", {f"B:{LOAN}.fee": _wrong(f"B:{LOAN}.fee")})

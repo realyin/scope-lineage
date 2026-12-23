@@ -167,3 +167,37 @@ def test_the_step_hands_over_what_was_measured_too():
     command = next(line for line in text.splitlines() if "eval_list.py" in line and "--materials" in line)
     assert "$PROFILES" in command and "$RUN/probes" in command
     assert "eval_facts.py\" \"$RUN\" --out" in text
+
+
+@pytest.mark.parametrize("path", [JUDGE, SETTLE])
+def test_what_two_reviewers_read_differently_in_a_full_run_is_settled(path):
+    """A condition on an upstream column, a wrong claim inside an open question, a snapshot's scope."""
+    text = _body(path)
+    assert "「写成条件」" in text and "来源表的列" in text
+    assert "同一条里另有说法和材料相反的，判「错」" in text
+    assert "唯一范围" in text and "同一份快照" in text
+    assert "照样逐条判" in text
+
+
+def test_a_fact_the_catalog_has_half_of_and_a_document_that_is_wrong_have_a_verdict():
+    second = _body(MISSED).split("**后对**", 1)[1]
+    assert "只写了一部分" in second and "按缺的那部分判" in second
+    assert "写明错在文档还是目录" in second
+    assert "没有报表登记的目录跳过" in second
+
+
+def test_the_modelling_prompts_say_which_tables_count_and_how_opinions_merge():
+    model, settle = _body(MODEL), _body(SETTLE)
+    assert "没有的段跳过" in model and "上游表" in model
+    merging = settle.split("**合并建模**", 1)[1]
+    assert "needs_data" in merging and "题号不同" in merging and "数目不准" in merging
+
+
+@pytest.mark.parametrize("path", [JUDGE, MISSED, SETTLE])
+def test_a_quote_names_its_file_within_one_of_the_material_directories(path):
+    assert "从哪个材料目录往下写都行" in _body(path)
+
+
+def test_the_one_who_merges_uses_the_same_two_rules():
+    merging = _body(SETTLE).split("**合并查漏**", 1)[1].split("**合并建模**", 1)[0]
+    assert "按缺的那部分判" in merging and "只有文档写错" in merging

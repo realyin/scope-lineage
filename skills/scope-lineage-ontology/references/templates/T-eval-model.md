@@ -10,8 +10,8 @@
 **只读这些**
 
 - 整份目录 `{RUN}/onto/ontology.json`。很大，用脚本分段看：`concepts`、`relations`、`metrics`、`representations`、`constraints`、
-  `identifiers`、`code_sets`、`domains`、`terms`、`reports`，有的目录没有其中几段，有的每段都看完。
-- 表元数据：材料目录列在 `{RUN}/evaluation/tables.md` 开头，读其中的表元数据。范围是整份目录的表，不只是那一页点名的几张。任务 SQL 不用读。
+  `identifiers`、`code_sets`、`domains`、`terms`、`reports`，目录里没有的段跳过，其余每段都看完。
+- 表元数据：材料目录列在 `{RUN}/evaluation/tables.md` 开头，读其中的表元数据。范围是整份目录的表，不只是那一页点名的几张；它们读的上游表没进目录的，元数据也可以看。任务 SQL 不用读。
 
 **不许读**：`{RUN}/evaluation` 下的其他文件（包括另一位评审人的）、`{RUN}` 下的文档和材料包、以前的审计或记录。
 

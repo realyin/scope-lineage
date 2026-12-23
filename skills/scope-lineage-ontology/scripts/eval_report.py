@@ -56,6 +56,7 @@ NOTHING = "没有"
 FINAL = "final"
 FOUND = ("错", "没依据")
 SHORTEST = 12
+WHOLE = 3  # statements of one mistake shown with their whole text
 SHOWN = 20
 TITLES = {"id": "编号", "verdict": "判定", "table": "表", "aspect": "方面", "fact": "事实", "reason": "理由", "missing": "缺什么", "fix": "怎么改",
           "finding": "问题", "basis": "依据", "effect": "影响", "needs_data": "要查什么", "drop": "为什么不收"}
@@ -370,7 +371,10 @@ def _cell(text) -> str:
 
 
 def _quotes(rows: list[dict]) -> list[str]:
-    seen = list(dict.fromkeys((re.sub(r":[\d,\s–-]+$", "", _line(e["file"])), _line(e["quote"])) for row in rows for e in row.get("evidence") or []))
+    def one_name(file: str) -> str:  # with or without the material directory in front, it is one file
+        return max((other for other, _ in named if other == file or other.endswith(f"/{file}")), key=len)
+    named = list(dict.fromkeys((re.sub(r":[\d,\s–-]+$", "", _line(e["file"])), _line(e["quote"])) for row in rows for e in row.get("evidence") or []))
+    seen = list(dict.fromkeys((one_name(file), quote) for file, quote in named))
     whole = [(file, quote) for file, quote in seen
              if not any(file == other and quote != longer and _squeeze(quote) in _squeeze(longer) for other, longer in seen)]
     return [f"  - 依据：`{file}`：「{quote}」" for file, quote in whole]
@@ -498,6 +502,7 @@ def _facts_not_taken(ev: Evaluation) -> list[str]:
 
 def _problems_part(ev: Evaluation, stands: dict, kept: list[dict]) -> list[str]:
     groups: dict[str, list[str]] = {"会让取数结果变": [], "不影响取数结果": [], "没依据": []}
+    found_in: dict[str, list[int]] = {group: [] for group in groups}  # per mistake, in how many statements
     same: dict[tuple, list[str]] = {}  # one mistake repeated in statements of a kind is told once
     for key, found in stands.items():
         if found["verdict"] in FOUND:
@@ -513,7 +518,10 @@ def _problems_part(ev: Evaluation, stands: dict, kept: list[dict]) -> list[str]:
         shared = quotes[keys[0]] if len({tuple(q) for q in quotes.values()}) == 1 else \
             [line.replace("依据：", f"{key} 的依据：", 1) for key in keys for line in quotes[key]]
         wrote = [f"  - 目录写：{_line(_said(ev, keys[0])['text'])}"] if len(keys) == 1 else \
-            ["  - 目录写：", *(f"    - {key}：{_line(_said(ev, key)['text'])}" for key in keys)]
+            ["  - 目录写：", *(f"    - {key}：{_line(_said(ev, key)['text'])}" for key in keys[:WHOLE])]
+        if len(keys) > WHOLE:
+            wrote.append("    - 其余的原文见 `statements.md`：" + "、".join(f"{key}（`{_said(ev, key)['object']}`）" for key in keys[WHOLE:]))
+        found_in[group].append(len(keys))
         groups[group] += [f"- **{'、'.join(keys)}**（{kind}{''.join(tables)}{'，说宽了' if wide else ''}）", *wrote, f"  - 问题：{reason}",
                           *shared, *_called_wrong(ev, keys[0], stands[keys[0]]["verdict"]), f"  - 怎么改：{fix or '没写'}"]
     for row in kept:
@@ -534,7 +542,9 @@ def _problems_part(ev: Evaluation, stands: dict, kept: list[dict]) -> list[str]:
     if not ev.reviewers("verdicts") and not kept:
         return out
     for title, lines in groups.items():
-        out += [f"### {title}", "", *(lines or ["没有报出来的。"]), ""]
+        said = found_in[title]
+        total = [f"逐条核对报出 {len(said)} 处（{sum(said)} 条陈述）。", ""] if said else []
+        out += [f"### {title}", "", *total, *(lines or ["没有报出来的。"]), ""]
     unknown = [f"- {key}（{_said(ev, key)['kind']}）：{_each(found['rows'], 'missing')}" for key, found in stands.items() if found["verdict"] == "判不了"]
     others = [line for _, line in _turned_down(ev, stands)] + _facts_not_taken(ev)
     for title, lines in (("判不了，缺材料", unknown), ("第三人没有采用的", others)):
