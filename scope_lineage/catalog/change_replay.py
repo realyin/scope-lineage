@@ -12,7 +12,10 @@ claim also knows every value the change went over:
 
 Lists are compared element by element and never conflict. A removed object that was drafted
 again is taken out again. Everything here depends only on the catalog and the ledger, so a
-second replay finds nothing to do. ``start`` -- the change the starting catalog already
+second replay finds nothing to do.
+
+Merges and moves come first, each carried out again on the new catalog (``_carry_again``),
+so that the claims, which speak in the new ids, meet it in those ids. ``start`` -- the change the starting catalog already
 contained -- decides no outcome, only the words: putting such a change back means the new
 drafts had undone it.
 """
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .change_redirects import carry_out, plan
 from .change_targets import (
     ABSENT,
     KINDS,
@@ -74,6 +78,8 @@ class ReplayReport(Report):
     kept_out: list[str] = field(default_factory=list)  # removed, drafted again, removed again
     suspects: list[str] = field(default_factory=list)  # removed, and something alike is back
     drifted: list[str] = field(default_factory=list)  # confirmed, and drafted differently elsewhere
+    redirected: list[str] = field(default_factory=list)  # merged or moved, and drafted again under the old id
+    stages: list[dict] = field(default_factory=list)  # what each merge or move did to the new catalog
     held: int = 0
 
     @property
@@ -92,21 +98,37 @@ def replay(
 
 class _Replay:
     def __init__(self, editor: Editor, records, start, take_ledger, take_base) -> None:
-        self.editor, self.tree, self.start = editor, editor.tree, start
-        self.claims = fold(records, effective(records))
+        self.editor, self.tree, self.start, self.records = editor, editor.tree, start, records
+        self.kept = effective(records)
+        self.gives_up = {
+            record["seq"]: redirect["from"]
+            for record in records if record["seq"] in self.kept
+            for redirect in record.get("redirects", []) if redirect["from"] in take_base
+        }
+        self.kept -= set(self.gives_up)
+        self.claims = fold(records, self.kept)
         self.report = ReplayReport()
         self.wanted = {**{name: "ledger" for name in take_ledger}, **{name: "base" for name in take_base}}
         self.twice = sorted(set(take_ledger) & set(take_base))
         self.used: set[str] = set()
+        self.brought: set[tuple] = set()  # added objects put back before something was merged into them
         self.ended: set[tuple] = set()  # objects whose claims a decision for the base ended
 
     def run(self) -> ReplayReport:
         removals = [c for c in self.claims.values() if c.state == "removed"]
         for claim in removals:
             self._suspect(claim)  # before anything is put back: what the drafts themselves say
+        for name in sorted(set(self.gives_up.values())):
+            self.used.add(name)
+            target = next(shown_target(canonical({"kind": r["kind"], "id": name}))
+                          for record in self.records for r in record.get("redirects", []) if r["from"] == name)
+            self.report.decisions.append({"target": target, "take": "base"})
+        for record in self.records:
+            if record["seq"] in self.kept and record.get("redirects"):
+                self._carry_again(record)
         self._removals_still_needed(removals)
         for claim in self.claims.values():
-            if self._ended(claim.target):
+            if self._ended(claim.target) or key_of(claim.target) in self.brought:
                 continue
             if claim.state == "removed":
                 self._keep_out(claim)
@@ -123,6 +145,11 @@ class _Replay:
         if report.ok:
             done = finish(self.editor, [])
             report.effects, report.problems, report.referrers = done.effects, done.problems, done.referrers
+            names = [r["from"] for record in self.records if record["seq"] in self.kept for r in record.get("redirects", [])]
+            if report.problems and report.redirected:
+                report.problems.append(
+                    "if a merge or move no longer fits the new drafts, --take-base with its old id gives it up: "
+                    + ", ".join(dict.fromkeys(names)))
             report.ops = [op for effect in report.effects for op in ops_of(effect)]
             touched = {key_of(canonical(effect["target"])) for effect in report.effects}
             report.held = sum(1 for key in self.claims if key not in touched)
@@ -150,14 +177,83 @@ class _Replay:
             decision = {"target": shown_target(conflict.target), "take": take}
             if conflict.field:
                 decision["field"] = conflict.field
-                if conflict.base is not ABSENT:
-                    decision["base"] = conflict.base
+            if conflict.base is not ABSENT:
+                decision["base"] = conflict.base
             self.report.decisions.append(decision)
             if take == "base" and not conflict.field:
                 self.ended.add(key_of(conflict.target))
             return take
         self.report.conflicts.append(conflict)
         return None
+
+    # --- merges and moves -----------------------------------------------------------------
+
+    def _carry_again(self, record: dict) -> None:
+        stage = Editor(self.tree, above=self.editor)
+        for redirect in record["redirects"]:
+            source = canonical({"kind": redirect["kind"], "id": redirect["from"]})
+            if self.tree.find(source) is None:
+                continue  # the drafts caught up
+            children = {child.target["id"] for child in self.tree.children(source)}
+            for child in list(self.tree.children(source)):
+                claim = self.claims.get(key_of(child.target))
+                if claim is not None and claim.state == "removed":
+                    self._keep_out(claim)
+                    children.discard(child.target["id"])
+            chosen = {old: new for old, new in redirect["ids"].items() if old in children}
+            for new in [redirect["to"], *chosen.values()]:
+                self._bring_in(canonical({"kind": "attribute" if new.startswith("attr:") else source["kind"], "id": new}))
+            planned = plan(self.tree, redirect["op"], source, redirect["to"], chosen)
+            up = parent_target(planned.to)
+            if up is not None and self.tree.find(up) is None:
+                self._settled(Conflict(
+                    source, None, ABSENT, f"was moved to {up['kind']} {label(up)}, which the merged catalog does not have",
+                    ledger_possible=False,
+                ))
+                continue
+            loops = [target for target in planned.loops if not self._taken_out(target)]
+            if (planned.clashes or loops) and not self._stands(source, planned, loops):
+                continue
+            carry_out(stage, planned)
+            with stage.carrying():
+                for target in loops:
+                    if self.tree.find(target) is not None:
+                        stage.remove(target)
+            self.report.redirected.append(f"{redirect['from']} -> {redirect['to']}")
+        effects = stage.effects()
+        if effects:
+            self.report.stages.append({"change": record["seq"], "effects": effects})
+
+    def _bring_in(self, target: dict) -> None:
+        """An object a change added stands before another is merged into it."""
+        claim = self.claims.get(key_of(target))
+        up = parent_target(target)
+        if claim is not None and claim.state == "added" and key_of(target) not in self.brought \
+                and (up is None or self.tree.find(up) is not None):
+            self.brought.add(key_of(target))
+            self._keep_in(claim)
+
+    def _taken_out(self, target: dict) -> bool:
+        claim = self.claims.get(key_of(target))
+        return claim is not None and (claim.state == "removed" or bool({"from", "to"} & set(claim.fields)))
+
+    def _stands(self, source: dict, planned, loops: list[dict]) -> bool:
+        """Whether a merge stands although the new drafts gave it something nobody decided."""
+        new = sorted([*[old for old, _new in planned.clashes], *[label(target) for target in loops]])
+        for record in self.records:
+            for decision in (record.get("replay") or {}).get("decisions", []):
+                if decision["take"] == "ledger" and "field" not in decision \
+                        and key_of(canonical(decision["target"])) == key_of(source) \
+                        and set(new) <= set(decision.get("base") or []):
+                    return True
+        said = [f"{old} would become {there}, which is there already" for old, there in planned.clashes]
+        said += [f"{label(target)} would run from {planned.to['id']} to itself" for target in loops]
+        return self._settled(Conflict(
+            source, None, new,
+            f"was {'merged into' if planned.op == 'merge' else 'moved to'} {planned.to['id']}, and in the new drafts "
+            f"{'; '.join(said)}. The ledger's side makes the attributes one and drops the relations; "
+            "the base's side gives the whole change up",
+        )) == "ledger"
 
     # --- one claim -----------------------------------------------------------------------
 

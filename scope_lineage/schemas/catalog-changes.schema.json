@@ -22,6 +22,23 @@
     },
     "evidence": {"$ref": "#/definitions/texts"},
     "ops": {"type": "array", "items": {"$ref": "#/definitions/op"}},
+    "redirects": {
+      "description": "Written by the tool: what `merge` and `move` gave another id, in order. A replay carries each out again on the new catalog",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["op", "kind", "from", "to", "ids"],
+        "additionalProperties": false,
+        "properties": {
+          "op": {"enum": ["merge", "move"]},
+          "kind": {"type": "string", "minLength": 1},
+          "from": {"type": "string", "minLength": 1},
+          "to": {"type": "string", "minLength": 1},
+          "ids": {"description": "Every old id and the one that stands for it now", "type": "object", "additionalProperties": {"type": "string"}},
+          "folded": {"description": "Old ids whose object is gone because one was there already; the others moved", "$ref": "#/definitions/texts"}
+        }
+      }
+    },
     "undoes": {"description": "The change this one takes back", "type": "integer", "minimum": 1},
     "replay": {
       "description": "Written by `catalog changes replay`: the changes put onto a catalog merged again",
@@ -41,6 +58,19 @@
               "field": {"type": "string", "minLength": 1},
               "take": {"enum": ["ledger", "base"]},
               "base": {"description": "What the merged catalog said; absent when it said nothing"}
+            }
+          }
+        },
+        "redirects": {
+          "description": "What each merge or move did to the new catalog, before the other changes were put back",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["change", "effects"],
+            "additionalProperties": false,
+            "properties": {
+              "change": {"type": "integer", "minimum": 1},
+              "effects": {"type": "array", "items": {"$ref": "#/definitions/effect"}}
             }
           }
         }
@@ -73,14 +103,21 @@
       "required": ["op", "target"],
       "additionalProperties": false,
       "properties": {
-        "op": {"enum": ["add", "update", "remove"]},
+        "op": {"enum": ["add", "update", "remove", "merge", "move"]},
         "target": {"$ref": "#/definitions/target"},
         "item": {"description": "add: the whole object, as its catalog file holds it", "type": "object"},
         "field": {"description": "update: one field of the object", "type": "string", "minLength": 1},
         "value": {"description": "update: the field's new value"},
         "unset": {"description": "update: take the field out", "const": true},
         "add": {"description": "update: elements a list field gains", "type": "array", "minItems": 1},
-        "remove": {"description": "update: elements a list field loses", "type": "array", "minItems": 1}
+        "remove": {"description": "update: elements a list field loses", "type": "array", "minItems": 1},
+        "into": {"description": "merge: the id of the object that stays and stands for both", "type": "string", "minLength": 1},
+        "to": {"description": "move: the object's new id", "type": "string", "minLength": 1},
+        "attributes": {
+          "description": "merge, move of a concept: the id each attribute goes to, where it is not the same name under the new concept",
+          "type": "object",
+          "additionalProperties": {"type": "string", "minLength": 1}
+        }
       },
       "allOf": [
         {
@@ -92,7 +129,20 @@
           "if": {"properties": {"op": {"const": "remove"}}},
           "then": {"properties": {"field": false, "value": false, "unset": false, "add": false, "remove": false}}
         },
-        {"if": {"properties": {"op": {"const": "update"}}}, "then": {"required": ["field"]}}
+        {"if": {"properties": {"op": {"const": "update"}}}, "then": {"required": ["field"]}},
+        {
+          "if": {"properties": {"op": {"enum": ["merge", "move"]}}},
+          "then": {"properties": {"field": false, "value": false, "unset": false, "add": false, "remove": false}},
+          "else": {"properties": {"into": false, "to": false, "attributes": false}}
+        },
+        {
+          "if": {"properties": {"op": {"const": "merge"}}},
+          "then": {"required": ["into"], "properties": {"to": false}}
+        },
+        {
+          "if": {"properties": {"op": {"const": "move"}}},
+          "then": {"required": ["to"], "properties": {"into": false}}
+        }
       ]
     },
     "effect": {
@@ -115,10 +165,13 @@
             "properties": {
               "before": {},
               "after": {},
-              "mark": {"description": "Set by the change's basis, not by an operation", "const": true}
+              "mark": {"description": "Set by the change's basis, not by an operation", "const": true},
+              "redirect": {"description": "Rewritten because a merge or move gave what it refers to another id", "const": true}
             }
           }
         },
+        "redirect": {"description": "removed: another object stands for it, or it stands under another id", "const": true},
+        "moved_from": {"description": "added: the target the object had before; `fields` then holds what the change itself set", "$ref": "#/definitions/target"},
         "alike": {"description": "removed: objects that already looked the same then, so a replay does not suspect them", "$ref": "#/definitions/texts"},
         "bound": {
           "description": "removed: the columns that were bound to it, and what each was bound to after the change",

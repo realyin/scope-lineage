@@ -83,12 +83,17 @@ def standing(loaded: list[dict]) -> dict[str, tuple[str, dict, int]]:
         if record["seq"] not in off and "undoes" in record:
             off.add(record["undoes"])
     found: dict[str, tuple[str, dict, int]] = {}
+    merged: dict[str, set[int]] = {}  # old id -> the changes that merged or moved it
     for record in loaded:
         if "replay" in record:
             for decision in record["replay"].get("decisions") or []:
                 if decision.get("take") == "base" and "field" not in decision:
                     found.pop(address(decision["target"]), None)
+                    for name in [n for n, (_c, _t, seq) in found.items() if seq in merged.get(address(decision["target"]), ())]:
+                        del found[name]  # a merge or move given up goes whole
         elif record["seq"] not in off and "undoes" not in record:
+            for redirect in record.get("redirects") or []:
+                merged.setdefault(redirect["from"], set()).add(record["seq"])
             for effect in record["effects"]:
                 if effect["change"] != "updated":
                     found[address(effect["target"])] = (effect["change"], effect["target"], record["seq"])

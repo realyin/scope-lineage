@@ -10,15 +10,20 @@ carry the rest:
 - Some of a change comes from its *basis*, not from its operations: the owner's word makes
   an object ``confirmed`` / ``owner``. Those fields are marked, so taking one of two owner
   changes back leaves the object confirmed, and taking back the last one does not.
+- ``merge`` and ``move`` (``change_redirects``) give an object another id. What they do to
+  the objects that referred to it is marked ``redirect`` in the effects: the ledger claims
+  the redirect, which a replay carries out again, and not each of the places it reached.
 """
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 
+from .change_redirects import carry_out, differences, mentions, plan, renamed, rewritten
 from .change_targets import (
     ABSENT,
     KINDS,
@@ -51,6 +56,8 @@ class Report:
     problems: list[str] = field(default_factory=list)
     referrers: list[dict] = field(default_factory=list)
     ops: list[dict] = field(default_factory=list)
+    redirects: list[dict] = field(default_factory=list)  # what merge and move gave another id
+    notes: list[str] = field(default_factory=list)  # for a person to look at; they refuse nothing
 
     @property
     def ok(self) -> bool:
@@ -66,7 +73,7 @@ def check_draft(document, file: str | None = None) -> list[Finding]:
     """The same for a change nobody applied yet: what the tool writes must not be there."""
     findings = check_change(document, file)
     if isinstance(document, dict):
-        for name in ("seq", "id", "effects", "undoes", "replay"):
+        for name in ("seq", "id", "effects", "undoes", "replay", "redirects"):
             if name in document:
                 findings.append(Finding("draft", file, name, "is written by the tool; leave it out"))
         if not findings and not document["ops"]:
@@ -86,14 +93,44 @@ def check_draft(document, file: str | None = None) -> list[Finding]:
 class Editor:
     """Edits a tree and tells, at the end, what became of every object it touched."""
 
-    def __init__(self, tree: Tree) -> None:
-        self.tree = tree
+    def __init__(self, tree: Tree, above: Editor | None = None) -> None:
+        self.tree, self.above = tree, above  # above: also tells the net effect of several editors
         self.origin = Tree(copy.deepcopy(tree.catalog))
         self._before: dict[tuple, tuple[dict, dict | None, str | None, int | None]] = {}
         self.problems: list[str] = []
         self.explicit: set[tuple] = set()  # (object, field) an operation itself set
+        self.named: set[tuple] = set()  # objects an operation is about, not merely reached by a redirect
+        self.redirects: list[dict] = []
+        self.loops: list[dict] = []  # relations a redirect bent onto one concept
+        self.notes: list[str] = []
+        self._carrying = False
+        self._said: set[tuple] = set()  # (object, field) set other than by a redirect
+        self._carried: set[tuple] = set()  # (object, field) a redirect rewrote
+        self._left: set[tuple] = set()  # objects a redirect took away
+        self._came: dict[tuple, dict] = {}  # object -> the target it had before the change
+
+    @contextlib.contextmanager
+    def carrying(self) -> Iterator[None]:
+        """What is done inside is a redirect's doing."""
+        self._carrying = True
+        try:
+            yield
+        finally:
+            self._carrying = False
+
+    def came_from(self, target: dict, old: dict) -> None:
+        origin = self._came.pop(key_of(old), old)
+        if self._before[key_of(origin)][1] is not None and self._before[key_of(target)][1] is None:
+            self._came[key_of(target)] = origin
+        moved = {(key_of(target), name) for key, name in self._said if key == key_of(old)}
+        self._said |= moved
+        self.explicit |= {(key_of(target), name) for key, name in self.explicit if key == key_of(old)}
 
     def touch(self, target: dict) -> Found | None:
+        if self.above is not None:
+            self.above.touch(target)
+        if not self._carrying:
+            self.named.add(key_of(target))
         found = self.tree.find(target)
         if key_of(target) not in self._before:
             own = by_itself(KINDS[target["kind"]], found.obj) if found else None
@@ -122,11 +159,16 @@ class Editor:
         for child in reversed(self.tree.children(target)):
             self.remove(child.target)
         self.touch(target)
+        (self._left.add if self._carrying else self._left.discard)(key_of(target))
         self.tree.remove(target)
 
     def set(self, target: dict, name: str, value) -> None:
         self.touch(target)
+        (self._carried if self._carrying else self._said).add((key_of(target), name))
         self.tree.set(target, name, value)
+
+    def drop(self, target: dict, name: str) -> None:
+        self.set(target, name, ABSENT)
 
     def effects(self) -> list[dict]:
         """Removals first (inner objects before what held them), then additions (the other
@@ -138,7 +180,10 @@ class Editor:
             after = by_itself(kind, found.obj) if found else None
             base = {"target": shown_target(target)}
             if before is None and after is not None and found is not None:
-                added.append({**base, "change": "added", "file": found.file, "item": after})
+                added.append({**base, "change": "added", "file": found.file, "item": after,
+                              **self._moved(key, kind, after)})
+            elif after is None and before is not None and key in self._left:
+                removed.append({**base, "change": "removed", "file": file, "at": at, "item": before, "redirect": True})
             elif after is None and before is not None:
                 removed.append({**base, "change": "removed", "file": file, "at": at, "item": before,
                                 **self._traces(target, before)})
@@ -151,12 +196,32 @@ class Editor:
                 }
                 if fields:
                     updated.append({**base, "change": "updated", "file": file, "item": after, "fields": fields})
+        # Reversed, holders come first, and what left its place to a redirect in the order it stood.
+        removed.sort(key=lambda effect: (KINDS[effect["target"]["kind"]].parent is None,
+                                         -effect["at"] if "redirect" in effect else 0))
+        added.sort(key=lambda effect: KINDS[effect["target"]["kind"]].parent is not None)
         return removed + added + updated
+
+    def _moved(self, key: tuple, kind, after: dict) -> dict:
+        """Where an object that is new under this address was before, and which of its fields
+        the change itself set."""
+        origin = self._came.get(key)
+        if origin is None:
+            return {}
+        before = self._before[key_of(origin)][1] or {}
+        fields = {
+            name: self._sides(key, kind, name, before, after)
+            for name in [*before, *[n for n in after if n not in before]]
+            if (key, name) in self._said and before.get(name, ABSENT) != after.get(name, ABSENT)
+        }
+        return {"moved_from": shown_target(origin), **({"fields": fields} if fields else {})}
 
     def _sides(self, key, kind, name, before: dict, after: dict) -> dict:
         sides = {side: values[name] for side, values in (("before", before), ("after", after)) if name in values}
         if name in kind.owner_state and (key, name) not in self.explicit:
             sides["mark"] = True
+        elif (key, name) in self._carried and (key, name) not in self._said:
+            sides["redirect"] = True
         return sides
 
     def _traces(self, target: dict, obj: dict) -> dict:
@@ -210,7 +275,12 @@ def apply_ops(catalog: Catalog, document: dict) -> tuple[Tree, Report]:
             editor.problems.append(f"ops[{number}] {op['op']}: {problem}")
     if not editor.problems:
         _mark(editor, document["basis"])
+        editor.problems += _loops(editor)
     report = finish(editor, document["ops"])
+    report.redirects = editor.redirects
+    if report.ok and editor.redirects:
+        ids = {old: new for redirect in editor.redirects for old, new in redirect["ids"].items()}
+        report.notes = [*editor.notes, *_now_alike(editor, report.effects), *mentions(tree, ids)]
     if report.ok and not report.effects:
         report.problems.append("the catalog already says all of this; there is nothing to change")
     return tree, report
@@ -255,6 +325,9 @@ def _do(editor: Editor, op: dict, basis: str) -> None:
         return
     if found is None:
         raise TargetProblem(f"no such {name}")
+    if op["op"] in ("merge", "move"):
+        _redirect(editor, op, found, basis)
+        return
     if op["op"] == "remove":
         for each in [found, *_inside(editor.tree, found.target)]:
             _allow(editor, each, basis)
@@ -262,6 +335,63 @@ def _do(editor: Editor, op: dict, basis: str) -> None:
         return
     _allow(editor, found, basis)
     _update(editor, found, op, basis)
+
+
+def _redirect(editor: Editor, op: dict, found: Found, basis: str) -> None:
+    into = op["into"] if op["op"] == "merge" else op["to"]
+    planned = plan(editor.tree, op["op"], found.target, into, op.get("attributes") or {})
+    there = editor.tree.find(planned.to)
+    if op["op"] == "merge" and there is None:
+        raise TargetProblem(f"no such {planned.to['kind']} {into}; to give it that id, use move")
+    if op["op"] == "move" and there is not None:
+        raise TargetProblem(f"{planned.to['kind']} {into} is already in the catalog; to make them one, use merge")
+    if (up := parent_target(planned.to)) is not None and editor.tree.find(up) is None:
+        raise TargetProblem(f"no such {up['kind']}: {label(up)}")
+    if planned.clashes:
+        pairs = "; ".join(f"{old} and {new}" for old, new in planned.clashes)
+        raise TargetProblem(
+            f"both have an attribute of that name: {pairs}. Say in attributes which id each of the first goes to: "
+            "the second's when they are the same thing, a new one when they are not")
+    for each in [found, *_inside(editor.tree, found.target), *([there] if there else [])]:
+        _allow(editor, each, basis)
+    for reference in editor.tree.referrers([(target, editor.tree.find(target).obj) for target, _new in planned.pairs]):
+        holder = editor.tree.find(reference.holder)
+        if reference.needs and holder is not None:
+            _allow(editor, holder, basis)
+    editor.notes += differences(editor.tree, planned)
+    carry_out(editor, planned)
+    editor.touch(planned.to)  # the operation is about the object that stays
+    editor.redirects.append(planned.redirect())
+    editor.loops += planned.loops
+
+
+def _loops(editor: Editor) -> list[str]:
+    out = []
+    for target in editor.loops:
+        found = editor.tree.find(target)
+        said = {name for key, name in editor._said if key == key_of(target)}
+        if found is not None and found.obj.get("from") == found.obj.get("to") and not said & {"from", "to"}:
+            out.append(f"relation {label(target)} would now run from {found.obj['from']} to itself; "
+                       "remove it in the same change, or say with an update of from or to that it does")
+    return out
+
+
+def _now_alike(editor: Editor, effects: list[dict]) -> list[str]:
+    """Objects that became look-alikes of others because both now refer to the same thing."""
+    out = []
+    for effect in effects:
+        if effect["change"] == "removed":
+            continue
+        target = canonical(effect["target"])
+        was = canonical(effect.get("moved_from") or effect["target"])
+        before = editor.origin.find(was)
+        old = {key_of(f.target) for f in lookalikes(editor.origin, was, before.obj)} if before else set()
+        for found in lookalikes(editor.tree, target, effect["item"]):
+            pair = sorted((label(target), label(found.target)))
+            line = f"{pair[0]} and {pair[1]} now say the same; one of them may be enough"
+            if key_of(found.target) not in old and line not in out:
+                out.append(line)
+    return out
 
 
 def _inside(tree: Tree, target: dict) -> list[Found]:
@@ -347,9 +477,9 @@ def _edit_list(target: dict, name: str, current, add: list, remove: list):
 
 def _mark(editor: Editor, basis: str) -> None:
     """What the basis says about every object the change named."""
-    for target, before, _file, _at in list(editor._before.values()):
+    for key, (target, before, _file, _at) in list(editor._before.items()):
         found = editor.tree.find(target)
-        if found is None:
+        if found is None or key not in editor.named:
             continue
         kind = KINDS[target["kind"]]
         if basis == OWNER:
@@ -375,13 +505,29 @@ def effective(records: Iterable[dict]) -> set[int]:
     """The changes that count: not undone, or undone and the undo undone."""
     off: set[int] = set()
     kept: set[int] = set()
+    records = list(records)
+    ended = ended_by(records)
     for record in sorted(records, key=lambda r: r["seq"], reverse=True):
-        if record["seq"] in off:
+        if record["seq"] in off or record["seq"] in ended:
             continue
         kept.add(record["seq"])
         if "undoes" in record:
             off.add(record["undoes"])
     return kept
+
+
+def ended_by(records: Iterable[dict]) -> dict[int, int]:
+    """``change -> replay``: the merges and moves a replay gave up, new drafts keeping both."""
+    out: dict[int, int] = {}
+    earlier: list[dict] = []
+    for record in sorted(records, key=lambda r: r["seq"]):
+        for decision in (record.get("replay") or {}).get("decisions", []):
+            if decision["take"] == "base" and "field" not in decision:
+                for other in earlier:
+                    if any(r["from"] == decision["target"].get("id") for r in other.get("redirects", [])):
+                        out.setdefault(other["seq"], record["seq"])
+        earlier.append(record)
+    return out
 
 
 def undone_by(records: Iterable[dict]) -> dict[int, int]:
@@ -442,18 +588,64 @@ def fold(records: list[dict], kept: set[int]) -> dict[tuple, Claim]:
     """The net change per object: ordinary changes in force, in order, and the decisions
     replays recorded. An undo in force and what it undoes both drop out."""
     claims: dict[tuple, Claim] = {}
+    ended = ended_by(records)
+    given_up = {(ended[r["seq"]], redirect["from"]) for r in records if r["seq"] in ended
+                for redirect in r["redirects"]}
     for record in records:
         if "replay" in record:
             for decision in record["replay"]["decisions"]:
+                if (record["seq"], decision["target"].get("id")) in given_up and "field" not in decision:
+                    continue  # that ended a merge or move, not what was said of the object before it
                 _decide(claims, decision, record["seq"])
         elif record["seq"] in kept and "undoes" not in record:
+            for redirect in record.get("redirects", []):
+                claims = _redirected(claims, redirect)
             for effect in record["effects"]:
                 _fold_effect(claims, effect, record)
     return claims
 
 
+def _redirected(claims: dict[tuple, Claim], redirect: dict) -> dict[tuple, Claim]:
+    """The claims in the new ids. What was said of an object that moved is said of it where it
+    is now; what was said of one that another stands for has nothing left to be said of."""
+    ids = redirect["ids"]
+    folded = set(redirect.get("folded", []))
+    out: dict[tuple, Claim] = {}
+    for claim in claims.values():
+        old = claim.target
+        if old.get("id") in ids:
+            if old["id"] in folded:
+                continue
+            claim.target = canonical({"kind": old["kind"], "id": ids[old["id"]]})
+        else:
+            claim.target = {name: v if name == "kind" else ids.get(v, v) for name, v in old.items()}
+        for obj in (claim.item, claim.snapshot):
+            if obj:
+                obj.update({**rewritten(obj, ids), **({"id": claim.target["id"]} if "id" in obj else {})})
+        for held in claim.fields.values():
+            held.after, held.seen = renamed(held.after, ids), [renamed(v, ids) for v in held.seen]
+            if held.elements is not None:
+                pairs = [(renamed(element, ids), wanted) for element, wanted in held.elements.values()]
+                held.elements = {element_key(element): (element, wanted) for element, wanted in pairs}
+        claim.seen = {name: [renamed(v, ids) for v in values] for name, values in claim.seen.items()}
+        out.setdefault(key_of(claim.target), claim)
+    return out
+
+
 def _fold_effect(claims: dict[tuple, Claim], effect: dict, record: dict) -> None:
     target = canonical(effect["target"])
+    if effect.get("redirect"):
+        return
+    if "moved_from" in effect:  # the redirect brings it; what the change said about it is claimed
+        effect = {**effect, "change": "updated", "fields": effect.get("fields", {})}
+    held = claims.get(key_of(target))
+    if effect["change"] == "updated" and not (held is not None and held.state == "added"):
+        ids = {old: new for redirect in record.get("redirects", []) for old, new in redirect["ids"].items()}
+        fields = {name: {side: renamed(value, ids) for side, value in change.items()}
+                  for name, change in effect["fields"].items() if not change.get("redirect")}
+        if not fields:
+            return
+        effect = {**effect, "fields": fields}
     claim = claims.setdefault(key_of(target), Claim(target))
     claim.last, claim.file = record["seq"], effect["file"]
     owner = record["basis"] == OWNER
@@ -468,7 +660,7 @@ def _fold_effect(claims: dict[tuple, Claim], effect: dict, record: dict) -> None
     if owner:
         claim.owner = True
         claim.confirmed_only = claim.confirmed_only or not plain
-        claim.snapshot = effect["item"]
+        claim.snapshot = copy.deepcopy(effect["item"])
     if claim.state == "added":
         _fold_into_item(claim, effect["fields"])
         return
@@ -512,6 +704,8 @@ def _decide(claims: dict[tuple, Claim], decision: dict, seq: int) -> None:
     if claim is None:
         return
     base = decision.get("base", ABSENT)
+    if name is None and decision["take"] == "ledger":
+        return  # a merge that stands although the drafts gave both sides something of one name
     if name is None:  # the object itself: take base ends every claim on it and inside it
         for other in [k for k, c in claims.items() if k == key or _within(c.target, target)]:
             del claims[other]
@@ -553,6 +747,8 @@ def original(records: list[dict], target: dict, name: str):
                 continue
             if effect["change"] != "updated":
                 known, value = False, ABSENT
+            elif effect["fields"].get(name, {}).get("redirect"):
+                continue
             elif name in effect["fields"] and (not known or "replay" in record):
                 known, value = True, effect["fields"][name].get("before", ABSENT)
     return known, value
@@ -577,6 +773,11 @@ class _Undo:
         self.editor, self.records, self.seq, self.basis = editor, records, seq, basis
         self.kept = effective(records)
         self.after = fold(records, effective([*records, {"seq": len(records) + 1, "undoes": seq}]))
+        later = [r for record in records if record["seq"] > seq and record["seq"] in self.kept
+                 for r in record.get("redirects", [])]
+        self.later_ids = [redirect["ids"] for redirect in later]
+        self.was: dict[tuple, dict] = {}  # object the change moved -> its target before
+        self.back: dict[tuple, dict] = {}  # target before -> the object as it reads now
 
     def run(self) -> None:
         problems = self.editor.problems
@@ -585,13 +786,97 @@ class _Undo:
             problems.append(f"there is no change #{self.seq}")
         elif "replay" in record:
             problems.append(f"#{self.seq} is a replay; undo the change it put back, not the replay")
+        elif self.seq in ended_by(self.records):
+            problems.append(f"#{self.seq} was given up for the new drafts by #{ended_by(self.records)[self.seq]}")
         elif self.seq not in self.kept:
             problems.append(f"#{self.seq} is already undone by #{undone_by(self.records)[self.seq]}")
         elif record["basis"] == OWNER and self.basis != OWNER:
             problems.append(f"#{self.seq} was the owner's word (basis owner); undoing it needs basis owner")
+        elif not self._redirects_free(record):
+            return
         else:
-            for effect in reversed(record["effects"]):
+            for effect in reversed(self._effects(record)):
                 self._reverse(canonical(effect["target"]), effect)
+            for redirect in record.get("redirects", []) if not problems else []:
+                self._refer_back(redirect)
+
+    # --- merges and moves -----------------------------------------------------------------
+
+    def _redirects_free(self, record: dict) -> bool:
+        """Nothing recorded later builds on an id this change brought in."""
+        moved: set[str] = set()
+        ends: set[str] = set()
+        for redirect in record.get("redirects", []):
+            folded = set(redirect.get("folded", []))
+            ends |= set(redirect["ids"].values())
+            moved |= {new for old, new in redirect["ids"].items() if old not in folded}
+        later = []
+        for other in self.records:
+            if other["seq"] <= self.seq or other["seq"] not in self.kept or "undoes" in other or "replay" in other:
+                continue
+            carried = {old for redirect in other.get("redirects", []) for old in redirect["ids"]}
+            if carried & ends or any(_names_one_of(effect, moved) for effect in other["effects"]):
+                later.append(other["seq"])
+        if later:
+            self._refuse(f"what #{self.seq} gave another id is used under that id", later)
+        return not later
+
+    def _effects(self, record: dict) -> list[dict]:
+        """What to reverse. A merge or move that a replay carried out again on other drafts is
+        reversed as it was done there: those drafts' objects are what comes back."""
+        if "redirects" not in record:
+            return record["effects"]
+        effects = []
+        for effect in record["effects"]:
+            if "moved_from" in effect:
+                self.was[key_of(canonical(effect["target"]))] = canonical(effect["moved_from"])
+                effects.append({k: v for k, v in effect.items() if k != "fields"})
+                if effect.get("fields"):
+                    effects.append({"target": effect["target"], "change": "updated", "file": effect["file"],
+                                    "item": effect["item"], "fields": effect["fields"]})
+            else:
+                effects.append(effect)
+        again = [stage["effects"] for other in self.records if other["seq"] > self.seq
+                 for stage in (other.get("replay") or {}).get("redirects", []) if stage["change"] == self.seq]
+        if again:
+            own = []
+            for effect in effects:
+                if effect.get("redirect") or "moved_from" in effect:
+                    continue
+                if effect["change"] == "updated":
+                    fields = {n: c for n, c in effect["fields"].items() if not c.get("redirect")}
+                    if not fields:
+                        continue
+                    effect = {**effect, "fields": fields}
+                own.append(effect)
+            effects = again[-1] + own
+        order = {"removed": 0, "added": 1, "updated": 2}
+        return sorted(effects, key=lambda e: order[e["change"]])
+
+    def _refer_back(self, redirect: dict) -> None:
+        """What was drafted since under an id that only exists by the move follows it back."""
+        folded = set(redirect.get("folded", []))
+        ids = {new: old for old, new in redirect["ids"].items() if old not in folded}
+        for found in self.editor.tree.all():
+            own = by_itself(KINDS[found.target["kind"]], found.obj)
+            for name, value in rewritten(own, ids).items():
+                if value != own[name]:
+                    self.editor.set(found.target, name, value)
+
+    def _reverse_move(self, target: dict, found: Found | None, effect: dict) -> None:
+        old = canonical(effect["moved_from"])
+        name = f"{target['kind']} {label(target)}"
+        if found is None:
+            self._refuse(f"{name} is no longer in the catalog", self._later(target))
+            return
+        inside = self.editor.tree.children(target)
+        if inside:
+            self._refuse(f"{name} now holds {', '.join(label(c.target) for c in inside)}",
+                         sorted({n for c in inside for n in self._later(c.target)}))
+            return
+        kind = KINDS[target["kind"]]
+        self.back[key_of(old)] = {**by_itself(kind, found.obj), **{key: old[n] for n, key in kind.address}}
+        self.editor.remove(target)
 
     def _reverse(self, target: dict, effect: dict) -> None:
         found = self.editor.tree.find(target)
@@ -604,7 +889,20 @@ class _Undo:
                 self._refuse(f"{up['kind']} {label(up)}, which held {name}, is gone", self._later(up))
             else:
                 self.editor.touch(target)
-                self.editor.tree.add(target, effect["item"], effect["at"], effect["file"])
+                item = self.back.get(key_of(target))
+                if item is None:
+                    item = effect["item"]
+                    for ids in self.later_ids:
+                        item = rewritten(item, ids)
+                self.editor.tree.add(target, item, effect["at"], effect["file"])
+            return
+        if "moved_from" in effect:
+            self._reverse_move(target, found, effect)
+            return
+        if effect["change"] == "updated" and all(c.get("redirect") for c in effect["fields"].values()):
+            if found is not None:  # an object gone since refers to nothing
+                for field_name, change in effect["fields"].items():
+                    self._follow_back(target, found, field_name, change)
             return
         if found is None:
             self._refuse(f"{name} is no longer in the catalog", self._later(target))
@@ -624,7 +922,9 @@ class _Undo:
                 self.editor.remove(target)
             return
         for field_name, change in effect["fields"].items():
-            if not change.get("mark"):
+            if change.get("redirect"):
+                self._follow_back(target, found, field_name, change)
+            elif not change.get("mark"):
                 self._reverse_field(target, found, field_name, change)
         self._restore_owner_state(target, effect)
 
@@ -657,7 +957,21 @@ class _Undo:
         else:
             self._set(target, name, ([e for e in items if e not in moved[0]] + moved[1]) or ABSENT)
 
+    def _follow_back(self, target: dict, found: Found, name: str, change: dict) -> None:
+        """A reference returns to the object the change took it from, if it still stands as
+        the change left it; one that was changed since says what it says."""
+        before, after = sides(change)
+        current = found.obj.get(name, ABSENT)
+        moved = list_change(before, after)
+        if current == after or (current is ABSENT and after is ABSENT):
+            self.editor.set(target, name, before)
+        elif moved is not None and isinstance(current, list) and all(e in current for e in moved[0]):
+            back = [e for e in moved[1] if e not in current]
+            self.editor.set(target, name, ([e for e in current if e not in moved[0]] + back) or ABSENT)
+
     def _set(self, target: dict, name: str, value) -> None:
+        for ids in self.later_ids:
+            value = renamed(value, ids)
         self.editor.set(target, name, value)
         self.editor.explicit.add((key_of(target), name))
 
@@ -668,14 +982,17 @@ class _Undo:
                 continue
             found = self.editor.tree.find(target)
             current = found.obj.get(name, ABSENT) if found else ABSENT
-            value = self._without_it(target, name, current)
+            otherwise = current
+            if key_of(target) in self.was:  # moved by this very change: nothing older is told of the new id
+                otherwise = effect["fields"].get(name, {}).get("before", current if name not in effect["fields"] else ABSENT)
+            value = self._without_it(target, name, otherwise)
             if found is not None and current != value:
                 self.editor.set(target, name, value)
 
     def _without_it(self, target: dict, name: str, otherwise):
         """What a field says once this change no longer counts: what another change in force
         says of it, else what the owner's word on the object says, else what the drafts had."""
-        claim = self.after.get(key_of(target))
+        claim = self.after.get(key_of(self.was.get(key_of(target), target)))
         if claim is not None:
             if claim.state == "added":
                 return claim.item.get(name, ABSENT)
@@ -722,6 +1039,17 @@ class _Undo:
             "and no recorded change did that: it was edited outside the ledger"
         )
         self.editor.problems.append(f"{what} -- {why}")
+
+
+def _names_one_of(effect: dict, ids: set[str]) -> bool:
+    """Whether an effect is on one of the objects, or says something that refers to one."""
+    if not ids:
+        return False
+    if any(value in ids for value in canonical(effect["target"]).values()):
+        return True
+    said = [effect.get("item", {})] if effect["change"] != "updated" else [
+        {name: change.get(side)} for name, change in effect["fields"].items() for side in ("before", "after")]
+    return any(rewritten(each, dict.fromkeys(ids, "")) != each for each in said)
 
 
 def ops_of(effect: dict) -> list[dict]:

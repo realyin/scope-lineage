@@ -71,6 +71,8 @@ RUN/
 | `add` | `item`：整个对象，写法和目录文件里一样 |
 | `update` | `field`，再加 `value`、`"unset": true`、或增删列表元素的 `add` / `remove` 三者之一 |
 | `remove` | 没有；还有东西引用它时被拒，除非同一份改动处理完引用 |
+| `merge` | `into`：留下来代表两者的对象编号；概念还可以写 `attributes` |
+| `move` | `to`：对象的新编号；概念还可以写 `attributes` |
 
 | `kind` | 用什么寻址 |
 |---|---|
@@ -81,9 +83,40 @@ RUN/
 | `report` | `table` |
 | `binding` | `table`、`column` |
 
+### 合并和移动
+
+`merge` 把两个对象合成一个；`move` 给一个对象换编号，例如属性本该属于另一个概念。凡是引用旧编号的地方都改成引用新编号，概念会带着它的属性一起走。
+
+```json
+{
+  "doc_format": "catalog-changes/1",
+  "by": "demo-owner",
+  "reason": "An instalment loan is a loan with a number of terms, not a thing of its own.",
+  "basis": "owner",
+  "ops": [
+    {
+      "op": "merge",
+      "target": {"kind": "concept", "id": "concept:installment_loan"},
+      "into": "concept:loan",
+      "attributes": {"attr:installment_loan.term_count": "attr:loan.term_count"}
+    },
+    {"op": "remove", "target": {"kind": "relation", "id": "rel:installment_loan_is_a_loan"}}
+  ]
+}
+```
+
+- `attributes` 写明某个属性去哪个编号；没写的在新概念下沿用原名。两个概念有同名属性时，改动会被拒，直到 `attributes` 写明：是同一回事就写对方的编号，不是就写一个新编号。
+- 留下的对象不会被改写。被合并概念的名称和同义词成为它的同义词；其余不一样的内容列在 `look at` 下。
+- 两者之间的关系会变成从概念指向自己，所以要在同一份改动里删掉，否则被拒。
+- `basis: owner` 只确认操作针对的那个对象，不确认引用它的对象。依据是 `material` 时，两边和引用它们的对象都不能是确认过的。
+- 文字里提到旧编号的地方只列出，不改。
+- 用 `id` 寻址的种类都能合并和移动，`code_set` 除外。
+
 ## 撤销
 
 后来的改动动过同一个字段时，撤销被拒，并列出是哪几份；列表按元素撤回，之后加进来的其他元素留着。负责人说过的，只能凭负责人的话撤回。
+
+撤销合并会恢复旧对象，以及合并时从它那里改走的引用。后来的改动用到了合并带来的编号时，撤销被拒。
 
 ## 重放
 
@@ -101,5 +134,7 @@ RUN/
 ```bash
 scope-lineage catalog changes replay RUN --by demo-owner --reason "The new wording is right" --take-base "concept:loan@name"
 ```
+
+合并和移动会在新草稿上重新做一遍，所以只有新草稿里才有的引用也跟着改。如果新草稿让两个概念有了没人定过的同名属性，或者两者之间多了一条关系，就以旧编号列为冲突：`--take-ledger` 把同名属性合成一个、去掉那条关系，`--take-base` 放弃整份改动。
 
 重复重放，第二次不改任何东西。
