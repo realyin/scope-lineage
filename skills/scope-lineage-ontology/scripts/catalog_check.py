@@ -144,6 +144,23 @@ these kinds of omission:
                                      the smaller one's worded values (three or more): perhaps one
                                      set drafted twice.
 
+With ``--lineage`` (``$RUN/artifacts``, every ``lineage.json`` under it):
+
+  same_source_bound_apart            (cleared by ``<db.table.column> source skip: …`` on one of
+                                     its columns) columns of different tables that the lineage
+                                     takes as they are (one ``DIRECT`` source, no condition) from
+                                     one column of one upstream table, bound to different
+                                     identifiers: they hold the same numbers, and the catalog
+                                     cannot join the tables on them. Two identifiers bound side
+                                     by side in one table from that column (a lookup table joined
+                                     twice) are told apart on purpose, and two joined by a
+                                     ``one_to_one`` ``maps_to`` can be joined: neither is
+                                     reported. Listed after the findings for a look, not counted:
+                                     two attributes of one concept, or an identifier in one table
+                                     and an attribute in another. Attributes of two concepts are
+                                     not listed: a copy kept on another object is ordinary.
+                                     Without ``--lineage`` the output says it was not checked.
+
 With ``--profile-digest`` (``digest/profile-digest.json``, written by ``catalog digest
 --table-profiles``):
 
@@ -173,7 +190,8 @@ copies both lists into ``RESULT.md``'s pending-confirmation summary for the owne
 none of whose bound columns the digest lists is not compared with it.
 
   catalog_check.py ONTOLOGY_JSON [--digest DIGEST_JSON] [--changes CATALOG_CHANGES_MD]
-                   [--profile-digest PROFILE_DIGEST_JSON]
+                   [--profile-digest PROFILE_DIGEST_JSON] [--ledger CHANGES_DIR]
+                   [--lineage ARTIFACTS_DIR]
 
 Exit 0 with no findings, 1 with findings (both print ``N finding(s)`` last), 2 when a
 file is missing or not what it should be (``ontology-json`` / ``catalog-digest``).
@@ -191,6 +209,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import change_ledger  # noqa: E402
 import report_check  # noqa: E402
+import source_check  # noqa: E402
 import value_check  # noqa: E402
 
 CODE_SUFFIXES = ("_cd", "_code", "_id", "_no", "_key")
@@ -949,12 +968,14 @@ def _load(path: Path, prefix: str) -> dict | None:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="catalog_check.py", usage="catalog_check.py ONTOLOGY_JSON "
                                      "[--digest DIGEST_JSON] [--changes CATALOG_CHANGES_MD] "
-                                     "[--profile-digest PROFILE_DIGEST_JSON] [--ledger CHANGES_DIR]")
+                                     "[--profile-digest PROFILE_DIGEST_JSON] [--ledger CHANGES_DIR] "
+                                     "[--lineage ARTIFACTS_DIR]")
     parser.add_argument("ontology")
     parser.add_argument("--digest", help="digest/digest.json (catalog-digest/1)")
     parser.add_argument("--changes", help="catalog_changes.md, where a rule left out is named with its reason")
     parser.add_argument("--profile-digest", help="digest/profile-digest.json (profile-digest/1)")
     parser.add_argument("--ledger", help="changes/, the run's record of catalog changes")
+    parser.add_argument("--lineage", help="artifacts/, holding the tasks' lineage.json")
     args = parser.parse_args(argv[1:])
     ontology = _load(Path(args.ontology), "ontology-json")
     if ontology is None:
@@ -987,8 +1008,26 @@ def main(argv: list[str]) -> int:
         except change_ledger.Broken as error:
             print(f"改动账读不了：{error}", file=sys.stderr)
             return 2
+    same_source: list[str] = []
+    unread: list[str] = []
+    if args.lineage:
+        try:
+            findings += source_check.findings(
+                ontology, source_check.load(Path(args.lineage)), changes, same_source, unread)
+        except source_check.NoLineage as error:
+            print(error, file=sys.stderr)
+            return 2
     for finding in findings:
         print(finding)
+    if not args.lineage:
+        print("没查：没带 --lineage，不知道有没有同源的列绑到不同标识符（same_source_bound_apart）")
+    if unread:
+        print(f"供人看（不计入）：{len(unread)} 张有表现的表没有血缘（没有任务写的源表，或产物不全），同源的列没查：{'、'.join(unread)}")
+    if same_source:
+        print(f"供人看（不计入）：{len(same_source)} 组列原样取自同一个上游列，却绑到同一概念的不同属性，或一边是标识符一边是属性——"
+              "说的是同一件事就合成一个，否则不用处理")
+        for item in same_source:
+            print(f"  {item}")
     if units["left"]:
         print(f"供人看（不计入）：{len(units['left'])} 个度量属性没有单位（材料没给，notes 写着「{UNIT_LEFT_TO_OWNER}」）——"
               "编排者抄进 RESULT.md 的「待确认汇总」交 owner，不用返工")

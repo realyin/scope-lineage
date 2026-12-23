@@ -80,6 +80,7 @@ Start with a small sample: at most 5 tables.
 | Concept names are English stems such as `cust` or `acct`, or `nan` | Same: names came from key-column stems | Same |
 | There is `docs/` but no `reviews/` | There was no independent review | Go back to S6 |
 | A concept page has only identifiers and no attributes, or an event has only one or two participants | The catalog draft is incomplete, and `catalog validate` cannot see what was left out | Run the omission check `catalog_check.py` from S10g and send its findings back to S10c and S10d |
+| Two tables hold the same numbers, but the catalog cannot join them | Both columns come unchanged from one upstream column, and the draft took them for two numberings by their names | Run the S10g check with `--lineage` and bind the columns `same_source_bound_apart` names to one identifier |
 
 ## Next
 
