@@ -418,6 +418,50 @@ relations:
 包括事件参与者派生的 `rel:<事件 slug>.<role_name>`；它只接受这样的关系：一端是本表的概念（角色视图含承担者），
 另一端是 `ref` 所标识的概念（或以它为承担者的角色）；自关联列只接受本概念到自己的关系。
 
+### 报表
+
+有些汇总表的一列里同时放着某一级的成员、它们的合计，还有把某个成员重复算一遍的专算行。这样的行不是同一种东西的实例，
+表现说不清，直接求和会重复计算。`reports/` 下的文件按表登记：哪些行可以相加，其余的行重复了什么，先要固定哪些列，
+每个度量列是哪个指标。登记的是「可以相加的行」而不是「合计行」：只去掉合计，专算行仍会和它重复的成员加在一起。
+
+| 字段 | 必填 | 含义 |
+| --- | --- | --- |
+| `table` | 是 | `库.表`；每张表只能登记一次；可以同时有表现，也可以没有 |
+| `name`、`definition` | 否 | 报表的名称与说明 |
+| `time` | 是 | `{column, kind}`；`kind`：`snapshot`（每期一份完整报表，不能跨期相加）/ `incremental`（只含本期的数）/ `unknown`（可不写 `column`） |
+| `refresh`、`table_status`、`replaced_by` | `table_status` 必填 | 同表现 |
+| `views` | 是 | 表的各种排法，每种一份；只有一种时写一份、不写 `fix` |
+| `views[].fix` | 否 | 读这一份之前必须固定（或分组）的列和值；各份固定的列相同、值不同 |
+| `views[].dimensions` | 否 | `[{column, concept?, ref?, relation?, level?, notes?}]`：这一列是哪个概念、它的哪个属性或标识、经哪条关系归属、第几级 |
+| `views[].additive_rows` | 否 | `[{name, column, values?, rest?, definition?, constraints?}]`：同一组里的行可以相加；`rest: true` 表示这一份里没有点名的行也在组里（成员随数据增减时用） |
+| `views[].other_rows` | 否 | `[{column, values, covers?, overlaps?, definition?, constraints?}]`：`covers` 写它是哪一组的合计，`overlaps` 写它和哪些行重复；`values` 里的 `null` 是该列为空的行（ROLLUP 合计） |
+| `measures` | 是 | `[{column, metric 或 unmapped, slice?, unit?, derivation?}]`：这一列装的指标，或没有对应指标的原因 |
+
+只管某几行的过滤条件写在那几行的 `definition` / `constraints` 上，不写进指标。`slice` 只表示指标的一部分（更短的期间 `period`，更少的
+成员 `members: [{of, values}]`）；公式、过滤或系数不同的是另一个指标。
+
+```yaml
+reports:
+  - table: demo_ads.ads_lending_weekly
+    time: {column: week_dt, kind: snapshot}
+    table_status: active
+    views:
+      - fix: {data_type: org}
+        dimensions:
+          - {column: org_name, level: 1}
+        additive_rows:
+          - {name: organisations, column: org_name, rest: true}
+        other_rows:
+          - {column: org_name, values: [Total], covers: organisations}
+          - {column: org_name, values: [North (shared)], overlaps: [North, South]}
+    measures:
+      - {column: q1_principal, metric: metric:principal_outstanding, slice: {period: Q1 of this year}, unit: CNY}
+      - {column: q1_rate, unmapped: a ratio the catalog defines no metric for}
+```
+
+读者：`check-sql` 检查加在一起的行（见下文），`context` 在指标下列出已经算好它的报表列，在表下写出可以相加的行的条件。页面、检索与
+探查问题还不读它；所以已有表现的汇总表先保留表现。
+
 
 ## 起草：`catalog digest` 与 `catalog merge`
 
@@ -451,6 +495,7 @@ schema 的拷贝，有测试保证两者一致），所以合并只搬运条目�
 | `metrics` | 指标，形状同 `metrics` 文件里的条目 | `metrics.*` |
 | `terms` | 术语，形状同 `terms` 文件里的条目 | `terms.*` |
 | `representations` | 表现与绑定，形状同 `mapping/` 文件里的条目 | `mapping/<group>.*` |
+| `reports` | 报表，形状同 `reports/` 文件里的条目 | `reports/<group>.*` |
 | `notes` | 给 owner 的问题或冲突，文字列表 | 只在合并报告里打印 |
 
 示例 [`examples/catalog-fragments/disbursement.json`](../../examples/catalog-fragments/disbursement.json)

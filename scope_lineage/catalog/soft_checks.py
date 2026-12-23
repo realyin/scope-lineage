@@ -7,6 +7,7 @@ from collections import defaultdict
 
 from .index import binding_carries, build_index, named_by
 from .model import Catalog, Finding
+from .reports import unbound_columns
 
 # Every object that carries a status of its own (attributes and bindings inherit theirs).
 STATUS_KINDS = (
@@ -19,6 +20,7 @@ STATUS_KINDS = (
     "metrics",
     "terms",
     "mapping",
+    "reports",
 )
 
 # The sentence the drafting templates (skill scope-lineage-ontology, T5 and T6) tell the
@@ -53,6 +55,7 @@ def soft_checks(catalog: Catalog) -> list[Finding]:
         *_code_sets_missing_the_attributes(catalog),
         *_held_forms_the_code_sets_lack(catalog),
         *_unmapped_bindings(catalog),
+        *unbound_columns(catalog),
         *_grain_identifiers_unbound(catalog),
         *_self_references_without_relation_named(catalog),
         *_relation_cardinalities_reversed(catalog),

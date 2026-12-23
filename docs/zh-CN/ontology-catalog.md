@@ -34,6 +34,7 @@ catalog/
   metrics.yaml          # metrics: [...]
   terms.yaml            # terms: [...]
   mapping/*.yaml        # representations: [...]   通常每个域一个文件
+  reports/*.yaml        # reports: [...]   行里混着明细、合计和专算行的汇总表
   observations.json     # observations: [...]   只由 `catalog probes record` 写入
 ```
 
@@ -482,6 +483,50 @@ relations:
 包括事件参与者派生的 `rel:<事件 slug>.<role_name>`；它只接受这样的关系：一端是本表的概念（角色视图含承担者），
 另一端是 `ref` 所标识的概念（或以它为承担者的角色）；自关联列只接受本概念到自己的关系。
 
+### 报表
+
+有些汇总表的一列里同时放着某一级的成员、它们的合计，还有把某个成员重复算一遍的专算行。这样的行不是同一种东西的实例，
+表现说不清，直接求和会重复计算。`reports/` 下的文件按表登记：哪些行可以相加，其余的行重复了什么，先要固定哪些列，
+每个度量列是哪个指标。登记的是「可以相加的行」而不是「合计行」：只去掉合计，专算行仍会和它重复的成员加在一起。
+
+| 字段 | 必填 | 含义 |
+| --- | --- | --- |
+| `table` | 是 | `库.表`；每张表只能登记一次；可以同时有表现，也可以没有 |
+| `name`、`definition` | 否 | 报表的名称与说明 |
+| `time` | 是 | `{column, kind}`；`kind`：`snapshot`（每期一份完整报表，不能跨期相加）/ `incremental`（只含本期的数）/ `unknown`（可不写 `column`） |
+| `refresh`、`table_status`、`replaced_by` | `table_status` 必填 | 同表现 |
+| `views` | 是 | 表的各种排法，每种一份；只有一种时写一份、不写 `fix` |
+| `views[].fix` | 否 | 读这一份之前必须固定（或分组）的列和值；各份固定的列相同、值不同 |
+| `views[].dimensions` | 否 | `[{column, concept?, ref?, relation?, level?, notes?}]`：这一列是哪个概念、它的哪个属性或标识、经哪条关系归属、第几级 |
+| `views[].additive_rows` | 否 | `[{name, column, values?, rest?, definition?, constraints?}]`：同一组里的行可以相加；`rest: true` 表示这一份里没有点名的行也在组里（成员随数据增减时用） |
+| `views[].other_rows` | 否 | `[{column, values, covers?, overlaps?, definition?, constraints?}]`：`covers` 写它是哪一组的合计，`overlaps` 写它和哪些行重复；`values` 里的 `null` 是该列为空的行（ROLLUP 合计） |
+| `measures` | 是 | `[{column, metric 或 unmapped, slice?, unit?, derivation?}]`：这一列装的指标，或没有对应指标的原因 |
+
+只管某几行的过滤条件写在那几行的 `definition` / `constraints` 上，不写进指标。`slice` 只表示指标的一部分（更短的期间 `period`，更少的
+成员 `members: [{of, values}]`）；公式、过滤或系数不同的是另一个指标。
+
+```yaml
+reports:
+  - table: demo_ads.ads_lending_weekly
+    time: {column: week_dt, kind: snapshot}
+    table_status: active
+    views:
+      - fix: {data_type: org}
+        dimensions:
+          - {column: org_name, level: 1}
+        additive_rows:
+          - {name: organisations, column: org_name, rest: true}
+        other_rows:
+          - {column: org_name, values: [Total], covers: organisations}
+          - {column: org_name, values: [North (shared)], overlaps: [North, South]}
+    measures:
+      - {column: q1_principal, metric: metric:principal_outstanding, slice: {period: Q1 of this year}, unit: CNY}
+      - {column: q1_rate, unmapped: a ratio the catalog defines no metric for}
+```
+
+读者：`check-sql` 检查加在一起的行（见下文），`context` 在指标下列出已经算好它的报表列，在表下写出可以相加的行的条件。页面、检索与
+探查问题还不读它；所以已有表现的汇总表先保留表现。
+
 ## 校验
 
 ```bash
@@ -524,6 +569,7 @@ scope-lineage catalog validate examples/catalog-demo --json
 | `relation_endpoint` | 关系的 `from` / `to` 不是概念 |
 | `constraint_on` | `on` 不是概念、属性、关系或标识符 |
 | `metric_on` / `metric_measure` / `metric_dimension` / `metric_constraint` | 指标的 `on` 不是概念，`measure` 不是属性，某个维度既不是属性、也不是与 `on` 相连的概念，`constraints` 里某项不是约束；用作 `measure` 或维度的属性既不属于 `on`，也不属于与它相连的概念（相连的角色连同扮演者） |
+| `duplicate_report` / `report_reference` / `report_measure` / `report_views` / `report_rows` | 一张表登记了两次；引用的指标、概念、关系、属性或约束不存在，或 `ref` 不属于那个概念；一个度量列写了两次；各份 `views` 固定的列不同，或固定了同样的值；同一个取值既可相加又在 `other_rows`，`covers` 不是任何一组，`overlaps` 不是这一份的行 |
 | `term_refers_to` | `refers_to` 不存在 |
 | `representation_concept` | 表现的 `concept` 不是概念 |
 | `representation_grain` | 粒度里有一项不是标识符 |
@@ -556,6 +602,7 @@ scope-lineage catalog validate examples/catalog-demo --json
 | `binding_key_without_key_column` | 绑定的 `holds` 含 `key`，其码值集却没有一个带 `key_column` 的 `lookup`，也没有带 `key` 的 `values`——目录翻不了这个代理键 |
 | `binding_lang_unknown` | 绑定的 `lang` 不是其码值集 `lookup` 里任何含义列的语言（只列取值的码值集不查） |
 | `unmapped_binding` | 某列绑定为 `to: unmapped` |
+| `report_column_unbound` | 报表写到的一列，这张表的表现没有绑定：多半写错了，写错的行所在列会让行检查失效 |
 | `grain_identifier_unbound` | 表现表的 grain 写了一个本表没有任何列绑定的标识（`identifier` 或 `foreign_identifier`）；不检查它是谁的标识，汇总表的粒度本来就可能是别的概念的标识 |
 | `self_reference_relation_unnamed` | 自关联列没写 `relation`，而该概念有两条或更多自关联——说不清它实现哪一条，会被归给每一条 |
 | `relation_cardinality_reversed` | 关系（association / composition，非自关联）的基数与承载它的外部标识正好相反：A 的表绑了 B 的标识、B 的表没绑 A 的，说明每个 A 只对应一个 B，基数却写 A 端「1 / 0..1」、B 端「0..* / 1..*」。绑定写了 `relation` 时只看指名这条关系的绑定。外部标识只在「一」那侧（宽表里的「最近一条某某」）时也会报，读定义判 |
@@ -678,6 +725,7 @@ scope-lineage catalog build examples/catalog-demo --out out/
   这两个字段是可选的附加字段，`doc_format` 仍是 `ontology-json/3`；没写它们的目录，输出与以前逐字节相同；
 - 顶层 `metrics` 列表（按 id 排序；`constraints`、`dimensions` 总是列表）与 `counts.metrics` 放在约束旁边；
   约束的 `rules`、`predicate`，属性的 `additivity`，绑定的 `time_role` 原样带出。都是新增，`doc_format` 仍是 `ontology-json/3`；
+- 顶层 `reports` 列表（按表名排序；行的取值一律为文字，`null` 保留；每份 `views` 的三个列表总是写出）与 `counts.reports` 只在目录登记了报表时才有；
 - 绑定的 `code_sets_by`、`holds`、`lang` 原样带出，跟在 `code_sets` 之后；`code_sets_by: lookup` 与 `holds: [code]` 不输出（与不写同义），
   所以没写它们的目录输出与以前逐字节相同；
 - 每个事件参与者变成一条 `participation` 关系 `rel:<事件 slug>.<role_name>`，从事件指向参与者，
@@ -1287,6 +1335,9 @@ echo "SELECT l.loan_no FROM demo_dwd.dwd_lending_loan_df l" | scope-lineage cata
 | `join_not_recorded` | warning | 按两次读取之间的一个 JOIN 整体判断（JOIN ON，或 WHERE 里跨两个别名）：它的等值条件里没有一对绑定同一个标识（`identifier` / `foreign_identifier`），也没有一对在语料证据记录的 JOIN 里；一条发现列出所有被问到的列对和目录在这两张表之间记录的关联 | 至少一对有记录（其余的如日期、环境只是收窄关联）；某一对有一侧对不上唯一的物理列，或目录没有绑定它 |
 | `missing_partition_filter` | warning | 读一张带 `time_role: partition` 列的 `snapshot` 表（每个分区一份全量），或拉链表的 `valid_from` / `valid_to` 列，而整条语句里没有任何能追到这次读取的 WHERE 或 JOIN ON 谓词用到这一组的任一列 | 这一组的任一列出现在能追到这次读取的谓词里（经过 CTE 也算）；表没有这类时间角色；`incremental` 表的分区（写入批次：读一段时间要跨分区）、拉链表的分区、`time` 为 `unknown` 的表的分区 |
 | `fan_out_unaggregated` | warning | 对直接读的表 A 的列做 SUM 或 COUNT（非 DISTINCT、非窗口），而同一个 SELECT 里直接读、与 A 关联的表 B 有记录的粒度，关联列加上 B 被谓词钉住的列覆盖不了它；只看 B，A 自己的粒度无关 | B 的粒度被关联列和钉住的列（拉链的有效期钉住开始日）或 GROUP BY 覆盖；B 先在子查询里聚合过；SEMI / ANTI JOIN；`COUNT(*)`；B 没有记录粒度 |
+| `report_view_not_fixed` | warning | 对登记为报表的表的列做 SUM、COUNT 或 AVG，而它有几种排法（`fix`），查询没有固定成其中一种 | 该列被固定成一个值，或按它分组 |
+| `report_rows_overlap` | warning | 同样的聚合把不在同一个 `additive_rows` 组里的行加在一起；列出这些行和可用的条件 | 选中的行都在同一组里，或只有一行；按行所在的列分组；DISTINCT、窗口、MAX / MIN |
+| `report_rows_unchecked` | info | 本来会报上面两条之一，但该列上还有读不出取值的条件或分组（函数、子查询、与别的表关联） | -- |
 | `code_value_unknown` | warning | 绑定或属性列出了码值的列，用 `=` 或 `IN` 与不在其中的字面量比较；列出可用的值 | 值在列表里（`1` 与 `'1'` 相等）；码值集的值在查找表里；列存的是含义或代理键（`holds`） |
 | `partition_value_format` | warning | 分区列（`time_role: partition`）与日期字面量比较，字面量的格式（`yyyyMMdd` 或 `yyyy-MM-dd`）和表语义里这一列的格式不同：先看表语义里和这一列比较过的字面量（都是同一种格式时取它），没有字面量时看这一列自己那一条写的日期模式（只出现一种时取它） | 没给 `--semantics`；读不出格式或读出几种；字面量不像日期 |
 | `pending_definition` | info | 查询里有一个 `待确认` 占位（见下文）；写在 `<列> <比较符>` 或 `<列> IN (` 之后时带上这一列落到的物理表和列 | 注释不以 `待确认` 加冒号开头；标记写在字符串里 |
@@ -1489,6 +1540,7 @@ schema 的拷贝，有测试保证两者一致），所以合并只搬运条目�
 | `metrics` | 指标，形状同 `metrics` 文件里的条目 | `metrics.*` |
 | `terms` | 术语，形状同 `terms` 文件里的条目 | `terms.*` |
 | `representations` | 表现与绑定，形状同 `mapping/` 文件里的条目 | `mapping/<group>.*` |
+| `reports` | 报表，形状同 `reports/` 文件里的条目 | `reports/<group>.*` |
 | `notes` | 给 owner 的问题或冲突，文字列表 | 只在合并报告里打印 |
 
 示例 [`examples/catalog-fragments/disbursement.json`](../../examples/catalog-fragments/disbursement.json)

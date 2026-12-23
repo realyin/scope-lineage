@@ -96,6 +96,7 @@ from .catalog_scopes import constraint_tables
 from .catalog_units import SUPPORTED, UNJUDGED, material_documents, unit_support
 from .catalog_view import CatalogView, catalog_table_name, realises
 from .date_shapes import semantic_date_shape
+from .report_context import metric_report_lines, metric_reports, report_entry, report_lines
 
 __all__ = [
     "CONTEXT_FORMAT",
@@ -543,6 +544,9 @@ def _metric(view: CatalogView, metric: Mapping, material: Optional[Mapping] = No
             mark = unit_mark(view, view.attributes[measure][0], metric.get("unit"), material)
             if mark is not None:
                 answer["material_unit"] = mark
+    reports = metric_reports(view, metric["id"])
+    if reports:
+        answer["reports"] = reports
     answer["dimensions"] = [_ref(view, d) for d in metric.get("dimensions") or []]
     answer["constraints"] = [
         {"id": c, "expression": (by_id.get(c) or {}).get("expression")}
@@ -882,6 +886,7 @@ def _table(
         ],
         **({"partition": _partition(rep, document)} if partition_reading(rep) else {}),
         "joins": _joins(view, rep, brief=brief),
+        **report_entry(view, rep["table"]),
     }
     observed = view.observed.get("grain", rep["table"]) if view.observed else None
     if observed:
@@ -1635,6 +1640,7 @@ def _metric_lines(metric: Mapping, asked: bool = False) -> list[str]:
             lines.append(f"  - {label}：{metric[key]}（目录草拟，未经确认）")
         elif metric.get(key):
             lines.append(f"  - {label}：{metric[key]}")
+    lines += metric_report_lines(metric)
     if metric["dimensions"]:
         lines.append("  - 维度：" + "、".join(d["name"] for d in metric["dimensions"]))
     for constraint in metric["constraints"]:
@@ -1753,6 +1759,7 @@ def _table_text(table: Mapping, brief: bool = False) -> list[str]:
         lines.append(_partition_line(table["partition"]))
     for line in table["scope"]:
         lines.append(f"- 范围：{line}")
+    lines += report_lines(table)
     platform = table.get("platform") or {}
     if platform.get("sensitive_level"):
         lines.append(f"- 平台敏感级别：{platform['sensitive_level']}（取数与外发按这一级别处理）")

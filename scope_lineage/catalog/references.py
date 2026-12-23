@@ -11,6 +11,7 @@ from collections import Counter
 
 from .index import Index, binding_carries, build_index, derived_relation_id, named_by
 from .model import Catalog, Finding
+from .reports import report_findings
 
 
 class _Checks:
@@ -62,6 +63,7 @@ def check_references(catalog: Catalog) -> list[Finding]:
         if index.get(term["refers_to"]) is None:
             checks.fail("term_refers_to", file, term["term"], f"{term['refers_to']!r} does not exist")
     _representations(checks, catalog)
+    checks.findings += report_findings(catalog, index)
     _derived_ids(checks, catalog)
     return index.findings + checks.findings
 

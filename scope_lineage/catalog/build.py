@@ -10,7 +10,7 @@ Normalised means a reader never has to know how the catalog was written:
 - a text ``arises_when`` becomes ``{condition}``; a ``lookup`` filter is sorted by column, its literals text;
 - table names are lower-case (``DEMO_DWD.T`` and ``demo_dwd.t`` are one Hive table, and
   the lineage contract spells every table in lower case, so evidence and queries match);
-- lists are sorted by id (terms by term then target, representations by table), so
+- lists are sorted by id (terms by term then target, representations and reports by table), so
   moving an object to another file does not change a byte of the output. Lists inside
   an object -- attributes, values, bindings -- keep the author's order, which means
   something (column order, state order).
@@ -25,6 +25,7 @@ from __future__ import annotations
 from .index import Index, build_index, derived_relation_id
 from .model import CATALOG_FORMAT, ONTOLOGY_FORMAT, ONTOLOGY_SCHEMA, Catalog, CatalogError, Finding
 from .observations import entries, with_states
+from .reports import normalised_report
 from .validate import validate_catalog
 
 UNCONFIRMED = "待确认"  # a code meaning that starts so is a guess, not a fact
@@ -89,7 +90,7 @@ def _lists(catalog: Catalog) -> dict:
     concepts = normalised("concepts", _concept)
     relations = normalised("relations", _relation) + _participations(concepts)
     index = build_index(catalog)
-    return {
+    lists = {
         "domains": _by_id(normalised("domains", _domain)),
         "identifiers": _by_id(normalised("identifiers", _identifier)),
         "code_sets": _by_id(normalised("code_sets", _code_set)),
@@ -103,6 +104,13 @@ def _lists(catalog: Catalog) -> dict:
             key=lambda r: r["table"],
         ),
     }
+    reports = sorted(normalised("reports", normalised_report), key=lambda r: r["table"])
+    if reports:
+        # a catalog that registers none builds the document it always built
+        lists["reports"] = [{**report, **_common(report)} for report in reports]
+        for report in lists["reports"]:
+            report["measures"] = [{**m, **_common(m, report)} for m in report["measures"]]
+    return lists
 
 
 def _by_id(items: list[dict]) -> list[dict]:

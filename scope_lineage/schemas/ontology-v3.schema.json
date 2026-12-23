@@ -102,6 +102,10 @@
         "bindings": {
           "type": "integer",
           "minimum": 0
+        },
+        "reports": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
@@ -157,6 +161,13 @@
       "type": "array",
       "items": {
         "$ref": "#/definitions/representation"
+      }
+    },
+    "reports": {
+      "description": "Tables whose rows mix levels, totals and special calculations; absent when the catalog registers none",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/report"
       }
     },
     "evidence": {
@@ -2286,6 +2297,447 @@
       "additionalProperties": {
         "type": "integer",
         "minimum": 0
+      }
+    },
+    "report": {
+      "type": "object",
+      "required": [
+        "table",
+        "time",
+        "table_status",
+        "views",
+        "measures",
+        "status",
+        "source",
+        "evidence"
+      ],
+      "properties": {
+        "table": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_]+\\.[A-Za-z0-9_]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "definition": {
+          "type": "string",
+          "minLength": 1
+        },
+        "time": {
+          "description": "kind says what a value of column holds: snapshot, a whole report (two of them must not be added up); incremental, that period's own figures",
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "column": {
+              "type": "string",
+              "minLength": 1
+            },
+            "kind": {
+              "enum": [
+                "snapshot",
+                "incremental",
+                "unknown"
+              ]
+            }
+          },
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "snapshot",
+                  "incremental"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "column"
+            ]
+          }
+        },
+        "refresh": {
+          "type": "string",
+          "minLength": 1
+        },
+        "table_status": {
+          "enum": [
+            "active",
+            "deprecated"
+          ]
+        },
+        "replaced_by": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_]+\\.[A-Za-z0-9_]+$"
+        },
+        "views": {
+          "description": "The ways the table is laid out: one, or one for each value of the fix columns",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/report_view"
+          }
+        },
+        "measures": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/report_measure"
+          }
+        },
+        "status": {
+          "enum": [
+            "drafted",
+            "confirmed",
+            "deprecated"
+          ]
+        },
+        "source": {
+          "enum": [
+            "owner",
+            "comment",
+            "task",
+            "sql",
+            "llm",
+            "mixed",
+            null
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "report_view": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fix": {
+          "description": "The columns a query must pin (or group by) to read this view, with the value that selects it",
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "dimensions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/report_dimension"
+          }
+        },
+        "additive_rows": {
+          "description": "Each group: rows whose measures may be added to each other. A row in no group may be added to nothing",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/report_additive_rows"
+          }
+        },
+        "other_rows": {
+          "description": "Rows that repeat what others hold: totals, special calculations",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/report_other_rows"
+          }
+        }
+      },
+      "required": [
+        "dimensions",
+        "additive_rows",
+        "other_rows"
+      ]
+    },
+    "report_dimension": {
+      "type": "object",
+      "required": [
+        "column"
+      ],
+      "properties": {
+        "column": {
+          "type": "string",
+          "minLength": 1
+        },
+        "concept": {
+          "type": "string",
+          "pattern": "^[a-z][a-z_]*:[a-z0-9_.]+$",
+          "description": "What the column's values are instances of"
+        },
+        "ref": {
+          "type": "string",
+          "pattern": "^[a-z][a-z_]*:[a-z0-9_.]+$",
+          "description": "The attribute or identifier of concept the column's values are"
+        },
+        "relation": {
+          "type": "string",
+          "pattern": "^[a-z][a-z_]*:[a-z0-9_.]+$",
+          "description": "The relation that takes the measured business object to concept: whose figure it is"
+        },
+        "level": {
+          "description": "The level of a concept whose instances nest",
+          "type": "string"
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "report_additive_rows": {
+      "type": "object",
+      "required": [
+        "name",
+        "column"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "values"
+          ]
+        },
+        {
+          "required": [
+            "rest"
+          ]
+        }
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "column": {
+          "type": "string",
+          "minLength": 1
+        },
+        "values": {
+          "description": "Values of column, as the rows hold them; null is the row where the column is NULL (a ROLLUP total)",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "rest": {
+          "description": "Also every row whose value the view names nowhere: the rows that come and go with the data",
+          "const": true
+        },
+        "definition": {
+          "type": "string",
+          "minLength": 1
+        },
+        "constraints": {
+          "description": "The constraints (cons:) that hold for these rows only",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z_]*:[a-z0-9_.]+$"
+          }
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "report_other_rows": {
+      "type": "object",
+      "required": [
+        "column",
+        "values"
+      ],
+      "properties": {
+        "column": {
+          "type": "string",
+          "minLength": 1
+        },
+        "values": {
+          "description": "Values of column, as the rows hold them; null is the row where the column is NULL (a ROLLUP total)",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "covers": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The additive_rows group these rows are a total of"
+        },
+        "overlaps": {
+          "description": "The rows these rows count again, in whole or in part",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "definition": {
+          "type": "string",
+          "minLength": 1
+        },
+        "constraints": {
+          "description": "The constraints (cons:) that hold for these rows only",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z_]*:[a-z0-9_.]+$"
+          }
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "report_measure": {
+      "type": "object",
+      "required": [
+        "column",
+        "status",
+        "source",
+        "evidence"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "metric"
+          ]
+        },
+        {
+          "required": [
+            "unmapped"
+          ]
+        }
+      ],
+      "properties": {
+        "column": {
+          "type": "string",
+          "minLength": 1
+        },
+        "metric": {
+          "type": "string",
+          "pattern": "^[a-z][a-z_]*:[a-z0-9_.]+$",
+          "description": "The metric this column holds"
+        },
+        "unmapped": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why no metric of the catalog is what this column holds"
+        },
+        "slice": {
+          "description": "The part of the metric this column holds. Only a narrower period or fewer members; another formula, filter or factor is another metric",
+          "type": "object",
+          "minProperties": 1,
+          "properties": {
+            "period": {
+              "type": "string",
+              "minLength": 1
+            },
+            "members": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": [
+                  "of",
+                  "values"
+                ],
+                "properties": {
+                  "of": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z_]*:[a-z0-9_.]+$",
+                    "description": "An attribute, or a concept"
+                  },
+                  "values": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "derivation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "drafted",
+            "confirmed",
+            "deprecated"
+          ]
+        },
+        "source": {
+          "enum": [
+            "owner",
+            "comment",
+            "task",
+            "sql",
+            "llm",
+            "mixed",
+            null
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "notes": {
+          "type": "string"
+        }
       }
     }
   }

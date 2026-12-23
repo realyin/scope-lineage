@@ -38,6 +38,7 @@ FILE_KINDS: dict[str, FileKind] = {
         FileKind("metrics", "metrics", "catalog-metrics", False),
         FileKind("terms", "terms", "catalog-terms", False),
         FileKind("mapping", "representations", "catalog-mapping", True),
+        FileKind("reports", "reports", "catalog-reports", True),
     )
 }
 
