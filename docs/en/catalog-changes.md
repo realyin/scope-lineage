@@ -78,6 +78,7 @@ A change is prepared beside the ledger and put in place by renames. If the proce
 | `code_value` | `code_set`, `value` |
 | `term` | `term`, `refers_to` |
 | `table` | `table` |
+| `report` | `table` |
 | `binding` | `table`, `column` |
 
 ## Undo

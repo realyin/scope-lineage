@@ -82,6 +82,26 @@ def _errors(tmp_path: Path, change) -> list[tuple]:
 # ---------------------------------------------------------------- the format
 
 
+def test_a_report_is_changed_through_the_ledger_and_keeps_its_metric(tmp_path: Path, capsys) -> None:
+    from .changes_demo import add, apply, make_run, remove, undo, update
+
+    run = make_run(tmp_path)
+    write_file(run / "merged" / "metrics.yaml", METRICS)
+    target = {"kind": "report", "table": "demo_ads.ads_lending_weekly"}
+
+    def reports() -> list[dict]:
+        return [item for _file, item in load_catalog(run / "merged").records("reports")]
+
+    assert apply(run, add(target, {**REPORT, "table": target["table"]})) == 0
+    assert apply(run, update({**target, "table": "DEMO_ADS.ADS_LENDING_WEEKLY"}, "name", value="Weekly lending")) == 0
+    assert reports()[0]["name"] == "Weekly lending" and reports()[0]["status"] == "confirmed"
+    capsys.readouterr()
+    assert apply(run, remove({"kind": "metric", "id": "metric:disbursed"})) == 1
+    assert "ads_lending_weekly" in capsys.readouterr().err
+    assert undo(run, 2) == 0
+    assert "name" not in reports()[0]
+
+
 def test_a_report_is_built_with_lower_case_table_and_text_values(document: dict) -> None:
     (report,) = document["reports"]
     assert report["table"] == WEEKLY
