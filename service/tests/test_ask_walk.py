@@ -283,13 +283,14 @@ def test_a_single_ask_keeps_the_plain_answer() -> None:
     assert "只问一件事的题不写覆盖情况、不编号，直接从 1 写" in text
 
 
-def test_several_asks_write_one_brief_with_one_current_version() -> None:
+def test_several_asks_write_one_brief_and_each_later_ask_names_its_topic() -> None:
     text = walk.walk_text("catalog-answers.md")
     roles = text.split("- SQL角色：", 1)[1].split("\n- ", 1)[0]
 
     assert "最多一段" in roles and "一次问了几件事也只写一份" in roles
-    assert "`备选（第②问，粒度不同）`" in roles
+    assert "`另一问（新：<这一问的名称>；第②问，粒度不同）`" in roles
+    assert "追问其中一问时，`话题` 写那一问的号" in roles
     # the topic's tables and conditions on the card are those of its current SQL
     assert "有几段时只写当前版那段；下面的 表、关联、取、算、条件、没加、假设 也只写它的" in text
-    parsed = parse_roles("段1=当前版（第①问）；段2=备选（第②问，粒度不同）", problems := [])
-    assert [role["role"] for role in parsed] == ["当前版", "备选"] and problems == []
+    parsed = parse_roles("段1=当前版（第①问）；段2=另一问（新：借据数；第②问，粒度不同）", problems := [])
+    assert [role["role"] for role in parsed] == ["当前版", "另一问"] and problems == []

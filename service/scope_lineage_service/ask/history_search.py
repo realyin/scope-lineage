@@ -34,7 +34,7 @@ class Entry:
 def turn_sql(record: dict) -> str:
     """The SQL a turn ended with: its current segment, else every segment."""
     segments = [item for item in record.get("segments") or [] if isinstance(item, dict) and item.get("sql")]
-    current = [item["sql"] for item in segments if item.get("role") == "当前版"]
+    current = [item["sql"] for item in segments if item.get("role") in ("当前版", "另一问")]
     return "\n\n".join(current or [item["sql"] for item in segments])
 
 
