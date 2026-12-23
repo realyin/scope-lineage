@@ -472,7 +472,8 @@ schema ships as `scope_lineage/schemas/table-profile.schema.json`). A table it n
   `confidence: high`): it then copies `values_digest` into `profile_values_digest`, and
   check 8 holds it to it. It also has `unit_evidence` when a column has any (below).
 - packet.md section 7: every measurement with its partition and date, and how the
-  platform's other SQL reads the table. A numeric column shows approximate quantiles and its
+  platform's other SQL reads the table. A date column shows its first and last value and
+  how many distinct ones the partition holds (「约」 when estimated). A numeric column shows approximate quantiles and its
   most frequent values, one holding only 0 reads 「该分区内全为 0」, and a join the platform
   counted reads its cardinality with the partition of each side. The exporter's guesses are
   marked 「候选」, apart from the rest.
