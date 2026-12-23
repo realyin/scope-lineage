@@ -23,7 +23,16 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping
-from typing import NamedTuple, Optional
+from typing import Optional
+
+from .aggregate_reads import (
+    AggregateRead,
+    added_columns,
+    grouped_by,
+    own_column,
+    reads_added,
+    unclear_on,
+)
 
 __all__ = ["report_findings", "row_condition", "rows_text"]
 
@@ -39,15 +48,6 @@ class _Unnamed(str):
 REST = _Rest()
 
 
-class _Read(NamedTuple):
-    """One read of a report's table, as the column an aggregate adds up reaches it."""
-
-    read: str
-    scope: Mapping  # the scope of the aggregate
-    alias: str  # the aggregate column's alias in that scope
-    trees: tuple  # (condition, whether it is the aggregate's own scope's), table to aggregate
-
-
 def report_findings(report_of: Callable[[str], Optional[Mapping]], statement: Mapping) -> list[dict]:
     """The findings of one statement; ``report_of`` gives a table's report."""
     scopes = {scope["id"]: scope for scope in statement["scopes"]}
@@ -56,12 +56,12 @@ def report_findings(report_of: Callable[[str], Optional[Mapping]], statement: Ma
         for aggregate in scope["aggregates"]:
             if aggregate["distinct"]:
                 continue
-            for ref in _added(aggregate):
+            for ref in added_columns(aggregate):
                 for table in dict.fromkeys(target["table"] for target in ref["targets"]):
                     report = report_of(table)
                     if report is None:
                         continue
-                    reads = _reads(scopes, scope, aggregate, ref, table)
+                    reads = reads_added(scopes, scope, aggregate, ref, table)
                     for finding in _judge(report, reads):
                         _keep(found, finding, aggregate, ref)
     return list(found.values())
@@ -76,47 +76,10 @@ def _keep(found: dict, finding: dict, aggregate: Mapping, ref: Mapping) -> None:
         kept["added"].append(added)
 
 
-def _added(aggregate: Mapping) -> list[Mapping]:
-    """The columns added up, without those only a CASE condition reads."""
-    return [ref for ref in aggregate["columns"] if not ref.get("condition")]
-
-
-def _reads(scopes: Mapping, scope: Mapping, aggregate: Mapping, ref: Mapping, table: str) -> list[_Read]:
-    near = [(tree, True) for tree in [*_trees(scope, ref["alias"]), *aggregate["filters"]]]
-    inner = _inner_scopes(scopes, scope)
-    reads = []
-    for target in ref["targets"]:
-        if target["table"] == table:
-            owner, _, alias = target["read"].partition(":")
-            far = [(tree, False) for each in inner
-                   for tree in _trees(each, alias if each["id"] == owner else None)]
-            reads.append(_Read(target["read"], scope, ref["alias"], (*near, *far)))
-    return reads
-
-
-def _trees(scope: Mapping, alias: Optional[str]) -> list[Mapping]:
-    """The conditions that limit the rows ``alias`` brings into the scope; without an alias,
-    those that limit every source."""
-    return [entry["tree"] for entry in scope["filters"]
-            if (entry["applies_to"] in (None, alias)
-                and (entry["except"] is None or alias not in (None, entry["except"])))]
-
-
-def _inner_scopes(scopes: Mapping, scope: Mapping) -> list[Mapping]:
-    seen: dict[str, Mapping] = {}
-    waiting = list(scope["inputs"])
-    while waiting:
-        name = waiting.pop()
-        if name not in seen and name in scopes:
-            seen[name] = scopes[name]
-            waiting += scopes[name]["inputs"]
-    return list(seen.values())
-
-
 # ---------------------------------------------------------------- the judgement
 
 
-def _judge(report: Mapping, reads: list[_Read]) -> list[dict]:
+def _judge(report: Mapping, reads: list[AggregateRead]) -> list[dict]:
     views, problem = _views_read(report, reads)
     if problem is not None:
         return [problem]
@@ -130,11 +93,11 @@ def _judge(report: Mapping, reads: list[_Read]) -> list[dict]:
     return found
 
 
-def _views_read(report: Mapping, reads: list[_Read]) -> tuple[list[Mapping], Optional[dict]]:
+def _views_read(report: Mapping, reads: list[AggregateRead]) -> tuple[list[Mapping], Optional[dict]]:
     """The views the query reads one at a time, or the finding when it mixes them."""
     views = list(report["views"])
     for column in list(views[0].get("fix") or {}):
-        grouped = _grouped(reads, column)
+        grouped = grouped_by(reads, column)
         if grouped == "yes":
             continue
         values = [_fixed_value(view, column) for view in views]
@@ -151,8 +114,8 @@ def _fixed_value(view: Mapping, column: str):
     return next((v for c, v in (view.get("fix") or {}).items() if c.casefold() == column.casefold()), None)
 
 
-def _judge_rows(report: Mapping, view: Mapping, column: str, reads: list[_Read]) -> Optional[dict]:
-    grouped = _grouped(reads, column)
+def _judge_rows(report: Mapping, view: Mapping, column: str, reads: list[AggregateRead]) -> Optional[dict]:
+    grouped = grouped_by(reads, column)
     if grouped == "yes":
         return None
     groups = [g for g in view["additive_rows"] if g["column"].casefold() == column]
@@ -181,7 +144,7 @@ def _in_group(row, group: Mapping) -> bool:
     return row in (group.get("values") or [])
 
 
-def _literals(reads: list[_Read], column: str, named: Iterable) -> list:
+def _literals(reads: list[AggregateRead], column: str, named: Iterable) -> list:
     """The values the conditions compare the column with that no registered row has."""
     found: dict[str, None] = {}
     for read in reads:
@@ -189,26 +152,13 @@ def _literals(reads: list[_Read], column: str, named: Iterable) -> list:
         while waiting:
             tree, near = waiting.pop()
             waiting += [(arg, near) for arg in tree.get("args") or []]
-            if tree["op"] in ("=", "in") and _own(tree["ref"], column, read, near):
+            if tree["op"] in ("=", "in") and own_column(tree["ref"], column, read, near):
                 found.update(dict.fromkeys(tree["values"]))
     known = [value for value in named if value is not None]
     return [_Unnamed(value) for value in found if not any(_same(value, k) for k in known)]
 
 
-def _grouped(reads: list[_Read], column: str) -> str:
-    """``yes`` when the aggregate is grouped by the column itself, ``unclear`` when by an
-    expression over it or by a name that reaches no physical column, else ``no``."""
-    answer = "no"
-    for ref in reads[0].scope["group_by"]:
-        about = _is_column(ref, column, reads)
-        if about and not ref.get("expression"):
-            return "yes"
-        if about or not (ref["targets"] or ref["ambiguous"]):
-            answer = "unclear"
-    return answer
-
-
-def _kept(reads: list[_Read], column: str, rows: list) -> tuple[list, bool]:
+def _kept(reads: list[AggregateRead], column: str, rows: list) -> tuple[list, bool]:
     """The rows some read keeps, and whether a condition on the column was not understood."""
     kept, unclear = [], False
     for row in rows:
@@ -216,32 +166,17 @@ def _kept(reads: list[_Read], column: str, rows: list) -> tuple[list, bool]:
                for read in reads):
             kept.append(row)
     for read in reads:
-        unclear = unclear or any(_unclear(tree, column, read, near) for tree, near in read.trees)
+        unclear = unclear or any(unclear_on(tree, column, read, near) for tree, near in read.trees)
     return kept, unclear
 
 
 # ----------------------------------------------------------- testing one row value
 
 
-def _is_column(ref: Mapping, column: str, reads: Iterable[_Read]) -> bool:
-    if ref["ambiguous"]:  # a bare name among several sources: it may well be this column
-        return ref["column"].casefold() == column.casefold()
-    wanted = {read.read for read in reads}
-    return any(t["read"] in wanted and t["column"].casefold() == column.casefold() for t in ref["targets"])
-
-
-def _own(ref: Mapping, column: str, read: _Read, near: bool) -> bool:
-    """Whether a condition's column is this read's column -- and, in the aggregate's own
-    scope (``near``), by the same alias: a CTE read twice is two sets of rows."""
-    if near and not ref["ambiguous"] and ref["alias"] != read.alias:
-        return False
-    return _is_column(ref, column, [read])
-
-
 _ANY = frozenset((True, False, None))  # None is SQL's NULL: neither true nor false
 
 
-def _outcomes(tree: Mapping, column: str, row, read: _Read, near: bool) -> frozenset:
+def _outcomes(tree: Mapping, column: str, row, read: AggregateRead, near: bool) -> frozenset:
     """What the tree can come to for a row holding ``row`` in ``column``, whatever its other
     columns hold. The row is kept when it can be true."""
     op = tree["op"]
@@ -252,7 +187,7 @@ def _outcomes(tree: Mapping, column: str, row, read: _Read, near: bool) -> froze
     if op == "not":
         return frozenset(None if value is None else not value
                          for value in _outcomes(tree["args"][0], column, row, read, near))
-    if op == "opaque" or not _own(tree["ref"], column, read, near):
+    if op == "opaque" or not own_column(tree["ref"], column, read, near):
         return _ANY
     return frozenset((_leaf(op, tree["values"], row),))
 
@@ -288,12 +223,6 @@ def _same(literal: str, value: str) -> bool:
 
 def _pattern(like: str) -> str:
     return "".join({"%": ".*", "_": "."}.get(char, re.escape(char)) for char in like)
-
-
-def _unclear(tree: Mapping, column: str, read: _Read, near: bool) -> bool:
-    if tree["op"] == "opaque":
-        return any(_own(ref, column, read, near) for ref in tree["refs"])
-    return any(_unclear(arg, column, read, near) for arg in tree.get("args") or [])
 
 
 # ------------------------------------------------------------------- wording

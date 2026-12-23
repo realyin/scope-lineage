@@ -9,6 +9,9 @@ built document, here, so the advice and the check can never disagree:
   recorded a JOIN on exactly that pair.
 - ``grain_columns``: the columns of a table's recorded grain, or None when it records none.
 - ``uncovered``: the grain columns a set of columns leaves open (one row per key when none).
+- ``inner_snapshot``: the column that tells apart several copies inside one partition. It is
+  not one of the ``time_groups``: whether it must be pinned depends on what the query adds up
+  (``inner_snapshot_rows``), not on the read alone.
 - ``time_groups``: the column groups a read must filter -- the partition of a table whose
   every partition is a full copy, and a zipper's validity window -- and ``pin_window``: a
   predicate on one window column pins the whole window.
@@ -36,6 +39,7 @@ __all__ = [
     "WINDOW_ROLES",
     "backed_pairs",
     "grain_columns",
+    "inner_snapshot",
     "pair_backed",
     "partition_columns",
     "partition_reading",
@@ -149,6 +153,13 @@ def partition_reading(rep: Mapping) -> Optional[str]:
     if not partition_columns(rep):
         return None
     return _PARTITION_BY_TIME.get(rep.get("time"), PARTITION_UNSTATED)
+
+
+def inner_snapshot(rep: Mapping) -> Optional[dict]:
+    """``{column, copies}`` when one partition of the table holds, or may hold, several copies
+    told apart by that column; None when it holds one or the catalog says nothing."""
+    found = rep.get("inner_snapshot")
+    return dict(found) if found and found["copies"] != "one" else None
 
 
 def period_columns(rep: Mapping) -> list[str]:

@@ -269,6 +269,7 @@ terms:
 | `kind` | 是 | `core` / `extension`（与核心 1:1）/ `dependent` / `event_detail` / `state_history` / `identifier_map` / `role_view` / `summary` / `intermediate` |
 | `grain` | 是 | `{identifiers: [id], extra: [文字], source: declared/inferred/proven}` |
 | `time` | 是 | `snapshot` / `incremental` / `zipper` / `unknown` |
+| `inner_snapshot` | 否 | 一个分区里又有多份快照时：`{column, copies: many/unknown/one}`（见下） |
 | `scope` | 否 | 表里收哪些记录，文字；`render` 按关键词把每行归入过滤类别（见 `scopes.md`） |
 | `refresh` | 否 | 更新频率 |
 | `table_status` | 是 | `active` / `deprecated` |
@@ -277,6 +278,17 @@ terms:
 
 源表（只被读、语料里没有任务写它；表语义 `kind: source`，digest 写 `Source table`）也可以有表现：同一概念已有被任务写的核心表时
 它是 `extension` 或别的类型，没有时可以是 `core`；`grain.source` 只能是 `declared` / `inferred`；`evidence` 写表名或读它的任务。
+
+可选的 `inner_snapshot`（`{column, copies}`）用在一个物理分区里又叠了多份快照的表：例如一个 `dt` 分区里，每个 `week_date`
+各有一份全部记录，只限定 `dt` 求和会把各份加在一起。`column` 是区分各份的列，`copies` 写有几份：
+
+- `many`：确定有多份，加总前要限定这一列的一个值或按它分组。依据是实测到同一条记录在不同取值下重复（写明按哪几列认定同一条），
+  或读这张表的多数任务都把这一列限定成一个值；
+- `unknown`：可能有多份，材料定不了，同时在 `notes` 写成待确认。一个分区里有多个日期值，本身不够写 `many`：普通的事件日期也这样；
+- `one`：这一列看着像，但表里只留一份。
+
+`column` 必须是本表现绑定过的列，不能是分区列本身，并且要有另一列绑 `time_role: partition`，否则 `validate` 报 `inner_snapshot`。
+没有这种情况的表不写这个字段。
 
 绑定可选的 `time_role` 说明这一列承载哪种时间：`valid_from` / `valid_to`（拉链行的有效期起止）、
 `partition`（分区）、`event_time`（事件发生时间）、`record_time`（行写入时间）、`business_date`（所属业务日）。

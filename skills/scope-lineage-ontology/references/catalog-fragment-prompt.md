@@ -71,6 +71,7 @@
      "kind": "core|extension|dependent|event_detail|state_history|identifier_map|role_view|summary|intermediate",
      "grain": {"identifiers": ["id:..."], "extra": ["文字"], "source": "declared|inferred|proven"},
      "time": "snapshot|incremental|zipper|unknown", "refresh": "daily",
+     "inner_snapshot": {"column": "可选：一个分区里又有多份快照时，区分各份的列", "copies": "many|unknown|one"},
      "scope": ["记录范围的业务说法"], "table_status": "active|deprecated",
      "bindings": [
        {"column": "列", "to": "attribute|identifier|foreign_identifier|foreign_attribute|technical|unmapped",
