@@ -37,7 +37,7 @@ AUTO = {"RUN", "TOOL", "SKILL", "LINEAGE_SKILL", "SCHEMAS", "SCRATCH", "TASKS", 
 @pytest.fixture
 def run(tmp_path):
     directory = tmp_path / "run"
-    for name in ("docs", "reviews", "reviews_prev", "round1", "round2", "digest"):
+    for name in ("docs", "reviews", "reviews_prev", "round1", "round2", "digest", "confirmed"):
         (directory / name).mkdir(parents=True)
     return directory
 
@@ -186,7 +186,7 @@ def test_a_missing_table_is_named_before_any_premise(shell, run):
 def _templates() -> dict[str, dict]:
     text = "\n".join(path.read_text(encoding="utf-8") for path in sorted((REFS / "templates").glob("T*.md")))
     templates = {}
-    for heading in re.finditer(r"^## (T\d|T-[a-z-]+) .*?\n(?:\n)?<!-- fill: (.*?) -->$", text, re.M):
+    for heading in re.finditer(r"^## (T\d+|T-[a-z-]+) .*?\n(?:\n)?<!-- fill: (.*?) -->$", text, re.M):
         rules = dict(part.strip().split("=", 1) for part in heading.group(2).split(";") if "[" not in part)
         body = re.search(r"^## " + re.escape(heading.group(1)) + r" .*?^----8<----\n(.*?)^----8<----$",
                          text, re.S | re.M)
@@ -212,7 +212,7 @@ def _commands() -> list[tuple[str, str]]:
 
 def test_every_fill_command_in_the_runbook_fits_its_template():
     templates = _templates()
-    assert len(templates) == 11, sorted(templates)
+    assert len(templates) == 12, sorted(templates)
     commands = _commands()
     assert len(commands) >= 12, commands
     problems = []
@@ -500,3 +500,21 @@ def test_after_confirmation_the_digest_is_rebuilt_and_the_catalog_edited_by_hand
     assert "标识符" in after and "关系" in after
     s10b = (REFS / "steps" / "S10b.md").read_text(encoding="utf-8")
     assert "Answered" in s10b and "S10f" in s10b[s10b.index("**下一步**"):]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_narrowing_needs_the_verdict_it_works_from(shell, run):
+    _touch(run / "reviews" / f"{T}.md")
+    out = run.parent / "narrow.md"
+    refused = _fill(shell, run, "fix", str(out), f"TABLE={T}", "MODE=收窄", "FACTS=无")
+    assert refused.returncode == 1 and "confirmed" in refused.stderr
+    _touch(run / "confirmed" / f"{T}.md")
+    assert _fill(shell, run, "fix", str(out), f"TABLE={T}", "MODE=收窄", "FACTS=无").returncode == 0
+
+
+def test_the_rule_for_what_a_mark_covers_reaches_every_writer():
+    """A mark covers what the answer said; what follows from it stands after the mark. The writing prompt and both
+    templates that take FACTS to write from say it in the same words."""
+    rule = "标记从上一个句号或分号管到它自己，中间只写回答说过的话"
+    for name in ("table-semantics-prompt.md", "templates/T1.md", "templates/T4.md"):
+        assert rule in (REFS / name).read_text(encoding="utf-8"), name

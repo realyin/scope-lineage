@@ -199,7 +199,7 @@ A workflow that names another by its quoted heading means the file with that hea
   what a table / column / concept means, a SQL checked against the catalog). Its walk and the "what is X"
   reference moved out of this skill. Start from its `SKILL.md`.
 - `../scope-lineage-ontology/` — the table-semantics → ontology-catalog procedure (0.13.0 moved it
-  out of this skill): the runbook and its step files, the sub-agent templates T1–T9, the table
+  out of this skill): the runbook and its step files, the sub-agent templates T1–T10, the table
   semantics write / review / fix prompts, the catalog fragment prompt and its examples, the
   acceptance answer / grade prompts, and the scripts `init_run.py`, `runlib.sh`, `fill.py`,
   `next_step.py`, `catalog_check.py`, `make_corrections.py`. Start from its `SKILL.md`.

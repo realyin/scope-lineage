@@ -19,6 +19,12 @@
   measured partition, with 约 when the export only estimated it. table-semantics-prompt@23 has a writer also judge a column
   whose name or comment says which issue the data belongs to and that holds more than one value: at most `unknown`, with
   a question. The count alone is never a ground. Counts stay out of `packet_digest`, so no document becomes stale.
+- **New (ontology skill, S12): sentences marked 已确认 are checked against the answers they rest on.** A writer tended to
+  put what follows from an answer in front of the mark, and an unproven premise of an answer became advice marked as
+  confirmed. `scripts/confirmed_check.py` lists the marked sentences beside their confirmations and remembers which were
+  judged; template T10 has a model that did not write the table judge each mark; T4 gains the mode 收窄, which narrows only
+  those. `next_step.py` names the tables left from S9 on. table-semantics-prompt@24, T1, T4, T-probes and S12 say what a
+  mark covers and ask for the columns that identify "the same X".
 - **New (catalog): `reports/` registers summary tables whose rows may not all be added up.** A report names the rows
   that add up (`additive_rows`, with `rest` for members that come and go), what the other rows repeat, the columns to pin
   first (`fix`), and the metric each measure column holds. Optional: a catalog without one builds byte-for-byte as before.

@@ -48,6 +48,7 @@ ENTRIES: tuple[tuple[str, str, str, str], ...] = (
     ("catalog_check.txt", "目录遗漏检查的报告（含单位的两段「供人看」）", "S10g", DELIVERABLE),
     ("merged", "合并后的目录源文件：构建 onto/ 的输入，修正用 catalog changes 落在这里", "S10e、S10f", DELIVERABLE),
     ("confirmations", "owner 对待确认问题的回答，一天一个 <日期>.json", "S12", DELIVERABLE),
+    ("confirmed", "带「已确认」的句子有没有超出回答：一张表一份核对结果", "S12", PROCESS),
     ("probes", "给待确认问题写的平台查询、检查报告、贴回的结果", "S9b（可选）", DELIVERABLE),
     ("round[0-9]*", "回归验收：题目、作答、判分、score/（几套题就几个）", "S11", DELIVERABLE),
     ("artifacts", "血缘解析结果，每个任务一个 lineage.json", "S1", PROCESS),

@@ -666,3 +666,31 @@ def test_a_batch_run_still_writing_documents_gets_no_mark_line_yet(run):
     _status(run, [{"table": T1, "stage": "fixed"}, {"table": T2, "stage": "valid"}])
     out = _drive(run).stdout
     assert _current(out) != "S9" and "doc_runs.py" not in out
+
+
+# ---- 已确认的句子（S12 的确认核对） ----------------------------------------------------
+
+def _marked_sentence(run: Path, table: str) -> None:
+    _write(run / "docs" / f"{table}.json",
+           json.dumps({"table": table, "columns": [{"column": "a", "watch": "有重复（已确认）。"}]}))
+
+
+def test_marked_sentences_nobody_judged_are_named_from_s9_on(run):
+    _through_s3(run)
+    _marked_sentence(run, T1)
+    _status(run, [{"table": T1, "stage": "fixed"}, {"table": T2, "stage": "drafted"}])
+    assert "「已确认」的句子" not in _drive(run).stdout          # T2 is still being written
+    _status(run, RENDERED)
+    out = _drive(run).stdout
+    assert f"{T1}  还没核对" in out and "steps/S12.md" in out
+    assert _current(out) == "S10a"                               # a reminder, not a step
+
+
+def test_no_marks_and_unreadable_documents_say_nothing(run):
+    _through_s3(run)
+    _write(run / "docs" / f"{T1}.json", "not json\n")
+    _write(run / "docs" / f"{T2}.json", json.dumps({"table": T2}))
+    _status(run, RENDERED)
+    result = _drive(run)
+    assert result.returncode == 0, result.stderr
+    assert "「已确认」的句子" not in result.stdout

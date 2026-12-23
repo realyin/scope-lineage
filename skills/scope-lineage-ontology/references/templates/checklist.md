@@ -25,6 +25,7 @@
 
 - [ ] `tables.txt` 里的表全部 `rendered`；`blocked.txt` 里的表每张都有 `blocked/<表>.validate.txt`。
 - [ ] `validation.json` 是不带 `--only` 的全量报告，`tables_with_failures` 为 0。
+- [ ] `confirmed_check.py "$RUN" --pending` 退出 0，或剩下的已在账本里交给 owner（带「已确认」的句子没超出回答，S12）。
 - [ ] 有目录时：`merge` 退出 0；`catalog validate merged` 0 error；三条渲染命令按顺序、都退出 0。
 - [ ] 做了验收时：`ungraded` 为空，`grading.stderr` / `score.stderr` 没有漏答漏判的警告。
 - [ ] `RESULT.md` 按交付报告模板写完，问题清单每条有「现象 / 表 / 怎么处理」。

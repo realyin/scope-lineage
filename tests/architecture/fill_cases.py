@@ -29,6 +29,7 @@ CASES: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
     "T3": ("T3", (f"reviews_prev/{T}.round1.md",), (f"TABLE={T}", "FACTS=无")),
     "T4-first": ("T4", (f"reviews/{T}.md",), (f"TABLE={T}", "MODE=首修", "FACTS=无")),
     "T4-check": ("T4", (f"reviews/{T}.md",), (f"TABLE={T}", "MODE=核对", "FACTS=无")),
+    "T4-narrow": ("T4", (f"reviews/{T}.md", f"confirmed/{T}.md"), (f"TABLE={T}", "MODE=收窄", "FACTS=无")),
     "T5-new": ("T5", ("digest/digest.md",),
                ("MODE=新建", "SIZE=小样：只分 1 组，组名 main", "TOUCHED=无", "REWORK=无", "DECISIONS=无")),
     "T5-incremental": ("T5", ("digest/digest.md", "catalog_touched.txt", "owner_decisions.md"),
@@ -39,6 +40,7 @@ CASES: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
     "T7": ("T7", ("round1/sheet.md",), ("ROUND={RUN}/round1",)),
     "T8": ("T8", ("round1/grading.md",), ("ROUND={RUN}/round1", "ROUND_LABEL=r1")),
     "T9": ("T9", (f"docs/{T}.json", f"reviews/{T}.md", f"reviews_prev/{T}.pass1.md"), (f"TABLE={T}", "FACTS=无")),
+    "T10": ("T10", (f"docs/{T}.json", "marked.txt"), (f"TABLE={T}", "ITEMS=@{RUN}/marked.txt")),
     "T-domain-profile-first": ("T-domain-profile", ("profile/evidence.md",), ("MODE=首写", "REWORK=无")),
     "T-domain-profile-rewrite": ("T-domain-profile",
                                  ("profile/evidence.md", "profile/domain-profile.draft.json"),
@@ -54,7 +56,7 @@ def render_all(fill, tmp_path: Path, skill: Path) -> dict[str, str]:
     rendered = {}
     for case, (template, files, arguments) in CASES.items():
         run, scratch = tmp_path / case / "run", tmp_path / case / "scratch"
-        for name in ("docs", "reviews", "reviews_prev", "round1", "digest", "profile", "probes"):
+        for name in ("docs", "reviews", "reviews_prev", "round1", "digest", "profile", "probes", "confirmed"):
             (run / name).mkdir(parents=True)
         for name in files:
             (run / name).write_text(f"内容：{name}\n", encoding="utf-8")
