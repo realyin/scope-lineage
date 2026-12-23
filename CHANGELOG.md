@@ -15,6 +15,10 @@
   packet.json and 4.4.1 in packet.md. A writer can now tell a column every reader holds to one value from one read as a
   range (table-semantics-prompt@22). Readers with a condition that cannot be listed are named (`not_listed`). They are the readers' own choice and stay out of `packet_digest`, so no document
   becomes stale. An `--only` run with `--tables` now also reads the documents of the tasks that read the table.
+- **Changed (`semantic packet --table-profiles`): 7.4 says how many distinct values each date column holds** in the
+  measured partition, with 约 when the export only estimated it. table-semantics-prompt@23 has a writer also judge a column
+  whose name or comment says which issue the data belongs to and that holds more than one value: at most `unknown`, with
+  a question. The count alone is never a ground. Counts stay out of `packet_digest`, so no document becomes stale.
 - **New (catalog): `reports/` registers summary tables whose rows may not all be added up.** A report names the rows
   that add up (`additive_rows`, with `rest` for members that come and go), what the other rows repeat, the columns to pin
   first (`fix`), and the metric each measure column holds. Optional: a catalog without one builds byte-for-byte as before.
