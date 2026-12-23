@@ -40,7 +40,6 @@ to the answer shown. Without a prelude and a hook the run is what it always was.
 from __future__ import annotations
 
 import logging
-import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -237,17 +236,22 @@ def _text_of(content: list) -> str:
                    if block.get("type") == "text" and isinstance(block.get("text") or "", str))
 
 
+def thinking_of(result: dict) -> dict:
+    """How much the model thought in this turn, never the thinking itself: ``blocks``, the
+    ``chars`` of their text, and ``hidden`` (blocks that came without any: redacted, or left
+    out by the provider). An adapter that drops the thinking says its ``thinking_chars``."""
+    blocks = [b for b in result["content"] if b.get("type") in ("thinking", "redacted_thinking")]
+    sizes = [len(b.get("thinking") or "") for b in blocks]
+    dropped = int(result.get("thinking_chars") or 0)
+    return {"blocks": len(blocks) + bool(dropped), "chars": sum(sizes) + dropped, "hidden": sizes.count(0)}
+
+
 def _model_name(value) -> str | None:
     return value.get("model") if isinstance(value, dict) else value
 
 
-_SQL_BLOCK = re.compile(r"```sql[^\n]*\n(.*?)```", re.IGNORECASE | re.DOTALL)
-_TEXT_BLOCK = re.compile(r"```text[^\n]*\n(.*?)```", re.DOTALL)
-
-
 def final_sql(answer: str) -> str | None:
-    found = _SQL_BLOCK.search(answer)
-    return found.group(1).strip() if found else None
+    return next(iter(sql_segments(answer)), None)
 
 
 def final_brief(answer: str) -> str | None:
@@ -383,6 +387,7 @@ class _Question:
             if block.get("type") == "fallback":
                 self.run.emit("fallback", **{"from": _model_name(block.get("from")),
                                              "to": _model_name(block.get("to"))})
+        self.run.note("thinking", **thinking_of(result))
         extra = {"usage_estimated": True} if result.get("usage_estimated") else {}
         self.run.emit(
             "turn", turn=self.turns, stop_reason=result.get("stop_reason"),

@@ -212,6 +212,7 @@ class OpenAICompatibleModel:
             raise Cancelled()
         params = self.params(request)
         text, refusal, calls = [], [], {}
+        thought = 0
         finish = usage = model = None
         with self._client.chat.completions.create(**params) as stream, close_on_stop(stream, should_stop):
             for chunk in stream:
@@ -225,6 +226,9 @@ class OpenAICompatibleModel:
                         continue
                     delta = choice.delta
                     if delta is not None:
+                        # the thinking some endpoints send is not kept, only its length
+                        thought += len(_text_piece(getattr(delta, "reasoning_content", None)
+                                                   or getattr(delta, "reasoning", None) or ""))
                         if delta.content:
                             text.append(_text_piece(delta.content))
                         if getattr(delta, "refusal", None):
@@ -245,7 +249,8 @@ class OpenAICompatibleModel:
             raise Cancelled()
         if finish is None:
             raise ModelError("api_error", "the endpoint's stream ended without a finish reason")
-        return self._result(request, "".join(text), "".join(refusal), calls, finish, usage, model)
+        result = self._result(request, "".join(text), "".join(refusal), calls, finish, usage, model)
+        return {**result, "thinking_chars": thought} if thought else result
 
     def _result(self, request, text, refusal, calls, finish, usage, model) -> dict:
         content = [{"type": "text", "text": text}] if text else []

@@ -12,6 +12,7 @@ import pytest
 from service_paths import CUSTOMER, LOAN
 
 from scope_lineage_service.ask import memory
+from scope_lineage_service.ask.loop import final_sql
 from scope_lineage_service.ask.service import AskError, AskService
 from scope_lineage_service.ask.store import MAX_TURNS, SCHEMA, Store
 from scope_lineage_service.ask.trace import Tracer
@@ -910,3 +911,12 @@ def test_a_turn_changing_both_asks_compares_each_with_its_own_sql(toolbox, tmp_p
     (other,) = read["compare_asks"]
     assert other["previous"]["sql"] == HELD and other["title"].startswith("#2 借据数：")
     assert other["role_note"] == "换日期" and other["placeholders"]["same"] == ["标识对应哪一列"]
+
+
+def test_a_fence_named_in_a_sentence_opens_no_block() -> None:
+    answer = ("下面每段 SQL 各放一个 ```sql 代码块，简报放在 ```text 代码块。\n\n## ① 说明文字\n\n"
+              "```sql\nSELECT 1\n```\n\n2. 另一段\n   ```SQL\n   SELECT 2\n   ```\n\n"
+              "- ```sql\n  SELECT 3```\n\n````sql\nSELECT 4\n````\n\n```text\n话题：#1 新\n```\n")
+    assert memory.sql_segments(answer) == ["SELECT 1", "SELECT 2", "SELECT 3", "SELECT 4"]
+    assert memory.block_text(answer) == "话题：#1 新"
+    assert final_sql(answer) == "SELECT 1" and final_sql("只提到 ```sql 代码块\n没有写\n```") is None

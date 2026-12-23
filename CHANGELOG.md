@@ -67,6 +67,10 @@
 - **New (ask): one turn can answer several asks.** The walk writes one SQL unless the grain differs, no join path exists
   or a person must look first, and says which asks it can give, must confirm or cannot give. Each ask with its own SQL
   is a topic of its own: versions, checks, comparison and follow-ups no longer mix.
+- **Fixed (ask): an answer that mentions "```sql" inside a sentence no longer has its prose saved as the current SQL.**
+  Only a fence that opens a line starts a block.
+- **New (ask): `--ask-trace` says how much the model thought in each turn** (`thinking`: `blocks`, `chars`, `hidden`),
+  never the thinking itself. Endpoints that stream it as `reasoning_content` or `reasoning` are counted too.
 - **New (ontology skill): `table_detail_to_profile.py` keeps more of a platform's table details.** `table-profile/1`
   gains optional quantiles and mean, frequent values of low-cardinality columns, and the join cardinality the platform
   counted, apart from the joins it could not check. The exporter's guessed units and code meanings are kept under

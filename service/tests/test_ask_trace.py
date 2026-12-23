@@ -24,7 +24,7 @@ from scope_lineage_service.state import CatalogState
 QUESTION = "客户数"
 TURN_KEYS = {"schema", "kind", "at", "conversation", "run", "turn", "model_id", "model", "elapsed",
              "stop_reason", "says", "usage", "usage_estimated", "request_chars",
-             "largest_tool_result_chars", "tool_results"}
+             "largest_tool_result_chars", "tool_results", "thinking"}
 TOOL_KEYS = {"schema", "kind", "at", "conversation", "run", "turn", "id", "name", "input", "ok",
              "result_chars"}
 RUN_KEYS = {"schema", "kind", "at", "conversation", "run", "model_id", "question", "follow_up",
@@ -286,3 +286,31 @@ def test_what_the_model_said_before_its_tool_calls_is_kept_and_the_answer_is_not
 
     turns = [line for line in _lines(tmp_path / "c.jsonl") if line["kind"] == "turn"]
     assert [line["says"] for line in turns] == ["先搜「客户」", "", None]
+
+
+def test_how_much_the_model_thought_is_recorded_and_the_thinking_is_not(inputs, tmp_path) -> None:
+    class Thinks:
+        name = "thinks"
+
+        def __init__(self):
+            self.replies = [
+                ([{"type": "thinking", "thinking": "不能写出来的思考", "signature": "s"},
+                  {"type": "redacted_thinking", "data": "xx"},
+                  {"type": "tool_use", "id": "t1", "name": "search_catalog", "input": {"text": QUESTION}}],
+                 "tool_use", {}),
+                ([{"type": "tool_use", "id": "t2", "name": "search_catalog", "input": {"text": "客户"}}],
+                 "tool_use", {"thinking_chars": 12}),  # an adapter that drops the thinking
+                ([{"type": "text", "text": "答案"}], "end_turn", {}),
+            ]
+
+        def turn(self, request, should_stop):
+            content, stop, extra = self.replies.pop(0)
+            return {"content": content, "stop_reason": stop, "usage": {}, "model": "thinks", **extra}
+
+    _run(_state(inputs), Thinks(), Tracer(tmp_path))
+
+    path = tmp_path / "c.jsonl"
+    assert [line["thinking"] for line in _lines(path) if line["kind"] == "turn"] == [
+        {"blocks": 2, "chars": 8, "hidden": 1}, {"blocks": 1, "chars": 12, "hidden": 0},
+        {"blocks": 0, "chars": 0, "hidden": 0}]
+    assert "不能写出来" not in path.read_text(encoding="utf-8")
