@@ -46,7 +46,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eval_facts import (  # noqa: E402
-    CHANGES, ONTOLOGY, UNIT_PENDING, bare, read_cards, read_json, read_text, skip_lines, tasks_of)
+    CHANGES, ONTOLOGY, UNIT_PENDING, bare, no_meaning, read_cards, read_json, read_text, skip_lines, tasks_of)
 
 HEAVY = 3
 SAMPLED = ("关系", "约束", "指标", "术语", "跳过说明")
@@ -79,12 +79,12 @@ LISTED: dict[str, str] = {
     **_fields("concepts", "kind name definition synonyms identifiers primary_identifier occurred_at player context condition replaced_by notes", "概念"),
     **_fields("concepts.participants", "role_name concept cardinality", "参与方"),
     **_fields("concepts.states", "attribute values.value values.name transitions.event transitions.from transitions.to", "状态"),
-    **_fields("concepts.attributes", "name definition category type code_set derivation additivity replaced_by notes", "属性定义"),
+    **_fields("concepts.attributes", "name definition category type code_set free_text derivation additivity replaced_by notes", "属性定义"),
     **_fields("concepts.attributes", "unit", "单位"),
     **_fields("identifiers", "name identifies format scope.per scope.by.column scope.by.table arises_when.condition "
-              "arises_when.state spellings.column spellings.table notes", "标识符"),
+              "arises_when.state spellings.column spellings.table spellings.codes_unconfirmed notes", "标识符"),
     **_fields("identifiers.maps_to", "identifier cardinality via", "标识符对应"),
-    **_fields("code_sets", "name definition values.value values.meaning values.key values.retired values.unconfirmed "
+    **_fields("code_sets", "name definition value_kind members_of values.value values.meaning values.kind values.key values.retired values.unconfirmed "
               "lookup.table lookup.code_column lookup.meaning_columns.column lookup.meaning_columns.lang lookup.key_column "
               "lookup.filter lookup.valid_from lookup.valid_to notes", "码值集"),
     **_fields("relations", "kind from to name inverse_name cardinality.from cardinality.to definition notes", "关系"),
@@ -221,6 +221,7 @@ class _Lister:
         self.add("属性定义", table, ref, _say(
             ("列", columns), ("属性", self.ref(ref)), ("定义", attribute.get("definition")), ("类别", attribute.get("category")),
             ("类型", attribute.get("type")), ("可加性", attribute.get("additivity")), ("码值集", self.ref(attribute.get("code_set"))),
+            ("取值", "人随手填写的文字" if attribute.get("free_text") else None),
             ("口径", attribute.get("derivation")), ("已停用，改用", self.ref(attribute.get("replaced_by"))), ("说明", notes)), attribute)
         self.unit(table, attribute, ref, "、".join(columns) or self.ref(ref), left)
 
@@ -311,7 +312,8 @@ class _Lister:
             scope = "每个（" + "、".join([*self.ref(scope.get("per") or []), *by]) + "）之内"
         if isinstance(arises, dict):
             arises = _say(("条件", arises.get("condition")), ("状态", arises.get("state")))
-        spellings = [f"{s.get('table', '')}.{s['column']}".lstrip(".") for s in item.get("spellings") or []]
+        spellings = [f"{s.get('table', '')}.{s['column']}".lstrip(".") + ("（和别的列是否同一套编码没有确认）" if s.get("codes_unconfirmed") else "")
+                     for s in item.get("spellings") or []]
         self.add("标识符", "", about, _say(
             ("标识符", self.ref(about)), ("识别", self.ref(item.get("identifies"))), ("唯一范围", scope), ("格式", item.get("format")),
             ("什么时候产生", arises), ("列名", spellings), ("说明", item.get("notes"))), item)
@@ -323,12 +325,15 @@ class _Lister:
         about, known, waiting = item["id"], [], []
         for value in item.get("values") or []:
             meaning = str(value.get("meaning") or "")
-            text = f"{value.get('value')}={meaning}" + (f"（代理键 {value['key']}）" if value.get("key") else "") + ("（已停用）" if value.get("retired") else "")
-            (waiting if value.get("unconfirmed") or not meaning.strip() or PENDING.match(meaning) else known).append(text)
+            name = value.get("kind") == "label"
+            text = str(value.get("value")) + (f"={meaning}" if meaning or not name else "") + ("（本身就是名称）" if name else "") + (f"（代理键 {value['key']}）" if value.get("key") else "") + ("（已停用）" if value.get("retired") else "")
+            (waiting if no_meaning(value) or PENDING.match(meaning) else known).append(text)
         lookup = dict(item.get("lookup") or {})
         if lookup:
             lookup["meaning_columns"] = [f"{c.get('column')}{'/' + c['lang'] if c.get('lang') else ''}" for c in lookup.get("meaning_columns") or []]
-        self.add("码值集", "", about, _say(("码值集", self.ref(about)), ("定义", item.get("definition")), ("码值", known),
+        self.add("码值集", "", about, _say(("码值集", self.ref(about)), ("定义", item.get("definition")),
+                                        ("这些值是", {"label": "名称", "code": "编码"}.get(item.get("value_kind"), item.get("value_kind"))),
+                                        ("每个名称是一个", self.ref(item.get("members_of"))), ("码值", known),
                                         ("含义待查", f"另有 {len(waiting)} 个码值" if waiting else None), ("去这里查", lookup), ("说明", item.get("notes"))), item)
         if waiting:
             self.add("码值含义待确认", "", about, _say(("码值集", self.ref(about)), ("这些码值的含义没有确认", waiting)), item, pending=True)

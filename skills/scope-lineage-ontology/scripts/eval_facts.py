@@ -124,6 +124,11 @@ def _dictionary(run: Path) -> tuple[bool, tuple[str, str, str]]:
     return bound == 0, (label, f"{bound} 列", source)
 
 
+def no_meaning(value: dict) -> bool:
+    """A built catalog marks every name ``kind: label``; a name needs no meaning."""
+    return bool(value.get("unconfirmed")) or (value.get("kind") != "label" and not str(value.get("meaning") or "").strip())
+
+
 def _no_unit(item: dict) -> bool:
     return not item.get("unit") and not UNIT_PENDING.search(item.get("notes") or "")
 
@@ -140,7 +145,7 @@ def _catalog(run: Path) -> list[tuple[str, str, str]]:
     return [
         row("码值含义未知（个 / 码值总数）", "code_sets",
             lambda sets: (value for one in sets for value in one.get("values") or []),
-            lambda value: value.get("unconfirmed") or not str(value.get("meaning") or "").strip()),
+            no_meaning),
         row("度量单位待确认（个 / 度量总数）", "concepts",
             lambda concepts: (a for c in concepts for a in c.get("attributes") or [] if a.get("category") == "measure"),
             lambda attribute: not attribute.get("unit") and UNIT_PENDING.search(attribute.get("notes") or "")),

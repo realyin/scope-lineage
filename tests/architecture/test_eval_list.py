@@ -182,6 +182,35 @@ def test_code_values_waiting_for_an_answer_are_their_own_statement(run):
     assert "written off" not in sets[0]["text"] and "written off" in sets[1]["text"]
 
 
+def _code_set_statements(**code_set) -> dict[str, str]:
+    data = ontology()
+    data["code_sets"][0] = {"id": "code:loan_status", "name": "借据状态", **code_set}
+    listing = eval_list.build(data, [LOAN, CHANNEL, REPORT], "", sample=0, seed=1)
+    return {s["kind"]: s["text"] for s in listing["statements"] if s["object"] == "code:loan_status"}
+
+
+def test_a_value_that_is_a_name_is_not_waiting_for_a_meaning():
+    said = _code_set_statements(value_kind="label", members_of="concept:channel", values=[{"value": "North", "meaning": "", "kind": "label"}])
+    assert "码值含义待确认" not in said
+    assert "North（本身就是名称）" in said["码值集"] and "渠道" in said["码值集"]
+
+
+def test_one_value_may_differ_from_the_rest_of_its_set():
+    """A built catalog marks each name; a code in a set of names carries no kind."""
+    said = _code_set_statements(value_kind="label", values=[{"value": "North", "meaning": "", "kind": "label"}, {"value": "7", "meaning": ""}])
+    assert "7" in said["码值含义待确认"] and "North" not in said["码值含义待确认"]
+
+
+def test_a_name_still_marked_unconfirmed_is_waiting():
+    said = _code_set_statements(value_kind="label", values=[{"value": "North", "meaning": "", "kind": "label", "unconfirmed": True}])
+    assert "North" in said["码值含义待确认"]
+
+
+def test_a_spelling_whose_codes_nobody_confirmed_says_so(run):
+    said = [s["text"] for s in make_list(run)["statements"] if s["kind"] == "标识符" and s["object"] == "id:loan_no"]
+    assert "是否同一套编码没有确认" in said[0]
+
+
 def test_what_the_owner_confirmed_is_marked(run):
     listing = make_list(run)
     marked = {s["object"] for s in listing["statements"] if s["owner_confirmed"]}

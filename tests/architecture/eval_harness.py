@@ -42,7 +42,7 @@ def ontology() -> dict:
             {"id": "id:loan_no", "name": "借据号", "identifies": "concept:loan", "format": "L plus ten digits",
              "scope": {"per": ["concept:channel"], "by": [{"column": "src_sys", "table": "demo_dwd.src"}]},
              "arises_when": {"condition": "when the loan is paid out", "state": "concept:loan#open"},
-             "spellings": [{"column": "loan_no", "table": LOAN}],
+             "spellings": [{"column": "loan_no", "table": LOAN, "codes_unconfirmed": True}],
              "maps_to": [{"identifier": "id:channel_code", "cardinality": "many_to_one", "via": ["demo_dwd.map_t"]}],
              "notes": "loan number note", **STATUS},
             {"id": "id:channel_code", "name": "渠道编码", "identifies": "concept:channel", "scope": "global", **OWNER},
@@ -50,7 +50,8 @@ def ontology() -> dict:
         ],
         "code_sets": [
             {"id": "code:loan_status", "name": "借据状态", "definition": "where a loan stands", "notes": "status note",
-             "values": [{"value": "1", "meaning": "open", "key": "k1", "retired": True, "unconfirmed": False},
+             "value_kind": "label", "members_of": "concept:channel",
+             "values": [{"value": "1", "meaning": "open", "kind": "label", "key": "k1", "retired": True, "unconfirmed": False},
                         {"value": "9", "meaning": "maybe written off", "retired": False, "unconfirmed": True}], **STATUS},
             {"id": "code:reason", "name": "原因", "values": [], "lookup": {
                 "table": "demo_dim.codes", "code_column": "code_val", "meaning_columns": [{"column": "code_desc", "lang": "zh"}],
@@ -67,7 +68,7 @@ def ontology() -> dict:
                   "type": "decimal(18,2)", "unit": "CNY", "additivity": "additive", "derivation": "sum of parts",
                   "notes": "amount note", "replaced_by": "attr:loan.amount_v2", **STATUS},
                  {"id": "attr:loan.fee", "name": "费用", "definition": "the fee", "category": "measure",
-                  "additivity": "additive", "notes": "fee note。待 owner 确认：单位", **STATUS},
+                  "additivity": "additive", "notes": "fee note。待 owner 确认：单位", "free_text": True, **STATUS},
                  {"id": "attr:loan.status", "name": "状态", "definition": "where it stands", "category": "state",
                   "code_set": "code:loan_status", **OWNER}], **STATUS},
             {"id": "concept:channel", "kind": "entity", "name": "渠道", "definition": "where a loan is sold", "domain": "domain:lending",

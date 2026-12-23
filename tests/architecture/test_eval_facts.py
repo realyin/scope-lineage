@@ -47,7 +47,10 @@ def run(tmp_path: Path) -> Path:
     _write(tmp_path / "onto/ontology.json", {
         "code_sets": [{"id": "code:s", "values": [
             {"value": "1", "meaning": "normal", "unconfirmed": False},
-            {"value": "2", "meaning": "", "unconfirmed": True}]}],
+            {"value": "2", "meaning": "", "unconfirmed": True}]},
+            {"id": "code:branch", "value_kind": "label", "values": [
+                {"value": "North", "meaning": "", "kind": "label", "unconfirmed": False}, {"value": "7", "meaning": "", "unconfirmed": True},
+                {"value": "South", "meaning": "", "kind": "label", "unconfirmed": True}]}],
         "concepts": [{"id": "concept:loan", "attributes": [
             {"id": "attr:loan.amt", "category": "measure", "notes": "待 owner 确认：单位"},
             {"id": "attr:loan.fee", "category": "measure", "unit": "CNY"},
@@ -108,7 +111,7 @@ def test_a_selected_table_without_a_card_is_unknown_not_source(run):
 
 def test_the_catalog_numbers(run):
     text = _facts(run)
-    assert "| 1 / 2 |" in _row(text, "码值含义未知")
+    assert "| 3 / 5 |" in _row(text, "码值含义未知")  # a name needs no meaning; a code beside it does
     assert "| 1 / 2 |" in _row(text, "度量单位待确认")
     assert "| 1 / 2 |" in _row(text, "粒度未证明")
     assert "| 1 / 2 |" in _row(text, "没写维度的指标")
