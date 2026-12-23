@@ -114,8 +114,10 @@ def _platform_facts(profile: Mapping) -> dict:
 
 
 def _code_measurements(ontology: Mapping, reps: Mapping, profiles: Mapping) -> dict:
-    """``{"db.table.column": {"nulls"?, "measured"?}}`` for the bound columns a profile
-    measured: NULL / empty rows for any of them, and the values of a column with codes."""
+    """``{"db.table.column": {"nulls"?, "measured"?, "seen_values"?}}`` for the bound columns a
+    profile measured: NULL / empty rows for any of them, the values of a column with codes, and
+    of a column without any whose attribute is neither a measure nor a time, its values when
+    the platform listed them all."""
     from .profile_digest import _multi
 
     attributes = {a["id"]: a for c in ontology.get("concepts") or [] for a in c.get("attributes") or []}
@@ -128,6 +130,7 @@ def _code_measurements(ontology: Mapping, reps: Mapping, profiles: Mapping) -> d
         columns = {c["column"].lower(): c for c in profile.get("columns") or []}
         covers, premise = _covers(rep, profile)
         rows = profile["probe"].get("rows")
+        partitions = {str(c).lower() for c in profile["platform"].get("partition_columns") or []}
         for binding in rep["bindings"]:
             column = columns.get(binding["column"].lower())
             if column is None:
@@ -141,7 +144,16 @@ def _code_measurements(ontology: Mapping, reps: Mapping, profiles: Mapping) -> d
             if not sets and attribute.get("code_set"):
                 sets = [attribute["code_set"]]
             values = column.get("values") or {}
-            if not (sets or binding.get("code_map")) or not values.get("items"):
+            if not (sets or binding.get("code_map")):
+                if (values.get("items") and values.get("complete") and attribute
+                        and attribute.get("category") not in ("measure", "time")
+                        and not column.get("dates") and not attribute.get("free_text")
+                        and column["column"].lower() not in partitions):
+                    found.setdefault(key, {})["seen_values"] = {
+                        "complete": True, "covers": covers, **premise, "as_of": profile["probe"].get("data_date"),
+                        "values": [{"value": str(i["value"]), "rows": i["count"]} for i in values["items"]]}
+                continue
+            if not values.get("items"):
                 continue
             listed = [str(v["value"]) for s in sets for v in (code_sets.get(s) or {}).get("values") or []]
             listed += [str(k) for k in binding.get("code_map") or {} if str(k) not in listed]

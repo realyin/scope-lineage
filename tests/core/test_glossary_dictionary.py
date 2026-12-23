@@ -209,6 +209,16 @@ def test_the_command_publishes_the_block_and_nothing_else_changes(tmp_path) -> N
     assert list(applied)[:2] == ["source", "bound"]
 
 
+def test_a_dictionary_that_explains_no_column_is_questioned(tmp_path, capsys) -> None:
+    work = tmp_path / "demo"
+    demo_packets(work)
+    foreign = tmp_path / "codes.json"
+    foreign.write_text(json.dumps({**DICTIONARY, "sets": [_set("1", "dwd", "仓库", [("W1", "甲仓")])]}), encoding="utf-8")
+    assert main(["glossary", "--lineage", str(work / "lineage"), "--out", str(tmp_path / "o"),
+                 "--dictionary", str(foreign)]) == 0
+    assert "is this the dictionary of these tables" in capsys.readouterr().err
+
+
 def test_profiles_need_the_dictionary_and_a_bad_dictionary_stops(tmp_path, capsys) -> None:
     work = tmp_path / "demo"
     demo_packets(work)

@@ -157,7 +157,10 @@ def _identifier(obj: dict) -> dict:
     arises = obj.get("arises_when")
     if arises is not None:
         out["arises_when"] = {"condition": arises} if isinstance(arises, str) else dict(arises)
-    out["spellings"] = [_spelling(s) for s in obj.get("spellings") or []]
+    out["spellings"] = [
+        {**_spelling(s), **({"codes_unconfirmed": True} if s.get("codes_unconfirmed") else {})}
+        for s in obj.get("spellings") or []
+    ]
     out["maps_to"] = [
         {**_pick(m, ("identifier", "cardinality")), "via": [_table(t) for t in m.get("via") or []]}
         for m in obj.get("maps_to") or []
@@ -182,11 +185,12 @@ def _code_set(obj: dict) -> dict:
             "meaning": v["meaning"],
             **({"key": str(v["key"])} if "key" in v else {}),
             "retired": bool(v.get("retired", False)),
-            "unconfirmed": _unconfirmed(v),
+            "unconfirmed": _unconfirmed(v, label := _is_label(v, obj)),
+            **({"kind": "label"} if label else {}),
         }
         for v in obj["values"]
     ]
-    out = {**_pick(obj, ("id", "name", "definition")), "values": values}
+    out = {**_pick(obj, ("id", "name", "definition", "value_kind", "members_of")), "values": values}
     if "lookup" in obj:
         out["lookup"] = _lookup(obj["lookup"])
     return {**out, **_common(obj)}
@@ -201,10 +205,16 @@ def _lookup(obj: dict) -> dict:
     return {**out, **_pick(obj, ("valid_from", "valid_to"))}
 
 
-def _unconfirmed(value: dict) -> bool:
-    """Flagged, or a meaning nobody has filled in (empty, or still starting 待确认)."""
+def _is_label(value: dict, code_set: dict) -> bool:
+    """A name that says itself, by its own ``kind`` or else the set's ``value_kind``."""
+    return value.get("kind", code_set.get("value_kind")) == "label"
+
+
+def _unconfirmed(value: dict, label: bool) -> bool:
+    """Flagged, or a meaning nobody has filled in (empty, or still starting 待确认). A label
+    needs no meaning: an empty one leaves nothing to ask."""
     meaning = str(value["meaning"]).strip()
-    return bool(value.get("unconfirmed")) or not meaning or meaning.startswith(UNCONFIRMED)
+    return bool(value.get("unconfirmed")) or (not meaning and not label) or meaning.startswith(UNCONFIRMED)
 
 
 def _concept(obj: dict) -> dict:
@@ -236,8 +246,8 @@ def _states(states: dict) -> dict:
 
 def _attribute(obj: dict, concept: dict) -> dict:
     keys = (
-        "id", "name", "definition", "category", "type", "unit", "code_set", "derivation",
-        "additivity", "replaced_by",
+        "id", "name", "definition", "category", "type", "unit", "code_set", "free_text",
+        "derivation", "additivity", "replaced_by",
     )
     return {**_pick(obj, keys), **_common(obj, concept)}
 

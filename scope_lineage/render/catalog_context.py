@@ -96,6 +96,7 @@ from .catalog_query import find_concepts, find_metrics, reader_index
 from .catalog_scopes import constraint_tables
 from .catalog_units import SUPPORTED, UNJUDGED, material_documents, unit_support
 from .catalog_view import (
+    FREE_TEXT,
     CatalogView,
     catalog_table_name,
     realises,
@@ -1595,6 +1596,8 @@ def _binding(
                 answer["definition"] = attribute["definition"]
             if attribute.get("type"):
                 answer["type"] = attribute["type"]
+            if attribute.get("free_text"):
+                answer["free_text"] = True
             if attribute.get("unit"):
                 answer["unit"] = attribute["unit"]
             mark = unit_mark(view, attribute, attribute.get("unit"), material)
@@ -1608,7 +1611,7 @@ def _binding(
                     answer["notes_shared"] = len(tables)
             values = [
                 {"code_set": code_set["id"], "values": [
-                    _pick(value, ("value", "meaning", "retired", "unconfirmed"))
+                    _pick(value, ("value", "meaning", "kind", "retired", "unconfirmed"))
                     for value in code_set.get("values") or []
                 ]}
                 for code_set in view.attribute_code_sets(attribute)
@@ -2295,12 +2298,15 @@ def _column_text(column: Mapping, shown_in: Optional[str] = None) -> list[str]:
                              f"是否适用于本表目录没说）：{catalog[key]}")
             elif catalog.get(key):
                 lines.append(f"  - {label}：{catalog[key]}")
+        if catalog.get("free_text"):
+            lines.append(f"  - {FREE_TEXT}")
         if catalog.get("code_map"):
             pairs = "、".join(f"{k}={v}" for k, v in catalog["code_map"].items())
             lines.append(f"  - 本列码值：{pairs}")
         for code_set in catalog.get("code_sets") or []:
             pairs = "、".join(
-                f"{v.get('value')}={v.get('meaning')}" + ("（待确认）" if v.get("unconfirmed") else "")
+                (str(v.get("value")) if v.get("kind") == "label" and not v.get("meaning")
+                 else f"{v.get('value')}={v.get('meaning') or ''}") + ("（待确认）" if v.get("unconfirmed") else "")
                 for v in code_set["values"]
             )
             lines.append(f"  - 码值集 {code_set['code_set']}：{pairs}")

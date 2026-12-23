@@ -38,6 +38,20 @@
 - **New (`catalog changes`): `merge` and `move`** make two objects one, or give one another id, and every reference
   follows. Attributes of one name are never taken for the same: the change has to say. An undo gives both objects back,
   and a replay carries the merge out again, so that references only the new drafts contain follow too.
+- **New (catalog): `value_kind` on a code set, `free_text` on an attribute.** `value_kind: label` says the values are
+  names that say themselves (`kind` for one value, `members_of` for the concept they name): an empty meaning is then
+  nothing to confirm. `free_text: true` marks a column people write freely, which gets no list. Optional: a catalog
+  without them builds as before; older versions refuse one that has them.
+- **New (`catalog query value`): from a stored value to the columns that hold it**: code sets, a column's `code_map`,
+  report rows, and values only a platform read found, each with the partitions read. `catalog search` matches values
+  written in words too. With `--table-profiles`, `catalog build` files `seen_values` for an attribute's column that has no
+  codes when the platform listed every value (not for measures, times or free text).
+- **New (`catalog check-sql`): `free_text_compared`, `identifier_codes_unconfirmed` (warnings) and `value_not_seen`
+  (info).** The second needs `codes_unconfirmed` on an identifier's spelling: taken for one identifier while nobody has
+  confirmed one set of codes. `code_value_unknown` now also says whether the partitions read hold the value.
+- **New (ontology skill): names are no longer asked about as if they were codes.** T6 says how to tell codes, names and free
+  text apart; `catalog_check.py` gains `label_values_unsaid` and `code_sets_alike`, so an existing catalog may show new
+  findings. `glossary --dictionary` warns when the dictionary explains no column, and S2 then stops to ask the owner.
 - **New (catalog): `replaced_by` on a deprecated concept, attribute or metric** names what to use instead (a new
   `replaced_by` error when it leads nowhere). **Changed: `catalog search` no longer offers deprecated objects, deprecated
   tables included**; the closest are listed apart under `deprecated` with what replaces them. `context` leaves a

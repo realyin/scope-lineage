@@ -343,7 +343,7 @@ function codeSetsTab(found) {
     h("div", { class: "card table-card" }, h("div", { class: "table-wrap" }, h("table", { class: "table" },
       h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "码值"), h("th", { scope: "col" }, "含义"), h("th", { scope: "col" }, ""))),
       h("tbody", {}, set.values.map((v) => h("tr", {}, h("td", { class: "mono" }, String(v.value)),
-        h("td", {}, v.meaning || h("span", { class: "muted" }, "含义待确认")),
+        h("td", {}, v.meaning || h("span", { class: "muted" }, v.kind === "label" ? "名称，不需要含义" : "含义待确认")),
         h("td", {}, v.retired ? h("span", { class: "badge" }, "已停用") : v.unconfirmed ? h("span", { class: "badge warn" }, "待确认") : null)))))))));
 }
 

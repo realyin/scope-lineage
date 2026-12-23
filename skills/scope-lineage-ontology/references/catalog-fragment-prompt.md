@@ -115,6 +115,8 @@
   并在 `notes` 里列为候选概念。
 - 状态类、代码类属性尽量挂 `code_set`。码值只来自注释、SQL 的 CASE 或表语义的 `code_values`，不要编；含义
   没确认的值写 `"unconfirmed": true`，或让 `meaning` 以「待确认」开头。
+  列里存的就是名称、没有码的（部门名、行业名），码值集写 `"value_kind": "label"`，材料没说明的 `meaning` 写 `""`：名称不用问含义；这些名称是
+  某个概念的实例时加 `"members_of": "concept:…"`。人随手填、列不完的文字列不建码值集，在属性上写 `"free_text": true`。
 - **码值表（字典表）不写表现。**只存码与含义、按类型列区分多套码的表不是概念：为 SQL 里每个
   `JOIN 码值表 ON … AND 类型列 = '…'` 的类型写一个码值集，`values` 留空，写 `lookup`（`filter` 就是那个
   `类型列 = '…'` 的字面量，不要编）。只为**有列读取**的组合建：digest 的 `lookups` 里的，或 `key_of` 中
