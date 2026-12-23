@@ -56,6 +56,7 @@ def render_packet_markdown(packet: dict, profile: dict | None = None) -> str:
         lines += _tasks(packet["tasks"], packet["table"])
         lines += _inputs(packet["inputs"], packet["lineage"]["rules"])
         lines += _lineage(packet["lineage"], packet["tasks"])
+        lines += _reader_filters(packet.get("reader_filters"))
         lines += _column_order(packet["target"])
     if profile is not None:
         from .packet_profile import render as render_profile
@@ -1441,6 +1442,59 @@ def _read_by(columns: dict) -> str:
     """D-G5b: this table's columns a consumer joins and filters on (its table card)."""
     said = [f"{_names(names)}（{_READ_BY.get(usage, usage)}）" for usage, names in columns.items()]
     return "；".join(said) or "—"
+
+
+# How many conditions 4.4.1 shows: a table many tasks read has hundreds, and the ones on the
+# columns most readers filter on come first. packet.json has them all.
+_READER_CONDITIONS_SHOWN = 40
+
+
+def _reader_filters(found: dict | None) -> list[str]:
+    """4.4.1: how the readers of a written table filter it (:mod:`.packet_readers`)."""
+    if not found:
+        return []
+    lines = [
+        "### 4.4.1 下游过滤本表的条件",
+        "",
+        f"有 SQL 的读者 {len(found['readers'])} 个。相同的条件只列一次，写法已统一（去掉别名）；"
+        "只限定分区列的条件和两表之间的关联条件不列。这些是读者自己的口径，不是本表的范围。",
+        "",
+        *([f"其中 {len(found['not_listed'])} 个读者还有没列出的条件（写在聚合、排名、LIMIT 或会话视图之后，"
+           f"针对算出来的列，或在关联条件里），不能说它们没有限定某一列：{_some_names(found['not_listed'])}", ""]
+          if found.get("not_listed") else []),
+    ]
+    conditions = found["conditions"]
+    if not conditions:
+        return [*lines, "没有可列出的条件。", ""]
+    lines += ["| 条件 | 读者 |", "| --- | --- |"]
+    lines += [f"| {_piped(item['expression'])}{_whose_columns(item)} | {len(item['tasks'])} 个：{_some_names(item['tasks'])} |"
+              for item in conditions[:_READER_CONDITIONS_SHOWN]]
+    left = len(conditions) - _READER_CONDITIONS_SHOWN
+    if left > 0:
+        lines += ["", f"另有 {left} 条没有列出，全部见 `packet.json` 的 `reader_filters`。"]
+    return [*lines, ""]
+
+
+_READERS_NAMED = 8
+
+
+def _some_names(names: list[str]) -> str:
+    return _names(names[:_READERS_NAMED]) + (" 等" if len(names) > _READERS_NAMED else "")
+
+
+def _piped(expression) -> str:
+    return _code(expression).replace("|", "\\|")
+
+
+def _whose_columns(item: dict) -> str:
+    """The table's own columns, when the condition's text does not say which they are: it was
+    renamed below the filter, or another table is in it too."""
+    others = item.get("other_tables")
+    named = set(re.findall(r"\w+", str(item["expression"]).lower()))
+    if not others and all(column.lower() in named for column in item["columns"]):
+        return ""
+    return (f"（本表的列：{_names(item['columns'])}"
+            + (f"；另一张表：{_names(others)}" if others else "") + "）")
 
 
 def _column_order(target: dict) -> list[str]:

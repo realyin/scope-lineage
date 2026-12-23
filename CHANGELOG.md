@@ -11,6 +11,10 @@
   (table-semantics-prompt@21). `semantic validate` checks the column, and warns when the reader is not told or the open
   question is missing; the page and `catalog digest` carry it; `catalog_check.py --digest` reports a representation that
   left it out (`inner_snapshot_not_carried`). Optional; older versions refuse a document that has it.
+- **New (`semantic packet`): the conditions downstream tasks filter a written table by**, as `reader_filters` in
+  packet.json and 4.4.1 in packet.md. A writer can now tell a column every reader holds to one value from one read as a
+  range (table-semantics-prompt@22). Readers with a condition that cannot be listed are named (`not_listed`). They are the readers' own choice and stay out of `packet_digest`, so no document
+  becomes stale. An `--only` run with `--tables` now also reads the documents of the tasks that read the table.
 - **New (catalog): `reports/` registers summary tables whose rows may not all be added up.** A report names the rows
   that add up (`additive_rows`, with `rest` for members that come and go), what the other rows repeat, the columns to pin
   first (`fix`), and the metric each measure column holds. Optional: a catalog without one builds byte-for-byte as before.

@@ -103,7 +103,9 @@ def strings_outside_sql(o, acc):
 # depth, so a partition column called create_time still counts (review-v9 minor 4).
 PACKET_TASK_NOISE = {"expect_date", "upstream_tasks", "downstream_tasks", "upstream_unmatched"}
 def strip_packet(doc):
-    d = {k: v for k, v in doc.items() if k != "packet_digest"}
+    # reader_filters: how other tasks filter the table (4.4.1), outside packet_digest -- a reader that moves its filter, or
+    # a tool that starts listing them, changes nothing the table's document must follow
+    d = {k: v for k, v in doc.items() if k not in ("packet_digest", "reader_filters")}
     d["tasks"] = [{k: v for k, v in t.items() if k not in PACKET_TASK_NOISE} for t in doc.get("tasks") or []]
     if isinstance(d.get("lineage"), dict): d["lineage"] = {k: v for k, v in d["lineage"].items() if k != "upstream_tasks"}
     return d
