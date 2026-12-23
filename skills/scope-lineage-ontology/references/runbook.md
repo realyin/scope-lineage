@@ -40,6 +40,7 @@
 | S10f | 合并后的手工修正 | [`steps/S10f.md`](steps/S10f.md) |
 | S10g | 构建与渲染 | [`steps/S10g.md`](steps/S10g.md) |
 | S11 | 回归验收 | [`steps/S11.md`](steps/S11.md) |
+| S11b | 评价目录（可选，试用中） | [`steps/S11b.md`](steps/S11b.md) |
 | S12 | 确认回写（可选） | [`steps/S12.md`](steps/S12.md) |
 | S13 | 交付 | [`steps/S13.md`](steps/S13.md) |
 | 附录 A | 决策表：`status` 显示什么 → 下一步 | [`steps/appendix-A.md`](steps/appendix-A.md) |
@@ -69,6 +70,7 @@
 | S9b | 为待确认问题写平台查询（可选，有人能在平台上执行查询时） | 编排者 + 子代理 | `probes/question-probes.json`、`probes/check.txt` | T-probes |
 | S10 | 本体目录（S10a–S10g） | 编排者 + 子代理 | `catalog/`、`fragments/`、`merged/`、`onto/`、`site/` | T5、T6 |
 | S11 | 回归验收 | 编排者 + 子代理 | `round1/score/` | T7、T8 |
+| S11b | 评价目录：对照原始材料核对、查漏、建模评审（可选，试用中） | 编排者 + 子代理 | `evaluation/REPORT.md` | T-eval-judge、T-eval-missed、T-eval-model、T-eval-settle |
 | S12 | 确认回写（可选） | 编排者（改了结构化字段的表 + 子代理） | 带确认的文档 | T4（改了行粒度、列含义或码值的表）、T10（带「已确认」句子的表） |
 | S13 | 交付 | 编排者 | `RESULT.md`、`RUN_MAP.md` | 交付报告模板 |
 
@@ -82,7 +84,7 @@ python3 "$SKILL/scripts/next_step.py" "$RUN"
 
 它打印三样东西：
 
-- S0–S13 的进度清单：`[x]` 做完，`[ ]` 没做，`[-]` 跳过（`Q` 为空时的 S11、可选的 S9b 与 S12、S0 已有领域配置时的 S2a），`[?]` 不知道；
+- S0–S13 的进度清单：`[x]` 做完，`[ ]` 没做，`[-]` 跳过（`Q` 为空时的 S11、可选的 S9b、S11b 与 S12、S0 已有领域配置时的 S2a），`[?]` 不知道；
 - 当前步、为什么是它、去读哪个文件（`steps/` 下那一步的文件，绝对路径）；
 - 表语义进行中（S4–S9）时，每张表的下一步和模板（附录 A）。
 
@@ -91,6 +93,7 @@ python3 "$SKILL/scripts/next_step.py" "$RUN"
 - 它说「当前：刷新状态」，是 `status.json` 不存在或比 `docs/`、`reviews/`、`packets/`、表语义页旧，
   它不知道每张表到了哪一步。照它打印的命令刷新 `status.json`，再跑一次。
 - 可选的 S9b 从不是「当前」：`probes/question-probes.json` 比 `probes/check.txt` 新（或没有报告）时，它在清单下面多打印一段，提示重跑检查。
+- 可选的 S11b 也一样：`evaluation/` 里开了头、报告没写完或比评审结果旧时，它在清单下面提示跑报告命令。
 - 「做完」只表示这一步该写的文件已经在了，**不表示内容对**。每一步的完成判据仍然要照本手册跑。
 - 它和账本、和你的记忆不一致时，以它为准，把不一致记进问题清单。
 

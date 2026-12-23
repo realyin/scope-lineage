@@ -42,6 +42,7 @@ $RUN/
   site/                      概念页、index.md（catalog render）
   site/semantics/            表语义页（semantic render）
   round1/                    sheet.md、answers.md、grading.md、grades.yaml、score/（S11；几套题就 round1、round2 …）
+  evaluation/                facts.md、statements.json/md、tables.md、verdicts/、missed/、model/、disputes.md、REPORT.md（S11b，可选）
   catalog_touched.txt        旧目录里提到本轮表的条目（S10a 走 C 时）
   confirmations/<日期>.json   owner 的回答（S12）
   confirmed/<表>.md          「已确认」句子的核对结果（S12，T10；confirmed_check.py --pending 读它的开头）

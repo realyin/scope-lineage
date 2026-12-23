@@ -51,6 +51,7 @@ ENTRIES: tuple[tuple[str, str, str, str], ...] = (
     ("confirmed", "带「已确认」的句子有没有超出回答：一张表一份核对结果", "S12", PROCESS),
     ("probes", "给待确认问题写的平台查询、检查报告、贴回的结果", "S9b（可选）", DELIVERABLE),
     ("round[0-9]*", "回归验收：题目、作答、判分、score/（几套题就几个）", "S11", DELIVERABLE),
+    ("evaluation", "目录评价：REPORT.md 是报告，其余是事实表、陈述清单和评审人的原始结果", "S11b（可选）", DELIVERABLE),
     ("artifacts", "血缘解析结果，每个任务一个 lineage.json", "S1", PROCESS),
     ("corpus", "表卡 tables.json 与术语 glossary.json", "S2", PROCESS),
     ("profile", "从语料生成领域配置的证据、草稿、理由与决定", "S2a（可选）", PROCESS),

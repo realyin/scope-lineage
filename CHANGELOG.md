@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased
+- **New (ontology skill, on trial): an optional step S11b that evaluates a catalog against the raw material.**
+  `eval_facts.py` states what the run was given and what the catalog leaves unknown (tables left out, columns the
+  dictionary bound, unexplained codes); a number it cannot read is 「读不到」, never 0. `eval_list.py` numbers what the
+  catalog says about a few chosen tables, so that reviewers share one denominator. `eval_report.py` checks each
+  reviewer's file (missed numbers, quotes that are not in the material), lists what two reviewers judged differently and
+  writes the report. What nobody or only one person judged is never counted as right, and tables not read are named as
+  not read. Four prompts cover checking statements, finding what is missing, modelling, and settling differences. The
+  step blocks nothing and changes no catalog.
 - **New (catalog): `inner_snapshot` on a representation, for a table whose one partition holds several copies.** It names
   the column that tells the copies apart and whether there are `many`, `one` or `unknown`. Optional: a catalog without
   it builds, reads and checks byte-for-byte as before. Older versions refuse a catalog that has it.
@@ -72,7 +80,12 @@
   deprecated metric out of its concept's list and says what to use. A name shared with an object in use means that one.
 - **New (ask): one turn can answer several asks.** The walk writes one SQL unless the grain differs, no join path exists
   or a person must look first, and says which asks it can give, must confirm or cannot give. Each ask with its own SQL
-  is a topic of its own: versions, checks, comparison and follow-ups no longer mix.
+  is a topic of its own: versions, checks, comparison and follow-ups no longer mix. The page and `ask` over MCP show
+  every ask's SQL, and `add_pending` records its placeholders. The verdict above the reasoning steps counts every SQL;
+  before, it could say an answer runs while the second SQL had a placeholder. In the panel, `check_sql` no longer reports
+  another ask's items as missing when the model says which ask a SQL is for.
+- **Fixed (ask): stopping a question whose model endpoint stalls** no longer waits, now and then, for the 300-second read
+  timeout. The time cap had the same fault.
 - **New (ontology skill): `table_detail_to_profile.py` keeps more of a platform's table details.** `table-profile/1`
   gains optional quantiles and mean, frequent values of low-cardinality columns, and the join cardinality the platform
   counted, apart from the joins it could not check. The exporter's guessed units and code meanings are kept under
