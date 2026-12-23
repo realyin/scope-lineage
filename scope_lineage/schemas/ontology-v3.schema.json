@@ -1137,6 +1137,28 @@
             "unknown"
           ]
         },
+        "inner_snapshot": {
+          "description": "A column that tells apart several whole copies held inside one physical partition (one dt that carries a copy per week). copies: many, each value is another copy, so pin one value or group by the column before adding up; unknown, there may be several and nothing settles it; one, the table keeps a single copy. The column is one of the bindings and is not a partition column.",
+          "type": "object",
+          "required": [
+            "column",
+            "copies"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "column": {
+              "type": "string",
+              "minLength": 1
+            },
+            "copies": {
+              "enum": [
+                "many",
+                "one",
+                "unknown"
+              ]
+            }
+          }
+        },
         "table_status": {
           "enum": [
             "active",

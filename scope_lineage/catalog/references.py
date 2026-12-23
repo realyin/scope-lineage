@@ -296,6 +296,7 @@ def _representation(checks: _Checks, file: str, representation: dict) -> None:
     for column, count in sorted(columns.items()):
         if count > 1:
             checks.fail("duplicate_column", file, f"{table}.{column}", f"bound {count} times")
+    _inner_snapshot(checks, file, representation)
     owners = checks.index.binding_owners(representation["concept"]) if concept_ok else None
     if owners is None:
         return  # no concept to judge the bindings against; reported above
@@ -303,6 +304,25 @@ def _representation(checks: _Checks, file: str, representation: dict) -> None:
     for binding in representation["bindings"]:
         at = f"{table}.{binding['column']}"
         _binding(checks, file, at, binding, owners, by_column)
+
+
+def _inner_snapshot(checks: _Checks, file: str, representation: dict) -> None:
+    """The column that tells apart the copies inside one partition is bound, and is not the
+    partition itself: naming ``dt`` here would leave the table with no column to pin twice."""
+    if "inner_snapshot" not in representation:
+        return
+    column = representation["inner_snapshot"]["column"]
+    at = f"{representation['table']}.{column}"
+    roles = {b["column"].casefold(): b.get("time_role") for b in representation["bindings"]}
+    if column.casefold() not in roles:
+        checks.fail("inner_snapshot", file, at, "inner_snapshot names a column with no binding")
+    elif roles[column.casefold()] == "partition":
+        checks.fail("inner_snapshot", file, at, "inner_snapshot names the partition column itself")
+    elif "partition" not in roles.values():
+        checks.fail(
+            "inner_snapshot", file, at,
+            "inner_snapshot needs the partition the copies are in: no binding has time_role partition",
+        )
 
 
 def _binding(checks: _Checks, file: str, at: str, binding: dict, owners, by_column) -> None:

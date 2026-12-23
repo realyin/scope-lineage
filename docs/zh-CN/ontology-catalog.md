@@ -337,6 +337,7 @@ terms:
 | `kind` | 是 | `core` / `extension`（与核心 1:1）/ `dependent` / `event_detail` / `state_history` / `identifier_map` / `role_view` / `summary` / `intermediate` |
 | `grain` | 是 | `{identifiers: [id], extra: [文字], source: declared/inferred/proven}` |
 | `time` | 是 | `snapshot` / `incremental` / `zipper` / `unknown` |
+| `inner_snapshot` | 否 | 一个分区里又有多份快照时：`{column, copies: many/unknown/one}`（见下） |
 | `scope` | 否 | 表里收哪些记录，文字；`render` 按关键词把每行归入过滤类别（见 `scopes.md`） |
 | `refresh` | 否 | 更新频率 |
 | `table_status` | 是 | `active` / `deprecated` |
@@ -345,6 +346,17 @@ terms:
 
 源表（只被读、语料里没有任务写它；表语义 `kind: source`，digest 写 `Source table`）也可以有表现：同一概念已有被任务写的核心表时
 它是 `extension` 或别的类型，没有时可以是 `core`；`grain.source` 只能是 `declared` / `inferred`；`evidence` 写表名或读它的任务。
+
+可选的 `inner_snapshot`（`{column, copies}`）用在一个物理分区里又叠了多份快照的表：例如一个 `dt` 分区里，每个 `week_date`
+各有一份全部记录，只限定 `dt` 求和会把各份加在一起。`column` 是区分各份的列，`copies` 写有几份：
+
+- `many`：确定有多份，加总前要限定这一列的一个值或按它分组。依据是实测到同一条记录在不同取值下重复（写明按哪几列认定同一条），
+  或读这张表的多数任务都把这一列限定成一个值；
+- `unknown`：可能有多份，材料定不了，同时在 `notes` 写成待确认。一个分区里有多个日期值，本身不够写 `many`：普通的事件日期也这样；
+- `one`：这一列看着像，但表里只留一份。
+
+`column` 必须是本表现绑定过的列，不能是分区列本身，并且要有另一列绑 `time_role: partition`，否则 `validate` 报 `inner_snapshot`。
+没有这种情况的表不写这个字段。
 
 绑定可选的 `time_role` 说明这一列承载哪种时间：`valid_from` / `valid_to`（拉链行的有效期起止）、
 `partition`（分区）、`event_time`（事件发生时间）、`record_time`（行写入时间）、`business_date`（所属业务日）。
@@ -579,6 +591,7 @@ scope-lineage catalog validate examples/catalog-demo --json
 | `term_refers_to` | `refers_to` 不存在 |
 | `representation_concept` | 表现的 `concept` 不是概念 |
 | `representation_grain` | 粒度里有一项不是标识符 |
+| `inner_snapshot` | `inner_snapshot` 的列没有绑定、就是分区列，或这个表现没有绑定分区列 |
 | `duplicate_table` | 同一张表有两个表现（表名不分大小写） |
 | `duplicate_column` | 同一个表现里一列绑定了两次 |
 | `binding_attribute` | 该属性不属于所表现的概念（角色视图：也不属于其承担者） |
@@ -1276,7 +1289,7 @@ scope-lineage catalog context out/ontology.json \
   （没覆盖的粒度列是快照表的分区列或拉链有效期列，由下面的过滤钉住）、`several`（点名没覆盖的粒度列：对另一张表的列
   SUM / COUNT 会重复计数），目录没记录粒度时是 `unknown`，不猜。
 - **要过滤的列**（`filters`）：`snapshot` 表的分区列（每个分区一份全量，只取一个）和拉链表的有效期列，分组与 `check-sql`
-  的 `missing_partition_filter` 相同。
+  的 `missing_partition_filter` 相同；`inner_snapshot` 写 `copies: many` 的列另成一组。写 `unknown` 的不当过滤，骨架里用一行注释提醒。
 - **不当过滤的分区**（`partitions`）：分区不是一份全量的表，每张一条 `{table, columns, reading, period_columns}`。
   `incremental` 表的 `reading` 是 `write_batch`——分区是首次写入这行的批次，不是事件发生的日期，读一段时间要跨分区读；
   表现的 `time` 是 `zipper`、`unknown` 或没写时是 `unstated`。`period_columns` 是绑定为 `time_role: event_time` 的列
@@ -1351,6 +1364,8 @@ echo "SELECT l.loan_no FROM demo_dwd.dwd_lending_loan_df l" | scope-lineage cata
 | `report_rows_unchecked` | info | 本来会报上面两条之一，但该列上还有读不出取值的条件或分组（函数、子查询、与别的表关联） | -- |
 | `code_value_unknown` | warning | 绑定或属性列出了码值的列，用 `=` 或 `IN` 与不在其中的字面量比较；列出可用的值 | 值在列表里（`1` 与 `'1'` 相等）；码值集的值在查找表里；列存的是含义或代理键（`holds`） |
 | `partition_value_format` | warning | 分区列（`time_role: partition`）与日期字面量比较，字面量的格式（`yyyyMMdd` 或 `yyyy-MM-dd`）和表语义里这一列的格式不同：先看表语义里和这一列比较过的字面量（都是同一种格式时取它），没有字面量时看这一列自己那一条写的日期模式（只出现一种时取它） | 没给 `--semantics`；读不出格式或读出几种；字面量不像日期 |
+| `inner_snapshot_added_up` | warning | SUM、COUNT 或 AVG 加的是 `inner_snapshot` 写 `copies: many` 的表的行，而区分各份的列没有限定成一个值，也没有按它分组 | 限定成一个字面量，或等于一个不读本查询其他列的表达式、子查询；按它分组；只列明细；MAX / MIN；窗口聚合不判 |
+| `inner_snapshot_unchecked` | info | 同上，但定不了：这一列上有范围等读不出取值的条件；加的是算出来的列，或多个来源里说不清出处的裸列；COUNT DISTINCT；GROUPING SETS、ROLLUP、CUBE 的小计行没按它分组；窗口函数用到这一列（可能是在给每条记录取最新一份）；或目录写 `copies: unknown` | 同上；子查询只取这一列和分区列（只是查有哪几份）；同一张表已经报了上一条 |
 | `pending_definition` | info | 查询里有一个 `待确认` 占位（见下文）；写在 `<列> <比较符>` 或 `<列> IN (` 之后时带上这一列落到的物理表和列 | 注释不以 `待确认` 加冒号开头；标记写在字符串里 |
 
 完整的列清单在哪里：构建出的文档只以绑定的形式记录表的列，而目录可以只绑定一张表的部分列。说明一张表
