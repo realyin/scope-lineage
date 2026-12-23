@@ -30,7 +30,9 @@ After a catalog exists, confirmation (S12) writes answers into ``docs/`` in plac
 older than any document of the run's tables is rebuilt (S10b, no model); the catalog is not
 re-drafted but edited by hand (S10f: ``catalog_changes.md`` older than the digest, with the
 digest's answered questions listed) and then rebuilt and checked (S10g: ``onto/ontology.json``
-or ``catalog_check.txt`` older than ``catalog_changes.md``). The signal is file mtimes, as for
+or ``catalog_check.txt`` older than ``catalog_changes.md``). A run with a change ledger
+(``changes/``, written by ``catalog changes``) counts a record like a line of that file, and is
+sent to S10f to replay when ``merged/`` does not contain every recorded change. The signal is file mtimes, as for
 ``status.json``: the digest format stays as it is, a rewritten document always has a newer
 mtime, and a false alarm (a copied run directory) costs one deterministic rerun.
 
@@ -48,6 +50,9 @@ import re
 import shlex
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import change_ledger  # noqa: E402
 
 STEPS = [
     ("S0", "环境、版本与运行目录"),
@@ -253,6 +258,17 @@ def _table_action(run: Path, row: dict, passes: int = 1) -> tuple[str, str]:
 
 def _catalog_step(run: Path, tables: list[str]) -> tuple[str, str, list[str]] | None:
     """S10b–S10g once the starting catalog exists: (step, reason, lines), or None when all are done."""
+    try:
+        records = change_ledger.files(run / "changes")
+        started, contained = (change_ledger.through(run / name) for name in ("catalog", "merged"))
+    except change_ledger.Broken as error:
+        return "S10f", f"改动账读不了：{error}。不要手改 changes/，从备份恢复后再继续", []
+    if (run / "changes" / change_ledger.TXN).exists():
+        return "S10f", ("上一次 catalog changes 写到一半停了：跑 `sl catalog changes log \"$RUN\"`，"
+                        "它会先把那份改动做完或退掉，再看账"), []
+    if max(started, contained) > len(records):
+        return "S10a", (f"目录里已含第 {max(started, contained)} 份改动，changes/ 里只有 {len(records)} 份："
+                        "起点目录带着改动账来的，把旧运行的 changes/ 整个拷进来（S10a）"), []
     if not (run / "digest" / "digest.md").is_file():
         return "S10b", "缺 digest/digest.md", []
     stale = _stale_digest(run, tables)
@@ -269,17 +285,23 @@ def _catalog_step(run: Path, tables: list[str]) -> tuple[str, str, list[str]] | 
         return "S10d", "这些组还没有片段：" + ("、".join(no_fragment) or "catalog_plan.md 里没有「## 组 …」"), []
     if not (run / "merged").is_dir() or not (run / "merge_report.txt").is_file():
         return "S10e", "缺 merged/ 或 merge_report.txt", []
+    if contained < len(records):
+        return "S10f", (f"merged/ 重新合并过，只含到第 {contained} 份改动，账上有 {len(records)} 份："
+                        "先重放 `sl catalog changes replay \"$RUN\" --by <谁>`，有冲突按 S10f 逐条定"), []
     changes = run / "catalog_changes.md"
     if not changes.is_file():
         return "S10f", "缺 catalog_changes.md（没有要改的也写一行「无改动」）", []
-    if changes.stat().st_mtime < (run / "merge_report.txt").stat().st_mtime:
+    # A replay puts old changes back; only a change or an undo says S10f was looked at again.
+    signed = max(path.stat().st_mtime for path in
+                 [changes, *(record for record in records if not record.name.endswith("-replay.json"))])
+    if signed < (run / "merge_report.txt").stat().st_mtime:
         # S10c may have opened it (skip lines, incremental changes); S10f writes it after the merge.
         return "S10f", "catalog_changes.md 还是合并前写的：S10f 做完要在末尾记改动（没有就加一行「无改动」）", []
-    if changes.stat().st_mtime < (run / "digest" / "digest.md").stat().st_mtime:
+    if signed < (run / "digest" / "digest.md").stat().st_mtime:
         # Only a digest rebuilt after the merge (S12 → S10b) is newer than catalog_changes.md.
         answered = _answered_questions(run)
         return "S10f", ("digest 在目录合并之后重建过（S12 确认回写后重跑了 S10b）：逐条看下面 digest 里已回答的问题，"
-                        "涉及标识符（唯一范围、编号对应）或关系的，按 S10f 手改 merged/ 并在 catalog_changes.md 记一行；"
+                        "涉及标识符（唯一范围、编号对应）或关系的，按 S10f 用 `catalog changes apply` 改；"
                         "没有要改的在末尾加一行「确认后无改动」"
                         + ("" if answered else "（digest.json 里没有已回答的问题）")), answered
     if not (run / "onto" / "ontology.json").is_file() or not (run / "site" / "concepts").is_dir():
@@ -287,8 +309,9 @@ def _catalog_step(run: Path, tables: list[str]) -> tuple[str, str, list[str]] | 
     if not (run / "catalog_check.txt").is_file():
         return "S10g", "缺 catalog_check.txt（S10g 最后一条：漏做检查）", []
     built = min((run / name).stat().st_mtime for name in ("onto/ontology.json", "catalog_check.txt"))
-    if built < changes.stat().st_mtime:
-        return "S10g", "catalog_changes.md 比 onto/ontology.json 或 catalog_check.txt 新：S10f 改过目录，重新构建、渲染并检查", []
+    edited = [changes, *records, *(path for path in [run / "merged" / change_ledger.MARK] if path.is_file())]
+    if built < max(path.stat().st_mtime for path in edited):
+        return "S10g", "catalog_changes.md 或 changes/ 比 onto/ontology.json 或 catalog_check.txt 新：S10f 改过目录，重新构建、渲染并检查", []
     return None
 
 

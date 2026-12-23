@@ -12,6 +12,7 @@ FORBIDDEN_PARTS = {
     ".claude", ".claude-plugin", "dev-notes", "docs", "service", "skills", "tests", "__pycache__",
 }
 REQUIRED_CORE_PATHS = {
+    "scope_lineage/schemas/catalog-changes.schema.json",
     "scope_lineage/schemas/catalog-code-sets.schema.json",
     "scope_lineage/schemas/catalog-concepts.schema.json",
     "scope_lineage/schemas/catalog-constraints.schema.json",
