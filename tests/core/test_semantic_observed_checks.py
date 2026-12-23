@@ -291,6 +291,27 @@ def test_observed_values_without_a_code_list_say_so_once(tmp_path, document, pac
     assert "有观测取值、没有码值表" in warn["message"]
 
 
+@pytest.mark.parametrize("category", ["time", "measure"])
+def test_a_date_or_an_amount_is_not_asked_for_a_code_list(tmp_path, document, packet, category) -> None:
+    """What was seen of a date or an amount is a sample; no writer could clear the warning."""
+    value = _values(absent=[])
+    del value["observed_on"]
+    entry = _entry("column:etl_time.observed_values", value)
+    _column(document, "etl_time")["category"] = category
+    document = _replayed(document, entry)
+    report = _validate(tmp_path, document, packet, entry)
+    assert _found(report, "code_values", "warn") == []
+
+
+def test_a_date_with_a_code_list_is_still_compared(tmp_path, document, packet) -> None:
+    """A sentinel listed as a code says the column holds codes: the values off the list warn."""
+    entry = _values_entry(values=[{"value": "X", "count": 10}], absent=[], distinct=1)
+    _column(document, "gender_cd")["category"] = "time"
+    document = _replayed(document, entry)
+    (warn,) = _found(_validate(tmp_path, document, packet, entry), "code_values", "warn")
+    assert "码值表外的值" in warn["message"]
+
+
 def test_a_derived_column_is_not_compared_with_its_source(tmp_path, document, packet) -> None:
     entry = _entry("column:register_time.observed_values",
                    _values(observed_on=f"{INPUT}.register_ts", absent=[]))
