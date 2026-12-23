@@ -9,6 +9,7 @@ import pytest
 from service_paths import REPO
 
 from scope_lineage_service.ask import walk
+from scope_lineage_service.ask.memory import parse_roles
 from scope_lineage_service.ask.tools import CHECK_SQL, CONTEXT, PLAN, QUERY, RECALL, SEARCH, SEARCH_CASES
 
 SOURCES = {
@@ -239,3 +240,56 @@ def test_choose_comes_before_the_first_context_only_where_the_tool_exists() -> N
     assert "线索点到的表放进同一次取数包里一起比较" in rule
     assert "近似 / 不在所选表上 / 含义不对 / 其他" in rule
     assert "换或不换，都在「选表」「没选」里写为什么" in rule
+
+
+def test_several_asks_share_one_sql_unless_one_of_three_reasons_splits_them() -> None:
+    text = walk.walk_text("catalog-answers.md")
+    rule = text.split("**一次问了几件事时，先定写几段 SQL，默认一段。**", 1)[1].split("**先分题。**", 1)[0]
+
+    assert "分组键（一行是什么）相不相同" in rule
+    merged, split = rule.split("\n- 拆成几段", 1)
+    for one in ("分组键相同", "两个时点对比", "按同一组键关联", "用 CTE 接"):
+        assert one in merged
+    assert "只能是这三种" in split
+    for reason in ("**粒度不同**", "**没有关联路径**", "**要人先看**"):
+        assert reason in split
+    assert "超过 5 段" in split and "先答前 5 段" in split and "还没答" in split
+
+
+def test_an_answer_to_several_asks_opens_with_what_it_covers() -> None:
+    text = walk.walk_text("catalog-answers.md")
+    rule = text.split("**问了几件事时**", 1)[1].split("\n1. **找到了什么**", 1)[0]
+
+    assert "第一句说覆盖情况" in rule and "最后一行「要答全」" in rule
+    assert rule.index("能直接给：") < rule.index("先确认 N 处：") < rule.index("不能给：")
+    for reason in ("做了假设", "只有近似", "缺定义", "缺数据", "不在范围"):
+        assert reason in rule
+    # "no data" only after the searches of step 1; another measure or grain is not the answer
+    assert "第 1 步的几种搜法都试过" in rule
+    assert "换了度量或粒度才写得出的" in rule and "不是这一问的答案" in rule
+    # a date worked out from today is in every answer: it is no reason to hold one back
+    assert "按今天换算的日期、取最近一份快照不算" in rule
+    # one level per ask, the same in the opening and in its section; two amounts divided with no
+    # known unit are to be confirmed first
+    assert "三档选一档，覆盖情况和各节写的要一致" in rule
+    assert "单位没定的列要和别的列相除、相加" in rule
+    # the reason of a split is said to the asker, not only in the brief
+    assert "单独一段：<粒度不同 / 没有关联路径 / 要人先看>" in rule
+
+
+def test_a_single_ask_keeps_the_plain_answer() -> None:
+    text = walk.walk_text("catalog-answers.md")
+
+    assert "只问一件事的题不写覆盖情况、不编号，直接从 1 写" in text
+
+
+def test_several_asks_write_one_brief_with_one_current_version() -> None:
+    text = walk.walk_text("catalog-answers.md")
+    roles = text.split("- SQL角色：", 1)[1].split("\n- ", 1)[0]
+
+    assert "最多一段" in roles and "一次问了几件事也只写一份" in roles
+    assert "`备选（第②问，粒度不同）`" in roles
+    # the topic's tables and conditions on the card are those of its current SQL
+    assert "有几段时只写当前版那段；下面的 表、关联、取、算、条件、没加、假设 也只写它的" in text
+    parsed = parse_roles("段1=当前版（第①问）；段2=备选（第②问，粒度不同）", problems := [])
+    assert [role["role"] for role in parsed] == ["当前版", "备选"] and problems == []
