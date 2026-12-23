@@ -62,6 +62,12 @@
   `cardinality_check` on a `platform_joins` pair and `catalog digest` files `key_check`, each with the partition read.
   Only a side read whole raises a relation's cardinality basis to `measured`; a check that does not fit the declared
   cardinality is a `relation_cardinality_measured_weak` warning.
+- **New (ontology skill): `catalog_check.py --lineage` reports `same_source_bound_apart`**: columns of different tables
+  that the lineage takes unchanged from one upstream column, bound to different identifiers, so the catalog cannot join
+  the tables on them. Two attributes of one concept with one source are listed for a look, not counted. Clear a finding
+  with `<db.table.column> source skip: <reason>`. The runbook's S10g passes the option, so an existing catalog may show
+  new findings; without it the output says the check was not made. T5 now compares the source columns before it calls
+  two numberings different.
 
 ## 0.33.0
 - **Upgrading: re-parse Hive scripts.** Lineage of scripts that use `USE db`, `SET var = value`, Hive control
