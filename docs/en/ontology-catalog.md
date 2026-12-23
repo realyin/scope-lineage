@@ -396,6 +396,8 @@ copies: one `dt`, say, carries every record once per `week_date`, so a sum that 
 
 `column` must be bound in the same representation, must not be the partition itself, and another column must be bound
 with `time_role: partition`; otherwise `validate` reports `inner_snapshot`. Leave the field out everywhere else.
+When a table-semantics document has `refresh.inner_snapshot`, `catalog digest` prints an "Inner snapshot" line under Time:
+copy it. `catalog_check.py --digest` reports one left out or changed as `inner_snapshot_not_carried`.
 
 A source table (read only, no task in the corpus writes it; table semantics `kind: source`, `Source table` in the
 digest) can have a representation too: `extension` or another kind when a written core table of the same concept

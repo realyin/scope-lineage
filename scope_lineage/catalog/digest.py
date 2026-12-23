@@ -107,6 +107,12 @@ def column_types_of(tables: dict) -> dict:
     return found
 
 
+def _inner_snapshot(refresh: dict) -> dict:
+    """The column telling apart copies inside one partition, as a representation takes it."""
+    said = refresh.get("inner_snapshot")
+    return {"inner_snapshot": {"column": said["column"], "copies": said["copies"]}} if said else {}
+
+
 def _table(document: dict, facts: dict, code_sets: list[dict], types: dict) -> dict:
     summary = document["summary"]
     row, refresh = summary["row"], summary["refresh"]
@@ -132,6 +138,7 @@ def _table(document: dict, facts: dict, code_sets: list[dict], types: dict) -> d
             "cycle": refresh["cycle"],
             "how_to_read": refresh["how_to_read"],
         },
+        **_inner_snapshot(refresh),
         "scope": [scope["text"] for scope in summary["scope"]],
     }
     columns = document["columns"]
@@ -412,6 +419,10 @@ def _table_section(entry: dict) -> list[str]:
         *_grain_observed(grain),
         f"- Time: {time['kind']}, {time['cycle']} -- {time['how_to_read']}",
     ]
+    if entry.get("inner_snapshot"):
+        said = entry["inner_snapshot"]
+        lines.append(
+            f"- Inner snapshot (copy into the representation): column {said['column']}, copies {said['copies']}")
     lines += [f"- Scope: {text}" for text in entry["scope"]]
     labels = (
         ("identifier_columns", "Identifiers"),

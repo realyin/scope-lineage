@@ -20,6 +20,7 @@ from .checks import (
 )
 from .checks_context import (
     check_digest,
+    check_inner_snapshot,
     check_neighbours,
     check_rules,
     check_sources,
@@ -47,6 +48,7 @@ _CHECK_FUNCTIONS = (
     check_sources,
     check_digest,
     check_time,
+    check_inner_snapshot,
     check_fan_out,
     check_derived_codes,
     check_documented_meaning,

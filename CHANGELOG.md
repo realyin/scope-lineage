@@ -6,7 +6,11 @@
   it builds, reads and checks byte-for-byte as before. Older versions refuse a catalog that has it.
 - **New (`catalog check-sql`): `inner_snapshot_added_up` (warning) and `inner_snapshot_unchecked` (info)** when a SUM,
   COUNT or AVG over such a table neither holds that column to one value nor groups by it. `catalog context` says so under
-  the table, and the join skeleton pins the column. Drafting it from table semantics is not automatic yet.
+  the table, and the join skeleton pins the column.
+- **New (table semantics): `refresh.inner_snapshot`** says the same in a document, with its `sources`
+  (table-semantics-prompt@21). `semantic validate` checks the column, and warns when the reader is not told or the open
+  question is missing; the page and `catalog digest` carry it; `catalog_check.py --digest` reports a representation that
+  left it out (`inner_snapshot_not_carried`). Optional; older versions refuse a document that has it.
 - **New (catalog): `reports/` registers summary tables whose rows may not all be added up.** A report names the rows
   that add up (`additive_rows`, with `rest` for members that come and go), what the other rows repeat, the columns to pin
   first (`fix`), and the metric each measure column holds. Optional: a catalog without one builds byte-for-byte as before.
