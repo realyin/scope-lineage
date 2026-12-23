@@ -26,7 +26,7 @@ domains:
 | `identifies` | 是 | 它识别的实体或事件 |
 | `scope` | 是 | `global`，或 `{per?: [<概念 id>, ...], by?: [{column, table?}]}`（至少写一个）：`per` 是只在这些概念的每个组合内唯一；`by` 是只在这些物理列（来源系统、环境这类不是业务概念的判别列，形状同 `spellings`）的每个取值内唯一 |
 | `arises_when` | 否 | 标识符在什么条件下产生：文字，或 `{condition, state: <概念 id>#<状态值>}` |
-| `spellings` | 否 | 物理拼写：`[{column, table?}]`；不写 `table` 表示"这个列名，出现在哪里都算" |
+| `spellings` | 否 | 物理拼写：`[{column, table?, codes_unconfirmed?}]`；不写 `table` 表示"这个列名，出现在哪里都算"；`codes_unconfirmed: true` 表示暂时算作这个标识，但是否和别的列用同一套编码还没人确认 |
 | `maps_to` | 否 | 与其他标识符的对应：`[{identifier, cardinality, via?: [表]}]`，基数为 `one_to_one` / `one_to_many` / `many_to_one` / `many_to_many` |
 | `format` | 否 | 取值长什么样 |
 
@@ -66,6 +66,21 @@ code_sets:
       - {value: "3", meaning: settled, retired: false}
       - {value: "9", meaning: 待确认，疑似核销}
       - {value: "0", meaning: "", unconfirmed: true}
+```
+
+`value_kind?` 说这些值是什么：`code`（不写时就是它）代表某个含义，含义要有人说清；`label` 本身就是名称，
+`meaning` 可以留空，留空也不算待确认。集里个别值不一样时，在那个值上写 `kind`。`label` 的名称是某个概念的一个个实例时，
+用 `members_of` 写那个概念。人随手填写的文字列（同一件事几种写法）不建码值集，在属性上写 `free_text: true`。
+
+```yaml
+code_sets:
+  - id: code:branch_name
+    name: 网点名称
+    value_kind: label
+    members_of: concept:branch
+    values:
+      - {value: 城东网点, meaning: ""}
+      - {value: 城西网点, meaning: 原名河西网点}
 ```
 
 值存在一张码值表（字典表）里、目录不逐个列出时，写 `lookup` 指明去哪里查——一个码值集一个来源。
@@ -147,7 +162,7 @@ concepts:
 
 概念的一项业务特征，写在概念内部。`id: attr:<概念 slug>.<slug>`（概念 slug 必须是所属概念的）、
 `name`、`definition`、`category`（`descriptive` / `state` / `measure` / `time`）、`type`、`unit?`、
-`code_set?`、`derivation?`（文字口径）、`additivity?`（`additive` 任何维度都可相加 /
+`code_set?`、`free_text?`（`true`：人随手填写，不能和 `code_set` 同写）、`derivation?`（文字口径）、`additivity?`（`additive` 任何维度都可相加 /
 `semi_additive` 部分维度可加、跨时间不可加，如余额 / `non_additive` 不可加，如比率）。
 
 属性的码值集是它自己的 `code_set`；没有时，是绑定它的各列（`attribute` / `foreign_attribute`）的 `code_sets`，

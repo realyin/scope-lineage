@@ -10,8 +10,10 @@ from collections.abc import Mapping
 
 from .catalog_overview import data_items, data_label, identifier_items
 from .catalog_scopes import SCOPE_KIND_TEXT
+from .catalog_values import value_lines
 from .catalog_view import (
     BINDING_TEXT,
+    FREE_TEXT,
     CATEGORIES,
     CONSTRAINT_KINDS,
     CONFIDENCE_TEXT,
@@ -70,6 +72,7 @@ def render_query_text(result: Mapping) -> str:
         "carriers": _carriers,
         "scope": _scope,
         "readers": _readers,
+        "value": value_lines,
     }[query["kind"]]
     return head + "\n\n".join("\n".join(render(match)) for match in matches) + "\n"
 
@@ -238,7 +241,8 @@ def _identifier(match: Mapping) -> list[str]:
     scope = match["scope"]
     scope_text = "全局" if scope == "global" else _scope_text(scope)
     spellings = "、".join(
-        f"{s['table']}.{s['column']}" if s.get("table") else s["column"] for s in match["spellings"]
+        (f"{s['table']}.{s['column']}" if s.get("table") else s["column"])
+        + ("（是否同一套编码未确认）" if s.get("codes_unconfirmed") else "") for s in match["spellings"]
     )
     bound = "、".join(f"{b['table']}.{b['column']}" for b in match["bound_columns"])
     return [
@@ -263,6 +267,8 @@ def _attribute(match: Mapping) -> list[str]:
         *_replaced(match),
         f"  {match.get('definition') or '（目录未写定义）'}",
     ]
+    if match.get("free_text"):
+        lines.append(f"  {FREE_TEXT}")
     if match.get("code_set"):
         lines += _codes_line("码值", match["code_set"])
     for code_set in match.get("code_sets") or []:

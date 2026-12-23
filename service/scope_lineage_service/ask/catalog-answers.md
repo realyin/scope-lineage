@@ -25,6 +25,7 @@
 | 问题 | 做法 |
 | --- | --- |
 | X 取哪些值、是什么意思 | `context --table <表> --columns <列> --brief --focus`，读每列全文的「码值」「含义」「注意」；属性另跑 `catalog query <O> attribute <id>`。只问"是什么"的照 `references/catalog-questions.md` |
+| 「X」是哪一列的值、该拿哪一列筛 | `catalog query <O> value <X>`：列出存着它的每一列，和在哪些分区里读到过。「没有读到」只说读过的那些分区；报表的行要看它是明细还是合计 |
 | X 改了会影响什么 | `catalog query <O> identifier <id>`（落在哪些列）和 `carriers <概念>`（带它的表）；X 是一张表（不在目录里的源表也算）时跑 `catalog query <O> readers <库.表>`，列出直接读它的表、再往下的表和各自的指标（写明个数）；对每张表跑 `context --table <表> --brief`，列出「下游」的每一项（写明个数），读由 X 加工出的列的全文「加工」。有语料产物时再按 scope-lineage skill 的影响分析流程查到列级的下游（概念级用它的概念级影响流程） |
 | 行会不会重复、要不要去重 | `context --table <表> --columns <键列> --brief --focus`：读「粒度」「证据与目录矛盾」「一行是」（唯一：…）和点名键列的「注意」「待确认问题」；要给去重写法时接着做第 3–7 步 |
 | 统计、取数、某个数怎么算 | 下面 1–7 步，不跳步 |
@@ -219,7 +220,7 @@ scope-lineage catalog check-sql <O> query.sql --semantics <S>
 
 - 错误：必须改。退出码 2：解析不通过或没有查询，按消息给的行、列改。
 - 警告：逐条对照包，包也这样说就改，不然在答案里写一句为什么留着。改法：`missing_partition_filter` 补一个分区（只在快照表上报）
-  或拉链有效期条件；`inner_snapshot_added_up` 把消息点名的列限定成一个值，或按它分组；`code_value_unknown` 换成消息列出的值（提问者原话里给的值除外：保留它，答案里说目录没登记这个值、列出已登记的值请提问者确认）；`fan_out_unaggregated` 先在子查询里按粒度聚合或去重；`join_not_recorded`
+  或拉链有效期条件；`inner_snapshot_added_up` 把消息点名的列限定成一个值，或按它分组；`code_value_unknown` 换成消息列出的值（提问者原话里给的值除外：保留它，答案里说目录没登记这个值、列出已登记的值请提问者确认；消息说读数据时见过它的，直接保留）；`free_text_compared` 改用 `LIKE`，答案里说这一列是随手填的、可能有别的写法；`identifier_codes_unconfirmed` 保留关联，答案里说两边是否同一套编码没确认，并给一条数关联不上的行的 SQL；`fan_out_unaggregated` 先在子查询里按粒度聚合或去重；`join_not_recorded`
   换成第 2 步关联一节的列对；`partition_value_format` 按消息给的格式改分区值。
 - `inner_snapshot_unchecked` 是提示，但要核对：确认加总只取了一份快照，没有就改；目录还没确认有几份时，在答案里写明这一点。
 - 其他提示不用改：`pending_definition` 是你的占位；`placeholder_value_compared` 提醒你在答案里说清占位填上之前 SQL 的结果；`table_not_in_catalog`、`column_unchecked` 在答案里说这张表或这列目录没有覆盖。

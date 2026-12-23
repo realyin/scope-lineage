@@ -1,6 +1,6 @@
 """``catalog query``: one question to a built ``ontology-json/3`` document, one short answer.
 
-Nine kinds of question, each answered from the document alone:
+Ten kinds of question, each answered from the document alone:
 
 - ``concept``    -- by id, name, synonym or term: identity, attributes, states, tables, and
   the concept page's one-page overview (``overview``);
@@ -27,6 +27,11 @@ Nine kinds of question, each answered from the document alone:
   it (the lineage evidence's ``upstream_tables``), each with its concept and the metrics
   measured on it, then the catalog tables reached from those, hop after hop, each with the
   table it reads; for a catalog table also its readers outside the catalog.
+- ``value``      -- a stored value, as it is written in the data (or, when it is none, what a
+  code means): the code sets listing it with the columns they code, the ``code_map`` of a
+  column, the report rows it names, and the columns a platform read it in while nobody
+  listed it, each column with the partitions it was looked for in. ``nearest`` lists stored
+  values that contain it or look like it.
 
 A ``table`` or ``readers`` term without a database that names no one table gets no match;
 when several tables have that name the result lists them (``candidates``).
@@ -57,6 +62,7 @@ from .catalog_overview import concept_overview
 from .catalog_query_text import render_query_text
 from .catalog_scopes import query_scopes, rules_citing
 from .report_context import report_column, report_entry, report_only
+from .catalog_values import find_values, near_values
 from .catalog_view import (
     CatalogView,
     catalog_table_name,
@@ -86,6 +92,7 @@ QUERY_KINDS = (
     "carriers",
     "scope",
     "readers",
+    "value",
 )
 # The kinds whose term is a table: a bare name with several tables lists them.
 TABLE_KINDS = ("table", "readers")
@@ -106,6 +113,7 @@ def query_catalog(document: Mapping, kind: str, term: str) -> dict:
         "carriers": _carrier_matches,
         "scope": query_scopes,
         "readers": _reader_matches,
+        "value": find_values,
     }[kind]
     result = {"query": {"kind": kind, "term": term}, "matches": answer(view, term)}
     if not result["matches"] and kind in TABLE_KINDS:
@@ -172,7 +180,9 @@ def _by_column_name(view: CatalogView, kind: str, term: str, answer) -> list:
 
 
 def _nearest(view: CatalogView, kind: str, term: str) -> list[dict]:
-    """Up to three ids or names of ``kind`` that look closest to ``term``."""
+    """Up to three ids or names of ``kind`` that look closest to ``term`` (values: five)."""
+    if kind == "value":
+        return near_values(view, term)
     if kind in ("concept", "related", "carriers"):
         pool = [(c["id"], c["name"]) for c in view.concepts.values()]
     elif kind == "attribute":
@@ -571,7 +581,7 @@ def _attribute_matches(view: CatalogView, term: str) -> list[dict]:
 
 
 def _attribute_answer(view: CatalogView, attribute: dict, matched_by: str) -> dict:
-    keys = ("definition", "category", "type", "unit", "derivation", "status", "notes")
+    keys = ("definition", "category", "type", "unit", "free_text", "derivation", "status", "notes")
     answer = {
         "id": attribute["id"],
         "matched_by": matched_by,

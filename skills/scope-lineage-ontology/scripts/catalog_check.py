@@ -135,6 +135,14 @@ these kinds of omission:
                                      skip: …``) columns of a table that is registered as a report
                                      only, which the report names nowhere: with no representation
                                      nothing else in the catalog says what they hold.
+  label_values_unsaid                (cleared by ``<code set id> label skip: …``, or by any
+                                     ``value_kind``) a code set that does not say what its values
+                                     are, while most of its values with no confirmed meaning are
+                                     written in words: names are asked about as if they were codes;
+  code_sets_alike                    (cleared by ``<code set id> <code set id> alike skip: …``, in
+                                     either order) two code sets that share at least four fifths of
+                                     the smaller one's worded values (three or more): perhaps one
+                                     set drafted twice.
 
 With ``--lineage`` (``$RUN/artifacts``, every ``lineage.json`` under it):
 
@@ -202,6 +210,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import change_ledger  # noqa: E402
 import report_check  # noqa: E402
 import source_check  # noqa: E402
+import value_check  # noqa: E402
 
 CODE_SUFFIXES = ("_cd", "_code", "_id", "_no", "_key")
 POINTER_SUFFIXES = ("_cd", "_id", "_no", "_code")
@@ -255,6 +264,7 @@ def check(
     findings += _metric_findings(ontology)
     findings += _metric_evidence_findings(ontology)
     findings += report_check.findings(ontology, digest, changes)
+    findings += value_check.findings(ontology, changes)
     if digest is not None:
         findings += _rule_findings(ontology, digest, changes)
         findings += _inner_snapshot_findings(ontology, digest, changes)

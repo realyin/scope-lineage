@@ -291,6 +291,9 @@ def _dates(profile: dict) -> list[str]:
         if not dates:
             continue
         marks = []
+        if column.get("distinct"):
+            about = "" if column.get("distinct_exact") else "约 "
+            marks.append(f"{about}{column['distinct']} 个不同取值")
         if dates.get("sentinel_present"):
             marks.append("有哨兵日期")
         if dates.get("future_rows"):
@@ -299,7 +302,7 @@ def _dates(profile: dict) -> list[str]:
             marks.append(f"格式错 {dates['format_invalid_rows']} 行")
         if dates.get("mixed_format"):
             marks.append("格式混用")
-        detail = "、".join(marks)
+        detail = "；".join(marks)
         lines.append(f"- {_code(column['column'])}：最早 {dates.get('min')}，最晚 {dates.get('max')}"
                      + (f"；{detail}" if detail else ""))
     return (["### 7.4 时间列", ""] + lines + [""]) if lines else []

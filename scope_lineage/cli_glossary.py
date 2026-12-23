@@ -290,6 +290,12 @@ def _report(
             f"{summary['name_only']}; conflicts with the owner {summary['conflicts']}, "
             f"families {summary['families']}"
         )
+        if not (summary["bound"] or summary["ambiguous"]):
+            print(
+                "warning: no set of the code dictionary shares a value with a column that its name "
+                "matches: is this the dictionary of these tables?",
+                file=sys.stderr,
+            )
     if template is not None:
         print(
             f"Wrote a fill-in template of {template['generated']['value_count']} value(s) "

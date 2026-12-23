@@ -94,7 +94,7 @@ domains:
 | `identifies` | 是 | 它识别的实体或事件 |
 | `scope` | 是 | `global`，或 `{per?: [<概念 id>, ...], by?: [{column, table?}]}`（至少写一个）：`per` 是只在这些概念的每个组合内唯一；`by` 是只在这些物理列（来源系统、环境这类不是业务概念的判别列，形状同 `spellings`）的每个取值内唯一 |
 | `arises_when` | 否 | 标识符在什么条件下产生：文字，或 `{condition, state: <概念 id>#<状态值>}` |
-| `spellings` | 否 | 物理拼写：`[{column, table?}]`；不写 `table` 表示"这个列名，出现在哪里都算" |
+| `spellings` | 否 | 物理拼写：`[{column, table?, codes_unconfirmed?}]`；不写 `table` 表示"这个列名，出现在哪里都算"；`codes_unconfirmed: true` 表示暂时算作这个标识，但是否和别的列用同一套编码还没人确认 |
 | `maps_to` | 否 | 与其他标识符的对应：`[{identifier, cardinality, via?: [表]}]`，基数为 `one_to_one` / `one_to_many` / `many_to_one` / `many_to_many` |
 | `format` | 否 | 取值长什么样 |
 
@@ -134,6 +134,21 @@ code_sets:
       - {value: "3", meaning: settled, retired: false}
       - {value: "9", meaning: 待确认，疑似核销}
       - {value: "0", meaning: "", unconfirmed: true}
+```
+
+`value_kind?` 说这些值是什么：`code`（不写时就是它）代表某个含义，含义要有人说清；`label` 本身就是名称，
+`meaning` 可以留空，留空也不算待确认。集里个别值不一样时，在那个值上写 `kind`。`label` 的名称是某个概念的一个个实例时，
+用 `members_of` 写那个概念。人随手填写的文字列（同一件事几种写法）不建码值集，在属性上写 `free_text: true`。
+
+```yaml
+code_sets:
+  - id: code:branch_name
+    name: 网点名称
+    value_kind: label
+    members_of: concept:branch
+    values:
+      - {value: 城东网点, meaning: ""}
+      - {value: 城西网点, meaning: 原名河西网点}
 ```
 
 值存在一张码值表（字典表）里、目录不逐个列出时，写 `lookup` 指明去哪里查——一个码值集一个来源。
@@ -215,7 +230,7 @@ concepts:
 
 概念的一项业务特征，写在概念内部。`id: attr:<概念 slug>.<slug>`（概念 slug 必须是所属概念的）、
 `name`、`definition`、`category`（`descriptive` / `state` / `measure` / `time`）、`type`、`unit?`、
-`code_set?`、`derivation?`（文字口径）、`additivity?`（`additive` 任何维度都可相加 /
+`code_set?`、`free_text?`（`true`：人随手填写，不能和 `code_set` 同写）、`derivation?`（文字口径）、`additivity?`（`additive` 任何维度都可相加 /
 `semi_additive` 部分维度可加、跨时间不可加，如余额 / `non_additive` 不可加，如比率）。
 
 属性的码值集是它自己的 `code_set`；没有时，是绑定它的各列（`attribute` / `foreign_attribute`）的 `code_sets`，
@@ -596,6 +611,8 @@ scope-lineage catalog validate examples/catalog-demo --json
 | `state_value` | 迁移的 `from` / `to` 不在状态值里 |
 | `attribute_code_set` | 属性的 `code_set` 不是码值集 |
 | `duplicate_code_value` | 码值集里同一个值出现两次 |
+| `code_set_members_of` | `members_of` 指向的不是概念，或码值集没写 `value_kind: label` |
+| `attribute_free_text` | 属性写了 `free_text: true` 又写了 `code_set` |
 | `relation_endpoint` | 关系的 `from` / `to` 不是概念 |
 | `constraint_on` | `on` 不是概念、属性、关系或标识符 |
 | `metric_on` / `metric_measure` / `metric_dimension` / `metric_constraint` | 指标的 `on` 不是概念，`measure` 不是属性，某个维度既不是属性、也不是与 `on` 相连的概念，`constraints` 里某项不是约束；用作 `measure` 或维度的属性既不属于 `on`，也不属于与它相连的概念（相连的角色连同扮演者） |
@@ -883,6 +900,7 @@ scope-lineage catalog build examples/catalog-demo --out out/ \
 | `relation_pairs_unassigned` | -- | 两个概念之间有多条关系、又没有绑定的 `relation` 能分开时的平台连接；不归给任何一条 |
 | `bindings["db.table.column"]` | `nulls` | 平台实测的 NULL 行与空串行，任何绑定列都记 |
 | `bindings["db.table.column"]` | `measured` | 有码值的列（码值集或 `code_map`）：每个实测值的 `rows`、`share` 与是否在码值集里（`listed`）；`unlisted_values`；`complete`（看到了全部取值）以及与 `key_uniqueness` 相同的 `covers` / `premise`；`not_seen`——码值集有、没有一行取到的值，只在全部取值且覆盖全表时 `scope: none`，否则 `none_in_partition`；取值按一个非字母数字的字符拆开、片段是码时记 `multi_code`（其余片段在 `unknown_pieces`） |
+| `bindings["db.table.column"]` | `seen_values` | 没有码值的属性列，平台又列全了取值时：各值的 `rows`，以及同样含义的 `covers` / `as_of`；`free_text` 的属性不记 |
 
 概念页的每条关系多一句「依据：连接 …；基数 …；含义 …」。`catalog validate --table-profiles DIR` 只在带这个选项时多四条：
 `grain_not_unique_measured`（error：粒度键覆盖全表实测不唯一）、`relation_cardinality_measured`（error：平台连接以某端的
@@ -1127,6 +1145,7 @@ scope-lineage catalog query out/ontology.json table spark_catalog.demo_dwd.dwd_l
 | `carriers` | 概念的 id、名称、同义词或术语 | 所有概念的表里绑定了本概念标识符的列：表、表的概念、列、标识符、方式 |
 | `scope` | 过滤类别（`validity`/有效记录、`deletion`/删除、`dedup`/去重、`partition`/分区、`other`/其他，类别名或其一半都行）或关键词 | 记录范围或所引约束说到它的表，各带这些行（与其类别）、约束与取数方式 |
 | `readers` | 任意一张表的 `库.表`，在不在目录里都行（只有一张已知的表叫这个名字时，不带库名也行） | 哪些目录表读它：血缘证据里 `upstream_tables` 列了它的目录表（`readers`），各带概念和度量绑在它列上的指标；再往下逐跳读这些表的目录表（`further`，各带 `via`：它读的是哪一张）；它本身是目录表时，另列目录外读它的表（`outside_catalog`）。目录没有血缘证据时 `lineage: false`，答不了 |
+| `value` | 一个取值，照数据里的写法（不是取值时按码值的含义再找一遍） | 存着它的列：列出它的码值集和所编码的列、某列的 `code_map`、报表点名的行（`report`，`adds_up` 说能不能与明细行相加）、目录没登记但读到过的列（`matched_by: seen`）。每列的 `read` 写在哪些分区读过、读到没有。没有匹配时 `nearest` 列出相近的取值 |
 
 名称精确匹配（忽略大小写与首尾空格），依次试 id、名称、同义词、术语；不猜。`table`、`column` 与按拼写查
 `identifier` 时，表名和列名同样不分大小写。文本回答只有几行，
@@ -1191,10 +1210,12 @@ scope-lineage catalog search out/ontology.json loan_no --kind identifier --limit
 | --- | --- | --- |
 | `concept` | 名称、同义词、指向它的术语、id、定义 | 它的表现表 |
 | `metric` | 名称、术语、id、定义与过滤 | 它算在哪个概念上 |
-| `attribute` | 名称、术语、id、定义、绑定它的列名 | 所属概念与绑定的表列 |
+| `attribute` | 名称、术语、id、定义、绑定它的列名、这些列已知取值的含义和写成文字的值本身 | 所属概念与绑定的表列 |
 | `identifier` | 名称、术语、id、物理拼写、备注 | 它识别的概念 |
-| `code_set` | 名称、术语、id、各码值的含义 | 无 |
+| `code_set` | 名称、术语、id、各码值的含义、写成文字的值本身 | 存这些值的列 |
 | `table` | 表名、表注释、承载概念的名称；给了 `--semantics` 时加上表语义的「是什么」与适用场景 | 承载的概念 |
+
+「写成文字的值」指含汉字或连着两个字母的值，`1`、`Y` 这类不参与。检索文字里整个写出了某个值时，条目多一项 `values_named`。
 
 登记为报表的表，另有报表名称、说明、列名、点了名的行和它装的指标名参与匹配。
 
@@ -1389,7 +1410,10 @@ echo "SELECT l.loan_no FROM demo_dwd.dwd_lending_loan_df l" | scope-lineage cata
 | `report_view_not_fixed` | warning | 对登记为报表的表的列做 SUM、COUNT 或 AVG，而它有几种排法（`fix`），查询没有固定成其中一种 | 该列被固定成一个值，或按它分组 |
 | `report_rows_overlap` | warning | 同样的聚合把不在同一个 `additive_rows` 组里的行加在一起；列出这些行和可用的条件 | 选中的行都在同一组里，或只有一行；按行所在的列分组；DISTINCT、窗口、MAX / MIN |
 | `report_rows_unchecked` | info | 本来会报上面两条之一，但该列上还有读不出取值的条件或分组（函数、子查询、与别的表关联） | -- |
-| `code_value_unknown` | warning | 绑定或属性列出了码值的列，用 `=` 或 `IN` 与不在其中的字面量比较；列出可用的值 | 值在列表里（`1` 与 `'1'` 相等）；码值集的值在查找表里；列存的是含义或代理键（`holds`） |
+| `code_value_unknown` | warning | 绑定或属性列出了码值的列，用 `=` 或 `IN` 与不在其中的字面量比较；列出可用的值，并说读过的分区里有没有它 | 值在列表里（`1` 与 `'1'` 相等）；码值集的值在查找表里；列存的是含义或代理键（`holds`） |
+| `free_text_compared` | warning | 属性写了 `free_text` 的列用 `=` 或 `IN` 比较：别的写法会漏掉 | 用 `LIKE` 等别的条件；属性没写 `free_text` |
+| `value_not_seen` | info | 目录没有列出取值的列，与读过的范围里没有的值比较；写明读的是哪些分区 | 没有一次读取看到了全部取值；列有码值（报 `code_value_unknown`） |
+| `identifier_codes_unconfirmed` | warning | 按同一个标识关联的两列里，有一列的拼写写着 `codes_unconfirmed` | 两边是同一张表的同一列；拼写没有这个标记 |
 | `partition_value_format` | warning | 分区列（`time_role: partition`）与日期字面量比较，字面量的格式（`yyyyMMdd` 或 `yyyy-MM-dd`）和表语义里这一列的格式不同：先看表语义里和这一列比较过的字面量（都是同一种格式时取它），没有字面量时看这一列自己那一条写的日期模式（只出现一种时取它） | 没给 `--semantics`；读不出格式或读出几种；字面量不像日期 |
 | `inner_snapshot_added_up` | warning | SUM、COUNT 或 AVG 加的是 `inner_snapshot` 写 `copies: many` 的表的行，而区分各份的列没有限定成一个值，也没有按它分组 | 限定成一个字面量，或等于一个不读本查询其他列的表达式、子查询；按它分组；只列明细；MAX / MIN；窗口聚合不判 |
 | `inner_snapshot_unchecked` | info | 同上，但定不了：这一列上有范围等读不出取值的条件；加的是算出来的列，或多个来源里说不清出处的裸列；COUNT DISTINCT；GROUPING SETS、ROLLUP、CUBE 的小计行没按它分组；窗口函数用到这一列（可能是在给每条记录取最新一份）；或目录写 `copies: unknown` | 同上；子查询只取这一列和分区列（只是查有哪几份）；同一张表已经报了上一条 |

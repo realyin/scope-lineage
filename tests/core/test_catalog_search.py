@@ -333,7 +333,7 @@ def test_a_scoped_search_keeps_what_lives_on_the_given_tables(document: dict) ->
     empty = search_catalog(document, "gender", tables=["demo_dwd.dwd_collection_fee_waiver_di"])
     assert empty["hits"] == []
     assert "限定的表里没有" in render_search_text(empty)
-    assert "目录只登记码值集里的值" in render_search_text(empty)
+    assert "目录只有码值集里的值和平台读过的部分取值" in render_search_text(empty)
 
 
 def test_a_search_scoped_to_concepts_keeps_what_belongs_to_them(document: dict) -> None:
@@ -351,7 +351,7 @@ def test_a_search_scoped_to_concepts_keeps_what_belongs_to_them(document: dict) 
     assert set(_ids(both)) == set(_ids(by_table)) & set(_ids(scoped))
     empty = search_catalog(document, "gender", concepts=["concept:fee_waiver"])
     assert empty["hits"] == [] and "限定的概念里没有" in render_search_text(empty)
-    assert "目录只登记码值集里的值" in render_search_text(empty)
+    assert "目录只有码值集里的值和平台读过的部分取值" in render_search_text(empty)
 
 
 def test_the_command_scopes_to_concepts(capsys) -> None:

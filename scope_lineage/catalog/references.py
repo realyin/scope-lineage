@@ -152,6 +152,15 @@ def _code_set(checks: _Checks, file: str, code_set: dict) -> None:
             checks.fail(
                 "duplicate_code_value", file, code_set["id"], f"value {value!r} is listed {count} times"
             )
+    if "members_of" in code_set:
+        checks.expect(
+            "code_set_members_of", file, code_set["id"], code_set["members_of"], ("concept",), "a concept"
+        )
+        if code_set.get("value_kind") != "label":
+            checks.fail(
+                "code_set_members_of", file, code_set["id"],
+                "members_of is said of labels: write value_kind: label, or leave it out",
+            )
 
 
 # --- concepts --------------------------------------------------------------------------
@@ -177,6 +186,11 @@ def _concept(checks: _Checks, file: str, concept: dict) -> None:
                 "attribute_code_set", file, attribute["id"], attribute["code_set"],
                 ("code_set",), "a code set",
             )
+            if attribute.get("free_text"):
+                checks.fail(
+                    "attribute_free_text", file, attribute["id"],
+                    "free_text says its values cannot be listed, and code_set names a list of them",
+                )
 
 
 def _role(checks: _Checks, file: str, role: dict) -> None:
