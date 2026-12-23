@@ -18,7 +18,9 @@ things come of a table's profile:
   partition a full snapshot (``refresh.time: snapshot``, ``confidence: high``), through
   the document's ``profile_values_digest``. A document whose judgement changes is held to
   the other rule at once.
-  It also holds ``unit_evidence`` (:mod:`.unit_evidence`) when some column has any.
+  It also holds ``unit_evidence`` (:mod:`.unit_evidence`) when some column has any, and
+  ``leads`` (:mod:`.profile_leads`): the columns whose dates or stated unit a document should
+  have been read against, though they make none stale.
 - packet.md section 7: every measurement with its partition and date, for the writer, and
   apart from them, marked 候选, what the exporter guessed.
 
@@ -34,6 +36,7 @@ from pathlib import Path
 
 from .digests import canonical_digest
 from .names import bare_table
+from .profile_leads import leads_entry
 from .schema import TABLE_PROFILE_FORMAT, schema_errors
 from .unit_evidence import all_zero
 
@@ -148,7 +151,7 @@ def values_digest(profile: dict) -> str | None:
 def side_file(profile: dict, units: list | None = None) -> dict:
     return {"doc_format": SIDE_FORMAT, "table": bare_table(profile["table"]),
             "values_digest": values_digest(profile), "profile": profile,
-            **({"unit_evidence": units} if units else {})}
+            **({"unit_evidence": units} if units else {}), **leads_entry(profile, units)}
 
 
 def attach(packet: dict | None, directory: Path) -> dict | None:
@@ -205,7 +208,7 @@ def render(side: dict) -> list[str]:
              f"状态 {probe['status']}，模式 {probe['mode']}，行数 {probe.get('rows')}。" + _reading_note(side), ""]
     if not measured(profile):
         return lines + ["> 探查没读到行：实测全部作废，本节没有可用的实测（空表证明不了唯一，也证明不了取值）。", "",
-                        *_units(side)]
+                        *_leads_note(side), *_units(side)]
     if partitioned(profile):
         lines += [f"> 范围：实测只覆盖分区 {where or '（未知）'}。下面的唯一性和取值都是「该分区内」的观察。"
                   "你按 SQL 判定本表每个分区是全量快照（`refresh.time: snapshot` 且 `confidence: high`）时，"
@@ -214,12 +217,24 @@ def render(side: dict) -> list[str]:
                      if side.get("values_digest") else "。"), ""]
     else:
         lines += ["> 范围：表无分区，实测覆盖全表。", ""]
+    lines += _leads_note(side)
     rows = probe.get("rows")
     lines += _keys(profile) + _values(profile, rows) + _sources(profile, rows) + _dates(profile) \
         + _quality(profile) + _usage(profile) + _units(side)
     if profile["dropped"]:
         lines += ["导出转换时丢弃：" + "；".join(f"{d['what']}（{d['reason']}）" for d in profile["dropped"]), ""]
     return lines
+
+
+def _leads_note(side: dict) -> list[str]:
+    found = side.get("leads")
+    if not found:
+        return []
+    kinds = [f"{words} {'、'.join(_code(name) for name in found[kind])}" for kind, words in (
+        ("dates", "一个分区里不止一个取值的日期列（7.4）"), ("units", "注释或 SQL 写明了单位的列（7.7）"))
+        if kind in found]
+    return ["> 下面这些列的材料变了不会让文档过期，写的时候要逐列判断：" + "；".join(kinds)
+            + f"。判断完（用不上也算），把文档根上的 `profile_leads_digest` 写成 `{side['leads_digest']}`。", ""]
 
 
 def _reading_note(side: dict) -> str:

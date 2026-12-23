@@ -436,6 +436,30 @@ def _evaluation_hint(state: str | None) -> list[str]:
             '  python3 "$SKILL/scripts/eval_report.py" report "$RUN"', ""]
 
 
+def _leads_hint(run: Path, current: str) -> list[str]:
+    """Tables whose document was not read against dates or units the packet now shows. Whether to
+    write one again is decided per table (S3), so it never changes the current step."""
+    if current == REFRESH or ORDER.get(current, len(STEPS)) < ORDER["S4"]:
+        return []
+    try:
+        rows = json.loads((run / "status.json").read_text(encoding="utf-8"))["tables"]
+    except (OSError, ValueError, KeyError):
+        return []
+    blocked, lines = set(_lines(run / "blocked.txt")), []
+    for row in rows:
+        found = row.get("unread_leads") or {}
+        if not found or row["table"] in blocked:
+            continue
+        dates = "、".join(f"{item['column']}（{item['distinct']} 个取值）" for item in found.get("dates") or [])
+        words = [f"一个分区里不止一个日期：{dates}"] if dates else []
+        words += [f"写明了单位、文档没写：{'、'.join(found['units'])}"] if found.get("units") else []
+        lines.append(f"  {row['table']}  {'；'.join(words)}")
+    if not lines:
+        return []
+    return [f"文档没对照过的实测材料（leads_unread，不改变当前步；要不要重写照 {STEP_FILES}/S3.md「重建材料包」定）：",
+            *lines, ""]
+
+
 def _confirmed_hint(run: Path, current: str) -> list[str]:
     """Tables whose 已确认 sentences wait for S12's check, once writing is over. It never changes the current step."""
     if current == REFRESH or ORDER.get(current, len(STEPS)) < ORDER["S9"]:
@@ -515,6 +539,7 @@ def main(argv: list[str]) -> int:
     out.append("")
     out.extend(_probes_hint(probes))
     out.extend(_evaluation_hint(evaluation))
+    out.extend(_leads_hint(run, current))
     out.extend(_confirmed_hint(run, current))
     if current == "完成":
         out.append("当前：完成")

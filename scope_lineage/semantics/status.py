@@ -39,7 +39,10 @@ version: fix again), ``review_unparsed`` (a review without complete front matter
 counts as ``reviewed`` but no step takes it further), ``review_malformed`` (beside
 ``review_unparsed``: the front matter is complete but a ``reviewed_*`` digest is not
 sixteen lower-case hex digits -- a copied placeholder) and ``render_stale`` (fixed, and its
-page is older than the document). ``doc_misfiled`` only warns, at any stage: a document
+page is older than the document). ``leads_unread`` only informs, on a document that is not
+``drafted``: the packet's measurements hold dates or a stated unit it was not read against
+(:mod:`.profile_leads`; the entry lists them under ``unread_leads``); whether to write it again
+is for whoever runs the tables to decide. ``doc_misfiled`` only warns, at any stage: a document
 file is named for another table than the one it holds (both tables are flagged: the one
 named by the file looks unwritten), or two files hold the table (the first by path is
 read).
@@ -54,6 +57,7 @@ from typing import Optional
 
 from .digests import document_digest
 from .packet_profile import values_digest_problem
+from .profile_leads import lead_words, unread_leads
 from .review_notes import parse_review, review_malformed
 from .validate import check_file
 
@@ -62,7 +66,7 @@ NEXT_FORMAT = "table-semantics-next/1"
 STAGES = ("no_packet", "packet", "drafted", "valid", "reviewed", "fixed", "rendered")
 FLAGS = (
     "packet_stale", "invalid", "review_packet_stale", "review_stale", "fix_unconfirmed",
-    "review_unparsed", "review_malformed", "render_stale", "doc_misfiled",
+    "review_unparsed", "review_malformed", "render_stale", "leads_unread", "doc_misfiled",
 )
 STEPS = ("draft", "review", "fix", "render")
 
@@ -136,7 +140,11 @@ def _staged(files: TableFiles, confirmations=None) -> dict:
         entry["flags"].append("invalid")
     if entry["flags"]:
         return {**entry, "stage": "drafted"}
-    return _reviewed(entry, files)
+    entry = _reviewed(entry, files)
+    found = unread_leads(document, packet)
+    if found:
+        entry = {**entry, "flags": [*entry["flags"], "leads_unread"], "unread_leads": found}
+    return entry
 
 
 def document_flags(document: dict, packet: dict | None, confirmations=None) -> list[str]:
@@ -223,8 +231,11 @@ def render_status_text(report: dict) -> str:
         f"  {entry['table']:<{width}}  {' '.join([entry['stage'], *entry['flags']])}"
         for entry in report["tables"]
     ]
+    leads = {entry["table"]: f" ({lead_words(entry['unread_leads'])})"
+             for entry in report["tables"] if "unread_leads" in entry}
     lines += [
-        f"  {flag}: {', '.join(tables)}" for flag, tables in summary["flags"].items() if tables
+        f"  {flag}: " + ", ".join(t + (leads.get(t, "") if flag == "leads_unread" else "") for t in tables)
+        for flag, tables in summary["flags"].items() if tables
     ]
     return "\n".join(lines) + "\n"
 

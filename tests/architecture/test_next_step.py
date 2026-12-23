@@ -694,3 +694,21 @@ def test_no_marks_and_unreadable_documents_say_nothing(run):
     result = _drive(run)
     assert result.returncode == 0, result.stderr
     assert "「已确认」的句子" not in result.stdout
+
+
+def test_material_a_document_was_not_read_against_is_shown_and_moves_no_step(run):
+    _through_s9(run)
+    before = _current(_drive(run).stdout)
+    path = run / "status.json"
+    report, times = json.loads(path.read_text(encoding="utf-8")), path.stat()
+    report["tables"][0].update(flags=["leads_unread"], unread_leads={
+        "dates": [{"column": "week_date", "distinct": 5}], "units": ["loan_amt"]})
+    _write(path, json.dumps(report))
+    os.utime(path, (times.st_atime, times.st_mtime))
+    out = _drive(run).stdout
+    assert _current(out) == before
+    line = next(line for line in out.splitlines() if line.startswith(f"  {T1}  "))
+    assert "week_date（5 个取值）" in line and "loan_amt" in line and T2 not in line
+    _write(run / "blocked.txt", T1 + "\n")
+    os.utime(run / "blocked.txt", (times.st_atime - 60, times.st_mtime - 60))
+    assert "leads_unread" not in _drive(run).stdout

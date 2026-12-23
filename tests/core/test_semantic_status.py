@@ -558,7 +558,7 @@ def test_a_placeholder_review_is_flagged_malformed_not_packet_stale(valid_run: P
 def test_the_report_names_every_flag(valid_run: Path) -> None:
     assert list(_status(valid_run)["summary"]["flags"]) == [
         "packet_stale", "invalid", "review_packet_stale", "review_stale", "fix_unconfirmed",
-        "review_unparsed", "review_malformed", "render_stale", "doc_misfiled",
+        "review_unparsed", "review_malformed", "render_stale", "leads_unread", "doc_misfiled",
     ]
 
 

@@ -329,6 +329,9 @@ R6）与 `values`（过滤所在 scope 沿单输入链读到内联 VALUES 列表
   只约束判本表每个分区为全量快照（`refresh.time: snapshot`，`confidence: high`）的文档：文档把 `values_digest`
   照抄进 `profile_values_digest`，第 8 项检查据此核对。
   本表有单位依据的列时另有 `unit_evidence`（见下）。
+  另有 `leads` 和 `leads_digest`：哪些列有会影响写法、却不让文档过期的材料——`dates`（有分区的表里，除分区列外，
+  一个分区内不止一个取值的日期列）、`units`（注释或 SQL 写明了单位的列）。只记列名、不记数值，所以每天重导不会变；
+  两类都没有就没有这两个键。对照过的文档把 `leads_digest` 照抄进 `profile_leads_digest`，见 `leads_unread` 标记。
 - packet.md 第 7 节：全部实测（带分区与日期），以及平台上其他 SQL 怎么读这张表。数值列给近似分位数与出现最多的值；
   日期列给起止和该分区内有几个不同取值（估算的写「约」）；只有
   0 一个值的写「该分区内全为 0」；平台数过的关联写基数和两侧各读的分区。导出方的推断单独标「候选」。
@@ -632,6 +635,7 @@ status 报告、分批文件）跳过，与 `validate` 相同。每份文档按�
 | `review_unparsed` | 审读文件没有完整的 front matter | 阶段为 `reviewed`，任何一步都不再派发它；补上 front matter 或删掉审读文件重审 |
 | `review_malformed` | 与 `review_unparsed` 同时出现：front matter 齐全，但 `reviewed_doc_digest` 或 `reviewed_packet_digest` 不是十六位小写十六进制（照抄了 `<doc_digest>`、`TODO` 这类占位符） | 同 `review_unparsed`；写入真实摘要或删掉审读文件重审 |
 | `render_stale` | 已 `fixed`，页面比文档旧 | 阶段为 `fixed`，重新渲染 |
+| `leads_unread` | 不是 `drafted` 的文档：`profile_leads_digest` 与 `profile.json` 的 `leads_digest` 不同（或没写），且其中有列还没回应——`units` 的列没写 `unit`；`dates` 只在 `refresh.time` 为 `snapshot`、又没有 `inner_snapshot` 时算 | 不改阶段，只是提示，也不进任何一批：条目的 `unread_leads` 和文本末行列出是哪些列，要不要重写由编排的人定。旧版本建的材料包没有 `leads`，重建后才会有 |
 | `doc_misfiled` | 某个文档文件的文件名是另一张表，与它里面写的 `table` 不符（两张表都标），或者两个文件写的是这同一张表 | 不改阶段，只是警告。文件名那张表会看起来没写过文档（`packet`），两个文件时按路径排第一个的生效；把每份文档放回 `docs/<db.table>.json`，并让文件里的 `table` 就是它 |
 
 ### 审读怎么判
@@ -704,7 +708,7 @@ scope-lineage semantic fixed <run> --only <db.table> ... [--confirmations <path>
 scope-lineage semantic digest <doc.json> ...
 ```
 
-默认打印一行各阶段的计数，再每张表一行（阶段与标记），最后每个标记一行列出带它的表：
+默认打印一行各阶段的计数，再每张表一行（阶段与标记），最后每个标记一行列出带它的表（`leads_unread` 在表名后的括号里写出是哪些列，日期列带取值个数）：
 
 ```text
 Status of 3 table(s): no_packet 0, packet 1, drafted 1, valid 1, reviewed 0, fixed 0, rendered 0
@@ -736,13 +740,14 @@ Status of 3 table(s): no_packet 0, packet 1, drafted 1, valid 1, reviewed 0, fix
   "summary": {
     "tables": 1,
     "stages": {"no_packet": 0, "packet": 0, "drafted": 0, "valid": 1, "reviewed": 0, "fixed": 0, "rendered": 0},
-    "flags": {"packet_stale": [], "invalid": [], "review_packet_stale": [], "review_stale": [], "fix_unconfirmed": [], "review_unparsed": [], "review_malformed": [], "render_stale": [], "doc_misfiled": []}
+    "flags": {"packet_stale": [], "invalid": [], "review_packet_stale": [], "review_stale": [], "fix_unconfirmed": [], "review_unparsed": [], "review_malformed": [], "render_stale": [], "leads_unread": [], "doc_misfiled": []}
   }
 }
 ```
 
 `review` 是解析出的 front matter（`reviewed_doc_digest`、`reviewed_packet_digest`、`fixed_doc_digest`、`high`、
-`medium`、`low`；两个可选键没有时为 `null`），没有审读或解析不了时为 `null`；`failures` 是除第 8 项以外失败的交叉检查条数。
+`medium`、`low`；两个可选键没有时为 `null`），没有审读或解析不了时为 `null`；`unread_leads` 只在有 `leads_unread` 时出现
+（`{"dates": [{"column", "distinct"}], "units": [列]}`）；`failures` 是除第 8 项以外失败的交叉检查条数。
 
 ### `--next`：分批与续跑
 
