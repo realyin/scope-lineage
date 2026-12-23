@@ -304,11 +304,12 @@ def _replay(args: argparse.Namespace) -> int:
     if outcome.refusal:
         print(f"refused {outcome.refusal}", file=sys.stderr)
     else:
-        for conflict in report.conflicts:
+        conflicts = getattr(report, "conflicts", [])
+        for conflict in conflicts:
             print(f"conflict {conflict.name}: {conflict.message}", file=sys.stderr)
         for problem in report.problems:
             print(f"refused {problem}", file=sys.stderr)
-        if report.conflicts:
+        if conflicts:
             print("  decide each: --take-ledger or --take-base with the name before the colon, and --reason",
                   file=sys.stderr)
     print("catalog changes replay: nothing written", file=sys.stderr)
