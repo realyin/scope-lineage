@@ -271,6 +271,14 @@ The stages of an entity's life cycle, moved by events. Written as the entity's `
 the `attribute` that holds the state (one of the entity's own), the `values`, and the
 `transitions` — each an `event` moving the entity `from` one value `to` another.
 
+A state attribute belongs to the object it describes, which need not be the table's concept. A
+customer status beside the customer number of a loan table is the customer's attribute: the
+column binds as `foreign_attribute`, and only then is it found from the customer. A row's own
+state stays with the table's concept: whether one repayment succeeded belongs to the repayment
+event. A value the material says was taken at the row's moment and never changes afterwards
+(the customer's grade when applying) is a fact of the row; it stays there too, and its name
+says the moment.
+
 ```yaml
     states:
       attribute: attr:loan.loan_status
@@ -1906,7 +1914,7 @@ catalog can be drafted from them without an ad-hoc script each time:
    existing identifier, so every new concept the groups need (an event with its time
    attribute), every new identifier and every new spelling of an existing one is written
    here, and so is every attribute of one group's concept that another group's tables will
-   reference (a name column beside a foreign identifier column, say). A fragment adds
+   reference (a name or status column beside a foreign identifier column, say). A fragment adds
    attributes only to its own group's concepts: an attribute of another group's concept that
    the catalog lacks goes in the fragment's `notes`, the column is bound to an attribute of its
    own concept for now, and after the merge it becomes a `foreign_attribute`;

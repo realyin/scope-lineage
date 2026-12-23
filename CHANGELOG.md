@@ -122,6 +122,13 @@
   with `<db.table.column> source skip: <reason>`. The runbook's S10g passes the option, so an existing catalog may show
   new findings; without it the output says the check was not made. T5 now compares the source columns before it calls
   two numberings different.
+- **Fixed (ontology skill): T5 and T6 disagreed about a state column that describes another object** (a customer status
+  beside the customer number of a loan table). One rule sent it to that object's concept, another to the table's own, so
+  drafts of the same material differed and the object could be left without its status. What the column is about now
+  decides, not the kind of table: the row's own state, an event's included, stays; another object's state goes to that
+  object and binds as `foreign_attribute`; a value the material says was taken at the row's moment stays with the row,
+  named with that moment. T5 may now write `states` on an entity already in the catalog that has none. No format or check
+  changes, and catalogs already drafted stay valid.
 
 ## 0.33.0
 - **Upgrading: re-parse Hive scripts.** Lineage of scripts that use `USE db`, `SET var = value`, Hive control
