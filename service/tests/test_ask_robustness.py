@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 
@@ -23,7 +25,7 @@ from scope_lineage_service.ask.models import parse_models
 from scope_lineage_service.ask.service import AskError, AskService
 from scope_lineage_service.ask.store import Store
 from scope_lineage_service.ask.tools import ToolBox
-from scope_lineage_service.ask.transport import READ_TIMEOUT
+from scope_lineage_service.ask.transport import READ_TIMEOUT, close_on_stop
 from scope_lineage_service.state import CatalogState
 from service_paths import CUSTOMER, ONTOLOGY, SEMANTICS
 
@@ -186,6 +188,46 @@ def test_a_whole_json_reply_to_a_stream_request_is_a_model_error(endpoint) -> No
     with pytest.raises(ModelError) as caught:
         _anthropic(endpoint(serve)).turn(REQUEST, lambda: False)
     assert caught.value.kind == "bad_response"
+
+
+class _Wire:
+    """A stream over ``sock`` (None: an SDK that does not give its socket)."""
+
+    def __init__(self, sock):
+        network = SimpleNamespace(get_extra_info=lambda name: sock if name == "socket" else None)
+        self.response = SimpleNamespace(extensions={"network_stream": network})
+        self.closed = 0
+
+    def close(self):
+        self.closed += 1
+
+
+def test_a_stop_only_shuts_the_socket_down_and_leaves_closing_to_the_reader() -> None:
+    # closing right after the shutdown can swallow the reader's wake-up, which then sleeps
+    # until the read timeout: the stop must not close a socket another thread reads
+    near, far = socket.socketpair()
+    try:
+        near.settimeout(5)
+        wire, got = _Wire(near), []
+        reader = threading.Thread(target=lambda: got.append(near.recv(1)))
+        reader.start()
+        with close_on_stop(wire, lambda: True):
+            reader.join(5)
+        for watcher in [t for t in threading.enumerate() if t.name == "ask-stop-watch"]:
+            watcher.join(5)
+        assert got == [b""] and wire.closed == 0
+    finally:
+        near.close()
+        far.close()
+
+
+def test_a_stop_closes_a_stream_that_gives_no_socket() -> None:
+    wire = _Wire(None)
+    with close_on_stop(wire, lambda: True):
+        deadline = time.monotonic() + 5
+        while not wire.closed and time.monotonic() < deadline:
+            time.sleep(0.01)
+    assert wire.closed == 1
 
 
 def test_stop_ends_a_turn_stalled_on_the_network(endpoint) -> None:

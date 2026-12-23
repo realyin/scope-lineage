@@ -47,7 +47,7 @@ def transport_errors(sdk) -> tuple:
 
 @contextmanager
 def close_on_stop(stream, should_stop: Callable[[], bool]):
-    """While the block runs, a watcher closes ``stream`` as soon as ``should_stop()`` turns
+    """While the block runs, a watcher breaks ``stream`` off as soon as ``should_stop()`` turns
     true, so a turn waiting on the network (an endpoint that buffers, stalls, or swallows
     keep-alives) ends at the stop button or the question's cap instead of a read timeout.
     The caller checks ``should_stop()`` when the stream then ends or raises."""
@@ -68,16 +68,19 @@ def close_on_stop(stream, should_stop: Callable[[], bool]):
 
 
 def _shut(stream) -> None:
-    """Wake a read blocked on ``stream``'s socket, then close the stream. Closing alone does
-    not wake a read in another thread on every platform; shutting the socket down does."""
+    """Wake a read blocked on ``stream``'s socket by shutting the socket down. The reading
+    thread then closes the stream itself: a close from here right after the shutdown can
+    take the socket away before that thread has woken, and it sleeps on until the read
+    timeout. Only a stream that gives no socket is closed from here."""
     try:
         network = stream.response.extensions.get("network_stream")
         sock = network.get_extra_info("socket") if network is not None else None
+    except Exception:  # noqa: BLE001 -- an SDK or transport without these
+        sock = None
+    try:
         if sock is not None:
             sock.shutdown(socket.SHUT_RDWR)
-    except Exception:  # noqa: BLE001 -- best effort: an SDK or transport without these
-        pass
-    try:
-        stream.close()
-    except Exception:  # noqa: BLE001 -- closing is best effort
+        else:
+            stream.close()
+    except Exception:  # noqa: BLE001 -- best effort: a socket already gone blocks no read
         pass
