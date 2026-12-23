@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- **New (catalog): `inner_snapshot` on a representation, for a table whose one partition holds several copies.** It names
+  the column that tells the copies apart and whether there are `many`, `one` or `unknown`. Optional: a catalog without
+  it builds, reads and checks byte-for-byte as before. Older versions refuse a catalog that has it.
+- **New (`catalog check-sql`): `inner_snapshot_added_up` (warning) and `inner_snapshot_unchecked` (info)** when a SUM,
+  COUNT or AVG over such a table neither holds that column to one value nor groups by it. `catalog context` says so under
+  the table, and the join skeleton pins the column. Drafting it from table semantics is not automatic yet.
 - **New (catalog): `reports/` registers summary tables whose rows may not all be added up.** A report names the rows
   that add up (`additive_rows`, with `rest` for members that come and go), what the other rows repeat, the columns to pin
   first (`fix`), and the metric each measure column holds. Optional: a catalog without one builds byte-for-byte as before.

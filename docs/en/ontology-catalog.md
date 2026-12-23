@@ -389,11 +389,26 @@ representation per table).
 | `kind` | yes | `core` / `extension` (1:1 with the core) / `dependent` / `event_detail` / `state_history` / `identifier_map` / `role_view` / `summary` / `intermediate` |
 | `grain` | yes | `{identifiers: [id], extra: [text], source: declared/inferred/proven}` |
 | `time` | yes | `snapshot` / `incremental` / `zipper` / `unknown` |
+| `inner_snapshot` | no | when one partition holds several copies: `{column, copies: many/unknown/one}` (below) |
 | `scope` | no | which records the table holds, in words; `render` files each line under a kind of filter by keywords (see `scopes.md`) |
 | `refresh` | no | update frequency |
 | `table_status` | yes | `active` / `deprecated` |
 | `replaced_by` | no | the table that replaces a deprecated one |
 | `bindings` | yes | `[{column, to, ref?, via?, relation?, derivation?, time_role?, code_map?, code_sets?, code_sets_by?, holds?, lang?}]` |
+
+The optional `inner_snapshot` (`{column, copies}`) is for a table whose one physical partition itself holds several
+copies: one `dt`, say, carries every record once per `week_date`, so a sum that pins only `dt` adds the copies up.
+`column` tells the copies apart; `copies` says how many there are:
+
+- `many`: several for sure, so hold the column to one value or group by it before adding up. The basis is a count that
+  found the same record under different values (say which columns identify it), or most tasks reading the table pin the
+  column to one value;
+- `unknown`: there may be several and the material does not settle it; put the question in `notes` too. Several dates
+  in one partition are not enough for `many`: an ordinary event date looks the same;
+- `one`: the column looks like one of these, but the table keeps a single copy.
+
+`column` must be bound in the same representation, must not be the partition itself, and another column must be bound
+with `time_role: partition`; otherwise `validate` reports `inner_snapshot`. Leave the field out everywhere else.
 
 A source table (read only, no task in the corpus writes it; table semantics `kind: source`, `Source table` in the
 digest) can have a representation too: `extension` or another kind when a written core table of the same concept
@@ -675,6 +690,7 @@ directory, no manifest, YAML without PyYAML).
 | `term_refers_to` | `refers_to` does not exist |
 | `representation_concept` | the representation's `concept` is not a concept |
 | `representation_grain` | a grain identifier is not an identifier |
+| `inner_snapshot` | the column of `inner_snapshot` is not bound, is the partition itself, or no column of the representation is bound as the partition |
 | `duplicate_table` | a table is represented twice (table names ignore case) |
 | `duplicate_column` | a column is bound twice in one representation |
 | `binding_attribute` | the attribute is not the represented concept's (or, for a role view, its player's) |
@@ -1537,7 +1553,9 @@ scope-lineage catalog context out/ontology.json \
   zipper's window columns, which the filters below pin), `several` (names the grain columns left open: a SUM / COUNT over the other
   table's columns is inflated), or `unknown` when the catalog records no grain; it is not guessed.
 - **Filters** (`filters`): the partition columns of a `snapshot` table (each partition a full copy, so one is read)
-  and each zipper's validity columns, grouped as `check-sql` groups them for `missing_partition_filter`.
+  and each zipper's validity columns, grouped as `check-sql` groups them for `missing_partition_filter`;
+  the column of an `inner_snapshot` with `copies: many` is a group of its own. One with `unknown` is no filter: the
+  skeleton mentions it in a comment.
 - **Partitions that are not filters** (`partitions`): `{table, columns, reading, period_columns}` for each table
   whose partition is not a full copy. `reading` is `write_batch` for an `incremental` table -- the partition is the
   batch that first wrote a row, not the day the event happened, so a period is read across partitions -- or
@@ -1623,6 +1641,8 @@ nothing or says `info`:
 | `report_rows_unchecked` | info | one of the two above would be reported, but the column also has a condition or grouping that cannot be read (a function, a subquery, a join to another table) | -- |
 | `code_value_unknown` | warning | a column whose binding or attribute lists code values is compared with `=` or `IN` to a literal not among them; lists the values | the value is listed (`1` matches `'1'`); the code set's values live in a lookup table; the column stores meanings or keys (`holds`) |
 | `partition_value_format` | warning | a partition column (`time_role: partition`) compared with a date literal whose shape (`yyyyMMdd` or `yyyy-MM-dd`) differs from the column's shape in the table semantics: the one shape every literal compared with that column there shares, or, with no such literal, the one date pattern the column's own entry writes | no `--semantics`; no shape or several shapes found; the literal is not a date |
+| `inner_snapshot_added_up` | warning | a SUM, COUNT or AVG adds up rows of a table whose `inner_snapshot` says `copies: many`, and nothing holds the column that tells the copies apart to one value or groups by it | held to a literal, or equal to an expression or subquery that reads no other column of the query; grouped by it; rows listed, not added up; MAX / MIN; window aggregates are not judged |
+| `inner_snapshot_unchecked` | info | the same, but it cannot be settled: the column has a condition whose values cannot be read (a range), what is added is a computed column or a bare name among several sources, a COUNT DISTINCT, subtotal rows of GROUPING SETS, ROLLUP or CUBE leave the column out, a window reads the column (it may keep the latest copy of each record), or the catalog says `copies: unknown` | as above; a subquery that takes only this column and the partition (it looks up which copies exist); the table already has the finding above |
 | `pending_definition` | info | the query holds a `待确认` placeholder (below); written right after `<column> <op>` or `<column> IN (`, it carries the physical table and column that column reaches | the comment does not start with `待确认` and a colon; the marker is inside a string |
 
 Where the full column list lives: the built document records a table's columns only as its bindings, and a

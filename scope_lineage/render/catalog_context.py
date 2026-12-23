@@ -85,6 +85,7 @@ from .catalog_joins import (
     backed_pairs,
     grain_columns,
     partition_columns,
+    inner_snapshot,
     partition_reading,
     period_columns,
     pin_window,
@@ -634,7 +635,7 @@ def _link(view: CatalogView, rep_a: Mapping, rep_b: Mapping) -> dict:
     filters = [
         {"table": rep["table"], "group": group, "columns": columns}
         for rep in (rep_a, rep_b)
-        for group, columns in time_groups(rep)
+        for group, columns in [*time_groups(rep), *_copy_group(rep)]
     ]
     on = _on_pairs(rep_a, rep_b, pairs)
     sides = [
@@ -675,6 +676,15 @@ def _link(view: CatalogView, rep_a: Mapping, rep_b: Mapping) -> dict:
             and backed_pairs(view, rep, rep_b)
         )
     return link
+
+
+def _copy_group(rep: Mapping) -> list[tuple[str, list[dict]]]:
+    """The column that must be pinned besides the partition, as one more filter group -- only
+    when the catalog is sure a partition holds several copies."""
+    found = inner_snapshot(rep)
+    if found is None or found["copies"] != "many":
+        return []
+    return [("inner_snapshot", [{"column": found["column"], "role": "inner_snapshot"}])]
 
 
 def _column_of(qualified: str) -> str:
@@ -733,7 +743,8 @@ def _link_side(rep: Mapping, columns: list[str]) -> dict:
     if side["grain"] is None:
         return {**side, "rows_per_key": "unknown", "open": [], "pinned_by_filters": []}
     left_open = uncovered(side["grain"], columns)
-    filtered = pin_window(rep, {c["column"].casefold() for _, cs in time_groups(rep) for c in cs})
+    groups = [*time_groups(rep), *_copy_group(rep)]
+    filtered = pin_window(rep, {c["column"].casefold() for _, cs in groups for c in cs})
     still = uncovered(left_open, filtered)
     if not left_open:
         rows = "one"
@@ -869,6 +880,10 @@ def _skeleton(
                 "意思不同，按问题替换或补进 ON，不要不加判断地 AND 上"
             )
     aliases = {rep_a["table"]: a, rep_b["table"]: b}
+    for rep in (rep_a, rep_b):
+        found = inner_snapshot(rep)
+        if found and found["copies"] == "unknown":
+            lines.append(f"-- {aliases[rep['table']]}（{rep['table']}）{_inner_snapshot_text(found)}")
     for item in partitions:
         lines.append(_partition_comment(aliases[item["table"]], item))
     if any(f["group"] == "window" for f in filters):
@@ -927,6 +942,7 @@ def _table(
             if b.get("time_role")
         ],
         **({"partition": _partition(rep, document)} if partition_reading(rep) else {}),
+        **({"inner_snapshot": found} if (found := inner_snapshot(rep)) else {}),
         "joins": _joins(view, rep, brief=brief),
         **report_entry(view, rep["table"]),
     }
@@ -1839,6 +1855,8 @@ def _table_text(table: Mapping, brief: bool = False) -> list[str]:
         lines.append(f"- 时间列：{column['column']}（{column['role']}）")
     if table.get("partition"):
         lines.append(_partition_line(table["partition"]))
+    if table.get("inner_snapshot"):
+        lines.append(f"- {_inner_snapshot_text(table['inner_snapshot'])}")
     for line in table["scope"]:
         lines.append(f"- 范围：{line}")
     lines += report_lines(table)
@@ -1930,6 +1948,15 @@ def _partition_line(item: Mapping) -> str:
     return f"- 分区 {columns}：目录没记录每个分区是不是一份全量，按「取数」读"
 
 
+def _inner_snapshot_text(item: Mapping) -> str:
+    column = item["column"]
+    if item["copies"] == "many":
+        return (f"同一个分区里有多份快照，用 {column} 区分：加总或计数前，除了分区还要只取 {column} 的一个值，"
+                "或按它分组")
+    return (f"同一个分区里可能有多份快照，用 {column} 区分，目录还没有确认：先查一个分区里 {column} 有几个取值，"
+            "再决定要不要限定")
+
+
 _ROWS_TEXT = {
     "one": "骨架的关联列覆盖了粒度，每个关联键一行",
     "one_once_filtered": "骨架的关联列没覆盖 {open}，按下面的过滤钉住（分区取一个值、拉链取一个时点）后每个关联键一行",
@@ -1977,7 +2004,7 @@ def _link_text(link: Mapping) -> list[str]:
                      f"{link_side_note(side)}")
     if link.get("same_source"):
         lines.append(f"- 同源：两表都读 {'、'.join(link['same_source'])}（血缘证据）")
-    names = {"partition": "分区列", "window": "拉链有效期列"}
+    names = {"partition": "分区列", "window": "拉链有效期列", "inner_snapshot": "分区内快照列"}
     for item in link["filters"]:
         columns = "、".join(c["column"] for c in item["columns"])
         lines.append(f"- 要过滤：{item['table']} 按{names[item['group']]} {columns}")

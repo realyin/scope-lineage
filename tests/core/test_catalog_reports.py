@@ -284,6 +284,20 @@ def test_a_table_pack_says_which_rows_add_up(tmp_path: Path) -> None:
     json.dumps(built)
 
 
+def test_a_simple_case_fixes_the_view_like_a_searched_one(document: dict) -> None:
+    where = f"FROM {WEEKLY} WHERE week_dt = '20240105' AND org_name = 'Total'"
+    simple = f"SELECT SUM(CASE data_type WHEN 'org' THEN q1_amt END) {where}"
+    searched = f"SELECT SUM(CASE WHEN data_type = 'org' THEN q1_amt END) {where}"
+    assert _rules(document, simple) == _rules(document, searched) == []
+
+
+def test_subtotal_rows_are_not_grouped_by_the_row_column(document: dict) -> None:
+    sql = (f"SELECT org_name, SUM(q1_amt) FROM {WEEKLY} WHERE week_dt = '20240105' AND data_type = 'org' "
+           "GROUP BY org_name")
+    assert _rules(document, sql) == []
+    assert _rules(document, f"{sql} WITH ROLLUP") == ["report_rows_unchecked"]
+
+
 # ------------------------------------------------------- the readers of a report-only table
 
 
