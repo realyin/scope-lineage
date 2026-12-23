@@ -18,6 +18,9 @@ from scope_lineage.catalog import build_ontology, load_catalog, validate_catalog
 from scope_lineage.catalog.build import ontology_findings
 from scope_lineage.catalog.merge import merge_fragments
 from scope_lineage.render.catalog_context import context_pack, render_context_text
+from scope_lineage.render.catalog_pages import render_catalog_pages
+from scope_lineage.render.catalog_query import query_catalog, render_query_text
+from scope_lineage.render.catalog_search import search_catalog
 from scope_lineage.render.catalog_sql_check import check_sql
 from scope_lineage.scope.query_facts import query_facts
 
@@ -277,3 +280,85 @@ def test_a_table_pack_says_which_rows_add_up(tmp_path: Path) -> None:
             "('Total', 'Total excl. pilots', 'North (shared)')") in text
     assert "必须先固定 data_type = 'org'" in text
     json.dumps(built)
+
+
+# ------------------------------------------------------- the readers of a report-only table
+
+
+def _alone(document: dict) -> str:
+    assert WEEKLY not in [r["table"] for r in document["representations"]]
+    return WEEKLY
+
+
+@pytest.mark.parametrize("text", ["q1_amt", "North (shared)", "disbursed amount", "ads_lending_weekly"])
+def test_a_report_is_found_by_its_columns_rows_and_metrics(document: dict, text: str) -> None:
+    hits = search_catalog(document, text, limit=5)["hits"]
+    hit = next(h for h in hits if h["id"] == _alone(document))
+    assert hit["kind"] == "table" and hit["where"].startswith("报表（2 个度量列")
+
+
+def test_a_search_scoped_to_the_report_keeps_it(document: dict) -> None:
+    result = search_catalog(document, "q1_amt", tables=[WEEKLY])
+    assert [h["id"] for h in result["hits"]] == [WEEKLY]
+
+
+def test_a_deprecated_report_is_no_hit(tmp_path: Path) -> None:
+    def change(report: dict) -> None:
+        report.update(table_status="deprecated", replaced_by="demo_ads.ads_lending_weekly_v2")
+
+    found = search_catalog(build_ontology(_catalog(tmp_path, _changed(change))), "q1_amt")
+    assert WEEKLY not in [h["id"] for h in found["hits"]]
+    assert found["deprecated"][0]["replaced_by"]["id"] == "demo_ads.ads_lending_weekly_v2"
+
+
+def test_context_opens_a_report_no_concept_is_represented_by(document: dict) -> None:
+    pack = context_pack(document, None, tables=[WEEKLY], columns=[f"{WEEKLY}.org_name"], table_columns=["Q1_AMT"])
+    assert pack["missing"] == []
+    table = pack["tables"][0]
+    assert (table["concept"], table["kind"], table["time"]) == (None, "report", "snapshot")
+    assert table["report"]["measures"][0]["metric"] == {"id": "metric:disbursed", "name": "disbursed amount"}
+    text = render_context_text(pack)
+    assert "- 登记为报表：一行不是同一种东西的实例" in text
+    assert "- 报表度量：q1_amt = disbursed amount（metric:disbursed）（Q1 of this year；单位 CNY）" in text
+    assert "- 可以相加的行「organisations」：org_name NOT IN" in text
+    named = {c["column"]: c["report"] for c in pack["columns"]}
+    assert named["org_name"]["mixed_rows"] is True
+    assert named["q1_amt"]["measure"]["unit"] == "CNY"
+
+
+def test_context_joins_no_report_but_still_the_other_tables(document: dict) -> None:
+    others = [r["table"] for r in document["representations"][:2]]
+    pack = context_pack(document, None, tables=[others[0], WEEKLY, others[1]], table_columns=["q1_amt"])
+    assert [t["table"] for t in pack["tables"]] == [others[0], WEEKLY, others[1]]
+    assert len(pack["links"]) == 1
+    assert [c["table"] for c in pack["columns"]] == [WEEKLY]
+    assert "links" not in context_pack(document, None, tables=[others[0], WEEKLY])
+
+
+def test_a_misspelt_report_column_is_missing_with_its_nearest(document: dict) -> None:
+    pack = context_pack(document, None, columns=[f"{WEEKLY}.q1_amtt"])
+    assert pack["missing"][0]["nearest"][0] == "q1_amt"
+
+
+@pytest.mark.parametrize("term", [WEEKLY, "ads_lending_weekly", "DEMO_ADS.ADS_LENDING_WEEKLY"])
+def test_query_answers_a_report_table(document: dict, term: str) -> None:
+    result = query_catalog(document, "table", term)
+    assert result["matches"][0]["kind"] == "report"
+    text = render_query_text(result)
+    assert f"{WEEKLY} · 报表 · 在用" in text and "报表度量：q1_rate = 没有对应的指标" in text
+
+
+def test_query_answers_a_report_column(document: dict) -> None:
+    text = render_query_text(query_catalog(document, "column", f"{WEEKLY}.data_type"))
+    assert "必须先固定成一个值：'org'、'product'" in text
+
+
+def test_the_pages_list_reports_only_when_there_are_any(document: dict, tmp_path: Path) -> None:
+    pages = render_catalog_pages(document)
+    assert "[reports.md](reports.md)" in pages["index.md"]
+    page = pages["reports.md"]
+    assert f"## `{WEEKLY}`" in page and "`org_name NOT IN" in page
+    assert "| `q1_amt` | disbursed amount `metric:disbursed` | Q1 of this year；单位 CNY |" in page
+    plain = build_ontology(load_catalog(copy_demo(tmp_path)))
+    assert "reports.md" not in render_catalog_pages(plain)
+    assert "报表" not in render_catalog_pages(plain)["index.md"]

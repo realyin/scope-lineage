@@ -32,6 +32,7 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Optional
 
 from .catalog_view import CatalogView, catalog_table_name
+from .report_context import report_columns
 
 __all__ = ["SEARCH_KINDS", "named_finder", "named_objects", "render_search_text", "search_catalog"]
 
@@ -61,6 +62,7 @@ _SCAFFOLDING = set("每个各哪些多少几是否有没不要会能可以怎如
 _PARTICLES = set("的了吗呢吧么")
 _SCAFFOLDING_WORDS = {"统计", "写出", "列出", "给出", "说明", "请问", "一下", "一共"}
 _SUMMARY_LENGTH = 120
+_DEPRECATED_SHOWN = 3
 _CJK = re.compile(r"[㐀-䶿一-鿿]+")
 _WORD = re.compile(r"[a-z0-9]+")
 
@@ -76,6 +78,10 @@ def search_catalog(
     concepts: Optional[Iterable[str]] = None,
 ) -> dict:
     """``{"query": {text, kinds, limit[, tables][, concepts]}, "hits": [...]}``, best first.
+
+    A deprecated object is no hit. The few best that match are listed apart, under
+    ``deprecated``, each with what replaces it when the catalog says -- so an old name still
+    leads somewhere; the key is absent when none matches. An attribute goes with its concept.
 
     ``tables`` scopes the search to what lives on those tables (a concept represented there,
     an attribute, identifier or code set bound to one of their columns, a metric whose measure
@@ -104,24 +110,30 @@ def search_catalog(
         items = [item for item in items if scope & {_table_key(t) for t in item.get("tables") or ()}]
     if owners is not None:
         items = [item for item in items if owners & set(item.get("concepts") or ())]
+    # what is in use alone says how rare a word is
     indexed = [
         (item, {label: [_tokens(value) for value in values] for label, values in item["fields"].items()})
         for item in items
     ]
     frequency: dict[str, int] = {}
-    for _, fields in indexed:
+    for item, fields in indexed:
+        if "retired" in item:
+            continue
         seen = set().union(*(tokens for values in fields.values() for tokens in values))
         for token in seen & query:
             frequency[token] = frequency.get(token, 0) + 1
-    total = len(indexed)
-    weight = {token: math.log(1 + total / count) for token, count in frequency.items()}
+    total = sum(1 for item, _ in indexed if "retired" not in item)
+    weight = {token: math.log(1 + total / frequency.get(token, 1)) for token in query} if total else {
+        token: 1.0 for token in query}
     phrase = _fold(text)
-    hits = []
+    hits, retired = [], []
     for item, fields in indexed:
         if item["kind"] not in wanted:
             continue
         score, named, matched = _score(item, fields, query, weight, phrase)
-        if score > 0:
+        if score > 0 and "retired" in item:
+            retired.append((score, item))
+        elif score > 0:
             hit = {
                 "kind": item["kind"],
                 "id": item["id"],
@@ -138,6 +150,12 @@ def search_catalog(
             hits.append((hit, _family(item), named))
     hits.sort(key=lambda entry: (-entry[0]["score"], SEARCH_KINDS.index(entry[0]["kind"]), entry[0]["id"]))
     result["hits"] = _fold_families(hits, max(limit, 0))
+    if retired:
+        retired.sort(key=lambda entry: (-entry[0], entry[1]["id"]))
+        result["deprecated"] = [
+            {"kind": item["kind"], "id": item["id"], "name": item["name"], **item["retired"]}
+            for _, item in retired[:_DEPRECATED_SHOWN]
+        ]
     return result
 
 
@@ -400,7 +418,68 @@ def _items(view: CatalogView, semantics: Mapping) -> list[dict]:
                 "semantics": [summary.get("what"), *(summary.get("good_for") or [])],
             }),
         })
+    _report_items(view, items, documents)
+    for item in items:
+        retired = _retired(view, item)
+        if retired is not None:
+            item["retired"] = retired
     return items
+
+
+def _report_items(view: CatalogView, items: list[dict], documents: Mapping) -> None:
+    """A table registered as a report is found by its columns, the rows it names and the
+    metrics it holds: on the table's own item, or on one of its own when no concept is
+    represented by it."""
+    held = {item["id"]: item for item in items if item["kind"] == "table"}
+    metric_of = {metric["id"]: metric for metric in view.metrics}
+    for table, report in sorted(view.reports.items()):
+        rows = [value for each in report["views"] for key in ("additive_rows", "other_rows")
+                for row in each[key] for value in row.get("values") or [] if value is not None]
+        metrics = [metric_of[m["metric"]] for m in report["measures"] if m.get("metric") in metric_of]
+        said = _clean({
+            "column": list(report_columns(report).values()),
+            "values": _unique(rows),
+            "definition": _unique([report.get("definition"), *(m.get("name") for m in metrics)]),
+        })
+        if table in held:
+            held[table]["fields"] |= said
+            continue
+        summary = (documents.get(table) or {}).get("summary") or {}
+        items.append({
+            "kind": "table", "tables": [table], "id": table, "name": table,
+            "concepts": _unique([m["on"] for m in metrics if m.get("on")] + [
+                d["concept"] for each in report["views"] for d in each["dimensions"] if d.get("concept")]),
+            "summary": report.get("definition") or summary.get("what") or report.get("name") or "",
+            "where": f"报表（{len(report['measures'])} 个度量列；行不能都相加，取数前看 context）",
+            "family": None,
+            "fields": said | _clean({
+                "name": [report.get("name")], "id": [table],
+                "semantics": [summary.get("what"), *(summary.get("good_for") or [])],
+            }),
+        })
+
+
+def _retired(view: CatalogView, item: Mapping) -> Optional[dict]:
+    """``{}`` or ``{"replaced_by": {id, name}}`` for a deprecated object, None for one in use."""
+    kind, object_id = item["kind"], item["id"]
+    if kind == "table":
+        rep = view.representations.get(object_id) or view.reports[object_id]
+        if "deprecated" not in (rep.get("table_status"), rep.get("status")):
+            return None
+        table = rep.get("replaced_by")
+        return {"replaced_by": {"id": table, "name": table}} if table else {}
+    holders = {
+        "concept": lambda: [view.concepts[object_id]],
+        "attribute": lambda: list(view.attributes[object_id]),  # the attribute, its concept
+        "identifier": lambda: [view.identifiers[object_id]],
+        "code_set": lambda: [view.code_sets[object_id]],
+        "metric": lambda: [m for m in view.metrics if m["id"] == object_id],
+    }[kind]()
+    retired = [obj for obj in holders if obj.get("status") == "deprecated"]
+    if not retired:
+        return None
+    successor = next((s for s in map(view.replacement, retired) if s), None)
+    return {"replaced_by": successor} if successor else {}
 
 
 def _item(
@@ -439,7 +518,19 @@ def _clean(fields: Mapping) -> dict:
 
 
 def render_search_text(result: Mapping) -> str:
-    """One line a hit (kind, name, id, summary), and one line saying where it lives."""
+    """One line a hit (kind, name, id, summary), and one line saying where it lives; then the
+    deprecated objects that match, each with what to use instead."""
+    return _hits_text(result) + "".join(
+        f"已废弃，不要用：[{KIND_TEXT[gone['kind']]}] {gone['name']}"
+        + ("" if gone["name"] == gone["id"] else f" {gone['id']}")
+        + (f"；改用 {gone['replaced_by']['name']}" + (
+            "" if gone["replaced_by"]["name"] == gone["replaced_by"]["id"] else f" {gone['replaced_by']['id']}")
+           if gone.get("replaced_by") else "；目录没有登记替代者") + "\n"
+        for gone in result.get("deprecated") or []
+    )
+
+
+def _hits_text(result: Mapping) -> str:
     if not result["hits"]:
         if result["query"].get("tables") is not None or result["query"].get("concepts") is not None:
             where = "表" if result["query"].get("concepts") is None else (

@@ -584,3 +584,36 @@ def test_a_concepts_neighbours_come_with_the_relations_among_them() -> None:
 def test_the_map_module_loads_without_a_browser() -> None:
     # node imports it for the tests above: nothing at the top may touch window or the library
     assert _map("[typeof m.library, m.COLLAPSE_ABOVE]") == ["function", 80]
+
+
+# ----------------------------------------------------------------- reports
+
+
+def test_a_reports_card_says_which_rows_add_up_and_what_each_column_is() -> None:
+    report = {
+        "views": [{
+            "fix": {"data_type": "org"}, "dimensions": [],
+            "additive_rows": [{"name": "organisations", "column": "org_name", "condition": "org_name NOT IN ('Total')"}],
+            "other_rows": [{"column": "org_name", "values": ["Total", None], "covers": "organisations"}],
+        }],
+        "measures": [
+            {"column": "q1_amt", "metric": {"id": "metric:disbursed", "name": "disbursed amount"},
+             "slice": {"period": "Q1"}, "unit": "CNY"},
+            {"column": "q1_rate", "unmapped": "no such metric"},
+        ],
+    }
+    text = _run(
+        "const node = (tag) => ({ tag, children: [], style: {}, dataset: {}, classList: { add() {} },"
+        " setAttribute() {}, addEventListener() {},"
+        " append(...xs) { this.children.push(...xs); }, appendChild(x) { this.children.push(x); return x; } });\n"
+        "globalThis.document = { createElement: node, createTextNode: (t) => String(t) };\n"
+        "globalThis.Node = Object;\n"
+        "const { reportCards } = await import('STATIC/views/table.js');\n"
+        "const text = (n) => typeof n === 'string' ? n : n == null ? '' : (n.textContent || '')"
+        " + (n.children || []).map(text).join('');\n"
+        f"console.log(JSON.stringify(text(reportCards({json.dumps(report)}))));"
+    )
+    assert "先固定 data_type = 'org'" in text
+    assert "可以相加「organisations」：org_name NOT IN ('Total')" in text
+    assert "org_name 为 「Total」、（空）（是「organisations」的合计）" in text
+    assert "q1_amt disbursed amount，Q1，单位 CNY" in text and "没有对应的指标（no such metric）" in text

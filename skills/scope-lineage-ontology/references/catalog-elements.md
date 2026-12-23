@@ -459,8 +459,10 @@ reports:
       - {column: q1_rate, unmapped: a ratio the catalog defines no metric for}
 ```
 
-读者：`check-sql` 检查加在一起的行（见下文），`context` 在指标下列出已经算好它的报表列，在表下写出可以相加的行的条件。页面、检索与
-探查问题还不读它；所以已有表现的汇总表先保留表现。
+读者：`check-sql` 检查加在一起的行（见下文），`context` 在指标下列出已经算好它的报表列，在表下写出可以相加的行的条件。只登记为报表、
+没有表现的表也能用：`search` 按列名、行名和它装的指标找到它（类型仍是 `table`），`query table` / `query column` 与 `context` 给出
+它的行和度量列（`concept` 为 `null`，`kind` 为 `report`，不给连接写法），`render` 多写一页 `reports.md`。数据核对（`catalog probes`）
+还不读它。
 
 
 ## 起草：`catalog digest` 与 `catalog merge`

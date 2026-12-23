@@ -65,6 +65,9 @@ description: A fictional consumer-lending shop.
 
 属性若不自己写 `status` 与 `source`，就继承所属概念的；绑定继承所属表现的。
 
+废弃的概念、属性、指标可以写 `replaced_by`：该改用的同类对象的 id。没废弃的对象不能写，也不能绕成一圈（`replaced_by`）。
+检索不再把废弃的对象当候选；按 id 仍能查到，并指向替代它的那个（一路指到最后一个）。
+
 ## 元素
 
 ### 业务域
@@ -524,8 +527,10 @@ reports:
       - {column: q1_rate, unmapped: a ratio the catalog defines no metric for}
 ```
 
-读者：`check-sql` 检查加在一起的行（见下文），`context` 在指标下列出已经算好它的报表列，在表下写出可以相加的行的条件。页面、检索与
-探查问题还不读它；所以已有表现的汇总表先保留表现。
+读者：`check-sql` 检查加在一起的行（见下文），`context` 在指标下列出已经算好它的报表列，在表下写出可以相加的行的条件。只登记为报表、
+没有表现的表也能用：`search` 按列名、行名和它装的指标找到它（类型仍是 `table`），`query table` / `query column` 与 `context` 给出
+它的行和度量列（`concept` 为 `null`，`kind` 为 `report`，不给连接写法），`render` 多写一页 `reports.md`。数据核对（`catalog probes`）
+还不读它。
 
 ## 校验
 
@@ -569,6 +574,7 @@ scope-lineage catalog validate examples/catalog-demo --json
 | `relation_endpoint` | 关系的 `from` / `to` 不是概念 |
 | `constraint_on` | `on` 不是概念、属性、关系或标识符 |
 | `metric_on` / `metric_measure` / `metric_dimension` / `metric_constraint` | 指标的 `on` 不是概念，`measure` 不是属性，某个维度既不是属性、也不是与 `on` 相连的概念，`constraints` 里某项不是约束；用作 `measure` 或维度的属性既不属于 `on`，也不属于与它相连的概念（相连的角色连同扮演者） |
+| `replaced_by` | 没废弃的对象写了 `replaced_by`；它指的对象不存在、不是同类，或绕成一圈 |
 | `duplicate_report` / `report_reference` / `report_measure` / `report_views` / `report_rows` | 一张表登记了两次；引用的指标、概念、关系、属性或约束不存在，或 `ref` 不属于那个概念；一个度量列写了两次；各份 `views` 固定的列不同，或固定了同样的值；同一个取值既可相加又在 `other_rows`，`covers` 不是任何一组，`overlaps` 不是这一份的行 |
 | `term_refers_to` | `refers_to` 不存在 |
 | `representation_concept` | 表现的 `concept` 不是概念 |
@@ -1150,6 +1156,8 @@ scope-lineage catalog search out/ontology.json loan_no --kind identifier --limit
 | `code_set` | 名称、术语、id、各码值的含义 | 无 |
 | `table` | 表名、表注释、承载概念的名称；给了 `--semantics` 时加上表语义的「是什么」与适用场景 | 承载的概念 |
 
+登记为报表的表，另有报表名称、说明、列名、点了名的行和它装的指标名参与匹配。
+
 匹配只看字面，不需要额外依赖：中文按相邻两个字切分，所以业务词能在更长的名称里命中；字母和数字按词切分，
 不分大小写。名称里命中比定义里命中分高，少见的词比常见的词分高，被整个说出来的名称比只沾到一部分的分高。
 只用来搭问句的字词先从文字里去掉：两个字都是疑问字或虚字的切片（每个、多少、是否、哪些），含「的」「吗」这类
@@ -1160,6 +1168,9 @@ scope-lineage catalog search out/ontology.json loan_no --kind identifier --limit
 概念自己的名称、同义词、术语或 id 里命中）都列出来，等着的成员再按分数接上。只问一样东西的文字、或者
 `--kind` 里没有 `concept` 时，没有要等的概念，照分数排；搜物理列名照样先出它的属性或标识符。JSON 结构不变。
 
+废弃的对象（`status` 为 `deprecated`，或表的 `table_status` 为 `deprecated`；废弃概念的属性随概念）不进候选。文字与它们相近时，
+结果多一项 `deprecated`，列出最相近的几个（最多 3 个）和各自的 `replaced_by`，文字输出多一行「已废弃，不要用：…；改用 …」。
+
 分数只用来排序，两次检索之间不可比。`search` 只给候选，不替读者选，也不改目录：选定以后用 id 去
 `query` 或 `context`。
 
@@ -1169,7 +1180,7 @@ scope-lineage catalog search out/ontology.json loan_no --kind identifier --limit
 ```
 
 `--kind` 可重复，只留这些类型；`--json` 输出 `{"query": {"text", "kinds", "limit"}, "hits": [...]}`。
-退出码：`0` 有候选，`1` 没有相近的，`2` 文件或 `--semantics` 目录读不了。
+退出码：`0` 有候选（或只有废弃的相近对象），`1` 没有相近的，`2` 文件或 `--semantics` 目录读不了。
 
 ## 取数包：`catalog context`
 

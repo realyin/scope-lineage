@@ -21,12 +21,14 @@ from .catalog_view import (
     TABLE_STATUS_TEXT,
     TIME_TEXT,
     code_value_text,
+    replaced_text,
     scope_by_text,
     lookup_text,
     status_text,
     translation_text,
     via_text,
 )
+from .report_context import column_report_lines, report_head_lines, report_lines
 
 REP_KIND_TEXT = dict(REPRESENTATION_KINDS)
 CATEGORY_TEXT = dict(CATEGORIES)
@@ -83,6 +85,7 @@ def _concept(match: Mapping) -> list[str]:
     lines = [
         f"{match['name']} {match['id']} · {KIND_TEXT[match['kind']]} · "
         f"{match['domain']['name']} · {status_text(match)}",
+        *_replaced(match),
         *_overview(match["overview"]),
         f"  标识符：{identifiers or '（无）'}",
         f"  属性：{_names(match['attributes'])}",
@@ -91,6 +94,11 @@ def _concept(match: Mapping) -> list[str]:
         lines.append(f"  状态：{'、'.join(match['states'])}")
     tables = "、".join(f"{t['table']}（{REP_KIND_TEXT[t['kind']]}）" for t in match["tables"])
     return lines + [f"  表：{tables or '（无）'}", f"  页面：{match['page']}"]
+
+
+def _replaced(match: Mapping) -> list[str]:
+    says = replaced_text(match)
+    return [f"  {says}"] if says else []
 
 
 def _overview(overview: Mapping) -> list[str]:
@@ -130,6 +138,10 @@ def _lookup(code_set: Mapping, table: str | None = None) -> str:
 
 
 def _table(match: Mapping) -> list[str]:
+    if match.get("kind") == "report":
+        lines = [f"{match['table']} · 报表 · {TABLE_STATUS_TEXT[match['table_status']]}",
+                 *(f"  {line}" for line in (*report_head_lines(match), *report_lines(match)))]
+        return lines + (["  本表也是码值来源：", *_sources(match)] if match.get("code_sets") else [])
     if "concept" not in match:
         count = len(match["code_sets"])
         return [f"{match['table']} · 码值来源（{count} 个码值集）", *_sources(match)]
@@ -164,6 +176,7 @@ def _table(match: Mapping) -> list[str]:
     ]
     if facts:
         lines.append("  " + "；".join(facts))
+    lines += [f"  {line}" for line in report_lines(match)]
     lines += [f"  - {_column_text(column)}" for column in match["columns"]]
     if match.get("code_sets"):
         lines += ["  本表也是码值来源：", *_sources(match)]
@@ -201,6 +214,8 @@ def _column_text(column: Mapping, show_type: bool = True) -> str:
 
 def _column(match: Mapping) -> list[str]:
     where = f"{match['table']}.{match['column']}"
+    if "to" not in match and "report" in match:
+        return [f"{where} 是报表的列", *(f"  {line}" for line in column_report_lines(match["report"]))]
     if "to" not in match and "code_sets" in match:
         roles = "；".join(
             f"{c['name']} {c['id']} 的{LOOKUP_ROLE_TEXT[c['role']]}" for c in match["code_sets"]
@@ -212,6 +227,7 @@ def _column(match: Mapping) -> list[str]:
     head = f"{match['table']}.{_column_text(match)}"
     sources = (match.get("evidence") or {}).get("sources")
     lines = [head] + ([f"  血缘来源：{'、'.join(sources)}"] if sources else [])
+    lines += [f"  {line}" for line in column_report_lines(match.get("report") or {})]
     return lines + [
         f"  - {code_set['name']} {code_set['id']}：{_lookup(code_set)}"
         for code_set in match.get("code_sets") or []
@@ -244,6 +260,7 @@ def _attribute(match: Mapping) -> list[str]:
     lines = [
         f"{match['name']} {match['id']} · {match['concept']['name']} · "
         f"{CATEGORY_TEXT[match['category']]} · {kind}",
+        *_replaced(match),
         f"  {match.get('definition') or '（目录未写定义）'}",
     ]
     if match.get("code_set"):

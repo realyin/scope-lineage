@@ -219,6 +219,7 @@ def _concept(obj: dict) -> dict:
         out["participants"] = [_pick(p, keys) for p in obj["participants"]]
     out.update(_pick(obj, ("player", "context", "condition")))
     out["attributes"] = [_attribute(a, obj) for a in obj.get("attributes") or []]
+    out.update(_pick(obj, ("replaced_by",)))
     return {**out, **_common(obj)}
 
 
@@ -236,7 +237,7 @@ def _states(states: dict) -> dict:
 def _attribute(obj: dict, concept: dict) -> dict:
     keys = (
         "id", "name", "definition", "category", "type", "unit", "code_set", "derivation",
-        "additivity",
+        "additivity", "replaced_by",
     )
     return {**_pick(obj, keys), **_common(obj, concept)}
 
@@ -281,7 +282,7 @@ def _metric(obj: dict) -> dict:
     out["constraints"] = list(obj.get("constraints") or [])
     out.update(_pick(obj, ("time_window",)))
     out["dimensions"] = list(obj.get("dimensions") or [])
-    return {**out, **_pick(obj, ("additivity", "unit")), **_common(obj)}
+    return {**out, **_pick(obj, ("additivity", "unit", "replaced_by")), **_common(obj)}
 
 
 def _term(obj: dict) -> dict:

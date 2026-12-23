@@ -568,6 +568,11 @@
             "deprecated"
           ]
         },
+        "replaced_by": {
+          "type": "string",
+          "pattern": "^attr:.+",
+          "description": "Of a deprecated object: the object of the same kind to use instead."
+        },
         "source": {
           "enum": [
             "owner",
@@ -714,6 +719,11 @@
             "confirmed",
             "deprecated"
           ]
+        },
+        "replaced_by": {
+          "type": "string",
+          "pattern": "^concept:.+",
+          "description": "Of a deprecated object: the object of the same kind to use instead."
         },
         "source": {
           "enum": [
@@ -1940,6 +1950,11 @@
             "confirmed",
             "deprecated"
           ]
+        },
+        "replaced_by": {
+          "type": "string",
+          "pattern": "^metric:.+",
+          "description": "Of a deprecated object: the object of the same kind to use instead."
         },
         "source": {
           "enum": [

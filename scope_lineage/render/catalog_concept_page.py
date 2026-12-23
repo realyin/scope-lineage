@@ -118,7 +118,7 @@ def _identity(view: CatalogView, concept: dict) -> list[str]:
     lines += table_head("项", "内容")
     lines.append(table_row("编号", expr_span(concept["id"])))
     lines.append(table_row("种类", KIND_TEXT[concept["kind"]]))
-    lines.append(table_row("状态", status_text(concept)))
+    lines.append(table_row("状态", status_text(concept) + _successor(view, concept)))
     lines.append(table_row("同义词", cell("、".join(concept["synonyms"])) or NONE))
     primary = concept.get("primary_identifier")
     if primary:
@@ -726,10 +726,15 @@ def _metrics(view: CatalogView, concept: dict) -> list[str]:
                 "、".join(f"{view.name(ref)} {expr_span(ref)}" for ref in metric.get("dimensions") or []) or "—",
                 cell(metric.get("time_window") or "—"),
                 _scope_text(metric),
-                status_text(metric),
+                status_text(metric) + _successor(view, metric),
             )
         )
     return lines
+
+
+def _successor(view: CatalogView, obj: dict) -> str:
+    successor = view.replacement(obj)
+    return f"，改用 {cell(successor['name'])} {expr_span(successor['id'])}" if successor else ""
 
 
 def _scope_text(metric: dict) -> str:
