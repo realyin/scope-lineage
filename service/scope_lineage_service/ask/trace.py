@@ -5,9 +5,9 @@ asker's words and the answers, and the catalog directory is often in a repositor
 shared drive). Each conversation appends to ``DIR/<conversation id>.jsonl`` (mode 0600),
 one ``os.write`` per line on a file opened for appending, so a crash leaves whole lines.
 
-The record is built from the run's own events (``Run.emit``) and two notes the events do
-not carry (``Run.note``: the message list sent before each model turn, and the size of each
-tool result's text). Four kinds of line, each with ``schema: "ask-trace/1"``, ``kind``,
+The record is built from the run's own events (``Run.emit``) and three notes the events do
+not carry (``Run.note``: the message list sent before each model turn, how much the model
+thought in it, and the size of each tool result's text). Four kinds of line, each with ``schema: "ask-trace/1"``, ``kind``,
 ``at`` (UTC), ``conversation`` and ``run``:
 
 - ``turn``: ``turn``, ``model_id`` (the server's id), ``model`` (what the provider said),
@@ -15,7 +15,9 @@ tool result's text). Four kinds of line, each with ``schema: "ask-trace/1"``, ``
   that ends calling tools -- what it said before them, ``""`` when nothing; null on any other
   turn, whose text is the answer, kept once on the ``run`` line), ``usage`` (the four token counts)
   and ``usage_estimated``, ``request_chars`` (characters of the message list sent, as JSON),
-  ``largest_tool_result_chars`` and ``tool_results`` (the tool_result blocks in that list).
+  ``largest_tool_result_chars``, ``tool_results`` (the tool_result blocks in that list) and
+  ``thinking`` (``blocks``, ``chars`` and ``hidden``, the blocks that came without text: how
+  much the model thought before this turn's words and calls, never the thinking itself).
 - ``tool``: ``turn``, ``id``, ``name``, ``input`` (the arguments), ``ok``, ``result_chars``
   -- never the result's text, which is catalog text.
 - ``retry``: ``turn`` (the last turn reported), ``reason`` (``max_tokens``: the turn hit the
@@ -101,6 +103,7 @@ class RunTrace:
     def __init__(self, tracer: Tracer, conversation_id: str, run: Run) -> None:
         self.tracer, self.conversation_id, self.run = tracer, conversation_id, run
         self.request: dict = {}
+        self.thinking: dict | None = None
         self.turn = self.turns = self.tool_calls = 0
         self.calls: dict = {}
         self.outputs: dict = {}
@@ -135,6 +138,9 @@ class RunTrace:
             "tool_results": len(results),
         }
 
+    def _on_thinking(self, note: dict) -> None:
+        self.thinking = {key: value for key, value in note.items() if key != "type"}
+
     def _on_turn(self, event: dict) -> None:
         self.turn = event.get("turn") or self.turn
         self.turns += 1
@@ -150,8 +156,9 @@ class RunTrace:
             request_chars=request.get("request_chars"),
             largest_tool_result_chars=request.get("largest_tool_result_chars"),
             tool_results=request.get("tool_results"),
+            thinking=self.thinking,
         )
-        self.request = {}
+        self.request, self.thinking = {}, None
 
     def _on_retry(self, event: dict) -> None:
         self._write("retry", turn=self.turn, reason=event.get("reason"))

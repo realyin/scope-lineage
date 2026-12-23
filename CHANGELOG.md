@@ -86,6 +86,10 @@
   another ask's items as missing when the model says which ask a SQL is for.
 - **Fixed (ask): stopping a question whose model endpoint stalls** no longer waits, now and then, for the 300-second read
   timeout. The time cap had the same fault.
+- **Fixed (ask): an answer that mentions "```sql" inside a sentence no longer has its prose saved as the current SQL.**
+  Only a fence that opens a line starts a block.
+- **New (ask): `--ask-trace` says how much the model thought in each turn** (`thinking`: `blocks`, `chars`, `hidden`),
+  never the thinking itself. Endpoints that stream it as `reasoning_content` or `reasoning` are counted too.
 - **New (ontology skill): `table_detail_to_profile.py` keeps more of a platform's table details.** `table-profile/1`
   gains optional quantiles and mean, frequent values of low-cardinality columns, and the join cardinality the platform
   counted, apart from the joins it could not check. The exporter's guessed units and code meanings are kept under

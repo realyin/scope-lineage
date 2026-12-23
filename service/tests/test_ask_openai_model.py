@@ -176,6 +176,14 @@ def test_a_streamed_text_answer_and_the_request_it_came_from(server) -> None:
     assert "reasoning_effort" not in body and "tool_choice" not in body
 
 
+@pytest.mark.parametrize("field", ["reasoning_content", "reasoning"])
+def test_the_thinking_an_endpoint_streams_is_counted_and_left_out(server, field) -> None:
+    server.replies.append(stream(chunk({field: "先想"}), chunk({field: "一想"}), chunk({"content": "答案"}),
+                                 chunk(finish="stop")))
+    result = model(server).turn(REQUEST, lambda: False)
+    assert result["content"] == [{"type": "text", "text": "答案"}] and result["thinking_chars"] == 4
+
+
 def test_the_output_field_and_effort_follow_the_config(server) -> None:
     server.replies.append(stream(chunk({"content": "x"}, finish="stop")))
     model(server, max_tokens_field="max_completion_tokens", effort="low").turn(REQUEST, lambda: False)

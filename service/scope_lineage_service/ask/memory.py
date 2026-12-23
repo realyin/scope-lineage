@@ -80,8 +80,11 @@ BLOCK_KEYS = ("话题", "问题", "结论", "SQL角色", "SQL", "表", "关联",
               "思路", "要素", "发现", "选表", "没选", "取", "算", "没加")
 _KEY_PATTERN = "|".join(re.escape(key) for key in sorted(BLOCK_KEYS, key=len, reverse=True))
 _BLOCK_LINE = re.compile(rf"^({_KEY_PATTERN})\s*[：:](.*)$")
-_SQL_BLOCK = re.compile(r"```sql[^\n]*\n(.*?)```", re.IGNORECASE | re.DOTALL)
-_TEXT_BLOCK = re.compile(r"```text[^\n]*\n(.*?)```", re.DOTALL)
+# a block opens at the start of a line (a list or quote mark may lead): a model that names
+# "```sql" inside a sentence opens none, and its prose must not become the SQL
+_OPENS = r"^[ \t]*(?:(?:[-*>]|\d+[.)、])[ \t]*)?"
+_SQL_BLOCK = re.compile(_OPENS + r"`{3,}sql[^\n]*\n(.*?)```", re.IGNORECASE | re.DOTALL | re.MULTILINE)
+_TEXT_BLOCK = re.compile(_OPENS + r"`{3,}text[^\n]*\n(.*?)```", re.DOTALL | re.MULTILINE)
 _ASKER_TURN = re.compile(r"提问者\s*第\s*(\d+)\s*轮")
 _QUOTE_TURN = re.compile(r"原话\s*第\s*(\d+)\s*轮")
 # one role: 段N=<role>(<note>); the note may hold any punctuation, the closing bracket may be lost
