@@ -23,6 +23,7 @@ REQUIRED_CORE_PATHS = {
     "scope_lineage/schemas/catalog-mapping.schema.json",
     "scope_lineage/schemas/catalog-metrics.schema.json",
     "scope_lineage/schemas/catalog-relations.schema.json",
+    "scope_lineage/schemas/catalog-reports.schema.json",
     "scope_lineage/schemas/catalog-terms.schema.json",
     "scope_lineage/schemas/diagnostics-v2.schema.json",
     "scope_lineage/schemas/diagnostics.schema.json",

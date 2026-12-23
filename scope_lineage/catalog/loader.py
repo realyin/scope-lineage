@@ -1,7 +1,7 @@
 """Read a catalog directory: find its files, parse YAML or JSON, report what did not parse.
 
-The layout is fixed (see ``FILE_KINDS``): one file per kind at the top level, and the two
-kinds that grow per domain -- ``concepts/`` and ``mapping/`` -- as directories. Any file
+The layout is fixed (see ``FILE_KINDS``): one file per kind at the top level, and the three
+kinds that grow per domain -- ``concepts/``, ``mapping/`` and ``reports/`` -- as directories. Any file
 may be ``.yaml``, ``.yml`` or ``.json``; files of the same kind are concatenated in path
 order. A file the layout does not name is reported, never silently skipped, because a
 misspelt ``domain.yaml`` would otherwise look like an empty catalog. ``observations.json``

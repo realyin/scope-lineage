@@ -276,6 +276,20 @@ def test_what_this_batch_recorded_on_purpose_is_told_apart_from_drift(carried: t
         ("concept:loan", (2,)), (RELATION["id"], (2,))}
 
 
+def test_a_confirmed_report_is_held_apart_from_the_table_of_its_name(batch: tuple[Path, Path]) -> None:
+    run, prev = batch
+    target = {"kind": "report", "table": "demo_dwd.dwd_lending_loan_df"}
+    _apply(prev, {"op": "add", "target": target, "item": {
+        "table": target["table"], "time": {"kind": "unknown"}, "table_status": "active", "views": [{}],
+        "measures": [{"column": "principal", "unmapped": "no metric yet"}]}})
+    shutil.copytree(prev / "merged", run / "merged")
+    shutil.copytree(prev / "changes", run / "changes")
+    _apply(run, {"op": "update", "target": target, "field": "name", "value": "Loans"})
+    code, out = _kept(prev, run)
+    assert code == 1 and [f["entry"] for f in out["findings"]] == [f"report {target['table']}"]
+    assert _kept(prev, run, "--ledger", run / "changes")[0] == 0
+
+
 def test_a_difference_the_ledger_does_not_account_for_is_still_reported(carried: tuple[Path, Path]) -> None:
     run, prev = carried
     _apply(run, {**RENAME, "value": "借款"})

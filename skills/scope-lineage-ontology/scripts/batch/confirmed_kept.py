@@ -40,12 +40,14 @@ def entries(root):
         if rel == "catalog.json": continue
         try: doc = json.load(open(path, encoding="utf-8"))
         except ValueError: die(f"{rel} is not JSON")
-        for value in (doc.values() if isinstance(doc, dict) else ()):
+        for listed, value in (doc.items() if isinstance(doc, dict) else ()):
             for item in value if isinstance(value, list) else ():
                 if not isinstance(item, dict): continue
                 key = next((str(item[k]) for k in KEYS if item.get(k)), None)
                 if key is None: continue
-                found[(rel, key.lower() if "table" in item and "id" not in item else key)] = item
+                if "table" in item and "id" not in item:  # keyed as the ledger addresses it
+                    key = CL.address({"kind": "report" if listed == "reports" else "table", "table": item["table"]})
+                found[(rel, key)] = item
                 for attribute in item.get("attributes") or [] if "id" in item else []:
                     if isinstance(attribute, dict) and attribute.get("id"):
                         found[(rel, attribute["id"])] = attribute
@@ -142,7 +144,7 @@ def gone_on_purpose(rel, name, old):
 
 
 for (rel, key), item in prev.items():
-    is_rep = "table" in item and "id" not in item
+    is_rep = "table" in item and "id" not in item and not key.startswith("report ")
     if is_rep:
         if key not in keep: continue
         other = by_key.get(key)

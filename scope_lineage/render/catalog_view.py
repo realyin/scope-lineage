@@ -287,6 +287,8 @@ class CatalogView:
         self.metrics = list(document.get("metrics") or [])
         self.terms = list(document.get("terms") or [])
         self.representations = {r["table"]: r for r in document.get("representations") or []}
+        # tables whose rows mix levels, totals and special calculations, by db.table
+        self.reports = {r["table"].lower(): r for r in document.get("reports") or []}
         # Table names ignore case: `build` writes them lower-case, a reader may not.
         self._by_table = {table.lower(): rep for table, rep in self.representations.items()}
         self.bindings_by_ref: dict[str, list] = {}
@@ -347,6 +349,15 @@ class CatalogView:
     def representation(self, name) -> Optional[dict]:
         """The representation of a table however it is spelled: case, a catalog prefix."""
         return self._by_table.get(catalog_table_name(str(name or "").strip()).lower())
+
+    def report(self, name) -> Optional[dict]:
+        """The report registered for a table, however it is spelled."""
+        return self.reports.get(catalog_table_name(str(name or "").strip()).lower())
+
+    def report_columns_of(self, metric_id: str) -> list[tuple[dict, dict]]:
+        """``(report, measure)`` for every report column that holds the metric."""
+        return [(report, measure) for report in self.reports.values()
+                for measure in report["measures"] if measure.get("metric") == metric_id]
 
     def representations_of(self, concept_id: str) -> list[dict]:
         return [r for r in self.representations.values() if r["concept"] == concept_id]

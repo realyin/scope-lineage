@@ -66,6 +66,8 @@ def address(target: dict) -> str:
         return f"{target.get('table')}.{target.get('column')}".lower()
     if kind == "table":
         return str(target.get("table")).lower()
+    if kind == "report":  # a table may have a report and a representation: two objects
+        return f"report {target.get('table')}".lower()
     if kind == "code_value":
         return f"{target.get('code_set')}={target.get('value')}"
     if "id" in target:

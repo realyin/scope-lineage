@@ -534,6 +534,11 @@ _LINK_TEXT = {"owner": "负责人确认", "corpus_sql": "本语料 SQL", "carrie
 _CARDINALITY_TEXT = {"owner": "负责人确认", "carried": "按外部标识方向推断", "inferred": "推断"}
 
 
+def _checked_ends(pairs) -> list[tuple[str, Mapping, str]]:
+    return [(pair[f"{end}_column"], pair["cardinality_check"], end)
+            for pair in pairs if pair.get("cardinality_check") for end in ("from", "to")]
+
+
 def basis_text(view: CatalogView, relation: Mapping) -> str:
     """``--table-profiles``: the relation's support told facet by facet -- link,
     cardinality, meaning -- so a JOIN never reads as proof of what the relation means."""
@@ -556,9 +561,19 @@ def basis_text(view: CatalogView, relation: Mapping) -> str:
                     and key.get("covers") == "whole_table":
                 premise = "，按目录声明为快照" if key.get("premise") else ""
                 measured.append(f"{key.get('as_of')}，{expr_span(table)} ({', '.join(key['columns'])}) 无重复{premise}")
+        for column, check, end in _checked_ends(pairs):
+            if check[f"{end}_unique"] and check["covers"][end] == "whole_table":
+                measured.append(f"{check.get('as_of')}，{expr_span(column)} 无重复")
         cardinality = "实测（" + "；".join(measured) + "）"
     else:
         cardinality = _CARDINALITY_TEXT[basis["cardinality"]]
+        seen = [f"{expr_span(column)} 在分区 {check['partitions'][end] or '（未知）'} 内"
+                f"{'无重复' if check[f'{end}_unique'] else '有重复'}"
+                for column, check, end in _checked_ends(
+                    (view.relation_platform_joins(relation["id"]) or {}).get("by_pair") or [])
+                if check["covers"][end] == "partition_only"]
+        if seen:
+            cardinality += "（平台实测：" + "，".join(seen) + "；只是该分区的观察）"
     meaning = "负责人确认" if basis["meaning"] == "owner" else "推断"
     return f"依据：连接 {link}；基数 {cardinality}；含义 {meaning}"
 

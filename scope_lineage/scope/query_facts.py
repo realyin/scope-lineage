@@ -19,6 +19,10 @@ attributed to any of them (``ambiguous``): without a schema, picking one would b
 Each reference says the clause it sits in (``clause``); one in the condition of a CASE WHEN
 or IF also carries ``condition: True`` -- a filter written inside an aggregate.
 
+Which rows an aggregate adds up is told by ``filters``: the scope's own, one condition tree
+for each WHERE and JOIN ON (``row_filters``), those of the scopes it reads (``inputs``), and
+the aggregate's, for a CASE or FILTER around what it adds.
+
 Each statement also lists its ``待确认`` placeholders (``placeholders``: text, the column as
 written before the comparison it follows, and the one physical column that spelling reaches
 in the statement, if exactly one); ``sql_placeholders`` reads them from the token stream.
@@ -37,6 +41,7 @@ from .parser import _qualified_table
 from .scope_builder import _normalize_directory_insert_sql, _qualify_ast, _syntax_status
 from .ctas_missing_as import repair_ctas_missing_as
 from .keyword_identifiers import repair_keyword_identifiers
+from .row_filters import aggregate_filters, literal_text, scope_filters
 from .sql_placeholders import placeholders_by_statement
 
 __all__ = ["QueryFactsError", "query_facts"]
@@ -196,14 +201,18 @@ def _scope(scope: Scope, ids: dict) -> dict:
         "kind": scope.scope_type.name.lower(),
         "name": _cte_name(scope),
         "sources": sources,
+        "inputs": [ids[id(leaf)] for _node, source in scope.selected_sources.values()
+                   if isinstance(source, Scope) for leaf in _leaf_scopes(source) if id(leaf) in ids],
         "refs": list(refs.values()),
         "joins": _joins(select, refs),
         "aggregates": _aggregates(select, refs),
         "group_by": [
-            refs[id(c)] for c in (select.args.get("group") or exp.Group()).find_all(exp.Column)
+            {**refs[id(c)], "expression": not isinstance(c.parent, exp.Group)}
+            for c in (select.args.get("group") or exp.Group()).find_all(exp.Column)
             if id(c) in refs
         ],
         "comparisons": _comparisons(select, refs),
+        "filters": scope_filters(select, refs),
     }
 
 
@@ -391,25 +400,21 @@ def _joins(select: exp.Select, refs: dict) -> list[dict]:
     return joins
 
 
+_AGGREGATES = {exp.Sum: "SUM", exp.Count: "COUNT", exp.Avg: "AVG"}
+
+
 def _aggregates(select: exp.Select, refs: dict) -> list[dict]:
     found = []
     for node in walk_in_scope(select):
-        if not isinstance(node, (exp.Sum, exp.Count)) or isinstance(node.parent, exp.Window):
+        if not isinstance(node, tuple(_AGGREGATES)) or isinstance(node.parent, exp.Window):
             continue
         found.append({
-            "function": "SUM" if isinstance(node, exp.Sum) else "COUNT",
+            "function": _AGGREGATES[type(node)],
             "distinct": isinstance(node.this, exp.Distinct),
             "columns": [refs[id(c)] for c in node.find_all(exp.Column) if id(c) in refs],
+            "filters": aggregate_filters(node, refs),
         })
     return found
-
-
-def _literal(node: exp.Expression) -> Optional[str]:
-    if isinstance(node, exp.Literal):
-        return str(node.this)
-    if isinstance(node, exp.Neg) and isinstance(node.this, exp.Literal) and not node.this.is_string:
-        return f"-{node.this.this}"
-    return None
 
 
 _RANGE_OPS = {exp.GT: ">", exp.GTE: ">=", exp.LT: "<", exp.LTE: "<="}
@@ -420,23 +425,23 @@ def _comparisons(select: exp.Select, refs: dict) -> list[dict]:
     for node in walk_in_scope(select):
         if isinstance(node, exp.EQ):
             for column, other in ((node.this, node.expression), (node.expression, node.this)):
-                value = _literal(other)
+                value = literal_text(other)
                 if isinstance(column, exp.Column) and id(column) in refs and value is not None:
                     found.append({"ref": refs[id(column)], "op": "=", "values": [value]})
         elif isinstance(node, (exp.GT, exp.GTE, exp.LT, exp.LTE)):
             # a range bound; only the partition format rule reads these (op is not = / in)
             for column, other in ((node.this, node.expression), (node.expression, node.this)):
-                value = _literal(other)
+                value = literal_text(other)
                 if isinstance(column, exp.Column) and id(column) in refs and value is not None:
                     found.append({"ref": refs[id(column)], "op": _RANGE_OPS[type(node)], "values": [value]})
         elif isinstance(node, exp.Between):
             column = node.this
-            values = [_literal(node.args.get("low")), _literal(node.args.get("high"))]
+            values = [literal_text(node.args.get("low")), literal_text(node.args.get("high"))]
             if isinstance(column, exp.Column) and id(column) in refs and None not in values:
                 found.append({"ref": refs[id(column)], "op": "between", "values": values})
         elif isinstance(node, exp.In) and not node.args.get("query"):
             column = node.this
-            values = [_literal(item) for item in node.expressions]
+            values = [literal_text(item) for item in node.expressions]
             if isinstance(column, exp.Column) and id(column) in refs and values and None not in values:
                 found.append({"ref": refs[id(column)], "op": "in", "values": values})
     return found

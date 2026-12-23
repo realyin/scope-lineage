@@ -49,6 +49,7 @@ def count_objects(catalog: Catalog) -> dict:
         "terms": _count(catalog, "terms"),
         "representations": len(representations),
         "bindings": sum(_length(rep.get("bindings")) for rep in representations),
+        "reports": _count(catalog, "reports"),
         "status": status_counts(catalog),
         "density": density(catalog, concepts),
     }

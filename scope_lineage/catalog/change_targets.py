@@ -80,6 +80,9 @@ KINDS: dict[str, TargetKind] = {
             "binding", "mapping", address=(("column", "column"),), label="{table}.{column}",
             parent="table", parent_address=(("table", "table"),), list_key="bindings", alike=(),
         ),
+        TargetKind(
+            "report", "reports", address=(("table", "table"),), label="{table}", any_case=True, alike=(),
+        ),
     )
 }
 

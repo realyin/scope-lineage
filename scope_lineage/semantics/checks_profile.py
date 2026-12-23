@@ -12,13 +12,16 @@ day's fact, not a definition, and the writer settles it.
 - ``observed: none`` (unseen in the whole table) where the measurement covers a partition;
 - measured values a code column's ``code_values`` leave out (NULL and '' aside);
 - ``unique: yes`` against duplicates measured on the same columns, ``unique: no`` against
-  a whole-table measurement that found none.
+  a whole-table measurement that found none;
+- a ``unit`` on a column whose unit evidence is in conflict, or a money unit other than the
+  one the comments and the SQL suggest; not where the column cites ``confirmed``.
 """
 
 from __future__ import annotations
 
 from .checks import result
 from .packet_profile import SIDE_KEY, measured, partitioned, snapshot_judged
+from .units import agree, is_money, unit_of_word
 
 CODE_CATEGORIES = ("state", "descriptive")
 
@@ -58,8 +61,27 @@ def check_profile(document: dict, packet: dict) -> list[dict]:
                 + ("…" if len(missing) > 20 else "")
                 + "；按第 7 节补上含义（没有含义来源的不编，写进 watch 并提问）")))
     found += _uniqueness(document, profile, whole)
+    found += _units(document, side.get("unit_evidence") or [])
     # A document the measurement has nothing against says so once, as check 14 does.
     return found or [result("profile", "pass", "columns")]
+
+
+def _units(document: dict, evidence: list[dict]) -> list[dict]:
+    known = {entry["column"].lower(): entry for entry in evidence}
+    found = []
+    for ci, column in enumerate(document.get("columns") or []):
+        entry, written = known.get(str(column.get("column", "")).lower()), column.get("unit")
+        if not entry or not written or "confirmed" in (column.get("sources") or []):
+            continue
+        if entry["status"] == "conflict":
+            found.append(result("profile", "warn", f"columns[{ci}].unit", (
+                f"写了单位 {written}，第 7.7 节的依据却互相冲突：删掉 unit，两边依据写进 watch 并提问")))
+        elif entry["status"] == "suggested":
+            left, right = unit_of_word(written, True), unit_of_word(entry["unit"], True)
+            if left and right and is_money(left) and is_money(right) and not agree(left, right):
+                found.append(result("profile", "warn", f"columns[{ci}].unit", (
+                    f"写了单位 {written}，第 7.7 节按注释与 SQL 建议 {entry['unit']}：核对换算方向")))
+    return found
 
 
 def _uniqueness(document: dict, profile: dict, whole: bool) -> list[dict]:

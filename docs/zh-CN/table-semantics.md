@@ -327,7 +327,18 @@ R6）与 `values`（过滤所在 scope 沿单输入链读到内联 VALUES 列表
 - 旁边的 `profile.json`：画像本身和 `values_digest`（有分区的表的全量取值集合的摘要）。这些取值只说明探查的分区，
   只约束判本表每个分区为全量快照（`refresh.time: snapshot`，`confidence: high`）的文档：文档把 `values_digest`
   照抄进 `profile_values_digest`，第 8 项检查据此核对。
-- packet.md 第 7 节：全部实测（带分区与日期），以及平台上其他 SQL 怎么读这张表。
+  本表有单位依据的列时另有 `unit_evidence`（见下）。
+- packet.md 第 7 节：全部实测（带分区与日期），以及平台上其他 SQL 怎么读这张表。数值列给近似分位数与出现最多的值；只有
+  0 一个值的写「该分区内全为 0」；平台数过的关联写基数和两侧各读的分区。导出方的推断单独标「候选」。
+
+**单位依据（7.7 与 `unit_evidence[]`）。** 每个数值列把能找到的依据放在一起比：列注释；表注释（只管金额列）；来源列的
+注释沿 SQL 带过来，按乘除的常数换算（来源是「万元」，乘 10000 得「元」）；导出方的推断；以及数值量级。`status` 三种：
+`suggested`（注释或 SQL 给出且一致；`confidence` 为 `high` 时依据是本列自己的注释）、`conflict`（依据给出不同单位，或数值与
+单位不合，例如四分之一的值不到一分钱）、`candidate`（只有推断；只看到乘 10000 而来源单位没人写明；或部分来源没写明）。
+量级只能提示冲突，从不给出单位；没有一条算已确认。局限：只沿本表自己的加工任务找来源，来源表的单位要写在它的注释里；
+两列相乘、相除、计数或不认识的函数之后不再追。
+
+分位数、高频值、关联基数、候选与单位依据都不进 packet.json，也就不进 `packet_digest`。
 
 探查没读到行的画像只给出状态。没有被画像点到的表、不带这个选项建的材料包，与以前逐字节相同。
 
@@ -454,7 +465,7 @@ Schema 时退出码 2。`semantic status`、`semantic fixed`、`semantic render`
 | 12 | `documented_meaning` | 标了 `unconfirmed`、或含义去掉括号旁注后以「待确认」开头的码值（`待确认（猜测：…）` 算，`已实名（是否含补录待确认）` 不算），其含义在该列注释或来源列注释里已写明（`0-申请 1-成功` 式的值-含义对；`0未推送，1已推送` 式紧贴的写法要至少两对、码宽一致、标签互不相同，标签不以天 / 元 / 年 / 月 / 日 / 个 / 次 / % 开头，`近30天活跃标志` 不算，或 SQL 里引用了其标签的 `正常、锁定、删除` 式列表），或字典已在该列或来源列上确认（`confirmed_values`，改法：照写字典的含义，`sources` 写 `confirmed`）；注释或字典写明的含义本身就是「待确认」的状态可以照写 | 主输入表注释或来源列注释里有成词的限定词（`增值税`、`税`、`手续费`、`测试`，加上 `--domain-profile` 的 `qualifier_terms`）而目标表注释里没有，`summary.what`（主输入表）或所有受影响列的 meaning / derivation 里也没写（每个词一条警告） |
 | 13 | `header_facts` | — | SQL 头注释写明了生命周期（`header_facts.lifecycle`）或数据规模（`header_facts.volume`），而 `summary.refresh.how_to_read` 和 watch 都没有提到；头注释描述的是同任务另一张表（`header_facts.about`）时不检查 |
 | 14 | `placeholder` | — | 自由文本里留着没替换的格式占位符：`%s`、`%d`、`%(name)s`、`{}`、`{{` / `}}`，或花括号里只有一个 ASCII 标识符的 `{name}`（`${name}` 不算）；每个占位符一条警告。查的字段：summary 的文字（`what`、`row.text` / `note` / `watch`、`refresh.cycle` / `how_to_read` / `watch`、`scope[]`、`upstream[].provides`、`good_for`、`not_for`、`watch[].text`、`questions[].text` / `answer`）、`steps[]`、`rules[].text` / `watch`、每列的 `meaning`、`null_meaning`、`watch`、`unit` 和 `branches[]`；不查 `rules[].sql` 和 `derivation`。字段里反引号或引号中的文字、紧跟在 `∈`、`in`、`属于` 之后的 `{A}`（集合写法）不算。没有占位符的文档只多一条 `pass`，所以每份干净文档的检查条数比有这项检查之前多 1 |
-| 15 | `profile` | — | 只在用 `--table-profiles` 建、且有这张表可用实测的材料包旁运行（否则不列出，也不算「未报告」）：码值不在全量实测取值里、又没标 `observed`；标了 `observed` 的值实测却有；表有分区、文档没判全量快照，却标 `observed: none`；状态 / 描述列（或已写码值的列）漏写实测有的值（NULL 与空串除外）；粒度列实测有重复却写 `unique: yes`，覆盖全表的实测没有重复却写 `unique: no` |
+| 15 | `profile` | — | 只在用 `--table-profiles` 建、且有这张表可用实测的材料包旁运行（否则不列出，也不算「未报告」）：码值不在全量实测取值里、又没标 `observed`；标了 `observed` 的值实测却有；表有分区、文档没判全量快照，却标 `observed: none`；状态 / 描述列（或已写码值的列）漏写实测有的值（NULL 与空串除外）；粒度列实测有重复却写 `unique: yes`，覆盖全表的实测没有重复却写 `unique: no`；单位依据冲突的列写了 `unit`，或写的金额单位与建议的不同（该列 `sources` 有 `confirmed` 时不报） |
 
 第 9 项存在的原因：把每日全量快照写成增量，读者就会把多个分区相加，每一行按天数重复计数。
 

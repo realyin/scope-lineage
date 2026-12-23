@@ -504,8 +504,21 @@ mart.customer_daily,country_code,JP,20
 可选输入：数据平台对一张表的实测，以及平台上其他 SQL 怎么读它；每表一份，Schema 是
 `scope_lineage/schemas/table-profile.schema.json`。本体 skill 的 `scripts/table_detail_to_profile.py <导出目录> <输出目录>`
 从平台的表详情导出转出（每表一个目录，含 `表语义_<库.表>.json`，以及可选的 `实测/downstream_join/_tt.json`、
-`_join_analysis.json`）。只收事实：负责人、任务负责人、邮箱和导出方自己的推断都不进文件；探查没读到行的不留实测；
+`_join_analysis.json`）。负责人、任务负责人、邮箱都不进文件，敏感列与脱敏列不留取值；探查没读到行的不留实测；
 去掉零宽字符；连接条件只在别名能说明属于本表时才算本表的。导出的格式版本不认识时退出码 2。
+
+数出来的与推断的分开放。下面这些键都是可选的，以前转出的画像仍然合法：
+
+| 键 | 说什么 |
+| --- | --- |
+| `columns[].distribution` | 数值列的近似 `p25`、`p50`、`p95`、`mean` |
+| `columns[].top_values` | 低基数列里至少出现两次的值与行数；不是全部取值（全部取值在 `values`，`complete: true`） |
+| `join_checks.verified[]` | 平台数过的关联：`target`、`pairs`、`cardinality`（本表对对方，`one_to_one` / `one_to_many` / `many_to_one` / `many_to_many`）、两侧键是否唯一与 NULL 行数、各读了哪个分区。只对读到的分区成立；`target_whole_table: true` 才是对方整表 |
+| `join_checks.not_verified[]` | 没测成的关联与原因（`status`、`reason`）；说明不了多或一 |
+| `columns[].candidates.unit` | 导出方**推断**的单位：`value`、`source`、`model`、`confidence`、`evidence` |
+| `columns[].candidates.meanings` | 导出方**推断**的码值含义：`values`（值 → 含义）与同样的来源字段；只是把值重说一遍的、数据里没出现的值不收 |
+
+`candidates` 里的一律是候选，不是事实：读它的地方都标「候选」，也从不据此把单位或含义当作已确认。
 
 加 `--schema-out <目录>` 时，脚本还会把每张表的列（列名、类型、注释、分区列）写成富表元数据，每表一份
 `{"table_name", "schema": [...]}`。把这个目录作 `--schema-fallback` 传给 `parse`、`tables`、`domain-profile evidence`

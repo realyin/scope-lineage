@@ -78,6 +78,7 @@ RUN/
 | `code_value` | `code_set`、`value` |
 | `term` | `term`、`refers_to` |
 | `table` | `table` |
+| `report` | `table` |
 | `binding` | `table`、`column` |
 
 ## 撤销

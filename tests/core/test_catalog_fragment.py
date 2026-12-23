@@ -34,6 +34,12 @@ def test_each_item_definition_is_the_catalog_schemas_own() -> None:
         "term": ("catalog-terms", "item"),
         "representation": ("catalog-mapping", "item"),
         "binding": ("catalog-mapping", "binding"),
+        "report": ("catalog-reports", "report"),
+        "report_view": ("catalog-reports", "report_view"),
+        "report_dimension": ("catalog-reports", "report_dimension"),
+        "report_additive_rows": ("catalog-reports", "report_additive_rows"),
+        "report_other_rows": ("catalog-reports", "report_other_rows"),
+        "report_measure": ("catalog-reports", "report_measure"),
     }
     for name, (schema, definition) in sources.items():
         catalog = packaged_schema(schema)["definitions"]

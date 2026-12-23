@@ -350,3 +350,162 @@ def test_schema_out_writes_a_structure_the_schema_loader_reads(module, tmp_path)
     schema = load_schema(schema_dir)
     columns = list(schema["demo_dwd.t_order_df"])
     assert columns[:3] == ["order_no", "status", "cust_no"] and "dt" in columns
+
+
+# ------------------------------------------------ distributions, candidates, join checks
+
+
+def measure(name="amount", dtype="decimal(18,2)", **profile):
+    f = field(name)
+    f["type"] = dtype
+    f["unit_llm"] = None
+    f["profile"].update({"min": "0.00", "max": "90.00", "p25": 1.5, "p50": 8.0, "p95": 80.25, "avg": 12.34,
+                         "top_values": [{"value": "0.00", "count": 4}, {"value": "8.00", "count": 2},
+                                        {"value": "9.00", "count": 1}]})
+    f["profile"].update(profile)
+    return f
+
+
+def join_check(status="verified", own=False, target=True, reason=None, table="demo_dim.d_cust", **over):
+    pairs = [{"own_col": "cust_no", "target_col": "customer_id"}]
+    check = {"status": status, "verified": status == "verified", "label": "x", "reason": reason,
+             "own_unique": own, "target_unique": target, "own_null_keys": 2, "target_null_keys": 0,
+             "scope": {"own_dt": "20260101", "target_dt": "20260102", "note": "current_dt_only_no_task_filters"},
+             "key_pairs": pairs, "queries": [{"sql": "SELECT 1"}], "checked_at": "2026-01-02 00:00:00"}
+    check.update(over)
+    return {"target_table": table, "key_pairs": pairs, "join_type": "LEFT OUTER", "self_join": False,
+            "tasks": [], "cardinality_check": check}
+
+
+def valid(profile):
+    return list(Draft7Validator(SCHEMA).iter_errors(profile)) == []
+
+
+def test_numeric_columns_keep_their_distribution_and_repeated_values(module, tmp_path) -> None:
+    _, path = run(module, tmp_path, export(fields=[measure(), field("order_no")]))
+    profile = load(path)
+    amount = column(profile, "amount")
+    assert amount["distribution"] == {"p25": 1.5, "p50": 8.0, "p95": 80.25, "mean": 12.34}
+    # A value seen once is a row, not a frequent value.
+    assert amount["top_values"] == [{"value": "0.00", "count": 4}, {"value": "8.00", "count": 2}]
+    assert "distribution" not in column(profile, "order_no")
+    assert valid(profile)
+
+
+def test_frequent_values_leave_out_what_values_hold_and_what_is_sensitive(module, tmp_path) -> None:
+    top = [{"value": "a", "count": 5}]
+    listed = field("listed", [("a", 5)])
+    plain, secret, masked, many = field("plain"), field("secret"), field("masked"), field("many")
+    for f in (listed, plain, secret, masked, many):
+        f["profile"]["top_values"] = copy.deepcopy(top)
+        f["profile"]["distinct_approx"] = 3
+    secret["sensitivity_level"] = "candidate"
+    masked["profile"]["platform_masked"] = True
+    many["profile"]["distinct_approx"] = 5000
+    _, path = run(module, tmp_path, export(fields=[listed, plain, secret, masked, many]))
+    profile = load(path)
+    assert column(profile, "plain")["top_values"] == top
+    for name in ("listed", "secret", "masked", "many"):
+        assert "top_values" not in column(profile, name)
+
+
+def test_an_inferred_unit_is_a_candidate_with_its_source(module, tmp_path) -> None:
+    f = measure()
+    f["unit_llm"] = {"unit": "元", "addability": "x", "confidence": "medium",
+                     "evidence": "name amount; asked Someone, someone@example.com"}
+    doc = export(fields=[f])
+    doc["llm"]["model"] = "m1"
+    doc["platform"]["owner_name"] = "Someone"
+    _, path = run(module, tmp_path, doc)
+    profile = load(path)
+    assert column(profile, "amount")["candidates"] == {"unit": {
+        "value": "元", "source": "exporter_inference", "model": "m1", "confidence": "medium",
+        "evidence": "name amount; asked <person>, <email>"}}
+    assert valid(profile)
+
+
+@pytest.mark.parametrize("unit", ["unknown", "", None, "日期", "无"])
+def test_an_inference_that_names_no_unit_is_left_out(module, tmp_path, unit) -> None:
+    f = measure()
+    f["unit_llm"] = {"unit": unit, "confidence": "high", "evidence": "x"}
+    _, path = run(module, tmp_path, export(fields=[f]))
+    assert "candidates" not in column(load(path), "amount")
+
+
+def test_inferred_meanings_are_candidates_for_seen_values_that_say_something(module, tmp_path) -> None:
+    f = field("status", [("1", 7), ("2", 3), ("已付", 1), ("已退", 1), ("已关", 1)])
+    doc = export(fields=[f])
+    doc["llm"] = {"model": "m1", "inferences": {"enum_meanings": {"status": {
+        "meanings": {"1": "paid", "2": "2", "9": "never seen", "已付": "字段取值为“已付”的订单", "已退": "退款完成",
+                     "已关": "状态为已关"},
+        "evidence": "comment"}}}}
+    _, path = run(module, tmp_path, doc)
+    profile = load(path)
+    assert column(profile, "status")["candidates"] == {"meanings": {
+        "values": {"1": "paid", "已退": "退款完成"}, "source": "exporter_inference", "model": "m1",
+        "confidence": None, "evidence": "comment"}}
+    assert valid(profile)
+    f["sensitivity_level"] = "candidate"
+    _, path = run(module, tmp_path, doc)
+    assert "candidates" not in column(load(path), "status")
+
+
+def test_checked_joins_and_unchecked_ones_are_kept_apart(module, tmp_path) -> None:
+    doc = export()
+    doc["joins"]["summary"] = [join_check(), join_check(), join_check("skipped", None, None, "table_too_large",
+                                                                      "demo_dim.d_big"),
+                               join_check("failed", None, None, "query_error", "demo_dim.d_bad")]
+    _, path = run(module, tmp_path, doc)
+    profile = load(path)
+    assert profile["join_checks"] == {
+        "verified": [{"target": "demo_dim.d_cust", "pairs": [["cust_no", "customer_id"]],
+                      "cardinality": "many_to_one", "own_unique": False, "target_unique": True,
+                      "own_null_keys": 2, "target_null_keys": 0, "own_partition": "20260101",
+                      "target_partition": "20260102", "target_whole_table": False,
+                      "checked_at": "2026-01-02 00:00:00"}],
+        "not_verified": [
+            {"target": "demo_dim.d_bad", "pairs": [["cust_no", "customer_id"]], "status": "failed",
+             "reason": "query_error"},
+            {"target": "demo_dim.d_big", "pairs": [["cust_no", "customer_id"]], "status": "skipped",
+             "reason": "table_too_large"}],
+    }
+    assert valid(profile) and "SELECT 1" not in path.read_text(encoding="utf-8")
+
+
+def test_an_unpartitioned_target_is_checked_whole(module, tmp_path) -> None:
+    doc = export()
+    check = join_check()
+    check["cardinality_check"]["scope"] = {"own_dt": "20260101", "target_dt": None,
+                                           "note": "unpartitioned_target_full_table"}
+    doc["joins"]["summary"] = [check]
+    _, path = run(module, tmp_path, doc)
+    assert load(path)["join_checks"]["verified"][0]["target_whole_table"] is True
+
+
+def test_a_self_join_names_the_table_and_an_empty_probe_verifies_nothing(module, tmp_path) -> None:
+    doc = export()
+    own = join_check("skipped", None, None, "self_join", "本表自关联")
+    own["self_join"] = True
+    doc["joins"]["summary"] = [own, join_check()]
+    _, path = run(module, tmp_path, doc)
+    checks = load(path)["join_checks"]
+    assert [c["target"] for c in checks["not_verified"]] == ["demo_dwd.t_order_df"]
+    assert len(checks["verified"]) == 1
+    doc["overview"].update(row_count=0, stats_status="empty")
+    doc["fields"] = [measure()]
+    doc["fields"][0]["unit_llm"] = {"unit": "元", "confidence": "high", "evidence": "x"}
+    _, path = run(module, tmp_path, doc)
+    profile = load(path)
+    assert profile["join_checks"]["verified"] == []
+    # No row was read: the distribution goes, a guess from names never needed one.
+    assert set(column(profile, "amount")) == {"column", "type", "candidates"}
+
+
+def test_a_profile_without_the_new_fields_is_still_valid(module, tmp_path) -> None:
+    _, path = run(module, tmp_path, export())
+    profile = load(path)
+    profile.pop("join_checks", None)
+    for c in profile["columns"]:
+        for key in ("distribution", "top_values", "candidates"):
+            c.pop(key, None)
+    assert valid(profile)

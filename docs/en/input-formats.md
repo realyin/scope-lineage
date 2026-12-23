@@ -556,11 +556,26 @@ An optional input: what a data platform measured about a table and how the platf
 other SQL reads it, one file a table, schema `scope_lineage/schemas/table-profile.schema.json`.
 The ontology skill's `scripts/table_detail_to_profile.py <export dir> <out dir>` writes them
 from a platform's per-table export (one folder a table holding `表语义_<db.table>.json` and,
-optionally, `实测/downstream_join/_tt.json` and `_join_analysis.json`). Only facts are kept:
-owners, task owners, e-mail addresses and the exporter's own inference never reach the file;
+optionally, `实测/downstream_join/_tt.json` and `_join_analysis.json`). Owners, task owners
+and e-mail addresses never reach the file, and sensitive or masked columns keep no values;
 a probe that read no rows keeps no measurement; zero-width characters are removed; a join
 condition counts as the table's only when its alias says so. An export format version the
 script does not know exits 2.
+
+What was counted is kept apart from what was guessed. These keys are all optional, and
+profiles written before them stay valid:
+
+| Key | What it says |
+| --- | --- |
+| `columns[].distribution` | a numeric column's approximate `p25`, `p50`, `p95` and `mean` |
+| `columns[].top_values` | a low-cardinality column's values seen at least twice, with rows; not every value (`values` with `complete: true` is) |
+| `join_checks.verified[]` | a join the platform counted: `target`, `pairs`, `cardinality` (this table to the target, `one_to_one` / `one_to_many` / `many_to_one` / `many_to_many`), whether each side's key is unique, its NULL rows, and the partition read on each side. It holds for the partitions read; only `target_whole_table: true` speaks of the whole target |
+| `join_checks.not_verified[]` | a join that got no answer and why (`status`, `reason`); it says neither many nor one |
+| `columns[].candidates.unit` | the unit the exporter **guessed**: `value`, `source`, `model`, `confidence`, `evidence` |
+| `columns[].candidates.meanings` | the code meanings the exporter **guessed**: `values` (value to meaning) and the same source fields; a guess that only repeats the value, or names a value the data does not hold, is dropped |
+
+Everything under `candidates` is a candidate, not a fact: whatever reads it marks it 「候选」,
+and no unit or meaning counts as confirmed because of it.
 
 With `--schema-out <dir>` the script also writes each exported table's columns (name, type,
 comment, partition columns) as rich table metadata, one `{"table_name", "schema": [...]}` file a

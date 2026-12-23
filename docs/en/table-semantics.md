@@ -468,9 +468,27 @@ schema ships as `scope_lineage/schemas/table-profile.schema.json`). A table it n
   table's complete value sets. Those speak of the measured partition only; they bind a
   document only when it judges each partition a full snapshot (`refresh.time: snapshot`,
   `confidence: high`): it then copies `values_digest` into `profile_values_digest`, and
-  check 8 holds it to it.
+  check 8 holds it to it. It also has `unit_evidence` when a column has any (below).
 - packet.md section 7: every measurement with its partition and date, and how the
-  platform's other SQL reads the table.
+  platform's other SQL reads the table. A numeric column shows approximate quantiles and its
+  most frequent values, one holding only 0 reads 「该分区内全为 0」, and a join the platform
+  counted reads its cardinality with the partition of each side. The exporter's guesses are
+  marked 「候选」, apart from the rest.
+
+**Unit evidence (7.7 and `unit_evidence[]`).** For each numeric column, whatever speaks of its
+unit is compared: the column's comment; the table's comment (for amounts only); the source
+columns' comments carried along the SQL and converted by the constants it multiplies or
+divides by (a source in 万元 times 10000 is in 元); the exporter's guess; and the size of the
+values. `status` is `suggested` (comments or SQL name a unit and agree; `confidence: high` when
+the column's own comment does), `conflict` (two units, or values that do not fit the unit, such
+as a quarter of them below the smallest coin) or `candidate` (only a guess; a bare times 10000
+whose source states no unit; or some sources state none). Sizes only ever hint at a conflict
+and never name a unit, and nothing here is confirmed. Its limits: sources are followed inside
+the table's own producing tasks, a source's unit must be in its comments, and a product or
+quotient of two columns, a count or an unknown function ends the trail.
+
+Quantiles, frequent values, counted joins, candidates and unit evidence are not in
+packet.json, and so not in `packet_digest`.
 
 A profile whose probe read no rows concludes nothing but its status. A table no profile
 names, and every packet built without the option, is byte-identical to before.
@@ -624,7 +642,7 @@ The fourteen checks (thirteen against the packet, the fourteenth on the prose al
 | 12 | `documented_meaning` | a code value marked `unconfirmed`, or whose meaning starts with 待确认 once parenthetical asides are dropped (`待确认（猜测：…）` does, `已实名（是否含补录待确认）` does not), is explained by the column's comment or a source column's comment (`0-申请 1-成功` pairs; glued pairs such as `0未推送，1已推送` count only two or more at a time, of one code width, with distinct labels none opening with 天 / 元 / 年 / 月 / 日 / 个 / 次 / %, so `近30天活跃标志` does not, or a `正常、锁定、删除` list whose label the SQL quotes), or the dictionary confirms it on the column or a source column (`confirmed_values`; the fix: write the dictionary's meaning, sourced `confirmed`); a state whose documented or confirmed meaning is itself 待确认 may say so | a qualifier (`增值税`, `税`, `手续费`, `测试`, plus the `--domain-profile` `qualifier_terms`) standing as a word in the main input's comment or a source column's comment, absent from the target's comments, is missing from `summary.what` (main input) or from every affected column's meaning / derivation (one warning per term) |
 | 13 | `header_facts` | — | the SQL header states a lifecycle (`header_facts.lifecycle`) or a data volume (`header_facts.volume`) that neither `summary.refresh.how_to_read` nor a watch mentions; not checked when the header describes another table of the task (`header_facts.about`) |
 | 14 | `placeholder` | — | a free-text field holds a format placeholder nothing filled in: `%s`, `%d`, `%(name)s`, `{}`, `{{` / `}}`, or `{name}` (an ASCII identifier, not `${name}`); one warning per placeholder. Read: the summary's sentences (`what`, `row.text` / `note` / `watch`, `refresh.cycle` / `how_to_read` / `watch`, `scope[]`, `upstream[].provides`, `good_for`, `not_for`, `watch[].text`, `questions[].text` / `answer`), `steps[]`, `rules[].text` / `watch`, and each column's `meaning`, `null_meaning`, `watch`, `unit` and `branches[]`; never `rules[].sql` or `derivation`. Skipped inside a field: text in backticks or quotes, and a `{A}` right after `∈`, `in` or `属于` (a set). A document with none gets one `pass`, so every clean document's count of checks is one higher than before this check existed |
-| 15 | `profile` | — | only beside a packet built with `--table-profiles` that has a usable measurement of the table (not listed otherwise, not even as not reported): a code value the complete measured values lack and not marked `observed`; a value marked `observed` that the measurement holds; `observed: none` where the measurement covers one partition of a table the document does not judge a full snapshot; measured values a state or descriptive column (or one with code values) leaves out, NULL and '' aside; `unique: yes` against duplicates measured on the grain columns, `unique: no` against a whole-table measurement that found none |
+| 15 | `profile` | — | only beside a packet built with `--table-profiles` that has a usable measurement of the table (not listed otherwise, not even as not reported): a code value the complete measured values lack and not marked `observed`; a value marked `observed` that the measurement holds; `observed: none` where the measurement covers one partition of a table the document does not judge a full snapshot; measured values a state or descriptive column (or one with code values) leaves out, NULL and '' aside; `unique: yes` against duplicates measured on the grain columns, `unique: no` against a whole-table measurement that found none; a `unit` on a column whose unit evidence conflicts, or a money unit other than the suggested one (not where the column's `sources` has `confirmed`) |
 
 Check 9 exists because a daily full snapshot described as incremental leads a reader to
 add partitions together and count every row once per day.

@@ -52,6 +52,9 @@ what the two together settle; where they cannot tell, it says nothing or says ``
   with that column there shares, or, with no such literal, the one date pattern the column's own
   entry writes. Only when semantics are given and one shape is found; otherwise it says nothing.
 
+- ``report_view_not_fixed`` (warning), ``report_rows_overlap`` (warning) and
+  ``report_rows_unchecked`` (info): a SUM, COUNT or AVG over a column of a table the catalog
+  registers as a report adds up rows that may not be added to each other (``report_rows``).
 - ``pending_definition`` (info): a ``/* 待确认：… */`` placeholder the agent left for a
   definition the catalog does not give, also listed in the result's ``placeholders`` with the
   physical column it follows when ``query_facts`` settled one. It never blocks.
@@ -74,6 +77,7 @@ from .catalog_joins import (
 )
 from .catalog_view import CatalogView
 from .date_shapes import date_shape, semantic_date_shape
+from .report_rows import report_findings
 
 __all__ = ["CHECK_FORMAT", "RULES", "check_sql", "placeholders_of", "render_check_sql_text"]
 
@@ -84,11 +88,14 @@ RULES = {
     "join_not_recorded": "warning",
     "missing_partition_filter": "warning",
     "fan_out_unaggregated": "warning",
+    "report_view_not_fixed": "warning",
+    "report_rows_overlap": "warning",
     "code_value_unknown": "warning",
     "placeholder_value_compared": "info",
     "partition_value_format": "warning",
     "table_not_in_catalog": "info",
     "column_unchecked": "info",
+    "report_rows_unchecked": "info",
     "pending_definition": "info",
 }
 SEVERITY_TEXT = {"error": "错误", "warning": "警告", "info": "提示"}
@@ -118,6 +125,7 @@ def check_sql(document: Mapping, statements: Iterable[Mapping],
         found += _joins(view, statement)
         found += _partition_filters(view, statement)
         found += _fan_out(view, statement)
+        found += report_findings(view.report, statement)
         found += _code_values(view, statement)
         found += _fillers(view, statement)
         found += _partition_formats(view, statement, semantics, formats)
@@ -180,7 +188,7 @@ def _pending(statement: Mapping) -> list[dict]:
 def _table_entry(view: CatalogView, table: str) -> dict:
     rep = view.representation(table)
     if rep is None:
-        return {"table": table, "in_catalog": False, "concept": None,
+        return {"table": table, "in_catalog": view.report(table) is not None, "concept": None,
                 "columns_complete": None, "statements": []}
     return {
         "table": rep["table"],
@@ -218,7 +226,8 @@ def _single_target(ref: Mapping) -> Optional[Mapping]:
 def _missing_tables(view: CatalogView, statement: Mapping) -> list[dict]:
     seen: dict[str, dict] = {}
     for read in statement["reads"]:
-        if view.representation(read["table"]) is None and read["table"] not in seen:
+        if (view.representation(read["table"]) is None and view.report(read["table"]) is None
+                and read["table"] not in seen):
             seen[read["table"]] = {
                 "rule": "table_not_in_catalog",
                 "table": read["table"],
@@ -383,9 +392,10 @@ def _partition_filters(view: CatalogView, statement: Mapping) -> list[dict]:
     found = []
     for read in statement["reads"]:
         rep = view.representation(read["table"])
-        if rep is None:
+        report = view.report(read["table"])
+        if rep is None and report is None:
             continue
-        for name, columns in time_groups(rep):
+        for name, columns in time_groups(rep) if rep else _report_time(report):
             if any(
                 (read["read"], c["column"].casefold()) in reached
                 or (read["scope"], c["column"].casefold()) in bare
@@ -399,16 +409,25 @@ def _partition_filters(view: CatalogView, statement: Mapping) -> list[dict]:
             )
             found.append({
                 "rule": "missing_partition_filter",
-                "table": rep["table"],
+                "table": (rep or report)["table"],
                 "alias": read["alias"],
                 "column": columns[0]["column"],
                 "message": (
-                    f"读 {rep['table']}（别名 {read['alias']}）时没有按{what} {names} 过滤，"
+                    f"读 {(rep or report)['table']}（别名 {read['alias']}）时没有按{what} {names} 过滤，"
                     f"会把{rows}的行一起读进来。"
                 ),
                 "catalog": {"columns": columns},
             })
     return found
+
+
+def _report_time(report: Mapping) -> list[tuple]:
+    """``time_groups`` for a table registered only as a report: its period column, when each
+    period holds the whole report."""
+    time = report["time"]
+    if time["kind"] != "snapshot":
+        return []
+    return [("partition", [{"column": time["column"], "role": "partition"}])]
 
 
 # ------------------------------------------------------------------ fan-out
@@ -456,7 +475,7 @@ def _scope_fan_out(view: CatalogView, scope: Mapping) -> list[dict]:
     joined = _join_columns(scope)
     found = []
     for aggregate in scope["aggregates"]:
-        if aggregate["distinct"] or not aggregate["columns"]:
+        if aggregate["distinct"] or not aggregate["columns"] or aggregate["function"] == "AVG":
             continue
         owners = {_direct(scope, ref) for ref in aggregate["columns"]}
         if len(owners) != 1 or None in owners:

@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "table-profile/1",
-  "description": "What a platform measured about one table, and how the platform's SQL uses it, as another tool exported it. Facts only: no inference, no owner names. The tool never queries a database; an adapter turns a platform export into this shape. A reader judges whether a measurement covers the whole table (see probe.partitions) at the point of use.",
+  "description": "What a platform measured about one table, and how the platform's SQL uses it, as another tool exported it. Facts, and apart from them the exporter's guesses (columns[].candidates: never a fact, each with its source); no owner names. The tool never queries a database; an adapter turns a platform export into this shape. A reader judges whether a measurement covers the whole table (see probe.partitions) at the point of use.",
   "type": "object",
   "required": ["doc_format", "table", "source", "platform", "probe", "grain_tests", "source_coverage", "columns", "usage", "dropped"],
   "additionalProperties": false,
@@ -74,6 +74,50 @@
         }
       }
     },
+    "join_checks": {
+      "type": "object",
+      "description": "Whether the join keys are unique on each side, counted by the platform. A verified check speaks of the partitions it read, not of the whole tables (unless target_whole_table).",
+      "required": ["verified", "not_verified"],
+      "additionalProperties": false,
+      "properties": {
+        "verified": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["target", "pairs", "cardinality", "own_unique", "target_unique", "own_partition", "target_partition"],
+            "additionalProperties": false,
+            "properties": {
+              "target": {"type": "string"},
+              "pairs": {"$ref": "#/definitions/pairs"},
+              "cardinality": {"enum": ["one_to_one", "one_to_many", "many_to_one", "many_to_many"], "description": "This table to the target, over the non-NULL keys of the partitions read"},
+              "own_unique": {"type": "boolean"},
+              "target_unique": {"type": "boolean"},
+              "own_null_keys": {"type": ["integer", "null"], "minimum": 0},
+              "target_null_keys": {"type": ["integer", "null"], "minimum": 0},
+              "own_partition": {"type": ["string", "null"], "description": "The partition value read on this table's side; null: unpartitioned or not stated"},
+              "target_partition": {"type": ["string", "null"]},
+              "target_whole_table": {"type": "boolean", "description": "true: the target has no partitions and was read whole"},
+              "checked_at": {"type": ["string", "null"]}
+            }
+          }
+        },
+        "not_verified": {
+          "type": "array",
+          "description": "Joins the exporter did not get an answer for, and why. No conclusion either way.",
+          "items": {
+            "type": "object",
+            "required": ["target", "pairs", "status", "reason"],
+            "additionalProperties": false,
+            "properties": {
+              "target": {"type": "string"},
+              "pairs": {"$ref": "#/definitions/pairs"},
+              "status": {"type": "string"},
+              "reason": {"type": ["string", "null"]}
+            }
+          }
+        }
+      }
+    },
     "columns": {
       "type": "array",
       "items": {
@@ -91,6 +135,54 @@
           "max": {"type": ["string", "null"]},
           "negative_rows": {"type": ["integer", "null"], "minimum": 0},
           "flags": {"type": "array", "items": {"type": "string"}, "description": "The exporter's own data-quality flags, copied as they are"},
+          "distribution": {
+            "type": "object",
+            "description": "A numeric column's quantiles (approximate) and mean over the rows the probe read",
+            "additionalProperties": false,
+            "properties": {
+              "p25": {"type": ["number", "null"]},
+              "p50": {"type": ["number", "null"]},
+              "p95": {"type": ["number", "null"]},
+              "mean": {"type": ["number", "null"]}
+            }
+          },
+          "top_values": {
+            "type": "array",
+            "description": "The most frequent values, each in two rows or more, of a column without values. Never the whole set.",
+            "items": {"type": "object", "required": ["value", "count"], "additionalProperties": false,
+                      "properties": {"value": {"type": "string"}, "count": {"type": "integer", "minimum": 2}}}
+          },
+          "candidates": {
+            "type": "object",
+            "description": "Guesses the exporter made (from names and comments, usually by a model). Not facts: a reader must check them against other evidence.",
+            "additionalProperties": false,
+            "properties": {
+              "unit": {
+                "type": "object",
+                "required": ["value", "source", "confidence", "evidence"],
+                "additionalProperties": false,
+                "properties": {
+                  "value": {"type": "string"},
+                  "source": {"type": "string"},
+                  "model": {"type": ["string", "null"]},
+                  "confidence": {"type": ["string", "null"]},
+                  "evidence": {"type": ["string", "null"]}
+                }
+              },
+              "meanings": {
+                "type": "object",
+                "required": ["values", "source", "confidence", "evidence"],
+                "additionalProperties": false,
+                "properties": {
+                  "values": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Stored value -> guessed meaning; seen values only"},
+                  "source": {"type": "string"},
+                  "model": {"type": ["string", "null"]},
+                  "confidence": {"type": ["string", "null"]},
+                  "evidence": {"type": ["string", "null"]}
+                }
+              }
+            }
+          },
           "dates": {
             "type": "object",
             "additionalProperties": false,
@@ -190,5 +282,8 @@
       "items": {"type": "object", "required": ["what", "reason"], "additionalProperties": false,
                 "properties": {"what": {"type": "string"}, "reason": {"type": "string"}}}
     }
+  },
+  "definitions": {
+    "pairs": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2}, "description": "[this table's column, the target's column], sorted"}
   }
 }

@@ -1,12 +1,12 @@
 """``merge_fragments``: ``catalog-fragment/1`` items into a loaded catalog, conflicts reported.
 
 Every item is found again by its key -- an id; a term by its words and what they refer
-to; a representation by its table -- across the whole catalog and the fragments merged
+to; a representation and a report by their table -- across the whole catalog and the fragments merged
 before it. An equal item is counted as unchanged; a different item under the same key
 is a conflict, reported and not applied, so the first one stays and nothing is chosen
 silently. Attributes go into their concept wherever that concept is declared; a concept
 the catalog does not have is an error and its attributes are not applied. New
-representations go into ``mapping/<group>`` (an existing file of that name in whatever
+representations go into ``mapping/<group>`` and new reports into ``reports/<group>`` (an existing file of that name in whatever
 form it is written, else a new file in the manifest's form); the other kinds into their
 top-level file, created the same way when the catalog has none.
 
@@ -30,7 +30,10 @@ from .model import FILE_KINDS, Catalog, Document, Finding
 from .structure import check_structure
 
 # The order kinds are counted in, in reports.
-KINDS = ("attribute", "code_set", "identifier", "constraint", "metric", "term", "representation")
+KINDS = ("attribute", "code_set", "identifier", "constraint", "metric", "term", "representation",
+         "report")
+# The kinds keyed by their table, each written to ``<kind>/<group>``.
+BY_TABLE = (("representations", "mapping", "representation"), ("reports", "reports", "report"))
 
 
 @dataclass
@@ -76,7 +79,7 @@ class _Merger:
                 self.attributes.setdefault(attribute.get("id"), (attribute, concept_id, file))
         # kind -> key -> (the item first declared under it, the file or fragment it came from)
         self.indexes: dict[str, dict] = {}
-        for kind, _name in (*TOP_LEVEL, ("mapping", "representation")):
+        for kind, _name in (*TOP_LEVEL, *(entry[1:] for entry in BY_TABLE)):
             index = self.indexes[kind] = {}
             for file, item in catalog.records(kind):
                 index.setdefault(_key(kind, item), (item, file))
@@ -88,10 +91,12 @@ class _Merger:
         for kind, name in TOP_LEVEL:
             for item in fragment.get(kind) or []:
                 self._add(file, kind, name, item, kind)
-        for item in fragment.get("representations") or []:
-            if item["table"] not in self.result.tables:
-                self.result.tables.append(item["table"])
-            self._add(file, "mapping", "representation", item, f"mapping/{group}")
+        for key, kind, name in BY_TABLE:
+            for item in fragment.get(key) or []:
+                # the tables whose bindings the merge reports coverage of: a report binds none
+                if kind == "mapping" and item["table"] not in self.result.tables:
+                    self.result.tables.append(item["table"])
+                self._add(file, kind, name, item, f"{kind}/{group}")
         self.result.notes += [(group, note) for note in fragment.get("notes") or []]
 
     def _attributes(self, file: str, concept_id: str, attributes: list) -> None:
@@ -167,7 +172,7 @@ class _Target(NamedTuple):
 def _key(kind: str, item: dict):
     if kind == "terms":
         return (item.get("term"), item.get("refers_to"))
-    if kind == "mapping":
+    if kind in ("mapping", "reports"):
         return str(item.get("table")).lower()
     return item.get("id")
 
@@ -175,7 +180,7 @@ def _key(kind: str, item: dict):
 def _label(kind: str, item: dict) -> str:
     if kind == "terms":
         return f"{item['term']} -> {item['refers_to']}"
-    if kind == "mapping":
+    if kind in ("mapping", "reports"):
         return item["table"]
     return item["id"]
 

@@ -65,6 +65,7 @@ def build_packets(
     patched: Mapping | None = None,
     name_convention: Mapping | None = None,
     table_profiles: Mapping[str, dict] | None = None,
+    unit_evidence: dict[str, list] | None = None,
 ) -> list[dict]:
     """One packet per table the corpus writes (or per ``only`` table), sorted by name.
 
@@ -86,7 +87,9 @@ def build_packets(
 
     ``table_profiles`` (``db.table -> table-profile/1``) puts a table's measured
     conclusions under ``profile`` (:mod:`.packet_profile`); a table it does not name keeps
-    the packet it always had.
+    the packet it always had. ``unit_evidence``, a dict the caller gives, is filled with each
+    profiled table's candidate units (:mod:`.unit_evidence`): they go into the side file, never
+    into the packet or its digest.
     """
     documents = list(documents)
     tasks = list(tasks)  # read twice: the task index, then the unparsed-writer search
@@ -109,6 +112,7 @@ def build_packets(
     corpus.session_unresolved = _session_reads(producers, unresolved_session_reads)
     corpus.name_convention = name_convention
     corpus.table_profiles = table_profiles or {}
+    corpus.unit_evidence = unit_evidence if unit_evidence is not None else {}
     reading = _reading_statements(_profiles(readers, documents, cards, metadata)[0], set(sources))
     _check_sources(sources, corpus, tasks, reading)
     selected = _selected({**produced, **{table: [] for table in sources}}, only)
@@ -422,6 +426,10 @@ class _Corpus:
         self.session_unresolved: dict[str, dict[str, dict[str, list[str]]]] = {}
         # WP11: the caller's table-name convention, or None (set by `build_packets`).
         self.name_convention: Optional[Mapping] = None
+        # `db.table -> table-profile/1`, and the unit evidence built from them (set by
+        # `build_packets`).
+        self.table_profiles: Mapping[str, dict] = {}
+        self.unit_evidence: dict[str, list] = {}
         self.confirmed = confirmed
         self._metadata = metadata
         self._looked_up: dict[str, Optional[dict]] = {}
@@ -469,6 +477,15 @@ class _Corpus:
             and isinstance(lineage.get("statement_index"), int)
         ]
         return sorted(writes, key=lambda item: item["statement_index"])
+
+    def scripts_of(self, statements: list[tuple[str, dict]]) -> list[tuple[list[dict], dict]]:
+        """``(every lineage statement of the task, the one named)`` of each statement given."""
+        found = []
+        for task, statement in statements:
+            lineage = self._statements.get((task, statement.get("statement_id")))
+            if lineage is not None:
+                found.append(([s for (owner, _), s in self._statements.items() if owner == task], lineage))
+        return found
 
     def task_reads(self, task: str) -> set[str] | None:
         """What ``task`` reads over all its statements; ``None`` for a task not parsed."""
@@ -601,11 +618,17 @@ def _role_in_task(entries: list[dict]):
     return (ranked or roles or [None])[0]
 
 
-def _profile_conclusions(table: str, corpus: _Corpus) -> dict:
+def _with_profile(packet: dict, statements: list[tuple[str, dict]], corpus: _Corpus) -> dict:
+    """``packet`` with its table's measured conclusions, when a profile names the table."""
     from .packet_profile import conclusions
+    from .unit_evidence import unit_evidence
 
-    profile = (getattr(corpus, "table_profiles", None) or {}).get(table)
-    return {"profile": conclusions(profile)} if profile else {}
+    profile = corpus.table_profiles.get(packet["table"])
+    if not profile:
+        return packet
+    corpus.unit_evidence[packet["table"]] = scrub(
+        unit_evidence(packet, corpus.scripts_of(statements), corpus.table_profiles))
+    return {**packet, "profile": scrub(conclusions(profile))}
 
 
 def _packet(table: str, statements: list[tuple[str, dict]], corpus: _Corpus,
@@ -646,7 +669,7 @@ def _packet(table: str, statements: list[tuple[str, dict]], corpus: _Corpus,
         "inputs": inputs,
         "lineage": lineage,
         **({"readers": extra["readers"]} if extra else {}),
-        **_profile_conclusions(table, corpus),
     })
+    packet = _with_profile(packet, statements, corpus)
     packet["packet_digest"] = packet_digest(packet)
     return packet

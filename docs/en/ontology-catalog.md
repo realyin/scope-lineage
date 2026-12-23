@@ -43,6 +43,7 @@ catalog/
   metrics.yaml          # metrics: [...]
   terms.yaml            # terms: [...]
   mapping/*.yaml        # representations: [...]   one file per domain is usual
+  reports/*.yaml        # reports: [...]   summary tables mixing members, totals and special rows
   observations.json     # observations: [...]   written by `catalog probes record` only
 ```
 
@@ -554,6 +555,54 @@ derived `rel:<event slug>.<role_name>`. It accepts only a relation with one end 
 concept (for a role view, or its player) and the other the concept `ref` identifies (or a role
 that concept plays); a self-referencing column accepts only a relation from its concept to itself.
 
+### Report
+
+Some summary tables hold, in one column, the members of a level, their totals, and special rows that count a member
+again. Such rows are not instances of one thing, a representation cannot say so, and a plain sum counts twice. The files
+under `reports/` register, by table: which rows may be added up, what the other rows repeat, which columns must be
+pinned first, and which metric each measure column holds. What is registered is the rows that may be added, not the
+totals: leaving out only the totals still adds a special row to the member it repeats.
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `table` | yes | `db.table`; registered once; it may have a representation too, or none |
+| `name`, `definition` | no | what the report is called and what it is |
+| `time` | yes | `{column, kind}`; `kind`: `snapshot` (each period a whole report, never added across periods) / `incremental` (that period's own figures) / `unknown` (`column` may be left out) |
+| `refresh`, `table_status`, `replaced_by` | `table_status` only | as on a representation |
+| `views` | yes | one entry for each way the table is laid out; with a single one, write it without `fix` |
+| `views[].fix` | no | the columns to pin (or group by) before reading this view, with their values; every view fixes the same columns to different values |
+| `views[].dimensions` | no | `[{column, concept?, ref?, relation?, level?, notes?}]`: the concept of the column, which attribute or identifier of it, the relation it belongs by, the level |
+| `views[].additive_rows` | no | `[{name, column, values?, rest?, definition?, constraints?}]`: the rows of one group may be added up; `rest: true` puts every row the view does not name in the group (members that come and go) |
+| `views[].other_rows` | no | `[{column, values, covers?, overlaps?, definition?, constraints?}]`: `covers` names the group it totals, `overlaps` the rows it repeats; `null` in `values` is the row where the column is NULL (a ROLLUP total) |
+| `measures` | yes | `[{column, metric or unmapped, slice?, unit?, derivation?}]`: the metric the column holds, or why no metric is |
+
+A filter that holds for a few rows only goes in those rows' `definition` / `constraints`, not in the metric. A `slice` is
+only ever a part of the metric (a shorter `period`, fewer `members: [{of, values}]`); another formula, filter or factor is
+another metric.
+
+```yaml
+reports:
+  - table: demo_ads.ads_lending_weekly
+    time: {column: week_dt, kind: snapshot}
+    table_status: active
+    views:
+      - fix: {data_type: org}
+        dimensions:
+          - {column: org_name, level: 1}
+        additive_rows:
+          - {name: organisations, column: org_name, rest: true}
+        other_rows:
+          - {column: org_name, values: [Total], covers: organisations}
+          - {column: org_name, values: [North (shared)], overlaps: [North, South]}
+    measures:
+      - {column: q1_principal, metric: metric:principal_outstanding, slice: {period: Q1 of this year}, unit: CNY}
+      - {column: q1_rate, unmapped: a ratio the catalog defines no metric for}
+```
+
+Readers: `check-sql` checks the rows added up (below); `context` lists, under a metric, the report columns that already
+hold it, and under a table the condition of the rows that add up. Pages, search and the data probes do not read it yet,
+so a summary table that has a representation keeps it for now.
+
 ## Validation
 
 ```bash
@@ -598,6 +647,7 @@ directory, no manifest, YAML without PyYAML).
 | `relation_endpoint` | a relation's `from` / `to` is not a concept |
 | `constraint_on` | `on` is not a concept, attribute, relation or identifier |
 | `metric_on` / `metric_measure` / `metric_dimension` / `metric_constraint` | a metric's `on` is not a concept, its `measure` not an attribute, a dimension neither an attribute nor a concept linked to `on`, a `constraints` entry not a constraint; an attribute used as `measure` or dimension belongs to neither `on` nor a concept linked to it (a linked role with its player) |
+| `duplicate_report` / `report_reference` / `report_measure` / `report_views` / `report_rows` | a table is registered twice; a metric, concept, relation, attribute or constraint does not exist, or `ref` does not belong to the concept; a measure column is listed twice; the `views` fix different columns, or the same values; a value is both additive and in `other_rows`, `covers` names no group, `overlaps` no row of the view |
 | `term_refers_to` | `refers_to` does not exist |
 | `representation_concept` | the representation's `concept` is not a concept |
 | `representation_grain` | a grain identifier is not an identifier |
@@ -631,6 +681,7 @@ identifier (the demo's installment loan lists `id:loan_no`).
 | `binding_key_without_key_column` | a binding's `holds` has `key`, and none of its code sets has a `lookup` with a `key_column` or `values` carrying a `key` -- the catalog cannot translate that key |
 | `binding_lang_unknown` | a binding's `lang` is not the language of any meaning column of its code sets' `lookup`s (code sets listing their values are not checked) |
 | `unmapped_binding` | a column is bound `to: unmapped` |
+| `report_column_unbound` | a report names a column the table's representation does not bind: probably misspelt, and a misspelt row column switches the row check off |
 | `grain_identifier_unbound` | a representation's grain names an identifier that no column of the table binds (`identifier` or `foreign_identifier`); whose identifier it is is not checked, a summary table's grain may be another concept's |
 | `self_reference_relation_unnamed` | a self-referencing column names no `relation` while its concept has two or more self relations — which one it realises cannot be told, so it is attributed to each |
 | `relation_cardinality_reversed` | a relation's cardinality (association or composition, not a self relation) is exactly the reverse of the foreign identifiers that carry it: A's tables bind B's identifier and B's bind none of A's, so each A has one B, yet A's end says `1` / `0..1` and B's `0..*` / `1..*`. Bindings that name the relation with `relation` decide alone. A foreign identifier held only on the "one" side (a wide table's "latest such-and-such") warns too; read the definition |
@@ -766,6 +817,8 @@ is a scope-lineage bug, not a fault in the catalog:
   `counts.metrics` sit beside the constraints; a constraint's `rules` and `predicate`, an
   attribute's `additivity` and a binding's `time_role` are carried as written. All are
   additions: `doc_format` stays `ontology-json/3`;
+- a top-level `reports` list (sorted by table; row values as text, `null` kept; the three lists of each view always
+  present) and `counts.reports` appear only when the catalog registers a report;
 - a binding's `code_sets_by`, `holds` and `lang` follow its `code_sets`, as written;
   `code_sets_by: lookup` and `holds: [code]` are not written out (they are what an absent key
   means), so a catalog without them builds byte-for-byte as before;
@@ -907,8 +960,8 @@ table) and files two more things beside the catalog; without the flag nothing ch
 | --- | --- | --- |
 | `representations["db.table"]` | `key_uniqueness` | the measurement of the grain key -- the columns bound to `grain.identifiers` plus `grain.extra`, matched to a grain test of exactly that column set: `status` (`unique`, `duplicates`, `keys_null`, `untested`), `duplicate_groups`, `as_of`, `partitions`, and `covers`: `whole_table` for an unpartitioned table, or a partitioned one the catalog declares a `snapshot` (then `premise: snapshot`), `partition_only` otherwise |
 | `representations["db.table"]` | `platform`, `platform_downstream` | the levels the platform states for the table (`sensitive_level`, `data_level`), and the tables its downstream SQL writes with task counts; `catalog context` names the sensitivity level in the table's fetch pack |
-| `relations["rel:..."]` | `platform_joins` | the platform's joins on a key pair whose two columns are bound to one identifier of either end, counted once per task and key pair: `tasks`, `by_pair[]` (`from_column`, `to_column`, `tasks`, `join_types`), `unresolved_tasks`. A self relation counts only joins on a `self_reference` column realising it |
-| `relations["rel:..."]` | `basis` | each facet's strongest support: `link` (`owner` > `platform_sql` > `corpus_sql` > `carried` > `inferred`), `cardinality` (`owner` > `measured`: a platform join meets one end on its grain key, measured unique over the whole table > `carried` > `inferred`), `meaning` (`owner` or `inferred`: no SQL proves a verb) |
+| `relations["rel:..."]` | `platform_joins` | the platform's joins on a key pair whose two columns are bound to one identifier of either end, counted once per task and key pair: `tasks`, `by_pair[]` (`from_column`, `to_column`, `tasks`, `join_types`), `unresolved_tasks`. A pair whose keys the platform counted on both sides also has `cardinality_check`: `from_unique`, `to_unique`, each end's `covers` (`whole_table` only for an unpartitioned end read whole, else `partition_only`), `partitions` and `as_of`; a check still on several columns once partition columns are dropped is left out (a set unique together says nothing of one column). A self relation counts only joins on a `self_reference` column realising it |
+| `relations["rel:..."]` | `basis` | each facet's strongest support: `link` (`owner` > `platform_sql` > `corpus_sql` > `carried` > `inferred`), `cardinality` (`owner` > `measured`: a platform join meets one end on its grain key, measured unique over the whole table, or a `cardinality_check` read an end whole and found it unique; a check of one partition raises nothing > `carried` > `inferred`), `meaning` (`owner` or `inferred`: no SQL proves a verb) |
 | `relation_pairs_unassigned` | -- | platform joins between two concepts with several relations that no binding's `relation` tells apart; attributed to none |
 | `bindings["db.table.column"]` | `nulls` | the NULL and empty-string rows the platform measured, for any bound column |
 | `bindings["db.table.column"]` | `measured` | for a column with codes (its code sets, or a `code_map`): each measured value with `rows`, `share` and whether a code set lists it (`listed`); `unlisted_values`; `complete` (every value was seen) and the same `covers` / `premise` as `key_uniqueness`; `not_seen` -- listed values no row holds, `scope: none` only when complete over the whole table, else `none_in_partition`; `multi_code` when values split on a character that is no letter or digit into pieces that are codes (`unknown_pieces` the rest) |
@@ -919,7 +972,9 @@ The concept page adds 「依据：连接 …；基数 …；含义 …」 to eac
 (error: a platform join meets an end on its grain key, measured unique over the whole table,
 and that end reads `0..*` / `1..*`; it replaces `relation_cardinality_reversed` on the same
 relation), `relation_cardinality_measured_weak` (warning: the key measured with duplicates and
-the end reads `1` / `0..1` -- zippers, versions or sources do that too) and `grain_not_measured`
+the end reads `1` / `0..1` -- zippers, versions or sources do that too; also a
+`cardinality_check` that does not fit the declared cardinality, with its partition in the
+message) and `grain_not_measured`
 (one warning listing the tables whose grain no test matches), and `code_value_form_mismatch`
 (error: every value of a column with codes was seen over the whole table, none is a listed
 code, and none is written in the same kinds of characters as one -- the column stores another
@@ -1516,6 +1571,9 @@ nothing or says `info`:
 | `join_not_recorded` | warning | judged once per JOIN between two reads (JOIN ON, or WHERE across two aliases): none of its equality pairs binds the same identifier (`identifier` / `foreign_identifier`) or appears in a JOIN the corpus evidence recorded; one finding lists every pair asked and the pairs the catalog records between the two tables | at least one pair is recorded (the others, such as a date or an environment, only narrow the join); a pair has a side that reaches no single physical column, or that the catalog does not bind |
 | `missing_partition_filter` | warning | a read of a `snapshot` table with a `time_role: partition` column (each partition a full copy), or a zipper's `valid_from` / `valid_to` columns, has no WHERE or JOIN ON predicate on any column of that group anywhere in the statement that reaches this read | any column of the group is used in a predicate that reaches the read (through a CTE too); the table has no such time role; the partition of an `incremental` table (the write batch: a period is read across partitions), of a zipper, or of a table whose `time` is `unknown` |
 | `fan_out_unaggregated` | warning | a SUM or COUNT (not DISTINCT, not windowed) over columns of one directly read table A, while a table B read directly in the same SELECT and joined to A has a recorded grain that the join columns plus B's predicate-pinned columns do not cover; only B decides, A's own grain does not matter | B's grain is covered by the join columns and pinned columns (a zipper's window pins its start) or by the GROUP BY; B is reduced in a subquery first; a SEMI / ANTI join; `COUNT(*)`; B has no recorded grain |
+| `report_view_not_fixed` | warning | a SUM, COUNT or AVG over a column of a table registered as a report that has several layouts (`fix`), and the query pins none | the column is pinned to one value, or grouped by |
+| `report_rows_overlap` | warning | the same aggregates add up rows that are not all in one `additive_rows` group; lists those rows and a condition that works | the rows selected are in one group, or a single row; grouped by the row column; DISTINCT, windows, MAX / MIN |
+| `report_rows_unchecked` | info | one of the two above would be reported, but the column also has a condition or grouping that cannot be read (a function, a subquery, a join to another table) | -- |
 | `code_value_unknown` | warning | a column whose binding or attribute lists code values is compared with `=` or `IN` to a literal not among them; lists the values | the value is listed (`1` matches `'1'`); the code set's values live in a lookup table; the column stores meanings or keys (`holds`) |
 | `partition_value_format` | warning | a partition column (`time_role: partition`) compared with a date literal whose shape (`yyyyMMdd` or `yyyy-MM-dd`) differs from the column's shape in the table semantics: the one shape every literal compared with that column there shares, or, with no such literal, the one date pattern the column's own entry writes | no `--semantics`; no shape or several shapes found; the literal is not a date |
 | `pending_definition` | info | the query holds a `待确认` placeholder (below); written right after `<column> <op>` or `<column> IN (`, it carries the physical table and column that column reaches | the comment does not start with `待确认` and a colon; the marker is inside a string |
@@ -1787,6 +1845,7 @@ keeps its form (`.yaml` / `.yml` / `.json`), and a new one takes the form of the
 | `metrics` | metrics, shaped like the `metrics` file's items | `metrics.*` |
 | `terms` | terms, shaped like the `terms` file's items | `terms.*` |
 | `representations` | representations and bindings, shaped like the `mapping/` files' items | `mapping/<group>.*` |
+| `reports` | reports, shaped like the `reports/` files' items | `reports/<group>.*` |
 | `notes` | questions or conflicts for the owner, as a list of text | printed in the merge report only |
 
 The example
@@ -2002,7 +2061,8 @@ columns dropped, sorted by what `--catalog` already says -- `direct` (both colum
 identifier of either end, no relation yet), `self` (one concept joined to itself through a
 self-referencing column no self relation reads), `via` (a third concept's identifier: a path,
 not a relation), `gap` (no pair bound to one identifier) and `unmapped` (a table not yet
-represented); joins to tables outside the run and the catalog (`missing_tables`); key pairs
+represented); a pair whose keys the platform counted has `key_check` (`unique`, `covers` and
+`partition` a side; `partition_only` is an observation of that partition); joins to tables outside the run and the catalog (`missing_tables`); key pairs
 spelled differently on the two sides, with the values' shape (`identifier_alignment`);
 columns whose every value was seen and no code set covers (`codeable_columns`); measured
 values a bound code set does not list (`unlisted_values`); cells that may hold several codes

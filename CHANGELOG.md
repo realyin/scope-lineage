@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+- **New (catalog): `reports/` registers summary tables whose rows may not all be added up.** A report names the rows
+  that add up (`additive_rows`, with `rest` for members that come and go), what the other rows repeat, the columns to pin
+  first (`fix`), and the metric each measure column holds. Optional: a catalog without one builds byte-for-byte as before.
+- **New (`catalog check-sql`): `report_view_not_fixed`, `report_rows_overlap` (warnings) and `report_rows_unchecked`
+  (info)** for a SUM, COUNT or AVG over a registered report. `catalog context` lists under a metric the report columns
+  that hold it, and under a table the condition of the rows that add up. Pages and search do not read reports yet.
+- **New (ontology skill): `table_detail_to_profile.py` keeps more of a platform's table details.** `table-profile/1`
+  gains optional quantiles and mean, frequent values of low-cardinality columns, and the join cardinality the platform
+  counted, apart from the joins it could not check. The exporter's guessed units and code meanings are kept under
+  `candidates`, with source, confidence and evidence. Older profiles stay valid.
+- **New (table semantics): packet section 7 shows these facts with their partition and marks the guesses 「候选」.** A new
+  7.7 (`unit_evidence` in `profile.json`) compares what speaks of each numeric column's unit: comments, the constants
+  the SQL converts by, the exporter's guess and the size of the values. The result is suggested, conflict or candidate,
+  never confirmed, and sizes alone never name a unit. Check 15 warns on a `unit` the evidence disputes. packet.json and
+  `packet_digest` do not change, so no document turns `packet_stale`. Writing prompt @20, review prompt @16.
+- **New (catalog): counted joins as evidence for relations.** With `--table-profiles`, `catalog build` files
+  `cardinality_check` on a `platform_joins` pair and `catalog digest` files `key_check`, each with the partition read.
+  Only a side read whole raises a relation's cardinality basis to `measured`; a check that does not fit the declared
+  cardinality is a `relation_cardinality_measured_weak` warning.
+
 ## 0.33.0
 - **Upgrading: re-parse Hive scripts.** Lineage of scripts that use `USE db`, `SET var = value`, Hive control
   statements, a scheduler expression in a table name or the two-argument `last_value` / `first_value` changes: table
