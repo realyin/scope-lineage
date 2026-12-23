@@ -45,6 +45,7 @@ $RUN/
   evaluation/                facts.md、statements.json/md、tables.md、verdicts/、missed/、model/、disputes.md、REPORT.md（S11b，可选）
   catalog_touched.txt        旧目录里提到本轮表的条目（S10a 走 C 时）
   confirmations/<日期>.json   owner 的回答（S12）
+  confirmed/<表>.md          「已确认」句子的核对结果（S12，T10；confirmed_check.py --pending 读它的开头）
   RESULT.md                  交付报告（S13）
   RUN_MAP.md                 运行目录地图（S13，scripts/run_map.py 生成；这一节的说明就是它的那张表）
   inputs.json  inputs/  tasks/   分批加表的运行才有（build_run.sh 写；附录 E）：用了哪些输入与运行身份、输入的拷贝、任务的拷贝

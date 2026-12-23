@@ -53,7 +53,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import change_ledger  # noqa: E402
+import change_ledger
+import confirmed_check
 
 STEPS = [
     ("S0", "环境、版本与运行目录"),
@@ -435,6 +436,20 @@ def _evaluation_hint(state: str | None) -> list[str]:
             '  python3 "$SKILL/scripts/eval_report.py" report "$RUN"', ""]
 
 
+def _confirmed_hint(run: Path, current: str) -> list[str]:
+    """Tables whose 已确认 sentences wait for S12's check, once writing is over. It never changes the current step."""
+    if current == REFRESH or ORDER.get(current, len(STEPS)) < ORDER["S9"]:
+        return []
+    try:
+        todo, _ = confirmed_check.pending(run)
+    except (OSError, ValueError, AttributeError):
+        return []     # an unreadable document or answer file is S9's or S12's own error
+    if not todo:
+        return []
+    return [f"带「已确认」的句子还要核对或收窄（不改变当前步；照 {STEP_FILES}/S12.md「T4 之后核对」一段做，"
+            "做完重跑 S9 的校验和渲染）：", *(f"  {line}" for line in todo), ""]
+
+
 def _mark_fix(run: Path, current: str) -> list[str]:
     """A run built by build_run.sh (appendix E: it has inputs.json) records, before S9, the run each table's document
     was written and reviewed in (doc_runs.py mark). Tables not recorded against this run are listed; the next batch
@@ -500,6 +515,7 @@ def main(argv: list[str]) -> int:
     out.append("")
     out.extend(_probes_hint(probes))
     out.extend(_evaluation_hint(evaluation))
+    out.extend(_confirmed_hint(run, current))
     if current == "完成":
         out.append("当前：完成")
         out.append(f"原因：{reason}")
