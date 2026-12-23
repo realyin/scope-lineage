@@ -1077,3 +1077,48 @@ def test_evidence_on_a_table_the_catalog_does_not_hold_is_not_judged(tmp_path):
     # a catalog built from part of the tables keeps the metrics written for all of them
     result = _check(_save(tmp_path, _metric_over_amount("demo_dwd.other_det.amount")))
     assert _lines(result, "metric_evidence_unbound") == [], result.stdout
+
+
+# --------------------------------------------------- several copies in one partition
+
+
+def _copies_run(tmp_path: Path, said: dict | None, held: dict | None, changes: str = "") -> list[str]:
+    ontology = _complete()
+    representation = next(r for r in ontology["representations"] if r["table"] == "demo_dwd.task_det")
+    if held:
+        representation["inner_snapshot"] = held
+    entry = {"table": "demo_dwd.task_det", **({"inner_snapshot": said} if said else {})}
+    unmapped = {"table": "demo_dwd.not_in_catalog", "inner_snapshot": {"column": "wk", "copies": "many"}}
+    digest = tmp_path / "digest.json"
+    digest.write_text(json.dumps({"doc_format": "catalog-digest/1", "tables": [entry, unmapped]}), encoding="utf-8")
+    notes = tmp_path / "catalog_changes.md"
+    notes.write_text(changes, encoding="utf-8")
+    result = _check_with(_save(tmp_path, ontology), "--digest", str(digest), "--changes", str(notes))
+    return _lines(result, "inner_snapshot_not_carried")
+
+
+@pytest.mark.parametrize("held", [
+    None, {"column": "other_date", "copies": "many"}, {"column": "week_date", "copies": "one"}])
+def test_copies_the_digest_names_are_in_the_catalog(tmp_path, held):
+    [line] = _copies_run(tmp_path, {"column": "week_date", "copies": "many"}, held)
+    assert "demo_dwd.task_det" in line and "week_date" in line and "many" in line
+
+
+def test_a_single_copy_drafted_as_many_is_reported(tmp_path):
+    [line] = _copies_run(tmp_path, {"column": "week_date", "copies": "one"}, {"column": "week_date", "copies": "many"})
+    assert "copies one" in line
+
+
+@pytest.mark.parametrize("said, held", [
+    (None, None),
+    (None, {"column": "week_date", "copies": "many"}),
+    ({"column": "Week_Date", "copies": "many"}, {"column": "week_date", "copies": "many"}),
+    ({"column": "week_date", "copies": "one"}, None),
+])
+def test_copies_carried_or_never_said_are_not_reported(tmp_path, said, held):
+    assert _copies_run(tmp_path, said, held) == []
+
+
+def test_a_snapshot_skip_line_clears_copies_left_out(tmp_path):
+    changes = "- `demo_dwd.task_det` snapshot skip: owner 说只有一份\n"
+    assert _copies_run(tmp_path, {"column": "week_date", "copies": "many"}, None, changes) == []

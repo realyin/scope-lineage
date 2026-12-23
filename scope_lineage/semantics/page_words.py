@@ -43,6 +43,12 @@ TIME_TEXT = {
     "zipper": "**拉链**表，一行是一个有效期窗口",
     "unknown": "时间语义未写明",
 }
+# Several copies of the records inside one partition, told apart by a plain column.
+INNER_SNAPSHOT_TEXT = {
+    "many": "一个分区里有多份快照，用 {column} 区分。",
+    "unknown": "一个分区里可能有多份快照（用 {column} 区分，未确认）：加总前先查一个分区里它有几个取值。",
+    "one": "一个分区里只有一份快照，不用再限定 {column}。",
+}
 GRAIN_SOURCE_TEXT = {"declared": "声明", "inferred": "推断", "proven": "已证明", "observed": "观测"}
 UNIQUE_TEXT = {"yes": "全表唯一", "no": "**不能保证唯一**", "unknown": "是否唯一未知"}
 # An observed grain speaks of the partitions a query read, never of the whole table.

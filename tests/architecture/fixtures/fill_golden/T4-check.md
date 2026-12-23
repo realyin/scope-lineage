@@ -36,6 +36,8 @@
   回答只用于它说的那个对象；不再就它提问。
 - 不从确认推出材料里没有的事实（「按 (a, b) 唯一」≠「同一 a 有多个 b」）。确认与 SQL 有张力时两说并列（「已确认 X；SQL 显示 Y」），
   不删有 SQL 依据的句子；「放大」的条件句照原样保留。
+- 回答说清了一个分区里有几份快照时，`summary.refresh.inner_snapshot` 的 `copies` 跟着改成 `many` 或 `one`，`how_to_read` 改齐；
+  回答说这一列不是快照列的，删掉这个键。回答没有说到的照旧写 `unknown`。
 - 以「观测：」开头的行是平台查询的结果，不是 owner 的话，也不是定义：照写作提示词「观测事实」一节写（带查询、分区、执行日期；
   不写裸「唯一」、不写 `proven`；关联句用那一节给的句式，一句一条关联），对应条目的 `sources` 不因它加 `confirmed`；
   只在观测里出现的值不当码值，要列就写 `unconfirmed: true` 并提问。`grain_source: observed`、`row.observed`、`observed_values`、
@@ -45,7 +47,7 @@
 **核对模式**：上一次修订被打断，文档可能已改了一部分。先对审读的每条高、中发现逐条看当前文档：已改对的不再改，只改没改的；
 `generator.prompt` 末尾已经有 `+review` 的不再追加。
 owner 刚确认了行粒度、列含义或码值时（或刚回写了观测），这些槽位已由工具写好，审读的发现多半已改过：这一轮只按上一节改正文，而且只改这些地方——
-`summary.row` 的 `text` / `note` / `watch`、`summary.watch`、`questions`、`what` / `good_for` / `not_for` / `how_to_read` 里说粒度的句子、
+`summary.row` 的 `text` / `note` / `watch`、`summary.watch`、`questions`、`what` / `good_for` / `not_for` / `how_to_read` 里说粒度的句子、`summary.refresh.inner_snapshot`、
 相关列的 `watch`，以及 `rules[].text` / `rules[].watch` 里说这条关联会不会放大行数的句子（可以改，不是非改不可）。不改列的 `meaning`、`code_values`、`rules[].sql`。
 
 **写入**：Write / Edit 被拦截时，先把整份文档写到 `/SCRATCH/demo_x.t/demo_x.t.json`，确认里面 `table` 是 `demo_x.t`，再 `cp` 回

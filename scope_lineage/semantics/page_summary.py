@@ -11,6 +11,7 @@ from ..render.catalog_concept_page import table_head, table_row
 from .observed import observed_input_text, observed_row_text
 from .page_words import (
     GRAIN_SOURCE_TEXT,
+    INNER_SNAPSHOT_TEXT,
     NONE,
     OBSERVED_UNIQUE_TEXT,
     ROLE_TEXT,
@@ -68,8 +69,12 @@ def _row_text(row: dict) -> str:
 def _refresh_text(refresh: dict) -> str:
     return (
         f"{cycle_word(refresh['cycle'])}跑一次，{TIME_TEXT[refresh['time']]}。"
-        f"{sentence(refresh['how_to_read'])}"
+        f"{sentence(refresh['how_to_read'])}{_copies_text(refresh.get('inner_snapshot'))}"
     )
+
+
+def _copies_text(said: dict | None) -> str:
+    return INNER_SNAPSHOT_TEXT[said["copies"]].format(column=code(said["column"])) if said else ""
 
 
 def _scope(items: list[dict], marks: PageMarks) -> list[str]:

@@ -8,12 +8,16 @@ partitions are to be read.
 
 from __future__ import annotations
 
+import re
+
 from .checks import MAX_QUESTIONS, _plain, result
 from .checks_observed import check_observed_inputs
 from .names import bare_table
 from .packet_facts import DATE_WINDOW
 from .packet_notes import RANK_FIRST, VALUES
 from .sql_forms import fragment_forms, qualifiers, quote_pieces, task_sql
+
+INNER_SNAPSHOT = "summary.refresh.inner_snapshot"
 
 # 5 ------------------------------------------------------------------ rules
 
@@ -205,6 +209,8 @@ def _sourced_items(document: dict):
     summary = document["summary"]
     yield "summary.row", summary["row"]
     yield "summary.refresh", summary["refresh"]
+    if summary["refresh"].get("inner_snapshot"):
+        yield INNER_SNAPSHOT, summary["refresh"]["inner_snapshot"]
     for key in ("scope", "upstream"):
         for index, item in enumerate(summary[key]):
             yield f"summary.{key}[{index}]", item
@@ -277,3 +283,45 @@ def check_time(document: dict, packet: dict) -> list[dict]:
             "整表按批次重算、只是用日期截取历史或取本期的，仍是 snapshot，"
             "不要只为消除这条提示改成 incremental"))]
     return [result("time", "pass", at)]
+
+
+def check_inner_snapshot(document: dict, packet: dict) -> list[dict]:
+    """The column said to tell apart several copies inside one partition; nothing without one.
+
+    It is a column of the table other than its partitions (a failure). Warnings: the metadata
+    marks no partition (it may only have left the mark out); ``many`` and ``how_to_read`` does
+    not name the column; ``unknown`` and no open question asks about it.
+    """
+    summary = document["summary"]
+    said = summary["refresh"].get("inner_snapshot")
+    if not said:
+        return []
+    name, columns = said["column"], packet["target"]["columns"]
+    partitions = {column["name"].casefold() for column in columns if column.get("partition")}
+
+    def problem(status: str, message: str) -> list[dict]:
+        return [result("time", status, INNER_SNAPSHOT, message)]
+
+    if name.casefold() not in {column["name"].casefold() for column in columns}:
+        return problem("fail", f"目标表没有列 {name}；column 写区分各份快照的那一列")
+    if name.casefold() in partitions:
+        return problem("fail", (f"{name} 是物理分区列；inner_snapshot 说的是同一个分区里又叠了几份，"
+                                "column 写分区里区分各份的普通列，没有就删掉 inner_snapshot"))
+    if not partitions and packet["target"].get("metadata_source") == "schema":
+        return problem("warn", ("元数据没有标出这张表的分区列；确认它有没有物理分区："
+                                "没有分区就删掉 inner_snapshot，元数据漏标的保留"))
+    if said["copies"] == "many" and not _names(summary["refresh"]["how_to_read"], name):
+        return problem("warn", (f"写了一个分区里有多份快照，how_to_read 却没提 {name}；"
+                                f"写明加总前先限定 {name} 的一个值，或按它分组"))
+    if said["copies"] == "unknown" and not any(
+        _names(question["text"], name) or name.casefold() in {str(a).casefold() for a in question.get("about") or []}
+        for question in summary["questions"] if question["status"] == "open"
+    ):
+        return problem("warn", (f"copies 写了 unknown，却没有 open 的问题问到 {name}：问题已经回答的，按回答改 copies；没问过的，"
+                                f"加一个问题：一个分区里 {name} 有几个取值，同一条记录（写明按哪几列认定）会不会在不同取值下重复"))
+    return [result("time", "pass", INNER_SNAPSHOT)]
+
+
+def _names(text: str, column: str) -> bool:
+    """Whether a sentence names the column, not merely a longer name holding it."""
+    return re.search(rf"(?<![A-Za-z0-9_]){re.escape(column)}(?![A-Za-z0-9_])", text, re.IGNORECASE) is not None
