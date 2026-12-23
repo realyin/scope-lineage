@@ -334,7 +334,7 @@ def _observed_lines(state: TableConfirmed, grain: list[str] | None) -> list[str]
         if value["unique"] == "yes":
             effect = "按这几列关联它时在该分区内不放大，别的分区没观测"
         else:
-            effect = "按这几列关联它时会放大行数"
+            effect = "直接按这几列关联它会放大行数；SQL 关联前已按这几列去重的不受影响"
         lines.append(f"- 观测：输入表 {value['table']} {_where(value)}"
                      f"{_counted(value, value['columns'])}；{effect}{_noted(fact)}")
     return lines

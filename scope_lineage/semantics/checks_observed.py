@@ -26,6 +26,9 @@ from ..render.semantic_text import PASS_THROUGH_TEXT_PREFIXES
 from .names import bare_column, bare_table
 from .observed import IDENTIFIER_CATEGORIES, input_key, observation_text
 
+# What a query saw of a date or an amount is a sample, never a code list to ask for.
+SAMPLED_CATEGORIES = frozenset({"time", "measure"})
+
 GIVE_BACK = ("观测由 semantic confirm 照确认文件写，写作者不写也不改：先重放确认（semantic confirm），"
              "还对不上就拿回确认文件改")
 UNCHECKED = "没有给确认文件，无法核对观测来源；用 --confirmations 指向运行目录的 confirmations/"
@@ -91,7 +94,8 @@ def seen_value(observation: dict | None, value: str) -> bool:
 
 def check_observed_values(ci: int, column: dict, packet: dict, confirmed) -> list[dict]:
     """Check 3 on one column's observation: the slot is the confirmation's; an identifier
-    column carries no values; observed values off the code list warn once. A code value
+    column carries no values; observed values off the code list warn once -- a date or an
+    amount without a code list has none to be off. A code value
     the observation asked about and did not see is not reported (D16 3.1): a few
     partitions cannot tell a code is gone, no writer could clear the warning, and the page
     shows 「没有出现 …」 beside the code list."""
@@ -115,6 +119,8 @@ def check_observed_values(ci: int, column: dict, packet: dict, confirmed) -> lis
     codes = column.get("code_values") or []
     listed = {str(code["value"]) for code in codes}
     items = comparable.get("values") or []
+    if not codes and column.get("category") in SAMPLED_CATEGORIES:
+        return results
     if items and not codes:
         results.append(_result("code_values", "warn", f"columns[{ci}].code_values", (
             f"列 {name} 有观测取值、没有码值表（{where}）：观测到的值不是码值；它是码值列就问含义，"

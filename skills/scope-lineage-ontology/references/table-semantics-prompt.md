@@ -1,4 +1,4 @@
-# 表语义提示词（table-semantics-prompt@24）
+# 表语义提示词（table-semantics-prompt@25）
 
 用法：Agent 为每张目标表把这份提示词连同它的材料包 `<packets>/<db.table>/packet.md` 交给模型，
 模型输出一份 `table-semantics/1` JSON（格式见 `docs/zh-CN/table-semantics.md`，Schema 见
@@ -117,7 +117,8 @@ SQL 显示取的是员工 id）时，按实际写，加一条 `conflict` 的 `wa
   一句只说一条关联（写 pN；有 pN 就不必写表名），不用「都」「所有」「均」「全部」；分区照清单写出取值（`dt=20261119` 或范围的起止，
   不分区的写「全表」）；每个写「不放大」的分句都带「该分区」（或分区取值、「全表」），不写「别的分区同样不放大」，
   也不写「已证明」「保证」「一定」「必然」。观测不是证明：原来列「未证明唯一」的风险清单里仍保留这个 pN，与观测句不算矛盾。同一张表按两组键关联两次、只观测了一组的，另一处照旧写「未证明」。清单说「计数有重复」的
-  输入表不能这样写：照旧点名并写会放大行数。没有观测的关联照旧写「未证明」或条件句。
+  输入表不能这样写：照旧点名并写会放大行数。但这条关联在 SQL 里先按这几列去重再关联（材料包标 `safe`）时，它不受影响，写成
+  「观测（…）：<T> 按 (<键>) 有重复（<N> 个重复键），直接关联会放大行数；<pN> 关联前已按 (<键>) 去重，不受影响」。没有观测的关联照旧写「未证明」或条件句。
 - 取值：列的观测取值不是码值表，观测不给含义。不要把只在观测里出现的值写成有含义的码值；要列出来时写成
   `{"value": "<值>", "meaning": "含义未知（只在观测里出现）", "unconfirmed": true}`，同时在 `questions` 里问它的含义。
   观测里没出现的码值不必删（只说明那几个分区没有）。观测与注释、SQL、你的推断冲突时两说并列，记一条 `conflict` 的
@@ -332,7 +333,8 @@ SQL 显示取的是员工 id）时，按实际写，加一条 `conflict` 的 `wa
      `q1`、`q2`…，`status` 为 `open`。问「同一条 / 同一个 X 会不会重复、会不会变」时，写明按哪几列认定同一个 X；
      材料没说凭什么认定的，把这一点也写进问题（「按 <列> 认定是否合适，也请确认」），不要默认一个。
 2. **再写字段（columns）**，覆盖目标表每一列，按表内顺序（材料包第 5 节）：
-   - `meaning`：业务名，像好的列注释。
+   - `meaning`：业务名，像好的列注释。是否唯一、有没有证明不写在这里，也不写在 `upstream[].provides` 里：写进
+     `summary.row.note` 和这一列的 `watch`，以后查清了只改那两处。
    - `category`：`identifier`、`foreign_identifier`、`descriptive`、`state`、`measure`、`time`、
      `technical` 之一。只有码、没说明含义的列：生命周期、结果、状态类写 `state`，类型、分类码写
      `descriptive`；照样保留这一列，不编码值。`category` 写这一列本身是什么，不写它在键里的角色：复合
@@ -372,7 +374,7 @@ SQL 显示取的是员工 id）时，按实际写，加一条 `conflict` 的 `wa
    依据）、`cycle`、
    `outputs`、`upstream_tasks`、`downstream_tasks`。多个任务写同一张表时改用 `tasks` 列表。
 6. **其余键**：`doc_format` 写 `table-semantics/1`；`table` 写 `库.表`；`packet_digest` 从材料包照抄；
-   `generator` 写 `{"prompt": "table-semantics-prompt@24"}`。调用方给了本体目录里这张表对应的概念与
+   `generator` 写 `{"prompt": "table-semantics-prompt@25"}`。调用方给了本体目录里这张表对应的概念与
    表现类型时，写 `concept`（`{"concept": "concept:<id>", "representation_kind": "<kind>"}`）。
 
 ## 容易写错的地方（来自验收）

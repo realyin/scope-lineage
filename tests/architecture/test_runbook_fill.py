@@ -518,3 +518,13 @@ def test_the_rule_for_what_a_mark_covers_reaches_every_writer():
     rule = "标记从上一个句号或分号管到它自己，中间只写回答说过的话"
     for name in ("table-semantics-prompt.md", "templates/T1.md", "templates/T4.md"):
         assert rule in (REFS / name).read_text(encoding="utf-8"), name
+
+
+def test_whether_a_column_is_unique_is_not_part_of_its_meaning():
+    """A meaning that says "not proven unique" goes stale with the first count, and T4's check mode could not touch
+    it: the prompt keeps it out, and check mode may take it out of a document that has it."""
+    prompt = (REFS / "table-semantics-prompt.md").read_text(encoding="utf-8")
+    assert "是否唯一、有没有证明不写在这里" in prompt
+    t4 = (REFS / "templates" / "T4.md").read_text(encoding="utf-8")
+    check = t4.split("**核对模式**", 1)[1].split("\n**", 1)[0]
+    assert "`summary.upstream[].provides`" in check and "只删这半句" in check
