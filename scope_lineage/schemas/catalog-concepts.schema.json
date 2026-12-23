@@ -266,6 +266,10 @@
           "type": "string",
           "pattern": "^[a-z][a-z_]*:[a-z0-9_.]+$"
         },
+        "free_text": {
+          "description": "People write it freely: its values cannot be listed, and a comparison with one exact value misses the other spellings",
+          "type": "boolean"
+        },
         "derivation": {
           "type": "string",
           "minLength": 1

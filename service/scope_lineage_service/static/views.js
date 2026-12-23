@@ -240,12 +240,13 @@ export function columnDetail(column, unit) {
   const catalog = column.catalog || {};
   const sem = column.semantics || {};
   const values = (catalog.code_sets || []).map((set) => h("div", {}, code(set.code_set), "：",
-    set.values.map((v) => `${v.value}=${v.meaning || "含义待确认"}${v.unconfirmed ? "（待确认）" : ""}`).join("、")));
+    set.values.map((v) => `${v.value}${v.meaning ? `=${v.meaning}` : v.kind === "label" ? "" : "=含义待确认"}${v.unconfirmed ? "（待确认）" : ""}`).join("、")));
   return kv([
     ["目录定义", catalog.definition],
     // the words the context pack prints, with its mark when the material does not give it
     ["单位", unit && unit.text ? unit.text : catalog.unit],
     ["目录码值", values.length ? values : null],
+    ["取值写法", catalog.free_text ? "人工随意填写，不能当精确的筛选条件" : null],
     ["时间角色", catalog.time_role],
     ["表语义含义", sem.meaning],
     ["类别", sem.category ? word(CATEGORY_TEXT, sem.category) : null],

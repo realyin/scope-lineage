@@ -58,6 +58,14 @@ what the two together settle; where they cannot tell, it says nothing or says ``
 - ``report_view_not_fixed`` (warning), ``report_rows_overlap`` (warning) and
   ``report_rows_unchecked`` (info): a SUM, COUNT or AVG over a column of a table the catalog
   registers as a report adds up rows that may not be added to each other (``report_rows``).
+- ``identifier_codes_unconfirmed`` (warning): a JOIN on one identifier where a column is among
+  its ``spellings`` with ``codes_unconfirmed`` -- the catalog takes the two for one identifier,
+  and nobody has confirmed they are written in one set of codes.
+- ``free_text_compared`` (warning): a column whose attribute is ``free_text`` tested with ``=``
+  or ``IN``: the other spellings of the same thing are missed.
+- ``value_not_seen`` (info): a column nobody listed values for, compared with a value that is in
+  none of the reads the catalog keeps, one of which listed every value. It says of which
+  partitions; ``code_value_unknown`` adds the same of a column with codes.
 - ``pending_definition`` (info): a ``/* 待确认：… */`` placeholder the agent left for a
   definition the catalog does not give, also listed in the result's ``placeholders`` with the
   physical column it follows when ``query_facts`` settled one. It never blocks.
@@ -79,7 +87,8 @@ from .catalog_joins import (
     time_groups,
     uncovered,
 )
-from .catalog_view import CatalogView
+from .catalog_values import column_values
+from .catalog_view import FREE_TEXT, CatalogView
 from .date_shapes import date_shape, semantic_date_shape
 from .inner_snapshot_rows import inner_snapshot_findings
 from .report_rows import report_findings
@@ -91,12 +100,15 @@ CHECK_FORMAT = "catalog-sql-check/1"
 RULES = {
     "unknown_column": "error",
     "join_not_recorded": "warning",
+    "identifier_codes_unconfirmed": "warning",
     "missing_partition_filter": "warning",
     "inner_snapshot_added_up": "warning",
     "fan_out_unaggregated": "warning",
     "report_view_not_fixed": "warning",
     "report_rows_overlap": "warning",
     "code_value_unknown": "warning",
+    "free_text_compared": "warning",
+    "value_not_seen": "info",
     "placeholder_value_compared": "info",
     "partition_value_format": "warning",
     "table_not_in_catalog": "info",
@@ -130,11 +142,14 @@ def check_sql(document: Mapping, statements: Iterable[Mapping],
         found += _missing_tables(view, statement)
         found += _columns(view, statement)
         found += _joins(view, statement)
+        found += _codes_unconfirmed(view, statement)
         found += _partition_filters(view, statement)
         found += inner_snapshot_findings(view.representation, partition_columns, statement)
         found += _fan_out(view, statement)
         found += report_findings(view.report, statement)
         found += _code_values(view, statement)
+        found += _free_text(view, statement)
+        found += _not_seen(view, statement)
         found += _fillers(view, statement)
         found += _partition_formats(view, statement, semantics, formats)
         found += _pending(statement)
@@ -378,6 +393,48 @@ def _join_finding(view: CatalogView, pairs: list[Mapping]) -> Optional[dict]:
     }
 
 
+def _codes_unconfirmed(view: CatalogView, statement: Mapping) -> list[dict]:
+    """A JOIN whose two columns are one identifier, one of them written in codes nobody has
+    confirmed to be the same set."""
+    found: dict[tuple, dict] = {}
+    for scope in statement["scopes"]:
+        for join in scope["joins"]:
+            for pair in join["pairs"]:
+                sides = _placed(view, pair, pair["left"]["alias"])
+                if sides is None:
+                    continue
+                (rep_a, bind_a, ref_a), (rep_b, bind_b, _) = sides
+                identifier = view.identifiers.get(bind_a.get("ref"))
+                columns = [(rep_a["table"], bind_a["column"]), (rep_b["table"], bind_b["column"])]
+                if identifier is None or bind_a["ref"] != bind_b.get("ref") or columns[0] == columns[1]:
+                    continue
+                doubted = [c for c in columns if _doubted(identifier, *c)]
+                if not doubted:
+                    continue
+                found.setdefault(tuple(sorted(columns)), {
+                    "rule": "identifier_codes_unconfirmed",
+                    "table": rep_a["table"],
+                    "column": bind_a["column"],
+                    "alias": ref_a["alias"],
+                    "message": (
+                        f"{'.'.join(columns[0])} 与 {'.'.join(columns[1])} 在目录里算同一个标识"
+                        f"「{identifier['name']}」，但 {'、'.join('.'.join(c) for c in doubted)} "
+                        "是否用同一套编码没有确认：编码不同时关联不上的行会悄悄丢掉。"
+                        "先数一下关联不上的行，答案里说明。"
+                    ),
+                    "catalog": {"identifier": identifier["id"]},
+                })
+    return list(found.values())
+
+
+def _doubted(identifier: Mapping, table: str, column: str) -> bool:
+    """Whether the spelling that names the column (one with a table first) is unconfirmed."""
+    spelt = [s for s in identifier["spellings"] if s["column"].casefold() == column.casefold()
+             and s.get("table") in (None, table)]
+    spelt.sort(key=lambda s: s.get("table") is None)
+    return bool(spelt and spelt[0].get("codes_unconfirmed"))
+
+
 # -------------------------------------------------------- partition filters
 
 
@@ -592,7 +649,7 @@ def _code_values(view: CatalogView, statement: Mapping) -> list[dict]:
                     if literal == PLACEHOLDER_FILLER or any(_same_value(literal, v["value"]) for v in values):
                         continue
                     key = (rep["table"], binding["column"], literal)
-                    shown = "、".join(f"{v['value']}={v['meaning']}" for v in values)
+                    shown = "、".join(f"{v['value']}={v['meaning']}" if v["meaning"] else v["value"] for v in values)
                     found.setdefault(key, {
                         "rule": "code_value_unknown",
                         "table": rep["table"],
@@ -601,10 +658,65 @@ def _code_values(view: CatalogView, statement: Mapping) -> list[dict]:
                         "value": literal,
                         "message": (
                             f"{rep['table']}.{binding['column']} 与 '{literal}' 比较，但目录列出的"
-                            f"取值里没有它。可用的值：{shown}。"
+                            f"取值里没有它。可用的值：{shown}。{_read_note(view, rep, binding, literal)}"
                         ),
                         "catalog": {"values": values},
                     })
+    return list(found.values())
+
+
+def _read_note(view: CatalogView, rep: Mapping, binding: Mapping, literal: str) -> str:
+    """What the reads of the column say of a value: where it was found, else where it was not
+    -- of the partitions read, never of the table."""
+    reads = column_values(view, rep["table"], binding["column"])
+    held = [r["when"] for r in reads if any(_same_value(literal, v) for v in r["values"])]
+    if held:
+        return f"但读数据时见过它（{'；'.join(held)}），是目录漏登记了。"
+    missed = [r["when"] for r in reads if r["complete"]]
+    return f"读过的范围里也没有它（{'；'.join(missed)}），没读的分区不知道。" if missed else ""
+
+
+def _compared(view: CatalogView, statement: Mapping):
+    """``(rep, binding, alias, literals)`` of every ``=`` / ``IN`` on one bound column."""
+    for scope in statement["scopes"]:
+        for comparison in scope["comparisons"]:
+            target = _single_target(comparison["ref"])
+            rep = view.representation(target["table"]) if target else None
+            binding = _bound(rep).get(target["column"].casefold()) if rep else None
+            literals = [v for v in comparison["values"] if v not in ("", PLACEHOLDER_FILLER)]
+            if binding and literals and comparison["op"] in _EQUALITY_OPS:
+                yield rep, binding, comparison["ref"]["alias"], literals
+
+
+def _free_text(view: CatalogView, statement: Mapping) -> list[dict]:
+    found: dict[tuple, dict] = {}
+    for rep, binding, alias, literals in _compared(view, statement):
+        attribute = (view.attributes.get(binding.get("ref")) or ({},))[0]
+        if attribute.get("free_text"):
+            found.setdefault((rep["table"], binding["column"]), {
+                "rule": "free_text_compared", "table": rep["table"], "column": binding["column"], "alias": alias,
+                "message": f"{rep['table']}.{binding['column']} 与 '{literals[0]}' 比较，而这一列是{FREE_TEXT}。",
+            })
+    return list(found.values())
+
+
+def _not_seen(view: CatalogView, statement: Mapping) -> list[dict]:
+    found: dict[tuple, dict] = {}
+    for rep, binding, alias, literals in _compared(view, statement):
+        if _listed_values(view, binding) or binding["to"] not in ("attribute", "foreign_attribute"):
+            continue
+        reads = column_values(view, rep["table"], binding["column"])
+        if not any(read["complete"] for read in reads):
+            continue
+        for literal in literals:
+            if any(_same_value(literal, v) for read in reads for v in read["values"]):
+                continue
+            found.setdefault((rep["table"], binding["column"], literal), {
+                "rule": "value_not_seen", "table": rep["table"], "column": binding["column"], "alias": alias,
+                "value": literal,
+                "message": (f"{rep['table']}.{binding['column']} 与 '{literal}' 比较，"
+                            f"{_read_note(view, rep, binding, literal)}"),
+            })
     return list(found.values())
 
 

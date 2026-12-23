@@ -82,6 +82,8 @@ def _lacks_codes(view: CatalogView, attribute: dict) -> bool:
     to look up (a code set with a ``lookup`` names the table holding them). Which
     attributes are coded does not change; their code sets are read by rule R1, so the
     sets its columns name count when the attribute has none of its own."""
+    if attribute.get("free_text"):
+        return False  # there is no list to give
     if attribute.get("category") != "state" and "code_set" not in attribute:
         return False
     return not any(

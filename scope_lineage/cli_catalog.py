@@ -88,8 +88,8 @@ def _add_query_parser(actions) -> None:
         "query",
         help=(
             "Answer one question from a built ontology.json: a concept, a table, a column, "
-            "an identifier, an attribute, a concept's one-hop neighbours, or which catalog "
-            "tables read a table (readers); exit 1 when "
+            "an identifier, an attribute, a concept's one-hop neighbours, which catalog "
+            "tables read a table (readers), or which columns hold a stored value (value); exit 1 when "
             "nothing matches"
         ),
     )

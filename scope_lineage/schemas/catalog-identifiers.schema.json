@@ -152,6 +152,10 @@
               "table": {
                 "type": "string",
                 "pattern": "^[A-Za-z0-9_]+\\.[A-Za-z0-9_]+$"
+              },
+              "codes_unconfirmed": {
+                "description": "Taken for this identifier, while nobody has confirmed that the column is written in the same set of codes as the others",
+                "type": "boolean"
               }
             }
           }
