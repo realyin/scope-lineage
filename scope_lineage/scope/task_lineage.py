@@ -29,6 +29,7 @@ from .spliced_parameters import quote_spliced_parameters
 from .multi_insert import MultiTableInsert, split_multi_table_inserts
 from .scope_builder import (
     _is_ctas,
+    _is_session_scoped_relation,
     _schema_with_script_local_tables,
     script_local_schema,
     _normalize_directory_insert_sql,
@@ -219,9 +220,32 @@ class _StateBuilder:
         self.current_by_table: dict[str, _State] = {}
         self.nodes: list[dict] = []
         self.edges: list[dict] = []
+        # The names that are session relations at this point of the script. A temporary table
+        # is one from its CREATE on, whichever statement fills it.
+        self.session_relations: set[str] = set()
+        # Temporary tables created and not written yet: empty, whatever their name held.
+        self._empty_temporary: set[str] = set()
+
+    def declare_temporary_table(self, table: str) -> None:
+        if table not in self.session_relations:  # else IF NOT EXISTS, which changes nothing
+            self.session_relations.add(table)
+            self._empty_temporary.add(table)
 
     def current(self, table: str) -> _State:
         current = self.current_by_table.get(table)
+        if table in self._empty_temporary:
+            self._empty_temporary.discard(table)
+            ordinal = current.ordinal + 1 if current is not None else 0
+            created = _State(
+                state_id=_state_id(table, ordinal),
+                table=table,
+                ordinal=ordinal,
+                known_empty=True,
+                value_sources={},
+                session_scoped=True,
+            )
+            self._add(created, producer_statement_id=None)
+            return created
         if current is not None:
             return current
         columns = self.schema_provider.get_columns(table)
@@ -261,9 +285,17 @@ class _StateBuilder:
         columns_known: bool = True,
         missing_reasons: list[str] | None = None,
         column_missing_reasons: dict[str, list[str]] | None = None,
-        session_scoped: bool = False,
+        session_scoped: bool | None = None,
         known_dropped: bool = False,
     ) -> _State:
+        # None: a write that does not define the relation leaves it living where it lived.
+        if session_scoped is None:
+            session_scoped = not known_dropped and table in self.session_relations
+        if session_scoped:
+            self.session_relations.add(table)
+        else:
+            self.session_relations.discard(table)
+        self._empty_temporary.discard(table)
         # Two different questions, and they used to share one answer. `previous` says what
         # this state inherits: a CTAS is handed None because it replaces the relation, so its
         # value sources must carry no prior-state passthrough. The ordinal says which state of
@@ -449,6 +481,24 @@ def _defined_session_view(tree: exp.Expression) -> str | None:
     if not isinstance(target, exp.Table) or target.args.get("db") is not None:
         return None
     return target.name.lower() or None
+
+
+def _declared_temporary_table(tree: exp.Expression) -> str | None:
+    """The table a ``CREATE TEMPORARY TABLE`` without ``AS SELECT`` declares, if it is one.
+
+    The statement writes no rows and is not modelled, but every later write to the name goes
+    to a table that is gone when the session ends. A ``CREATE TEMPORARY VIEW ... USING`` is
+    left out: what is written through it does reach storage.
+    """
+    if (
+        not isinstance(tree, exp.Create)
+        or str(tree.args.get("kind") or "").upper() != "TABLE"
+        or _is_projection_write(tree)
+        or not _is_session_scoped_relation(tree)
+    ):
+        return None
+    target = tree.this.this if isinstance(tree.this, exp.Schema) else tree.this
+    return _table_name(target) or None
 
 
 def _parse_script_trees(
@@ -694,6 +744,9 @@ def _parse_task_lineage(
             })
             continue
         statement = _statement_record(statement_id, statement_index, tree)
+        declared = _declared_temporary_table(tree)
+        if declared:
+            state_builder.declare_temporary_table(declared)
         if not _normalized_sql_is_equivalent(tree, statement["normalized_sql"]):
             warnings.append({
                 "statement_id": statement_id,
@@ -765,6 +818,12 @@ def _parse_task_lineage(
                 "scope": "TASK",
                 "msg": f"{type(exc).__name__}: {exc}",
             })
+        # Only true is recorded. `final_table_states` gains an entry for every relation a
+        # script writes, so without this a consumer reconciling it against the catalogue
+        # reports session relations as new warehouse tables (TEMPVIEW-001).
+        written = state_builder.states.get(str(statement.get("output_state")))
+        if written is not None and written.session_scoped:
+            statement["is_session_scoped_relation"] = True
         statements.append(statement)
 
     script_header = _publish_script_header(trees, statements, statement_lineage)
@@ -1100,11 +1159,9 @@ def _apply_projection_write(
     result.statement_index = statement["statement_index"]
     statement["model_status"] = "modeled"
     statement["target_table"] = result.target_table
-    # Only true is recorded. `final_table_states` gains an entry for every relation a script
-    # produces, so without this a consumer reconciling it against the catalogue reports temp
-    # views as new warehouse tables (TEMPVIEW-001).
-    if result.is_session_scoped_relation:
-        statement["is_session_scoped_relation"] = True
+    # Parsed alone, an INSERT cannot know that the script made its target a temporary table.
+    if result.stmt_kind != "CTAS" and result.target_table in states.session_relations:
+        result.is_session_scoped_relation = True
     if script_local is not None:
         script_local_schema(schema, script_local, result)
     statement["target_field_binding"] = _target_binding_observation(
@@ -2105,7 +2162,8 @@ def _prior_values_for_written_columns(
     # never named but which plainly had a value there; after a DROP the relation itself
     # was gone, so claiming a passthrough from it would point the trace at a state that
     # holds nothing (DROP-001).
-    if previous.known_dropped:
+    # Nor was there one in a temporary table the script created and has not filled.
+    if previous.known_dropped or (previous.known_empty and previous.session_scoped):
         return result
     for column in written:
         result.setdefault(

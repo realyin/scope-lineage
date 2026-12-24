@@ -17,7 +17,7 @@ read, and to what the task's staging tables and temporary views among those were
 Two unrelated statements of one task are not linked. For a column, one hop is one statement,
 so a column that passes through a staging table needs one more hop.
 
-A temporary view, a `CACHE TABLE ... AS` relation or a temporary table created with `AS SELECT`
+A temporary view, a `CACHE TABLE ... AS` relation or a temporary table
 belongs to its own task: the same name in another task is another relation, and so is a stored
 table of that name. Starting from such a name traces it in every task that has it; the
 `resolved:` line lists them (`picked (temporary in task one)`) and each edge names its task.

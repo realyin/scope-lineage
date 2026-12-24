@@ -560,7 +560,9 @@ def _task_writes(document: dict) -> Iterator[_Write]:
             session[target] = str(statement.get("output_state") or statement.get("statement_id"))
         else:
             session.pop(target, None)
-        replaces = operation in {"REPLACE", "DROP_RELATION"}
+        # The first write to a new temporary table finds it empty, whatever its name held.
+        created = not before.state and session.get(target)
+        replaces = created or operation in {"REPLACE", "DROP_RELATION"}
         yield _Write(
             statement,
             _Relation(target, session.get(target, "")),
