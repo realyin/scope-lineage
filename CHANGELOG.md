@@ -146,6 +146,18 @@
   has a column about the object, a name included; two or more tables of the run point at it; or the row is about it.
   Otherwise the code stays a plain attribute with a question for the owner. The same rule now decides for event tables.
   Wording only; a catalog already drafted stays valid.
+- **Fixed (skill `query.py trace`): a whole-table trace no longer links unrelated statements of one task.** It joined
+  every table a task reads to every table the task writes. A written table is now linked to what its own statements read,
+  and to what the staging tables and temporary views it reads were built from, in script order. Tables read only by a
+  DELETE or UPDATE are linked too. `concept-impact` uses the same edges. The routing index has a new format; an index
+  written by an older version is rebuilt on the next run.
+- **Fixed (skill `query.py summary`): `warnings` counts what single statements produced.** It read the task level only, so
+  a task whose statements had warnings showed 0. The line now ends with where they are (`[task 0, stmt:001 3]`), and says
+  the statement level is unknown when `diagnostics.json` is missing. `fact_gaps` was already complete.
+- **Fixed (`render`, `describe`): one lineage gap is listed once, under its own statement.** `diagnostics.json` holds a
+  statement's gap at both levels, and mapping.md listed both; it also listed a gap in the sections of the task's other
+  statements. `fact_gap_count` and `fact_gap_types` in semantic.json counted the same way and can be lower now. The
+  contract files are unchanged, and no table-semantics document becomes stale.
 
 ## 0.33.0
 - **Upgrading: re-parse Hive scripts.** Lineage of scripts that use `USE db`, `SET var = value`, Hive control

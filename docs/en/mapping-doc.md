@@ -227,6 +227,11 @@ warnings.md）`) — warning types differ in how much they matter to the reader 
 one undifferentiated "advisory" total. Otherwise the section keeps only what affects lineage
 conclusions: incompletely traced fields and `lineage_fact_gaps`.
 
+A gap is one line, in the section of the statement it belongs to. A task-level `diagnostics.json`
+records a statement's gap twice (at the top level with its `statement_id`, and under
+`statement_diagnostics.<statement_id>`); rendering merges the two. A top-level gap that names no
+statement is listed in every statement's section.
+
 ### Uncertainty markers
 
 The `⚠` prefix is used consistently, and a guess is never rendered as a fact:

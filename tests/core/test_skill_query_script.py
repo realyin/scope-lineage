@@ -69,6 +69,14 @@ def _run(*args: str) -> str:
     return result.stdout
 
 
+def _warning_count(artifact_dir: Path) -> int:
+    """Task-level plus every statement's own, straight from diagnostics.json."""
+    diagnostics = json.loads((artifact_dir / "diagnostics.json").read_text(encoding="utf-8"))
+    return len(diagnostics["warnings"]) + sum(
+        len(entry["warnings"]) for entry in diagnostics["statement_diagnostics"].values()
+    )
+
+
 def test_summary_reports_status_statements_and_gap_counts(artifacts: Path) -> None:
     lineage = json.loads((artifacts / "lineage.json").read_text(encoding="utf-8"))
     out = _run("summary", str(artifacts))
@@ -77,7 +85,7 @@ def test_summary_reports_status_statements_and_gap_counts(artifacts: Path) -> No
     assert "stmt:001" in out
     assert "mart.daily_orders" in out
     assert "analysis_status: complete" in out
-    assert f"warnings: {lineage['diagnostics']['warning_count']}" in out
+    assert f"warnings: {_warning_count(artifacts)}  " in out
     assert f"fact_gaps: {lineage['diagnostics']['lineage_fact_gap_count']}" in out
 
 
@@ -100,7 +108,7 @@ def test_summary_reads_task_diagnostic_summary_and_full_root_gap_count(
     out = _run("summary", str(partial_artifacts))
     assert "analysis_status: partial" in out
     assert "blocking_reasons:" in out
-    assert f"warnings: {summary['warning_count']}" in out
+    assert f"warnings: {_warning_count(partial_artifacts)}  " in out
     assert f"fact_gaps: {summary['lineage_fact_gap_count']}" in out
     assert f"root_impact: {root_gap_count}" in out
 
@@ -115,6 +123,71 @@ def test_summary_does_not_invent_root_gap_count_without_diagnostics_file(
     out = _run("summary", str(copied))
     assert "fact_gaps:" in out
     assert "root_impact: unknown" in out
+    task_level = json.loads(copied.read_text(encoding="utf-8"))["diagnostics"]["warning_count"]
+    assert (
+        f"warnings: {task_level} at task level; "
+        "statement level unknown (diagnostics.json unavailable)"
+    ) in out
+
+
+STATEMENT_WARNINGS_SQL = """
+INSERT OVERWRITE TABLE mart.levels
+SELECT o.order_id, CASE WHEN o.amount >= 10000 THEN 'HIGH' ELSE 'LOW' END AS level
+FROM ods.orders o;
+INSERT OVERWRITE TABLE mart.stars SELECT * FROM ods.events;
+INSERT OVERWRITE TABLE mart.gapped SELECT missing.id FROM ods.orders o;
+"""
+
+
+@pytest.fixture(scope="module")
+def warned_artifacts(tmp_path_factory) -> Path:
+    root = tmp_path_factory.mktemp("skill-warned-artifacts")
+    sql_path = root / "warned.sql"
+    sql_path.write_text(STATEMENT_WARNINGS_SQL, encoding="utf-8")
+    from scope_lineage.cli import main
+
+    assert main(["parse", "--sql-file", str(sql_path), "--out", str(root / "out")]) == 0
+    return root / "out" / "warned"
+
+
+def test_summary_counts_the_warnings_a_single_statement_produced(
+    warned_artifacts: Path,
+) -> None:
+    diagnostics = json.loads(
+        (warned_artifacts / "diagnostics.json").read_text(encoding="utf-8")
+    )
+    per_statement = {
+        statement_id: len(entry["warnings"])
+        for statement_id, entry in diagnostics["statement_diagnostics"].items()
+        if entry["warnings"]
+    }
+    assert per_statement  # otherwise this test proves nothing
+
+    out = _run("summary", str(warned_artifacts))
+    line = next(item for item in out.splitlines() if item.startswith("  warnings:"))
+    assert line.startswith(f"  warnings: {_warning_count(warned_artifacts)}  (")
+    assert "magic_numberx1" in line
+    places = ", ".join(f"{sid} {count}" for sid, count in sorted(per_statement.items()))
+    assert line.endswith(f"[task {len(diagnostics['warnings'])}, {places}]")
+
+
+def test_every_statement_gap_is_already_in_the_task_level_count(
+    warned_artifacts: Path,
+) -> None:
+    """Why ``fact_gaps`` reads the task level only: gaps are lifted there, warnings are not."""
+    diagnostics = json.loads(
+        (warned_artifacts / "diagnostics.json").read_text(encoding="utf-8")
+    )
+    lifted = {
+        (gap.get("statement_id"), gap.get("gap_type"))
+        for gap in diagnostics["lineage_fact_gaps"]
+    }
+    own = {
+        (statement_id, gap.get("gap_type"))
+        for statement_id, entry in diagnostics["statement_diagnostics"].items()
+        for gap in entry["lineage_fact_gaps"]
+    }
+    assert own and own <= lifted
 
 
 def test_chain_walks_a_field_back_to_physical_columns(artifacts: Path) -> None:

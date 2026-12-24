@@ -255,6 +255,46 @@ def _full_diagnostics(path: Path, summary: dict) -> dict | None:
 # ---------------------------------------------------------------- summary
 
 
+def _type_counts(items: list[dict]) -> str:
+    counts: dict[str, int] = {}
+    for item in items:
+        name = str(item.get("type"))
+        counts[name] = counts.get(name, 0) + 1
+    return ", ".join(f"{name}x{count}" for name, count in sorted(counts.items()))
+
+
+def _distinct(items: object) -> list[dict]:
+    """The dict entries of one list, a repeated one counted once (as warnings.md does)."""
+    entries = items if isinstance(items, list) else []
+    return list({
+        json.dumps(item, sort_keys=True): item for item in entries if isinstance(item, dict)
+    }.values())
+
+
+def _warnings_text(summary: dict, full: dict | None) -> str:
+    """Every warning of the task, wherever diagnostics.json records it.
+
+    lineage.json counts only the script-level warnings; what a single statement produced is
+    under ``statement_diagnostics``. (Fact gaps need no such sum: parsing already lifts each
+    statement's gaps to the task level.)
+    """
+    if full is None:
+        return (
+            f"{int(summary.get('warning_count') or 0)} at task level; "
+            "statement level unknown (diagnostics.json unavailable)"
+        )
+    found = _distinct(full.get("warnings"))
+    places = [f"task {len(found)}"]
+    for statement_id, entry in sorted((full.get("statement_diagnostics") or {}).items()):
+        own = _distinct(entry.get("warnings") if isinstance(entry, dict) else None)
+        if own:
+            places.append(f"{statement_id} {len(own)}")
+            found.extend(own)
+    if not found:
+        return "0"
+    return f"{len(found)}  ({_type_counts(found)})  [{', '.join(places)}]"
+
+
 def cmd_summary(args: list[str]) -> int:
     stats: dict[str, int] = {}
     for path, doc in _iter_task_summaries(args or ["."], stats):
@@ -273,19 +313,16 @@ def cmd_summary(args: list[str]) -> int:
         if finals:
             print(f"  final tables: {', '.join(sorted(finals))}")
         diagnostics = doc.get("diagnostics") or {}
-        warning_types = diagnostics.get("warning_types") or {}
-        warning_count = int(diagnostics.get("warning_count") or 0)
+        full = _full_diagnostics(path, diagnostics)
         gap_types = diagnostics.get("lineage_fact_gap_types") or {}
         gap_count = int(diagnostics.get("lineage_fact_gap_count") or 0)
-        print(f"  warnings: {warning_count}"
-              + (f"  ({', '.join(f'{k}x{v}' for k, v in sorted(warning_types.items()))})" if warning_types else ""))
+        print(f"  warnings: {_warnings_text(diagnostics, full)}")
         gap_suffix = (
             f"  ({', '.join(f'{k}x{v}' for k, v in sorted(gap_types.items()))})"
             if gap_types
             else ""
         )
         if gap_count:
-            full = _full_diagnostics(path, diagnostics)
             root_gap_count = None if full is None else sum(
                 gap.get("root_impact") is True
                 for gap in full.get("lineage_fact_gaps") or []
@@ -444,12 +481,69 @@ def cmd_impact(args: list[str]) -> int:
 # ---------------------------------------------------------------- trace
 
 _INDEX_FILE_NAME = ".scope-lineage-index.json"
-_INDEX_SCHEMA_VERSION = 1
+_INDEX_SCHEMA_VERSION = 2  # 2: `edges`, per target, instead of one source list per task
 
 
 def _index_fingerprint(path: Path) -> list[int]:
     stat = path.stat()
     return [stat.st_mtime_ns, stat.st_size]
+
+
+def _effect_source_tables(effect: dict) -> set[str]:
+    """The tables a DELETE / UPDATE / MERGE reads, which only its effect records."""
+    groups = [
+        (effect.get("rowset_effect") or {}).get("membership_sources"),
+        effect.get("condition_sources"),
+        *(item.get("value_sources") for item in effect.get("assignments") or []),
+    ]
+    return {
+        str(source["table"])
+        for group in groups
+        for source in group or []
+        if source.get("table") and source["table"] != "UNKNOWN"
+    }
+
+
+def _statement_reads(document: dict) -> Iterator[tuple[dict, str, set[str]]]:
+    """``(statement, target table, tables it reads)`` in script order."""
+    lineage = document.get("statement_lineage") or {}
+    for statement in document.get("statement_sequence") or []:
+        entry = lineage.get(statement.get("statement_id")) or {}
+        target = statement.get("target_table") or entry.get("target_table")
+        if not target:
+            continue
+        reads = _effect_source_tables(statement.get("effect") or {}) - {target}
+        yield statement, str(target), reads | set(entry.get("source_tables") or [])
+
+
+def _task_edges(document: dict) -> dict[str, set[str]]:
+    """{written table: every table it depends on}, one task as one hop.
+
+    A statement's target depends on what that statement reads, plus whatever those tables
+    were built from earlier in the same script -- a staging table or temporary view passes
+    its sources on. A name written twice passes on what it held when it was read.
+    """
+    edges: dict[str, set[str]] = {}
+    held: dict[str, set[str]] = {}  # what each table's current content was built from
+    session: set[str] = set()
+    for statement, target, reads in _statement_reads(document):
+        sources = set(reads)
+        for table in reads:
+            # A session view is only ever read under its own name; `db.v` is another table.
+            names = [table] if table in held else [
+                name for name in held if name not in session and _same_table(name, table)
+            ]
+            for name in names:
+                sources |= held[name]
+        edges.setdefault(target, set()).update(sources)
+        if statement.get("is_session_scoped_relation"):
+            session.add(target)
+        rowset = (statement.get("effect") or {}).get("rowset_effect") or {}
+        if rowset.get("operation") in {"REPLACE", "DROP_RELATION"}:
+            held[target] = sources
+        else:
+            held[target] = held.get(target, set()) | sources
+    return edges
 
 
 def _index_scan_doc(path: Path) -> dict | None:
@@ -461,12 +555,16 @@ def _index_scan_doc(path: Path) -> dict | None:
         return None
     entry: dict[str, object] = {"task": document.get("artifact_kind") == "task_lineage"}
     if entry["task"]:
-        sources: set[str] = set()
-        for statement in (document.get("statement_lineage") or {}).values():
-            sources.update(statement.get("source_tables") or [])
+        targets = sorted(document.get("final_table_states") or {})
+        edges = _task_edges(document)
         entry["task_id"] = document.get("task_id")
-        entry["targets"] = sorted(document.get("final_table_states") or {})
-        entry["sources"] = sorted(sources)
+        entry["targets"] = targets
+        entry["sources"] = sorted(
+            {source for _, _, reads in _statement_reads(document) for source in reads}
+        )
+        entry["edges"] = {
+            target: sorted(edges[target]) for target in targets if edges.get(target)
+        }
     return entry
 
 
@@ -609,9 +707,14 @@ def _trace_upstream(
             for rel in rels:
                 task_id = str(docs[rel].get("task_id"))
                 if column is None:
-                    for source in docs[rel].get("sources") or []:
-                        if not _same_table(source, table):
-                            edges.add((source, None, task_id, rel))
+                    for target, sources in (docs[rel].get("edges") or {}).items():
+                        if not _same_table(target, table):
+                            continue
+                        edges.update(
+                            (source, None, task_id, rel)
+                            for source in sources
+                            if not _same_table(source, table)
+                        )
                     continue
                 document = cache.get(rel)
                 if document is None:
@@ -654,8 +757,10 @@ def _consumer_edges(
     for rel in rels:
         task_id = str(docs[rel].get("task_id"))
         if column is None:
-            for target in docs[rel].get("targets") or []:
-                if not _same_table(target, table):
+            for target, sources in (docs[rel].get("edges") or {}).items():
+                if not _same_table(target, table) and any(
+                    _same_table(source, table) for source in sources
+                ):
                     edges.add((target, None, task_id, rel))
             continue
         document = cache.get(rel)

@@ -12,6 +12,11 @@ Under-qualified names (`db.table` for a recorded `catalog.db.table`) are resolve
 suffix and the resolution is printed. trace navigates; for the full per-field
 derivation at any hop, follow up with `chain` on that task's artifact dir.
 
+For a whole table, one hop is one task: a written table is linked to what its own statements
+read, and to what the task's staging tables and temporary views among those were built from.
+Two unrelated statements of one task are not linked. For a column, one hop is one statement,
+so a column that passes through a staging table needs one more hop.
+
 The first run builds a routing index at `<artifacts-root>/.scope-lineage-index.json`
 and later runs refresh it incrementally by file fingerprint (stderr says
 `built` / `reused` / `updated`). The index is a disposable cache — delete it to force a
