@@ -19,10 +19,12 @@ from __future__ import annotations
 import json
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 UNREADABLE = "读不到"
 TOP = 20
+PARSED = "artifacts"
 CARDS, TABLES, GLOSSARY, ONTOLOGY, CHANGES = (
     "corpus/tables.json", "tables.txt", "corpus/glossary.json", "onto/ontology.json", "catalog_changes.md")
 # A skip line starts with what it skips (``db.table#r1``, ``concept:x``), maybe more words, then
@@ -72,7 +74,7 @@ def skip_lines(text: str) -> list[str]:
 
 def _coverage(run: Path) -> tuple[list[tuple[str, str, str]], list[str]]:
     source = f"`{CARDS}`、`{TABLES}`"
-    labels = ("有写入任务却没收的表", "只被读、没有写入任务、没收的表", "收进来的表有没有加工 SQL")
+    labels = ("有写入任务却没收的表", "只被读、这批任务里没有写它的、没收的表", "收进来的表有没有加工 SQL")
     selected, cards = read_tables(run), read_cards(run)
     if selected is None or cards is None:
         return [(label, UNREADABLE, source) for label in labels], []
@@ -99,7 +101,7 @@ def _coverage(run: Path) -> tuple[list[tuple[str, str, str]], list[str]]:
         details += [f"- `{name}`（写它的任务 {len(tasks)} 个）" for name, tasks in sorted(written.items())]
     if read:
         others = len(read) - len(by_us)
-        details += ["", "**只被读、没有写入任务、没收的表**（括号里是已收的表的任务里有几个读它）", ""]
+        details += ["", "**只被读、这批任务里没有写它的、没收的表**（括号里是已收的表的任务里有几个读它）", ""]
         if by_us:
             details.append("、".join(f"`{name}`（{read[name]}）" for name in by_us[:TOP]) + "。")
         if len(by_us) > TOP:
@@ -109,6 +111,38 @@ def _coverage(run: Path) -> tuple[list[tuple[str, str, str]], list[str]]:
     if unknown:
         details += ["", "表卡里找不到的表：" + "、".join(f"`{name}`" for name in unknown) + "。"]
     return rows, details
+
+
+def _upstream(run: Path) -> tuple[tuple[str, str, str], list[str]]:
+    """Tasks the scheduler registers before ours, whose SQL this run was not given.
+
+    The table cards only know the tasks that were parsed, so a table written by any other task
+    looks as if nothing wrote it. Which table such a task writes is not recorded, and not guessed.
+    """
+    label, source = "登记了的上游任务，这批里没有它的 SQL", f"`{PARSED}/` 的 `task_dependencies`"
+    selected, cards = read_tables(run), read_cards(run)
+    parsed = {path.parent.name: read_json(path) for path in sorted((run / PARSED).rglob("lineage.json"))}
+    ours = {task for name in set(selected or []) & set(cards or {}) for task in tasks_of(cards[name], "produced_by")}
+    read = [parsed[task] for task in sorted(ours) if parsed.get(task)]
+    if not read:
+        return (label, UNREADABLE, source), []
+    here = {*parsed, *(str(one["task_id"]) for one in parsed.values() if one and one.get("task_id"))}
+    registered, missing = 0, Counter()
+    for lineage in read:
+        tasks = (lineage.get("task_dependencies") or {}).get("upstream_tasks") or []
+        registered += len(tasks)
+        keys = [[str(key) for key in (task.get("task_name"), task.get("task_id")) if key] for task in tasks]
+        missing.update({names[0] for names in keys if names and not here.intersection(names)})
+    value = f"{len(missing)} 个" if registered else "没有登记上游任务"
+    if len(read) < len(ours):
+        value += f"（{len(ours) - len(read)} 个任务的解析结果读不到）"
+    if not missing:
+        return (label, value, source), []
+    ranked = sorted(missing.items(), key=lambda item: (-item[1], item[0]))
+    rest = f"；其余 {len(ranked) - TOP} 个不列" if len(ranked) > TOP else ""
+    return (label, value, source), [
+        "", f"**{label}**（括号里是已收的表的任务里有几个依赖它）", "",
+        "、".join(f"`{name}`（{count}）" for name, count in ranked[:TOP]) + rest + "。它们写的表，上面可能算成「这批任务里没有写它的」。"]
 
 
 def _dictionary(run: Path) -> tuple[bool, tuple[str, str, str]]:
@@ -166,6 +200,8 @@ def _skips(run: Path) -> tuple[str, str, str]:
 
 def render(run: Path) -> str:
     coverage, details = _coverage(run)
+    upstream, waiting = _upstream(run)
+    coverage, details = [*coverage, upstream], details + waiting
     nothing_bound, dictionary = _dictionary(run)
     rows = [*coverage, *_catalog(run), _skips(run)]
     rows.insert(0 if nothing_bound else len(coverage), dictionary)
