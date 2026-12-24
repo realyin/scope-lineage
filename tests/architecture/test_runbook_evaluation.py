@@ -201,3 +201,12 @@ def test_a_quote_names_its_file_within_one_of_the_material_directories(path):
 def test_the_one_who_merges_uses_the_same_two_rules():
     merging = _body(SETTLE).split("**合并查漏**", 1)[1].split("**合并建模**", 1)[0]
     assert "按缺的那部分判" in merging and "只有文档写错" in merging
+
+
+@pytest.mark.parametrize("path", [JUDGE, SETTLE])
+def test_what_a_second_run_still_read_differently_is_settled(path):
+    """An unproven claim the material settles, a half sentence with no source, and what one measured partition shows."""
+    text = _body(path)
+    assert "只说「没证明」「没说明」" in text and "据此把相同的说成不同" in text
+    assert "夹带的半句" in text
+    assert "实测只说明那一个分区" in text and "只是线索" in text
