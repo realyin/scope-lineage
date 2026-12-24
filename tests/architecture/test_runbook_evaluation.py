@@ -210,3 +210,19 @@ def test_what_a_second_run_still_read_differently_is_settled(path):
     assert "只说「没证明」「没说明」" in text and "据此把相同的说成不同" in text
     assert "夹带的半句" in text
     assert "实测只说明那一个分区" in text and "只是线索" in text
+
+
+def test_what_a_full_trial_of_the_prompts_left_open_is_settled():
+    for path in (JUDGE, SETTLE):  # calling two different codes one, beside "not proven": the reviewers split here
+        assert "两样都有的，判「错」" in _body(path)
+    assert "同一份快照里唯一" in _body(MODEL)  # both modelling reviewers raised a snapshot's ``global`` as a mistake
+    assert "另一个模式的数不用报" in _body(MISSED)
+
+
+@pytest.mark.parametrize("language,asks", [
+    ("zh-CN", ("任务 JSON 目录：", "表元数据目录：", "其他材料：", "不看材料目录旁边", "同一个原因", "needs_data")),
+    ("en", ("Task JSON directory:", "Table metadata directory:", "Other material:", "beside the material", "one cause", "needs_data"))])
+def test_the_prompt_for_another_agent_says_what_a_trial_had_to_guess(language, asks):
+    guide = (REFS.parents[2] / "docs" / language / "ontology-evaluation.md").read_text(encoding="utf-8")
+    prompt = guide.split("```text\n", 1)[1].split("```", 1)[0]
+    assert [ask for ask in asks if ask not in prompt] == []

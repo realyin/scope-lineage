@@ -85,7 +85,7 @@ def test_a_table_with_a_writer_left_out_is_named(run):
 
 def test_tables_only_read_are_counted_and_ranked_by_reads_of_the_selected_tasks(run):
     text = _facts(run)
-    assert "只被读、没有写入任务、没收的表 | 2 张" in text
+    assert "只被读、这批任务里没有写它的、没收的表 | 2 张" in text
     assert "其中 1 张只被没收的任务读到" in text
     assert "`demo_ods.loan_src`（1）" in text
     assert "demo_ods.repay_src" not in text
@@ -151,8 +151,8 @@ def test_no_dictionary_given_is_not_zero(run):
 
 
 @pytest.mark.parametrize("name,labels", [
-    ("corpus/tables.json", ["有写入任务却没收的表", "只被读、没有写入任务、没收的表", "收进来的表有没有加工 SQL"]),
-    ("tables.txt", ["有写入任务却没收的表", "只被读、没有写入任务、没收的表", "收进来的表有没有加工 SQL"]),
+    ("corpus/tables.json", ["有写入任务却没收的表", "只被读、这批任务里没有写它的、没收的表", "收进来的表有没有加工 SQL"]),
+    ("tables.txt", ["有写入任务却没收的表", "只被读、这批任务里没有写它的、没收的表", "收进来的表有没有加工 SQL"]),
     ("corpus/glossary.json", ["字典绑定"]),
     ("onto/ontology.json", ["码值含义未知", "度量单位待确认", "粒度未证明", "没写维度的指标"]),
     ("catalog_changes.md", ["跳过"]),
@@ -206,3 +206,37 @@ def test_the_table_can_be_written_in_utf8_whatever_the_console(tmp_path):
                           env={**os.environ, "PYTHONIOENCODING": "ascii", "PYTHONUTF8": "0"}, capture_output=True)
     assert done.returncode == 0, done.stderr
     assert out.read_text(encoding="utf-8").startswith("# 输入事实表")
+
+
+UPSTREAM = "上游任务，这批里没有它的 SQL"
+
+
+def _parsed(run: Path, task: str, *upstream: tuple[str | None, str | None], folder: str = "") -> None:
+    _write(run / "artifacts" / folder / task / "lineage.json", {"task_id": task, "task_dependencies": {
+        "upstream_tasks": [{"task_id": number, "task_name": name} for number, name in upstream]}})
+
+
+def test_an_upstream_task_the_scheduler_knows_but_the_run_lacks_is_named(run):
+    """Only tables with SQL in the run count as written; the scheduler may know more writers."""
+    _parsed(run, "t_loan", ("11", "t_loan_src"), ("12", "t_repay"), ("13", None), folder="sub")
+    _parsed(run, "t_repay", ("14", "t_repay_src"))
+    text = _facts(run)
+    assert "| 2 个 |" in _row(text, UPSTREAM)  # t_repay is here; t_repay_src feeds a table that was not selected
+    assert "`t_loan_src`（1）" in text and "`13`（1）" in text and "t_repay_src" not in text
+
+
+def test_no_registered_upstream_is_not_zero_missing(run):
+    _parsed(run, "t_loan")
+    assert "没有登记上游任务" in _row(_facts(run), UPSTREAM)
+
+
+@pytest.mark.parametrize("damage", ["missing", "broken"])
+def test_upstream_tasks_that_cannot_be_read_say_so(run, damage):
+    if damage == "broken":
+        _write(run / "artifacts/t_loan/lineage.json", "{")
+    assert "读不到" in _row(_facts(run), UPSTREAM)
+
+
+def test_a_table_only_read_is_not_said_to_have_no_writer(run):
+    """Its writer may exist outside the tasks this run was given."""
+    assert "这批任务里没有写它的" in _facts(run)

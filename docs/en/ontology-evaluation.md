@@ -11,7 +11,7 @@ In this step several independent reviewers compare the catalog with the raw mate
 
 The result is `evaluation/REPORT.md`. This is the optional step S11b of the runbook and is still **on trial**.
 
-To use it right away, go to [the prompt for the agent](#the-prompt-for-the-agent), fill in the five lines at the top and send it.
+To use it right away, go to [the prompt for the agent](#the-prompt-for-the-agent), fill in the seven lines at the top and send it.
 
 ## When to use it
 
@@ -37,14 +37,16 @@ It also does not change the catalog, does not say why a mistake was made, and do
 
 ## The prompt for the agent
 
-Fill in the five lines at the top (repository, run directory, raw material, scope, temporary directory) and send the whole block to the executing agent (it is the orchestrator). Leave the later angle brackets alone. The runbook and the scripts' output are in Chinese.
+Fill in the seven lines at the top and send the whole block to the executing agent (it is the orchestrator). Leave the later angle brackets alone. The runbook and the scripts' output are in Chinese.
 
 ```text
 Goal: evaluate a finished ontology catalog, produce <run directory>/evaluation/REPORT.md, then report to me.
 
 Repository: <a checkout of scope-lineage>
 Run directory: <the run directory with the finished catalog>
-Raw material: <task JSON directory> <table metadata directory> <others: platform measurements, query results; delete if none>
+Task JSON directory: <path>
+Table metadata directory: <path>
+Other material: <paths of platform measurements, query results, the owner's confirmations; write "none" if there are none>
 Scope: <--tables db.table --sample 10 (try 1-2 tables first) / no option (5 tables) / --all --sample 0 (everything)>
 Temporary directory: <a new directory outside the run directory>
 
@@ -62,15 +64,17 @@ Prepare
 3. If $RUN/evaluation/ already holds review results, stop and ask me; do not delete or overwrite them.
 
 Pause once
-4. Write facts.md and the statement list (give eval_list.py the options in "Scope", and add the "others" paths to --materials),
-   then send nobody yet. Tell me which tables were chosen; how many statements there are and how many do not belong to those
-   tables; and any input problem: tables with a writing task that were left out, a dictionary that bound 0 columns, material
+4. Write facts.md and the statement list (give eval_list.py the options in "Scope", and add the "Other material" paths to --materials),
+   then send nobody yet. Tell me which tables were chosen; how many statements there are and how many belong to no single
+   table (an empty table in statements.json); and any input problem: tables with a writing task that were left out,
+   registered upstream tasks whose SQL is missing, a dictionary that bound 0 columns, material
    paths that are missing or empty (the script does not warn about an empty one, so look). Go on only when I say so.
 
 Send the reviewers
 5. You only orchestrate. Do not review, and do not write or rewrite a reviewer's result. Generate each prompt file with fill and
    give each to a brand-new session (point 6 has the one exception) on the strongest model you have, saying only "read this file in full and follow it". Do not paraphrase it, and do not
-   mention known problems or anyone else's conclusions.
+   mention known problems or anyone else's conclusions. You may add: read only the material this file lists, not earlier output
+   lying beside the material directories.
 6. Statement checking, missing facts and modelling get two reviewers each, a and b: 6 people who cannot see each other's work.
    A missing-facts reviewer starts MODE=后对 only after their MODE=先写 file passed the check.
    When all 6 are done, run eval_report.py disputes, then send the third person: MODE=定分歧 (skip it when nothing is disputed),
@@ -86,9 +90,11 @@ Finish
 
 Report to me, conclusion first
 - How many of all tables were checked, and which were not.
-- Problems that change query results, counted by place: the table, what the catalog says, what is true, which file shows it, the fix.
+- Problems that change query results; join places in the report that have one cause and explain it once: the table, what the catalog says, what is true, which file shows it, the fix.
 - The missing facts and modelling remarks with the largest effect.
-- Questions for the owner; what is unfinished or could not be judged.
+- Questions for the owner (needs_data in the modelling remarks, and questions already open in these tables' documents); what is
+  unfinished or could not be judged.
+- Take the counts from the tables in section 2 of REPORT.md. When a wrong sentence also appears on tables not checked, say only how often.
 - No score, no estimate for tables not checked, and never "no mistakes" when you mean "nobody reported one".
 ```
 
@@ -100,7 +106,7 @@ The full commands are in [`steps/S11b.md`](../../skills/scope-lineage-ontology/r
 
 | Step | What to do | What to look at |
 | --- | --- | --- |
-| 1 | `eval_facts.py` writes the input facts | Tables that should have been taken in, a dictionary that bound nothing. Solve these first |
+| 1 | `eval_facts.py` writes the input facts | Tables that should have been taken in, upstream tasks without SQL, a dictionary that bound nothing. Solve these first |
 | 2 | `eval_list.py` chooses tables and numbers the catalog's statements | The chosen tables, the number of statements, material reported missing |
 | 3 | Send 6 reviewers: two each for statements, missing facts (`先写`) and modelling | Check each file with `eval_report.py check` |
 | 4 | The two missing-facts reviewers go on with `后对` | Same |
@@ -129,6 +135,7 @@ Add `--sample 10` for a trial, or most of the work goes to other tables; the rep
 Easy to misread:
 
 - **Count places, not statements.** One mistake repeats over many columns; the report merges them into one place.
+- **Many wrong statements need not mean many mistakes.** One wrong side remark copied to every column makes all of them 「错」, even where the definition is right.
 - **「没依据」 (no evidence) is not 「错」 (wrong).** The material does not show it: add evidence or mark it as to be confirmed.
 - **「待确认」 (to be confirmed) is normal.** The catalog already admits it does not know; the owner has to answer.
 - **Nothing reported is not the same as nothing wrong.** Reviewers miss things; the report says how many each reported and how many overlap.
