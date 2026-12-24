@@ -11,7 +11,8 @@
 - **New (ontology skill, on trial): an optional step S11b that evaluates a catalog against the raw material.**
   `eval_facts.py` states what the run was given and what the catalog leaves unknown (tables left out, columns the
   dictionary bound, unexplained codes); a number it cannot read is 「读不到」, never 0. `eval_list.py` numbers what the
-  catalog says about a few chosen tables, so that reviewers share one denominator. `eval_report.py` checks each
+  catalog says about a few chosen tables, so that reviewers share one denominator. It refuses the run's own documents as evidence,
+  also when the run links to them elsewhere. `eval_report.py` checks each
   reviewer's file (missed numbers, quotes that are not in the material), lists what two reviewers judged differently and
   writes the report. What nobody or only one person judged is never counted as right, and tables not read are named as
   not read. Four prompts cover checking statements, finding what is missing, modelling, and settling differences. The

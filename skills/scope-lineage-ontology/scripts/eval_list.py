@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import random
 import re
 import sys
@@ -527,6 +528,19 @@ def _tables_page(tables: list[dict], cards: dict, materials: list[str], missing:
     return "\n".join(out) + "\n"
 
 
+def _ours(home: Path, given: Path) -> bool:
+    """Whether a path is one of the run's own products: where it ends up, or where it was entered.
+
+    A run may link ``docs`` to a folder elsewhere. Followed to its target the path is outside the
+    run, so each step of the path as given is looked at too.
+    """
+    target, named = given.resolve(), Path(os.path.abspath(given))
+    if target == home or target in home.parents:
+        return True
+    inside = [step.name for step in (target, *target.parents, named, *named.parents) if step.parent.resolve() == home]
+    return any(name not in RAW_IN_RUN for name in inside)
+
+
 def _materials(run: Path, given: list[str]) -> tuple[list[str], list[str]]:
     """What there is to check against, and the paths that were named but are not there."""
     home = run.resolve()
@@ -536,9 +550,8 @@ def _materials(run: Path, given: list[str]) -> tuple[list[str], list[str]]:
         if not root.exists():
             missing.append(str(root))
             continue
-        ours = home in root.parents and root.relative_to(home).parts[0] not in RAW_IN_RUN
-        if ours or root == home or root in home.parents:
-            raise ValueError(f"目录、文档、材料包是我们自己写的，不能当依据：{root}")
+        if _ours(home, Path(name)):
+            raise ValueError(f"目录、文档、材料包是我们自己写的，不能当依据：{name}")
         roots.append(str(root))
     if not roots:
         raise ValueError("一份材料都没有：" + "、".join(missing))
