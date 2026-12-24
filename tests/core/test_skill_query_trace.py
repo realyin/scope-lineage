@@ -251,3 +251,146 @@ def test_trace_joins_tables_recorded_under_mixed_qualification(tmp_path: Path) -
         "trace", "cat.dwd.orders_clean.amt", str(corpus), "--downstream", "1"
     )
     assert "cat.dm.order_stats.total_amt" in down
+
+
+# ------------------------------------------- whole-table edges, statement by statement
+
+
+TWO_TARGETS_SQL = {
+    "publish": """
+INSERT OVERWRITE TABLE mart.customer_count SELECT count(1) AS n FROM ods.customer;
+INSERT OVERWRITE TABLE mart.revenue SELECT sum(o.amount) AS amt FROM dwd.orders o;
+""",
+}
+
+
+def _edges(output: str) -> set[str]:
+    """``a -> b`` / ``a <- b`` of every printed edge, without hop and provenance."""
+    return {
+        line.split("] ", 1)[1].split("  (task", 1)[0]
+        for line in output.splitlines()
+        if line.startswith("  [hop") and "  (task" in line
+    }
+
+
+def test_whole_table_trace_links_a_target_to_its_own_statement_only(tmp_path: Path) -> None:
+    corpus = _build_corpus(tmp_path, TWO_TARGETS_SQL)
+
+    down, _ = _run("trace", "--downstream", "1", "dwd.orders", str(corpus))
+    assert _edges(down) == {"dwd.orders -> mart.revenue"}
+    up, _ = _run("trace", "--upstream", "1", "mart.customer_count", str(corpus))
+    assert _edges(up) == {"mart.customer_count <- ods.customer"}
+
+
+def test_whole_table_trace_keeps_what_passes_through_script_local_relations(
+    tmp_path: Path,
+) -> None:
+    corpus = _build_corpus(
+        tmp_path,
+        {
+            "staged": """
+CREATE TEMPORARY VIEW picked AS SELECT id FROM ods.a;
+CREATE TABLE tmp.stage AS SELECT id FROM picked;
+INSERT OVERWRITE TABLE dm.through SELECT id FROM tmp.stage;
+INSERT OVERWRITE TABLE dm.other SELECT id FROM ods.b;
+DROP TABLE tmp.stage;
+"""
+        },
+    )
+
+    down, _ = _run("trace", "--downstream", "1", "ods.a", str(corpus))
+    assert _edges(down) == {
+        "ods.a -> picked",
+        "ods.a -> tmp.stage",
+        "ods.a -> dm.through",
+    }
+    up, _ = _run("trace", "--upstream", "1", "dm.through", str(corpus))
+    assert "dm.through <- ods.a" in _edges(up)
+    assert "dm.through <- ods.b" not in _edges(up)
+
+
+def test_whole_table_trace_follows_a_reused_name_in_script_order(tmp_path: Path) -> None:
+    corpus = _build_corpus(
+        tmp_path,
+        {
+            "reused": """
+CREATE TEMPORARY VIEW picked AS SELECT id FROM ods.first;
+INSERT OVERWRITE TABLE dm.one SELECT id FROM picked;
+CREATE OR REPLACE TEMPORARY VIEW picked AS SELECT id FROM ods.second;
+INSERT OVERWRITE TABLE dm.two SELECT id FROM picked;
+""",
+            "appended": """
+CREATE TABLE tmp.pool AS SELECT id FROM ods.first;
+INSERT INTO tmp.pool SELECT id FROM ods.second;
+INSERT OVERWRITE TABLE dm.pooled SELECT id FROM tmp.pool;
+""",
+        },
+    )
+
+    first, _ = _run("trace", "--downstream", "1", "ods.first", str(corpus))
+    assert {"ods.first -> dm.one", "ods.first -> dm.pooled"} <= _edges(first)
+    assert "ods.first -> dm.two" not in _edges(first)
+    second, _ = _run("trace", "--downstream", "1", "ods.second", str(corpus))
+    assert {"ods.second -> dm.two", "ods.second -> dm.pooled"} <= _edges(second)
+    assert "ods.second -> dm.one" not in _edges(second)
+
+
+def test_a_view_name_does_not_stand_for_a_table_of_that_name(tmp_path: Path) -> None:
+    corpus = _build_corpus(
+        tmp_path,
+        {
+            "same_name": """
+CREATE TEMPORARY VIEW picked AS SELECT id FROM ods.a;
+INSERT OVERWRITE TABLE dm.t SELECT id FROM dwd.picked;
+"""
+        },
+    )
+    down, _ = _run("trace", "--downstream", "1", "ods.a", str(corpus))
+    assert _edges(down) == {"ods.a -> picked"}
+
+
+def test_whole_table_trace_reads_the_sources_of_row_mutations(tmp_path: Path) -> None:
+    corpus = _build_corpus(
+        tmp_path,
+        {
+            "mutations": """
+DELETE FROM dm.k WHERE id IN (SELECT id FROM ods.removed);
+UPDATE dm.u SET a = (SELECT max(b) FROM ods.latest);
+INSERT OVERWRITE TABLE dm.t SELECT id FROM ods.a;
+"""
+        },
+    )
+    up_deleted, _ = _run("trace", "--upstream", "1", "dm.k", str(corpus))
+    assert _edges(up_deleted) == {"dm.k <- ods.removed"}
+    up_updated, _ = _run("trace", "--upstream", "1", "dm.u", str(corpus))
+    assert _edges(up_updated) == {"dm.u <- ods.latest"}
+
+
+def test_an_index_written_by_an_older_version_is_rebuilt(tmp_path: Path) -> None:
+    corpus = _build_corpus(tmp_path, TWO_TARGETS_SQL)
+    lineage = corpus / "publish" / "lineage.json"
+    stat = lineage.stat()
+    index_path = corpus / ".scope-lineage-index.json"
+    index_path.write_text(
+        json.dumps(
+            {
+                "index_schema_version": 1,
+                "docs": {
+                    "publish/lineage.json": {
+                        "task": True,
+                        "task_id": "publish",
+                        "targets": ["mart.customer_count", "mart.revenue"],
+                        "sources": ["dwd.orders", "ods.customer"],
+                        "fingerprint": [stat.st_mtime_ns, stat.st_size],
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    down, err = _run("trace", "--downstream", "1", "dwd.orders", str(corpus))
+    assert "index: built (1 task docs)" in err
+    assert _edges(down) == {"dwd.orders -> mart.revenue"}
+    _, err = _run("trace", "--downstream", "1", "dwd.orders", str(corpus))
+    assert "index: reused (1 task docs)" in err
