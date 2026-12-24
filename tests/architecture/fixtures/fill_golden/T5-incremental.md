@@ -174,6 +174,11 @@ digest 的说法与它矛盾的，就地改这一条（只限清单里的条目�
    `xx_cd` + `xx_desc`、`xx_id` + `xx_status`）时（状态列说的是不是这个对象，按下面「义务清单」a 判断），不论那个概念和这张表同组还是别组，现在就在**那个概念**的 `attributes` 里建这个属性，片段才能把那一列绑成
    `foreign_attribute`。分工别写反：**编码列**（`xx_id`、`xx_cd`）绑 `foreign_identifier`；**名称、描述、状态这类列**才绑 `foreign_attribute`，
    它的 `via` 必须是同表里那个已绑 `foreign_identifier` 的编码列。表里只有编码列、没有这类列时，分组方案只写 `foreign_identifier`。那个概念在别组时，再在分组方案「跨组属性」表里登记「属性 id → 引用它的组」。只有一组的小样也照做。
+   编码列**所指的对象没有概念**（目录里没有，按第 2 条本步也不建）时：建成本表概念的普通属性，不要为它建标识符（标识符必须标识一个
+   概念），它旁边说这个对象的名称、描述列也建在本表概念上。编码列的属性在 `notes` 写「待 owner 确认：<列> 指向的 <对象> 是否建概念」，
+   并在分组方案的「说明」里写「<库.表>.<列> → <属性 id>，所指的对象没有概念」，片段照着绑 `attribute`。
+   这一列说明的是旁边另一个有概念的对象时（例如借据表里客户的归属机构编码），改建在那个概念上，照上一段经那个对象的标识列绑
+   `foreign_attribute`，其余写法相同。
 6. **跨组共用的码值集**：只看 digest 列下「Joined inputs read (from the lineage)」那一行。
    - 为每个**有列读取**的「码表 + 常量条件」组合建一个码值集：`lookups` 里出现的，或 `key_of` 里 `read_by` 不为空的。
      写 `read by no column`（`read_by` 为空）的是死关联或只用来过滤行，不建码值集，记进分组方案的说明。
@@ -272,7 +277,8 @@ a. **状态**：digest 里 `category` 是 `state`、列下列出了码值的每�
    `states` 是**一个对象，不是列表**，每个 entity 至多一个（已有的不动）：从它的状态属性里（只由别的表冗余带来的也算）挑描述
    这个对象生命周期的那一个（「状态」「阶段」一类），写
    `"states": {"attribute": "<属性 id>", "values": [{"value": "<码>", "name": "<含义>"}, …], "transitions": []}`，取值照 digest
-   原样抄，不补 digest 没有的码。结果、标志、类型一类的状态列只建属性和码值集，不写 `states`；一个 entity 的状态列都不是生命周期
+   原样抄，不补 digest 没有的码。`name` 写材料给的含义；码本身就是看得懂的名称（「已结清」）时照抄码，
+   哪怕 digest 标着含义未知；看不出意思的码（「0」）、明显不属于这一列的值写「<码>（含义待确认）」，不要猜。结果、标志、类型一类的状态列只建属性和码值集，不写 `states`；一个 entity 的状态列都不是生命周期
    状态时，在 `/RUN/catalog_changes.md` 写一行 `<概念 id> states skip: <理由>`（S10g 的漏做检查读它）。在回复里列出你挑了哪一列、
    哪些列没写及理由。
    digest 写明了某个事件把状态从一个值改成另一个值时，才写 `transitions`（`{"event": "<事件概念 id>", "from": …, "to": …}`）。
@@ -282,6 +288,9 @@ b. **规则 → 约束**：digest 每张表 Rules 里 `kind` 是 `filter`、`ded
      `value_domain`，派生 → `derivation`）；`on` 写它约束的概念、属性或标识符；`expression` 用一句业务话写清规则；
      `strength` 写 `soft`（材料证明强制时才写 `hard`）；`rules: ["<库.表>#rN"]` 指回规则（同一条业务规则在几张表里出现，
      一条约束列出全部编号）；规则能写成单列比较时加 `predicate: {"column": "<列>", "op": "<= / = / in …>", "value": …}`。
+     `column` 必须是 `rules` 里每一张表自己的列，列里存的就是规则判断的那个值：读的人会把它照抄成这张表的 WHERE。
+     下面几种不写 `predicate`，条件写进 `expression`：列只在来源表里、本表没有带出来（加一句「来源表 <库.表> 的 <列> <条件>」）；
+     几张表里列名不同；只管一部分行的（写明是哪部分行）。
      形状：`{"id": "cons:loan_latest_version", "kind": "unique", "on": "concept:loan", "expression": "同一借据号只保留最新一版。",
      "strength": "soft", "rules": ["demo_dwd.dwd_lending_loan_df#r2"], "status": "drafted", "source": "sql",
      "evidence": ["demo_dwd.dwd_lending_loan_df"]}`
