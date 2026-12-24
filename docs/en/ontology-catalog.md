@@ -279,6 +279,10 @@ event. A value the material says was taken at the row's moment and never changes
 (the customer's grade when applying) is a fact of the row; it stays there too, and its name
 says the moment.
 
+The `name` of a state value is its meaning; a code that already reads as a name is copied; one
+nobody has explained yet is written `<code>（含义待确认）` ("meaning to be confirmed"), never
+guessed.
+
 ```yaml
     states:
       attribute: attr:loan.loan_status
@@ -330,7 +334,11 @@ A condition that must hold. `id: cons:<slug>`, `kind` (`unique` / `cardinality` 
 rules the constraint carries, each `<db.table>#<rule id>` (`demo_dwd.t#r2`; the digest lists
 every table's rules), and `predicate` — the condition as one column test `{column, op,
 value}`, `op` one of `=` `!=` `<` `<=` `>` `>=` `in` `not_in` `is_null` `not_null` `like`
-(`in` / `not_in` take a list, `is_null` / `not_null` no value).
+(`in` / `not_in` take a list, `is_null` / `not_null` no value). `column` is a column of every
+table named in `rules`, so a reader can copy the test into a WHERE on that table. Leave
+`predicate` out, and say in `expression` which column of which table is tested and which rows
+it governs, when the column is only in a source table, is named differently from one table to
+the next, or when the condition governs only some rows.
 
 ```yaml
 constraints:

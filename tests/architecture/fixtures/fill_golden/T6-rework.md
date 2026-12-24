@@ -38,7 +38,7 @@
    - 分组方案或 owner 决定与本清单不一致时，以 owner 决定为准；`foreign_attribute` 的 `via` 必须是本表已绑 `foreign_identifier` 的列，
      找不到这样的列，就把编码列绑 `foreign_identifier`、名称列按普通属性绑，并在回复「需要编排者处理」里写明。
    - 列名以 `_cd`、`_id`、`_no`、`_code` 结尾、指向另一个概念（有那个概念的标识符）的列绑成 `foreign_identifier`，不要绑成普通属性；
-     只是本表自己的编码值的，属性带上 `code_set`。
+     只是本表自己的编码值的，属性带上 `code_set`。分组方案写明「所指的对象没有概念」的，照方案绑本表概念的 `attribute` 或那个概念的 `foreign_attribute`，不要为它建标识符。
    - 分给本组的表里，digest 写 `- Source table: …` 的是源表（语料里没有任务写它）：表现 `evidence` 写表名或读它的任务名；同一概念已有被任务写的核心表时它是 `extension`（或按实际关系选别的类型），没有时可以是 `core`；`grain.source` 只写 `declared` 或 `inferred`，不写 `proven`。
    - 分给本组的表里，表语义的粒度来源是 `observed`（digest 的 Grain 行写 `observed in <分区> on <日期> (query <查询>, …): no duplicate by (…) -- not a definition`）的表，粒度是平台查询在那几个分区里数出来的，不是定义：表现的 `grain.source` 写 `inferred`，不写 `declared`，也不写 `proven`（目录格式没有「观测」这种来源）；在这个表现自己的 `notes`（字符串）里写「观测（查询 <查询>，分区 <分区>，<日期> 执行）：按 (<列>) 无重复」（数到重复的写「有重复」），只说这些分区。这一句写在表现上，不进片段顶层的 `notes` 列表。
    - 有 `/RUN/digest/profile-digest.md` 时（运行给了平台表详情），分给本组的表按它的码值几节做：

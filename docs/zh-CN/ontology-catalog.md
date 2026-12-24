@@ -247,6 +247,8 @@ concepts:
 `foreign_attribute`，从客户出发才查得到它。这一行自己的状态留在本表概念上，例如一次还款成功还是失败，属于还款事件。材料写明存的是
 这一行发生那一刻的值、之后不再变的（「申请时客户等级」），是这一行的事实，也留在本表概念上，名称里写出时点。
 
+每个状态值的 `name` 写它的含义；码本身就是看得懂的名称时照抄码；含义还没人知道的写「<码>（含义待确认）」，不要猜。
+
 ```yaml
     states:
       attribute: attr:loan.loan_status
@@ -293,6 +295,8 @@ concepts:
 可选：`rules`——这条约束承接的表语义规则，每条写 `<库.表>#<规则 id>`（如 `demo_dwd.t#r2`；digest 列出每张表的规则）；
 `predicate`——把条件写成单列判断 `{column, op, value}`，`op` 取 `=` `!=` `<` `<=` `>` `>=` `in` `not_in`
 `is_null` `not_null` `like`（`in` / `not_in` 的 `value` 是列表，`is_null` / `not_null` 不写 `value`）。
+`column` 是 `rules` 里每一张表自己的列，照抄成那张表的 WHERE 就能用。条件用的是来源表的列、本表没有带出来，几张表里列名不同，
+或只管一部分行时，不写 `predicate`，在 `expression` 里写清是哪张表的哪一列、管哪些行。
 
 ```yaml
 constraints:

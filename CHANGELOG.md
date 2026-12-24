@@ -132,6 +132,13 @@
   object and binds as `foreign_attribute`; a value the material says was taken at the row's moment stays with the row,
   named with that moment. T5 may now write `states` on an entity already in the catalog that has none. No format or check
   changes, and catalogs already drafted stay valid.
+- **Fixed (ontology skill, T5 and T6; the manual): three places where a catalog writer had to guess.** A constraint's
+  `predicate` now names a column of every table in its `rules`; a condition on a source table's column goes into
+  `expression`, because a reader who copies the predicate would filter on a column the table does not have. A state
+  value nobody can explain is named 「<码>（含义待确认）」; a code that already reads as a name is copied. A code column
+  whose object has no concept becomes a plain attribute with a question for the owner, on the row's own concept or, when
+  it describes another object beside it, on that object's. Wording only: the format and the checks are unchanged, and a
+  catalog that has such a predicate still validates.
 
 ## 0.33.0
 - **Upgrading: re-parse Hive scripts.** Lineage of scripts that use `USE db`, `SET var = value`, Hive control
