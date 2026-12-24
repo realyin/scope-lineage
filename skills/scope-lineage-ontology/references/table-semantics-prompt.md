@@ -1,4 +1,4 @@
-# 表语义提示词（table-semantics-prompt@25）
+# 表语义提示词（table-semantics-prompt@26）
 
 用法：Agent 为每张目标表把这份提示词连同它的材料包 `<packets>/<db.table>/packet.md` 交给模型，
 模型输出一份 `table-semantics/1` JSON（格式见 `docs/zh-CN/table-semantics.md`，Schema 见
@@ -291,7 +291,9 @@ SQL 显示取的是员工 id）时，按实际写，加一条 `conflict` 的 `wa
 
      **先排除普通的事件日期**（下单日、签约日、记账日、统计日）：一个分区里也有很多取值，读者也常把它限定成一天，但每条
      记录只属于其中一天，不是快照列，不写这个键。快照列说的是「这份数据是哪一期的」，同一条记录会在几期里各有一行。
-     上面有一条成立、你判断不是快照列时，在这一列的 `watch` 里写一句为什么不是。
+     上面有一条成立、你判断不是快照列时，在这一列的 `watch` 里写一句为什么不是。「一个分区里 `id`（或主键）不重复」不能当
+     理由：每份快照里的行可以各有自己的 id。不重复的是业务上认定一条记录的编号（如合同号），才能说明不是；分不清是哪一种
+     编号，又没有别的理由时，写 `unknown`。
 
      第 7.4 节的「N 个不同取值」只作佐证：个数是探查的那个分区里的，说明不了同一条记录有没有重复。普通事件日期也会只有
      几个取值，所以上面各条都不成立时，不能只凭个数写这个键；也不能只凭「1 个取值」写 `one`。有一条成立时，把个数和
@@ -374,7 +376,7 @@ SQL 显示取的是员工 id）时，按实际写，加一条 `conflict` 的 `wa
    依据）、`cycle`、
    `outputs`、`upstream_tasks`、`downstream_tasks`。多个任务写同一张表时改用 `tasks` 列表。
 6. **其余键**：`doc_format` 写 `table-semantics/1`；`table` 写 `库.表`；`packet_digest` 从材料包照抄；
-   `generator` 写 `{"prompt": "table-semantics-prompt@25"}`。调用方给了本体目录里这张表对应的概念与
+   `generator` 写 `{"prompt": "table-semantics-prompt@26"}`。调用方给了本体目录里这张表对应的概念与
    表现类型时，写 `concept`（`{"concept": "concept:<id>", "representation_kind": "<kind>"}`）。
 
 ## 容易写错的地方（来自验收）

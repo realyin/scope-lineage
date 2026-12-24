@@ -528,3 +528,16 @@ def test_whether_a_column_is_unique_is_not_part_of_its_meaning():
     t4 = (REFS / "templates" / "T4.md").read_text(encoding="utf-8")
     check = t4.split("**核对模式**", 1)[1].split("\n**", 1)[0]
     assert "`summary.upstream[].provides`" in check and "只删这半句" in check
+
+
+def test_a_unique_row_id_does_not_rule_out_several_copies():
+    """Each copy of the data can give its rows ids of their own, so an id without duplicates says nothing about copies;
+    only a number the business knows the record by does. The writer is told so and the reviewer rejects that reason. The
+    review names no count of signs: it said three when the prompt already listed four."""
+    prompt = (REFS / "table-semantics-prompt.md").read_text(encoding="utf-8")
+    rule = prompt.split("**一个分区里又叠了多份快照**", 1)[1].split("\n   - `scope`", 1)[0]
+    assert "每份快照里的行可以各有自己的 id" in rule and "业务上认定一条记录的编号" in rule
+    review = (REFS / "table-semantics-review-prompt.md").read_text(encoding="utf-8")
+    item = review.split("\n8. ", 1)[1].split("\n9. ", 1)[0]
+    assert "只拿 `id`、主键不重复当理由" in item
+    assert "三种迹象" not in item
