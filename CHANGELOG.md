@@ -139,6 +139,12 @@
   whose object has no concept becomes a plain attribute with a question for the owner, on the row's own concept or, when
   it describes another object beside it, on that object's. Wording only: the format and the checks are unchanged, and a
   catalog that has such a predicate still validates.
+- **Fixed (ontology skill, T5): when an object that has no table of its own gets a concept.** T5 never said, so drafts of
+  the same material differed. The writer first rules out codes that name no business object (types, states, reasons,
+  regions, phone numbers, numbers kept only to trace a row), then builds the concept when one reason holds: the table
+  has a column about the object, a name included; two or more tables of the run point at it; or the row is about it.
+  Otherwise the code stays a plain attribute with a question for the owner. The same rule now decides for event tables.
+  Wording only; a catalog already drafted stays valid.
 
 ## 0.33.0
 - **Upgrading: re-parse Hive scripts.** Lineage of scripts that use `USE db`, `SET var = value`, Hive control
