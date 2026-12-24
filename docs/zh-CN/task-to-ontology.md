@@ -87,4 +87,5 @@
 - [`runbook.md`](../../skills/scope-lineage-ontology/references/runbook.md)：逐步操作手册的目录，每一步一个文件。
 - [表语义](table-semantics.md)：`semantic *` 的文档格式、校验和状态。
 - [本体目录](ontology-catalog.md)：`catalog-yaml/1` 与 `ontology-json/3`。
+- [评价本体目录](ontology-evaluation.md)：可选的 S11b 怎么用，附交给 Agent 的 prompt。
 - [端到端工作流](workflow.md)：键折叠路线和各产物的先后关系。

@@ -87,4 +87,5 @@ Start with a small sample: at most 5 tables.
 - [`runbook.md`](../../skills/scope-lineage-ontology/references/runbook.md): the index of the step-by-step manual, one file per step.
 - [Table semantics](table-semantics.md): document format, validation and status of `semantic *`.
 - [Ontology catalog](ontology-catalog.md): `catalog-yaml/1` and `ontology-json/3`.
+- [Evaluate an ontology catalog](ontology-evaluation.md): how to use the optional S11b, with a prompt to hand to an agent.
 - [End-to-end workflow](workflow.md): the key-fold route and how the artifacts depend on each other.

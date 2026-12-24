@@ -32,6 +32,7 @@ Scope Lineage 把 Spark/Hive SQL 转换成两类机器可消费的事实：
 18. [AI agent 技能](agent-skill.md)：让 Claude Code、Codex 等 AI 编码 agent 直接用上血缘解析、字段加工链和 mapping 文档能力。
 19. [领域配置（`domain-profile/1`）](domain-profile.md)：包里只带通用默认值；业务的限定词、概念词和数仓的表名后缀约定由一份文件提供，用 `--domain-profile`（或一次性写进环境变量 `SCOPE_LINEAGE_DOMAIN_PROFILE`）传给 `semantic packet`、`semantic validate` 和 `ontology`；没有现成的配置时，用 `domain-profile evidence` / `check` 从语料数证据、核对模型写的草稿，人确认后启用。
 20. [有记录的目录改动（`catalog-changes/1`）](catalog-changes.md)：通过一本改动账修改运行目录里合并好的目录——`scope-lineage catalog changes preview | apply | undo | log | replay` 记下谁在何时为什么改了什么，可以撤销，草稿重新合并后能把改动放回去。
+21. [评价本体目录](ontology-evaluation.md)：目录建好之后，请独立评审人对照原始材料核对——什么时候用、报告怎么看，以及一段可以直接交给 Agent 执行的 prompt（可选步骤 S11b，试用中）。
 
 ## 从问题找到字段
 
