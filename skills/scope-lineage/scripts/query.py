@@ -29,6 +29,7 @@ import json
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from typing import NamedTuple
 
 
 _EXPRESSION_PREVIEW_CHARS = 500
@@ -481,7 +482,26 @@ def cmd_impact(args: list[str]) -> int:
 # ---------------------------------------------------------------- trace
 
 _INDEX_FILE_NAME = ".scope-lineage-index.json"
-_INDEX_SCHEMA_VERSION = 2  # 2: `edges`, per target, instead of one source list per task
+# 2: `edges`, per target, instead of one source list per task
+# 3: a relation that lives in the task's session is told apart from a stored table
+_INDEX_SCHEMA_VERSION = 3
+
+
+class _Relation(NamedTuple):
+    """A stored table, or one state of a relation that lives only in one task's session.
+
+    A stored table is its name, and joins tasks. A temporary view is not: another task's view
+    of the same name, a stored table of that name and the same view defined again are all
+    other relations, so ``state`` says which definition it is and ``rel`` which artifact.
+    """
+
+    table: str
+    state: str = ""  # empty for a stored table
+    rel: str = ""  # filled in when the relation leaves its own document
+
+
+def _same_relation(a: _Relation, b: _Relation) -> bool:
+    return a == b if a.state or b.state else _same_table(a.table, b.table)
 
 
 def _index_fingerprint(path: Path) -> list[int]:
@@ -516,34 +536,113 @@ def _statement_reads(document: dict) -> Iterator[tuple[dict, str, set[str]]]:
         yield statement, str(target), reads | set(entry.get("source_tables") or [])
 
 
-def _task_edges(document: dict) -> dict[str, set[str]]:
-    """{written table: every table it depends on}, one task as one hop.
+class _Write(NamedTuple):
+    statement: dict
+    target: _Relation
+    reads: set[_Relation]
+    before: _Relation | None  # the state this write adds to; None when it replaces it
+
+
+def _task_writes(document: dict) -> Iterator[_Write]:
+    """Every write in script order, each name resolved to what it meant at that point."""
+    session: dict[str, str] = {}  # session relation -> its current state
+    for statement, target, tables in _statement_reads(document):
+        reads = {_Relation(table, session.get(table, "")) for table in tables}
+        rowset = (statement.get("effect") or {}).get("rowset_effect") or {}
+        operation = rowset.get("operation")
+        before = _Relation(target, session.get(target, ""))
+        if operation == "DROP_RELATION" and before.state:
+            del session[target]  # the name is free again; no table was written
+            continue
+        if statement.get("is_session_scoped_relation") or (
+            before.state and statement.get("stmt_kind") != "CTAS"
+        ):
+            session[target] = str(statement.get("output_state") or statement.get("statement_id"))
+        else:
+            session.pop(target, None)
+        replaces = operation in {"REPLACE", "DROP_RELATION"}
+        yield _Write(
+            statement,
+            _Relation(target, session.get(target, "")),
+            reads,
+            None if replaces else before,
+        )
+
+
+def _task_edges(document: dict) -> dict[_Relation, set[_Relation]]:
+    """{written relation: every relation it depends on}, one task as one hop.
 
     A statement's target depends on what that statement reads, plus whatever those tables
     were built from earlier in the same script -- a staging table or temporary view passes
     its sources on. A name written twice passes on what it held when it was read.
     """
-    edges: dict[str, set[str]] = {}
-    held: dict[str, set[str]] = {}  # what each table's current content was built from
-    session: set[str] = set()
-    for statement, target, reads in _statement_reads(document):
+    edges: dict[_Relation, set[_Relation]] = {}
+    held: dict[_Relation, set[_Relation]] = {}  # what the current content was built from
+    for _, target, reads, before in _task_writes(document):
         sources = set(reads)
-        for table in reads:
+        for read in reads:
             # A session view is only ever read under its own name; `db.v` is another table.
-            names = [table] if table in held else [
-                name for name in held if name not in session and _same_table(name, table)
-            ]
-            for name in names:
+            for name in [read] if read in held else [
+                name for name in held if not name.state and _same_relation(name, read)
+            ]:
                 sources |= held[name]
-        edges.setdefault(target, set()).update(sources)
-        if statement.get("is_session_scoped_relation"):
-            session.add(target)
-        rowset = (statement.get("effect") or {}).get("rowset_effect") or {}
-        if rowset.get("operation") in {"REPLACE", "DROP_RELATION"}:
-            held[target] = sources
-        else:
-            held[target] = held.get(target, set()) | sources
+        content = sources if before is None else held.get(before, set()) | sources
+        # A state of a session relation is a relation of its own, so it has all it holds.
+        edges.setdefault(target, set()).update(content if target.state else sources)
+        held[target] = content
     return edges
+
+
+def _column_rows(
+    document: dict, rel: str
+) -> list[tuple[_Relation, str, set[tuple[_Relation, str]]]]:
+    """``(written relation, column, the columns it reads)``, one statement as one hop.
+
+    ``end_to_end_lineage`` describes the state each table ends the script in. A session
+    relation that was dropped or defined again was still read before that, so its earlier
+    states are taken from the statements that built them.
+    """
+    writes = list(_task_writes(document))
+    states = {write.target.state for write in writes} - {""}
+
+    def relation(table: object, state: object) -> _Relation:
+        return _Relation(str(table), str(state), rel) if state in states else _Relation(str(table))
+
+    rows = []
+    described = set()
+    for item in document.get("end_to_end_lineage") or []:
+        target = relation(item.get("table"), item.get("target_state"))
+        described.add(target.state)
+        sources = {
+            (relation(source.get("table"), source.get("source_state")), str(source.get("column")))
+            for source in item.get("value_sources") or []
+            if source.get("source_kind") == "physical_field"
+        }
+        rows.append((target, str(item.get("column")), sources))
+
+    lineage = document.get("statement_lineage") or {}
+    held: dict[str, dict[str, set[tuple[_Relation, str]]]] = {}
+    for statement, target, reads, before in writes:
+        if not target.state:
+            continue
+        read_as = {read.table: relation(*read[:2]) for read in reads}
+        columns = {
+            column: set(sources)
+            for column, sources in (held.get(before.state, {}) if before else {}).items()
+        }
+        entry = lineage.get(statement.get("statement_id")) or {}
+        for item in entry.get("end_to_end_lineage") or []:
+            columns.setdefault(str(item.get("column")), set()).update(
+                (read_as.get(str(source.get("table")), _Relation(str(source.get("table")))),
+                 str(source.get("column")))
+                for source in item.get("physical_sources") or []
+            )
+        held[target.state] = columns
+        if target.state not in described:
+            rows.extend(
+                (relation(*target[:2]), column, sources) for column, sources in columns.items()
+            )
+    return rows
 
 
 def _index_scan_doc(path: Path) -> dict | None:
@@ -555,16 +654,22 @@ def _index_scan_doc(path: Path) -> dict | None:
         return None
     entry: dict[str, object] = {"task": document.get("artifact_kind") == "task_lineage"}
     if entry["task"]:
-        targets = sorted(document.get("final_table_states") or {})
-        edges = _task_edges(document)
+        writes = list(_task_writes(document))
+        session = {write.target for write in writes if write.target.state}
+        stored = {write.target.table for write in writes if not write.target.state}
+        only_session = {relation.table for relation in session} - stored
         entry["task_id"] = document.get("task_id")
-        entry["targets"] = targets
+        entry["targets"] = sorted(set(document.get("final_table_states") or {}) - only_session)
         entry["sources"] = sorted(
-            {source for _, _, reads in _statement_reads(document) for source in reads}
+            {read.table for write in writes for read in write.reads if not read.state}
         )
-        entry["edges"] = {
-            target: sorted(edges[target]) for target in targets if edges.get(target)
-        }
+        # A relation is written [table, state], with an empty state for a stored table.
+        entry["session"] = sorted([table, state] for table, state, _ in session)
+        entry["edges"] = [
+            [list(target[:2]), sorted(list(source[:2]) for source in sources)]
+            for target, sources in sorted(_task_edges(document).items())
+            if sources
+        ]
     return entry
 
 
@@ -669,173 +774,155 @@ def _routing_lookup(routing: dict[str, list[str]], table: str) -> list[str]:
     return rels
 
 
-class _DocCache:
-    def __init__(self, root: Path):
+class _TaskEdges:
+    """The edges each task proves, between whole tables or between columns."""
+
+    def __init__(self, root: Path, docs: dict[str, dict]):
         self._root = root
-        self._docs: dict[str, dict | None] = {}
+        self._docs = docs
+        self._tables: dict[str, list] = {}
+        self._columns: dict[str, list] = {}
 
-    def get(self, rel: str) -> dict | None:
-        if rel not in self._docs:
-            try:
-                self._docs[rel] = json.loads((self._root / rel).read_text(encoding="utf-8"))
-            except (OSError, ValueError) as exc:
-                print(f"cannot read {self._root / rel}: {exc}", file=sys.stderr)
-                self._docs[rel] = None
-        return self._docs[rel]
+    def of(self, rel: str, *, columns: bool) -> list:
+        """``[(target relation, its column, {(source relation, its column)})]`` of one task;
+        the columns are None between whole tables."""
+        found = self._columns if columns else self._tables
+        if rel not in found:
+            found[rel] = self._read_columns(rel) if columns else self._read_tables(rel)
+        return found[rel]
+
+    def _read_tables(self, rel: str) -> list:
+        def relation(stored: list[str]) -> _Relation:
+            table, state = stored
+            return _Relation(table, state, rel if state else "")
+
+        rows = []
+        for stored, sources in self._docs[rel].get("edges") or []:
+            target = relation(stored)
+            # A session relation defined over itself keeps its name; what it was built from
+            # is among the sources already.
+            rows.append((target, None, {
+                (source, None)
+                for source in map(relation, sources)
+                if not (source.state and target.state and source.table == target.table)
+            }))
+        return rows
+
+    def _read_columns(self, rel: str) -> list:
+        try:
+            document = json.loads((self._root / rel).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            print(f"cannot read {self._root / rel}: {exc}", file=sys.stderr)
+            return []
+        return _column_rows(document, rel)
 
 
-def _trace_upstream(
+_Node = tuple[_Relation, "str | None"]
+
+
+def _tasks_of(routing: dict[str, list[str]], relation: _Relation) -> list[str]:
+    """The artifacts to look in: a session relation is known to its own task only."""
+    return [relation.rel] if relation.state else _routing_lookup(routing, relation.table)
+
+
+def _walk(
     docs: dict[str, dict],
-    producers: dict[str, list[str]],
-    cache: _DocCache,
-    start: list[tuple[str, str | None]],
+    routing: dict[str, list[str]],
+    edges_of: _TaskEdges,
+    start: list[_Node],
     depth: int,
-) -> bool:
-    printed = False
-    frontier = list(start)
-    visited = {(_equiv_key(table), column) for table, column in frontier}
-    for hop in range(1, depth + 1):
-        next_frontier: list[tuple[str, str | None]] = []
-        for table, column in frontier:
-            label = table if column is None else f"{table}.{column}"
-            rels = _routing_lookup(producers, table)
-            if not rels:
-                print(f"  [hop {hop}] {label}: no producing task in corpus")
-                printed = True
-                continue
-            edges: set[tuple[str, str | None, str, str]] = set()
-            for rel in rels:
-                task_id = str(docs[rel].get("task_id"))
-                if column is None:
-                    for target, sources in (docs[rel].get("edges") or {}).items():
-                        if not _same_table(target, table):
-                            continue
-                        edges.update(
-                            (source, None, task_id, rel)
-                            for source in sources
-                            if not _same_table(source, table)
-                        )
-                    continue
-                document = cache.get(rel)
-                if document is None:
-                    continue
-                for item in document.get("end_to_end_lineage") or []:
-                    if not _same_table(str(item.get("table")), table) or item.get("column") != column:
-                        continue
-                    for source in item.get("value_sources") or []:
-                        if source.get("source_kind") != "physical_field":
-                            continue
-                        if _same_table(str(source.get("table")), table):
-                            continue
-                        edges.add((source.get("table"), source.get("column"), task_id, rel))
-            for src_table, src_column, task_id, rel in sorted(
-                edges, key=lambda e: (str(e[0]), str(e[1]), e[3])
-            ):
-                src_label = src_table if src_column is None else f"{src_table}.{src_column}"
-                print(f"  [hop {hop}] {label} <- {src_label}  (task {task_id}, {rel})")
-                printed = True
-                key = (_equiv_key(str(src_table)), src_column)
-                if key not in visited:
-                    visited.add(key)
-                    next_frontier.append((src_table, src_column))
-        frontier = next_frontier
-        if not frontier:
-            break
-    return printed
+    *,
+    upstream: bool,
+) -> Iterator[tuple[int, _Node, _Node | None, str, str]]:
+    """Walk ``depth`` hops, yielding one edge at a time in a stable order.
 
-
-def _consumer_edges(
-    docs: dict[str, dict],
-    cache: _DocCache,
-    rels: list[str],
-    table: str,
-    column: str | None,
-) -> set[tuple[str, str | None, str, str]]:
-    """Every (target table, target column, task, artifact) one hop downstream of
-    ``table`` (or of ``table.column``) across the given task documents."""
-    edges: set[tuple[str, str | None, str, str]] = set()
-    for rel in rels:
-        task_id = str(docs[rel].get("task_id"))
-        if column is None:
-            for target, sources in (docs[rel].get("edges") or {}).items():
-                if not _same_table(target, table) and any(
-                    _same_table(source, table) for source in sources
-                ):
-                    edges.add((target, None, task_id, rel))
-            continue
-        document = cache.get(rel)
-        if document is None:
-            continue
-        for item in document.get("end_to_end_lineage") or []:
-            if _same_table(str(item.get("table")), table) and item.get("column") == column:
-                continue
-            for source in item.get("value_sources") or []:
-                if source.get("source_kind") != "physical_field":
-                    continue
-                if _same_table(str(source.get("table")), table) and source.get("column") == column:
-                    edges.add((item.get("table"), item.get("column"), task_id, rel))
-                    break
-    return edges
-
-
-def _downstream_edges(
-    docs: dict[str, dict],
-    consumers: dict[str, list[str]],
-    cache: _DocCache,
-    start: list[tuple[str, str | None]],
-    depth: int,
-) -> Iterator[tuple[int, str, str | None, str | None, str | None, str, str]]:
-    """Walk ``depth`` hops downstream, yielding one edge at a time in a stable order.
-
-    An edge is ``(hop, from table, from column, to table, to column, task, artifact)``;
-    ``to table`` is None when the frontier table has no consuming task in the corpus.
+    An edge is ``(hop, from, to, task, artifact)``; ``to`` is None when no task in the corpus
+    produces (upstream) or consumes (downstream) the frontier table. Two states of one session
+    relation read the same, so an edge that would repeat a line is walked but not yielded.
     """
+
+    def key(node: _Node) -> tuple:
+        relation, column = node
+        name = relation if relation.state else _equiv_key(relation.table)
+        return (name, column)
+
     frontier = list(start)
-    visited = {(_equiv_key(table), column) for table, column in frontier}
+    visited = {key(node) for node in frontier}
+    yielded: set[tuple[str, str, str]] = set()
     for hop in range(1, depth + 1):
-        next_frontier: list[tuple[str, str | None]] = []
-        for table, column in frontier:
-            rels = _routing_lookup(consumers, table)
+        next_frontier: list[_Node] = []
+        for node in frontier:
+            relation, column = node
+            rels = _tasks_of(routing, relation)
             if not rels:
-                yield (hop, table, column, None, None, "", "")
+                yield (hop, node, None, "", "")
                 continue
-            edges = _consumer_edges(docs, cache, rels, table, column)
-            for dst_table, dst_column, task_id, rel in sorted(
-                edges, key=lambda e: (str(e[0]), str(e[1]), e[3])
-            ):
-                yield (hop, table, column, dst_table, dst_column, task_id, rel)
-                key = (_equiv_key(str(dst_table)), dst_column)
-                if key not in visited:
-                    visited.add(key)
-                    next_frontier.append((dst_table, dst_column))
+            found = {
+                (other, rel)
+                for rel in rels
+                for other in _neighbours(edges_of, rel, node, upstream=upstream)
+            }
+            for other, rel in sorted(found, key=lambda e: (e[0][0].table, str(e[0][1]), e[1], e[0][0])):
+                line = (_label(node), _label(other), rel)
+                if line not in yielded:
+                    yielded.add(line)
+                    yield (hop, node, other, str(docs[rel].get("task_id")), rel)
+                if key(other) not in visited:
+                    visited.add(key(other))
+                    next_frontier.append(other)
         frontier = next_frontier
         if not frontier:
             break
 
 
-def _label(table: str, column: str | None) -> str:
-    return table if column is None else f"{table}.{column}"
+def _neighbours(
+    edges_of: _TaskEdges, rel: str, node: _Node, *, upstream: bool
+) -> Iterator[_Node]:
+    """What one task links ``node`` to, one hop up or down."""
+    relation, column = node
+
+    def is_node(other: _Relation, other_column: str | None) -> bool:
+        return other_column == column and _same_relation(other, relation)
+
+    for target, target_column, sources in edges_of.of(rel, columns=column is not None):
+        if upstream:
+            if is_node(target, target_column):
+                yield from (item for item in sources if not _same_relation(item[0], relation))
+        elif not is_node(target, target_column) and any(is_node(*item) for item in sources):
+            yield (target, target_column)
 
 
-def _trace_downstream(
-    docs: dict[str, dict],
-    consumers: dict[str, list[str]],
-    cache: _DocCache,
-    start: list[tuple[str, str | None]],
-    depth: int,
-) -> bool:
+def _label(node: _Node) -> str:
+    relation, column = node
+    return relation.table if column is None else f"{relation.table}.{column}"
+
+
+def _print_walk(edges: Iterator[tuple[int, _Node, _Node | None, str, str]], *, upstream: bool) -> None:
+    arrow, nothing = ("<-", "producing") if upstream else ("->", "consuming")
     printed = False
-    for hop, table, column, dst_table, dst_column, task_id, rel in _downstream_edges(
-        docs, consumers, cache, start, depth
-    ):
-        label = _label(table, column)
-        if dst_table is None:
-            print(f"  [hop {hop}] {label}: no consuming task in corpus")
+    for hop, node, other, task_id, rel in edges:
+        if other is None:
+            print(f"  [hop {hop}] {_label(node)}: no {nothing} task in corpus")
         else:
-            dst_label = _label(dst_table, dst_column)
-            print(f"  [hop {hop}] {label} -> {dst_label}  (task {task_id}, {rel})")
+            print(f"  [hop {hop}] {_label(node)} {arrow} {_label(other)}  (task {task_id}, {rel})")
         printed = True
-    return printed
+    if not printed:
+        print("  (no edges)")
+
+
+def _start_relations(docs: dict[str, dict], known: set[str], query: str) -> list[_Relation]:
+    """The stored tables a query names, then every task's session relation of that name.
+
+    `picked` may be short for the stored `db.picked`, but `db.picked` never names a view.
+    """
+    found = [_Relation(table) for table in _resolve_tables(known, query)]
+    for rel, entry in sorted(docs.items()):
+        found.extend(
+            _Relation(table, state, rel)
+            for table, state in entry.get("session") or []
+            if table == query or table.endswith("." + query)
+        )
+    return found
 
 
 def cmd_trace(args: list[str]) -> int:
@@ -876,30 +963,34 @@ def cmd_trace(args: list[str]) -> int:
     known = set(producers) | set(consumers)
 
     column: str | None = None
-    query_table = ref
-    tables = _resolve_tables(known, query_table)
-    if not tables:
+    relations = _start_relations(docs, known, ref)
+    if not relations:
         query_table, column = _split_column_ref(ref)
-        tables = _resolve_tables(known, query_table)
-    if not tables:
+        relations = _start_relations(docs, known, query_table)
+    if not relations:
         print(f"{ref}: not found in corpus index "
               "(no task produces or consumes this table)")
         return 0
-    if tables != [query_table]:
-        print(f"resolved: {ref} -> " + ", ".join(
-            t if column is None else f"{t}.{column}" for t in tables
-        ))
+    start: list[_Node] = [(relation, column) for relation in relations]
+    names = dict.fromkeys(
+        _label(node)
+        + (f" (temporary in task {docs[node[0].rel].get('task_id')})" if node[0].state else "")
+        for node in start
+    )
+    if list(names) != [ref]:
+        print(f"resolved: {ref} -> " + ", ".join(names))
 
-    start = [(table, column) for table in tables]
-    cache = _DocCache(root)
+    edges_of = _TaskEdges(root, docs)
     if upstream:
         print("== upstream ==")
-        if not _trace_upstream(docs, producers, cache, start, upstream):
-            print("  (no edges)")
+        _print_walk(
+            _walk(docs, producers, edges_of, start, upstream, upstream=True), upstream=True
+        )
     if downstream:
         print("== downstream ==")
-        if not _trace_downstream(docs, consumers, cache, start, downstream):
-            print("  (no edges)")
+        _print_walk(
+            _walk(docs, consumers, edges_of, start, downstream, upstream=False), upstream=False
+        )
     return 0
 
 
@@ -1033,14 +1124,14 @@ def _concept_downstream(
     source columns), one row per task -- the shallowest hop it was reached at wins."""
     docs = _load_index(root)
     _, consumers = _routing_maps(docs)
-    cache = _DocCache(root)
+    nodes: list[_Node] = [(_Relation(table), column) for table, column in start]
     best: dict[str, tuple[int, str, str]] = {}
-    for hop, table, column, dst_table, _dst, task_id, rel in _downstream_edges(
-        docs, consumers, cache, start, depth
+    for hop, node, other, task_id, rel in _walk(
+        docs, consumers, _TaskEdges(root, docs), nodes, depth, upstream=False
     ):
-        if dst_table is None or not task_id:
+        if other is None or not task_id:
             continue
-        candidate = (hop, _label(table, column), rel)
+        candidate = (hop, _label(node), rel)
         if task_id not in best or candidate < best[task_id]:
             best[task_id] = candidate
     rows = [
