@@ -46,6 +46,9 @@
   (`semantic facts`, the table card in `catalog context`, the page). table-semantics-prompt@25 keeps whether a column is
   unique out of its `meaning` and out of `upstream[].provides`, and T4's check mode may take that half sentence out once
   it was counted.
+- **Changed (table semantics): an `id` without duplicates no longer rules out several copies in one partition.** Each
+  copy may give its rows ids of their own, so only a number the business knows the record by counts as a reason.
+  table-semantics-prompt@26 says so, and the review prompt no longer accepts that reason or names a count of signs.
 - **New (catalog): `reports/` registers summary tables whose rows may not all be added up.** A report names the rows
   that add up (`additive_rows`, with `rest` for members that come and go), what the other rows repeat, the columns to pin
   first (`fix`), and the metric each measure column holds. Optional: a catalog without one builds byte-for-byte as before.
