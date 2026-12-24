@@ -152,8 +152,8 @@
   DELETE or UPDATE are linked too. `concept-impact` uses the same edges. The routing index has a new format; an index
   written by an older version is rebuilt on the next run.
 - **Fixed (skill `query.py trace` and `concept-impact`): a temporary view no longer joins two tasks that use the same
-  name.** Views, `CACHE TABLE ... AS` relations and temporary tables created with `AS SELECT` are matched only inside the
-  task that creates them, for whole tables and columns, upstream and downstream. A view and a stored table of one name
+  name.** Views, `CACHE TABLE ... AS` relations and temporary tables are matched only inside the task that
+  creates them, for whole tables and columns, upstream and downstream. A view and a stored table of one name
   are kept apart too. A column trace now follows a view that is dropped or defined again to the definition that was read;
   before, that hop was missing. A trace that starts from a view name says which tasks have it. The routing index is
   rebuilt once on the next run.
@@ -164,6 +164,14 @@
   statement's gap at both levels, and mapping.md listed both; it also listed a gap in the sections of the task's other
   statements. `fact_gap_count` and `fact_gap_types` in semantic.json counted the same way and can be lower now. The
   contract files are unchanged, and no table-semantics document becomes stale.
+- **Fixed (lineage): a temporary table filled after it is created is marked as a session relation.** Only
+  `CREATE TEMPORARY TABLE ... AS SELECT` was. A table declared with columns or `LIKE` and filled by INSERT looked like a
+  stored table, and a second INSERT lost the marker. Each statement that writes such a table now carries
+  `is_session_scoped_relation`, and each source that reads it `session_scoped`, until it is dropped. Its first INSERT no
+  longer names an earlier state of the table, which was empty. `fold_session_scoped`, the table-semantics packet and the
+  catalog evidence read through it to the tables behind every INSERT. **Upgrading: re-parse scripts that use
+  `CREATE TEMPORARY TABLE`**, rebuild what was made from those lineages and re-stamp the documents that turn
+  `packet_stale`. Other scripts parse as before.
 
 ## 0.33.0
 - **Upgrading: re-parse Hive scripts.** Lineage of scripts that use `USE db`, `SET var = value`, Hive control

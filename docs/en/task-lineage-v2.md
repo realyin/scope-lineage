@@ -72,7 +72,9 @@ warning and are not a blocking reason. See "State transition semantics" below.
 
 Statements that produce a session-scoped relation additionally carry
 `is_session_scoped_relation: true` — the relations created by `TEMP VIEW`, `GLOBAL TEMP VIEW`, and
-`CACHE [LAZY] TABLE` live only for the session. `final_table_states` creates an entry for **every**
+`CACHE [LAZY] TABLE` live only for the session. For a `CREATE TEMPORARY TABLE`, with or without
+`AS SELECT`, every later statement that writes the table carries it too, until the table is
+dropped; the `CREATE` without `AS SELECT` itself stays unmodeled. `final_table_states` creates an entry for **every**
 relation the script produces, including these; you must exclude them using that field before
 reconciling against a catalog, or you will conclude the warehouse gained tables that do not exist.
 Field lineage itself is unaffected: the two hops `mart.t.v ← tmp_v.v` and `tmp_v.v ← ods.real.v`

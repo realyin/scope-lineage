@@ -42,8 +42,7 @@ from ..scope.composition import compose_hop, source_identity
 # table-level answer (`session_reads`) the packet and the evidence use is built on the very
 # facts this fold uses, without those layers importing `contract`.
 from ..session_relations import MAX_HOPS as _MAX_HOPS
-from ..session_relations import relation_rowsets as _relation_rowsets
-from ..session_relations import states_read as _states_read
+from ..session_relations import state_inputs as _state_inputs
 
 # The row fields whose entries name a relation, and so can name a session-scoped one.
 _REFERENCE_FIELDS = (
@@ -132,8 +131,7 @@ class _Fold:
         self.by_column = _index(document)
         self.rows_by_column = _row_index(document)
         self.states_present = _states_present(document)
-        self.rowsets = _relation_rowsets(document)
-        self.states_read = _states_read(document)
+        self.state_inputs = _state_inputs(document)
         self.conditions_by_state = _state_conditions(document)
         self.scoped_tables = _scoped_tables(document)
         self._cache: dict[tuple, tuple[list[dict], list[dict], frozenset[str]]] = {}
@@ -264,12 +262,12 @@ class _Fold:
     def _rowset_tables(
         self, state: str, reasons: set[str], depth: int
     ) -> tuple[list[str], list[dict]] | None:
-        tables = self.rowsets.get(state)
-        if not tables:
+        inputs = self.state_inputs.get(state)
+        if not inputs:
             return None
         found: list[str] = []
         conditions: list[dict] = list(self.conditions_by_state.get(state) or [])
-        for table in tables:
+        for table, inner in inputs:
             if table not in self.scoped_tables:
                 if table not in found:
                     found.append(table)
@@ -277,7 +275,6 @@ class _Fold:
             if depth + 1 >= _MAX_HOPS:
                 reasons.add("fold_depth_exceeded")
                 return None
-            inner = (self.states_read.get(state) or {}).get(table)
             if inner is None or inner not in self.states_present:
                 # Read before a redefinition (or never defined in the script): the
                 # surviving rows are not the ones that were counted.

@@ -38,6 +38,7 @@ def _packet(sql: str) -> dict:
     f"CACHE LAZY TABLE r_cache AS {DEFINE};\n",
     f"CACHE TABLE r_cache AS {DEFINE};\n",
     f"CREATE OR REPLACE TEMPORARY VIEW r_cache AS {DEFINE};\n",
+    f"CREATE TEMPORARY TABLE r_cache (k string, v string);\nINSERT INTO r_cache {DEFINE};\n",
 ])
 def test_a_session_relation_is_read_through_to_its_tables(define: str) -> None:
     packet = _packet(define + TAIL.format(relation="r_cache"))

@@ -626,3 +626,49 @@ def test_an_index_that_does_not_tell_views_from_tables_is_rebuilt(tmp_path: Path
     down, err = _run("trace", "--downstream", "2", "ods.a", str(corpus))
     assert "index: built (2 task docs)" in err
     assert "dm.t2" not in down
+
+
+def test_a_temporary_table_filled_after_it_is_created_stays_in_its_task(tmp_path: Path) -> None:
+    corpus = _build_corpus(
+        tmp_path,
+        {
+            name: f"""
+CREATE TEMPORARY TABLE pool (id bigint);
+INSERT INTO pool SELECT id FROM ods.{source};
+INSERT INTO pool SELECT id FROM ods.{source}2;
+INSERT OVERWRITE TABLE dm.{target} SELECT id FROM pool;
+"""
+            for name, source, target in (("one", "a", "t1"), ("two", "b", "t2"))
+        },
+    )
+
+    for suffix in ("", ".id"):
+        for source in ("ods.a", "ods.a2"):
+            down, _ = _run("trace", "--downstream", "3", source + suffix, str(corpus))
+            assert f"pool{suffix} -> dm.t1{suffix}" in _edges(down)
+            assert "dm.t2" not in down
+        up, _ = _run("trace", "--upstream", "3", f"dm.t2{suffix}", str(corpus))
+        assert f"pool{suffix} <- ods.b{suffix}" in _edges(up)
+        assert f"pool{suffix} <- ods.b2{suffix}" in _edges(up)
+        assert "ods.a" not in up
+
+
+def test_a_new_temporary_table_takes_nothing_from_the_stored_table_it_hides(
+    tmp_path: Path,
+) -> None:
+    corpus = _build_corpus(
+        tmp_path,
+        {
+            "hides": """
+INSERT OVERWRITE TABLE pool SELECT id FROM ods.a;
+CREATE TEMPORARY TABLE pool (id bigint);
+INSERT INTO pool SELECT id FROM ods.b;
+INSERT OVERWRITE TABLE dm.t SELECT id FROM pool;
+"""
+        },
+    )
+
+    for suffix in ("", ".id"):
+        up, _ = _run("trace", "--upstream", "3", f"dm.t{suffix}", str(corpus))
+        assert f"pool{suffix} <- ods.b{suffix}" in _edges(up)
+        assert "ods.a" not in up

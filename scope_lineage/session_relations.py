@@ -66,8 +66,39 @@ def states_read(document: dict) -> dict[str, dict[str, str]]:
     return found
 
 
+# What a write does to the rows already there: every other operation adds to or changes them.
+_REPLACES_ROWS = frozenset({"REPLACE", "DROP_RELATION", "DELETE_ALL_ROWS", "RESET_ALL_ROWS"})
+
+
+def state_inputs(document: dict) -> dict[str, list[tuple[str, str | None]]]:
+    """``state_id -> [(table its rows come from, the state that table was in)]``.
+
+    The rows of a state are those its own statement reads and, when that statement adds to a
+    relation the script already wrote, those of the state before: three INSERTs into one
+    temporary table are read through to the sources of all three, each as it stood for the
+    INSERT that read it. The state is None for a table the script had not written by then.
+    """
+    rowsets = relation_rowsets(document)
+    read_states = states_read(document)
+    found: dict[str, list[tuple[str, str | None]]] = {}
+    for step in document.get("statement_sequence") or []:
+        state = step.get("output_state")
+        if not state:
+            continue
+        before = read_states.get(state) or {}
+        inputs = [(name, before.get(name)) for name in rowsets.get(state) or []]
+        operation = ((step.get("effect") or {}).get("rowset_effect") or {}).get("operation")
+        if operation not in _REPLACES_ROWS:
+            # The state the write says it started from, not the last one of that name: a new
+            # temporary table takes nothing over from the stored table it hides.
+            for earlier in step.get("input_states") or []:
+                inputs.extend(item for item in found.get(earlier) or [] if item not in inputs)
+        found[state] = inputs
+    return found
+
+
 def session_statements(document: dict) -> set[str]:
-    """The ``statement_id`` of every statement that builds a session-scoped relation."""
+    """The ``statement_id`` of every statement that builds or writes a session-scoped relation."""
     return {
         str(step["statement_id"])
         for step in document.get("statement_sequence") or []
@@ -88,8 +119,8 @@ def session_reads(document: dict) -> dict[str, dict[str, list[str]]]:
     * a name read before any session definition of it is not a session relation at that
       read (it is the table of that name) and is not listed.
 
-    The tables behind a relation are those its defining statement read, walked through
-    further session relations the same way. A cycle, a chain past ``MAX_HOPS`` or a
+    The tables behind a relation are those the statements that filled it read
+    (:func:`state_inputs`), walked through further session relations the same way. A cycle, a chain past ``MAX_HOPS`` or a
     definition that reads no table keeps the relation's own name: an unresolved hop stays
     visible instead of becoming a shorter answer.
     """
@@ -113,6 +144,7 @@ def _session_reads(document: dict) -> tuple[dict[str, dict[str, list[str]]], dic
     sequence = document.get("statement_sequence") or []
     rowsets = relation_rowsets(document)
     read_states = states_read(document)
+    inputs = state_inputs(document)
     session = {
         str(step["output_state"])
         for step in sequence
@@ -123,8 +155,7 @@ def _session_reads(document: dict) -> tuple[dict[str, dict[str, list[str]]], dic
         if state in seen or len(seen) >= MAX_HOPS:
             return _kept(table, left)
         found: list[str] = []
-        for name in rowsets.get(state) or []:
-            prior = read_states.get(state, {}).get(name)
+        for name, prior in inputs.get(state) or []:
             for item in behind(name, prior, seen | {state}, left) if prior in session else [name]:
                 if item not in found:
                     found.append(item)

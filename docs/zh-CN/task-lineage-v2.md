@@ -64,7 +64,8 @@ SELECT、UNION 等非变更语句。两者仍都会产生 `unsupported_statement
 warning，也不是阻塞原因。详见下方「状态转换语义」。
 
 产出会话级关系的语句额外带 `is_session_scoped_relation: true`——`TEMP VIEW`、`GLOBAL TEMP VIEW`、
-`CACHE [LAZY] TABLE` 建出的关系只存活于会话。`final_table_states` 会为脚本产出的**每个**关系建条目，
+`CACHE [LAZY] TABLE` 建出的关系只存活于会话。`CREATE TEMPORARY TABLE` 建的表（带不带 `AS SELECT` 都算），
+之后每条写它的语句也带这个标记，直到表被删除；不带 `AS SELECT` 的 `CREATE` 语句本身仍不建模。`final_table_states` 会为脚本产出的**每个**关系建条目，
 包括这些；按 catalog 对账前必须先用该字段排除，否则会认为仓库里新增了并不存在的表。
 字段血缘本身不受影响：`mart.t.v ← tmp_v.v` 与 `tmp_v.v ← ods.real.v` 两跳仍各自作为事实保留，
 是否折叠成一跳由消费方决定。

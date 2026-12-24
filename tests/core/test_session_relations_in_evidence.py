@@ -27,7 +27,9 @@ def _statements(sql):
 
 
 @pytest.mark.parametrize("define", [f"CACHE LAZY TABLE r_cache AS {DEFINE};\n",
-                                    f"CREATE OR REPLACE TEMPORARY VIEW r_cache AS {DEFINE};\n"])
+                                    f"CREATE OR REPLACE TEMPORARY VIEW r_cache AS {DEFINE};\n",
+                                    "CREATE TEMPORARY TABLE r_cache (k string, v string);\n"
+                                    f"INSERT OVERWRITE TABLE r_cache {DEFINE};\n"])
 def test_catalog_evidence_reads_a_session_relation_through(define):
     found = _statements(define + TAIL.format(relation="r_cache"))
     targets = {s.target for s in found.values()}
