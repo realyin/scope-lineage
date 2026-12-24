@@ -394,3 +394,235 @@ def test_an_index_written_by_an_older_version_is_rebuilt(tmp_path: Path) -> None
     assert _edges(down) == {"dwd.orders -> mart.revenue"}
     _, err = _run("trace", "--downstream", "1", "dwd.orders", str(corpus))
     assert "index: reused (1 task docs)" in err
+
+
+# ------------------------------------------- relations that live in one task's session
+
+
+SAME_VIEW_NAME_SQL = {
+    "one": """
+CREATE TEMPORARY VIEW picked AS SELECT id FROM ods.a;
+INSERT OVERWRITE TABLE dm.t1 SELECT id FROM picked;
+""",
+    "two": """
+CREATE TEMPORARY VIEW picked AS SELECT id FROM ods.b;
+INSERT OVERWRITE TABLE dm.t2 SELECT id FROM picked;
+""",
+}
+
+
+def test_a_temporary_view_does_not_join_two_tasks_downstream(tmp_path: Path) -> None:
+    corpus = _build_corpus(tmp_path, SAME_VIEW_NAME_SQL)
+
+    whole, _ = _run("trace", "--downstream", "3", "ods.a", str(corpus))
+    assert _edges(whole) == {"ods.a -> picked", "ods.a -> dm.t1", "picked -> dm.t1"}
+    column, _ = _run("trace", "--downstream", "3", "ods.a.id", str(corpus))
+    assert _edges(column) == {"ods.a.id -> picked.id", "picked.id -> dm.t1.id"}
+
+
+def test_a_temporary_view_does_not_join_two_tasks_upstream(tmp_path: Path) -> None:
+    corpus = _build_corpus(tmp_path, SAME_VIEW_NAME_SQL)
+
+    whole, _ = _run("trace", "--upstream", "3", "dm.t2", str(corpus))
+    assert _edges(whole) == {"dm.t2 <- picked", "dm.t2 <- ods.b", "picked <- ods.b"}
+    column, _ = _run("trace", "--upstream", "3", "dm.t2.id", str(corpus))
+    assert _edges(column) == {"dm.t2.id <- picked.id", "picked.id <- ods.b.id"}
+
+
+def test_a_task_reading_the_stored_table_is_not_joined_to_a_view_of_that_name(
+    tmp_path: Path,
+) -> None:
+    corpus = _build_corpus(
+        tmp_path,
+        {
+            "with_view": SAME_VIEW_NAME_SQL["one"],
+            "stored": "INSERT OVERWRITE TABLE dwd.picked SELECT id FROM ods.c;",
+            "reader": "INSERT OVERWRITE TABLE dm.t3 SELECT id FROM dwd.picked;",
+        },
+    )
+
+    for start, target in (("ods.a", "dm.t3"), ("ods.a.id", "dm.t3.id")):
+        down, _ = _run("trace", "--downstream", "3", start, str(corpus))
+        assert target not in down
+    for start in ("dm.t3", "dm.t3.id"):
+        up, _ = _run("trace", "--upstream", "3", start, str(corpus))
+        assert "ods.c" in up
+        assert "ods.a" not in up
+    # the qualified name is the stored table and nothing else
+    named, _ = _run("trace", "--downstream", "1", "dwd.picked", str(corpus))
+    assert _edges(named) == {"dwd.picked -> dm.t3"}
+
+
+def test_a_stored_table_still_joins_tasks_through_a_view_of_the_same_name(
+    tmp_path: Path,
+) -> None:
+    corpus = _build_corpus(
+        tmp_path,
+        {
+            "writer": "INSERT OVERWRITE TABLE dwd.orders SELECT id FROM ods.a;",
+            "reader": """
+CREATE TEMPORARY VIEW orders AS SELECT id FROM dwd.orders;
+INSERT OVERWRITE TABLE dm.t SELECT id FROM orders;
+""",
+        },
+    )
+
+    down, _ = _run("trace", "--downstream", "3", "ods.a.id", str(corpus))
+    assert _edges(down) == {
+        "ods.a.id -> dwd.orders.id",
+        "dwd.orders.id -> orders.id",
+        "orders.id -> dm.t.id",
+    }
+    up, _ = _run("trace", "--upstream", "3", "dm.t.id", str(corpus))
+    assert _edges(up) == {
+        "dm.t.id <- orders.id",
+        "orders.id <- dwd.orders.id",
+        "dwd.orders.id <- ods.a.id",
+    }
+    whole, _ = _run("trace", "--downstream", "2", "ods.a", str(corpus))
+    assert "dwd.orders -> dm.t" in _edges(whole)
+
+
+def test_a_column_trace_follows_a_reused_or_dropped_view_in_script_order(
+    tmp_path: Path,
+) -> None:
+    corpus = _build_corpus(
+        tmp_path,
+        {
+            "reused": """
+CREATE TEMPORARY VIEW picked AS SELECT id FROM ods.first;
+INSERT OVERWRITE TABLE dm.one SELECT id FROM picked;
+CREATE OR REPLACE TEMPORARY VIEW picked AS SELECT id FROM ods.second;
+INSERT OVERWRITE TABLE dm.two SELECT id FROM picked;
+DROP VIEW picked;
+"""
+        },
+    )
+
+    for suffix in ("", ".id"):
+        first, _ = _run("trace", "--downstream", "2", f"ods.first{suffix}", str(corpus))
+        assert f"picked{suffix} -> dm.one{suffix}" in _edges(first)
+        assert "dm.two" not in first
+        second, _ = _run("trace", "--upstream", "2", f"dm.two{suffix}", str(corpus))
+        assert f"picked{suffix} <- ods.second{suffix}" in _edges(second)
+        assert "ods.first" not in second
+
+
+def test_a_name_read_outside_the_life_of_the_view_is_the_stored_table(tmp_path: Path) -> None:
+    corpus = _build_corpus(
+        tmp_path,
+        {
+            "mixed": """
+INSERT OVERWRITE TABLE dm.before SELECT id FROM picked;
+CREATE TEMPORARY VIEW picked AS SELECT id FROM ods.a;
+INSERT OVERWRITE TABLE dm.during SELECT id FROM picked;
+DROP VIEW picked;
+INSERT OVERWRITE TABLE dm.after SELECT id FROM picked;
+""",
+            "writer": "INSERT OVERWRITE TABLE dwd.picked SELECT id FROM ods.c;",
+        },
+    )
+
+    for suffix in ("", ".id"):
+        down, _ = _run("trace", "--downstream", "2", f"ods.c{suffix}", str(corpus))
+        assert _edges(down) == {
+            f"ods.c{suffix} -> dwd.picked{suffix}",
+            f"dwd.picked{suffix} -> dm.before{suffix}",
+            f"dwd.picked{suffix} -> dm.after{suffix}",
+        }
+
+
+def test_rows_added_to_a_temporary_table_stay_in_its_task(tmp_path: Path) -> None:
+    corpus = _build_corpus(
+        tmp_path,
+        {
+            "appended": """
+CREATE TEMPORARY TABLE pool AS SELECT id FROM ods.a;
+INSERT INTO pool SELECT id FROM ods.b;
+INSERT OVERWRITE TABLE dm.t1 SELECT id FROM pool;
+DROP TABLE pool;
+""",
+            "other": """
+CREATE TEMPORARY TABLE pool AS SELECT id FROM ods.c;
+INSERT OVERWRITE TABLE dm.t2 SELECT id FROM pool;
+""",
+        },
+    )
+
+    for suffix in ("", ".id"):
+        for source in ("ods.a", "ods.b"):
+            down, _ = _run("trace", "--downstream", "3", source + suffix, str(corpus))
+            assert f"pool{suffix} -> dm.t1{suffix}" in _edges(down)
+            assert "dm.t2" not in down
+            edge_lines = [line.split("] ", 1)[1] for line in down.splitlines() if "] " in line]
+            assert len(edge_lines) == len(set(edge_lines))
+
+
+def test_trace_can_start_from_a_temporary_view(tmp_path: Path) -> None:
+    corpus = _build_corpus(tmp_path, SAME_VIEW_NAME_SQL)
+
+    for suffix in ("", ".id"):
+        out, _ = _run("trace", f"picked{suffix}", str(corpus))
+        assert (
+            f"resolved: picked{suffix} -> picked{suffix} (temporary in task one), "
+            f"picked{suffix} (temporary in task two)"
+        ) in out
+        lines = {line.split("] ", 1)[1] for line in out.splitlines() if "] " in line}
+        assert lines == {
+            f"picked{suffix} <- ods.a{suffix}  (task one, one/lineage.json)",
+            f"picked{suffix} <- ods.b{suffix}  (task two, two/lineage.json)",
+            f"picked{suffix} -> dm.t1{suffix}  (task one, one/lineage.json)",
+            f"picked{suffix} -> dm.t2{suffix}  (task two, two/lineage.json)",
+        }
+
+
+def test_concept_impact_does_not_cross_tasks_through_a_temporary_view(tmp_path: Path) -> None:
+    corpus = _build_corpus(tmp_path, SAME_VIEW_NAME_SQL)
+    ontology = tmp_path / "ontology.json"
+    ontology.write_text(
+        json.dumps(
+            {
+                "doc_format": "ontology-json/2",
+                "concepts": [
+                    {
+                        "id": "concept:a",
+                        "name": "a",
+                        "tables": [{"table": "ods.a"}],
+                        "attributes": [
+                            {"name": "id", "sources": [{"table": "ods.a", "column": "id"}]}
+                        ],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    for extra in ([], ["--attribute", "id"]):
+        out, _ = _run(
+            "concept-impact", "concept:a", "--ontology", str(ontology),
+            "--lineage", str(corpus), "--depth", "3", "--json", *extra,
+        )
+        assert [row["task"] for row in json.loads(out)["downstream"]] == ["one"]
+
+
+def test_an_index_that_does_not_tell_views_from_tables_is_rebuilt(tmp_path: Path) -> None:
+    corpus = _build_corpus(tmp_path, SAME_VIEW_NAME_SQL)
+    docs = {}
+    for name, source, target in (("one", "ods.a", "dm.t1"), ("two", "ods.b", "dm.t2")):
+        stat = (corpus / name / "lineage.json").stat()
+        docs[f"{name}/lineage.json"] = {
+            "task": True,
+            "task_id": name,
+            "targets": [target, "picked"],
+            "sources": [source, "picked"],
+            "edges": {target: [source, "picked"], "picked": [source]},
+            "fingerprint": [stat.st_mtime_ns, stat.st_size],
+        }
+    (corpus / ".scope-lineage-index.json").write_text(
+        json.dumps({"index_schema_version": 2, "docs": docs}), encoding="utf-8"
+    )
+
+    down, err = _run("trace", "--downstream", "2", "ods.a", str(corpus))
+    assert "index: built (2 task docs)" in err
+    assert "dm.t2" not in down

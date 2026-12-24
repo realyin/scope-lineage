@@ -151,6 +151,12 @@
   and to what the staging tables and temporary views it reads were built from, in script order. Tables read only by a
   DELETE or UPDATE are linked too. `concept-impact` uses the same edges. The routing index has a new format; an index
   written by an older version is rebuilt on the next run.
+- **Fixed (skill `query.py trace` and `concept-impact`): a temporary view no longer joins two tasks that use the same
+  name.** Views, `CACHE TABLE ... AS` relations and temporary tables created with `AS SELECT` are matched only inside the
+  task that creates them, for whole tables and columns, upstream and downstream. A view and a stored table of one name
+  are kept apart too. A column trace now follows a view that is dropped or defined again to the definition that was read;
+  before, that hop was missing. A trace that starts from a view name says which tasks have it. The routing index is
+  rebuilt once on the next run.
 - **Fixed (skill `query.py summary`): `warnings` counts what single statements produced.** It read the task level only, so
   a task whose statements had warnings showed 0. The line now ends with where they are (`[task 0, stmt:001 3]`), and says
   the statement level is unknown when `diagnostics.json` is missing. `fact_gaps` was already complete.
