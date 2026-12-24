@@ -32,6 +32,7 @@ If this is your first contact with the project, read in this order:
 18. [AI agent skill](agent-skill.md): let Claude Code, Codex, and other AI coding agents use lineage parsing, field transformation chains, and mapping documents directly.
 19. [Domain profile (`domain-profile/1`)](domain-profile.md): the package ships generic defaults only; a business's qualifiers, concept words and a warehouse's table-name suffix convention come from one file passed with `--domain-profile` (or named once in `SCOPE_LINEAGE_DOMAIN_PROFILE`) to `semantic packet`, `semantic validate` and `ontology`; without one at hand, `domain-profile evidence` / `check` count the corpus's evidence and check a model's draft, enabled once a person confirms it.
 20. [Recorded catalog changes (`catalog-changes/1`)](catalog-changes.md): edit a run's merged catalog through a ledger — `scope-lineage catalog changes preview | apply | undo | log | replay` keep who changed what, when and why, take a change back, and put the changes back after the drafts are merged again.
+21. [Evaluate an ontology catalog](ontology-evaluation.md): independent reviewers compare a finished catalog with the raw material — when to use it, how to read the report, and a prompt to hand to an agent (optional step S11b, on trial).
 
 ## From question to field
 
