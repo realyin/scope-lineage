@@ -328,6 +328,29 @@ def test_our_own_products_are_refused_as_material(run, path):
     assert done.returncode == 2 and "不能当依据" in done.stderr
 
 
+@pytest.mark.parametrize("path", ["docs", "docs/part"])
+@pytest.mark.parametrize("through_link", [False, True])
+def test_our_own_products_kept_elsewhere_behind_a_link_are_refused(run, path, through_link):
+    """A run may link its docs to another folder; followed to its target, the path no longer looks like ours."""
+    kept = run.parent / "kept_elsewhere"
+    (kept / "part").mkdir(parents=True)
+    (run / "docs").symlink_to(kept, target_is_directory=True)
+    named = run
+    if through_link:  # the material named by another spelling of the run directory
+        named = run.parent / "run_link"
+        named.symlink_to(run, target_is_directory=True)
+    done = script("eval_list.py", run, "--materials", named / path, "--all")
+    assert done.returncode == 2 and "不能当依据" in done.stderr
+
+
+def test_raw_inputs_behind_a_link_are_accepted(run):
+    kept = run.parent / "kept_elsewhere"
+    kept.mkdir()
+    (run / "confirmations").symlink_to(kept, target_is_directory=True)
+    done = script("eval_list.py", run, "--materials", run / "confirmations", "--all")
+    assert done.returncode == 0, done.stderr
+
+
 def test_the_raw_inputs_a_run_keeps_are_accepted(run):
     for name in ("tasks", "inputs", "confirmations", "probes"):
         (run / name).mkdir()

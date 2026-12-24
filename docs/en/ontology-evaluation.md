@@ -31,8 +31,8 @@ It also does not change the catalog, does not say why a mistake was made, and do
    `skills/scope-lineage-ontology/scripts/eval_list.py` exists.
 2. **A run directory with a finished catalog**: `onto/ontology.json`, `tables.txt`, `corpus/`, `docs/`, `catalog_changes.md`.
 3. **The raw material**: the task JSON directory and the table metadata directory, plus platform measurements, query results and the owner's own confirmations when you have them.
-   Table semantics documents, packets and the catalog are our own writing and cannot serve as evidence. The script refuses those inside the run directory;
-   it does not recognise those of another run, or reached through a symbolic link, so do not pass them.
+   Table semantics documents, packets and the catalog are our own writing and cannot serve as evidence. The script refuses those inside the run directory,
+   also when the run links to them elsewhere; it does not recognise a path that names another run's directory, so do not pass one.
 4. **An agent that can open independent sessions.** Up to 9 sessions, each reading a lot of SQL on the strongest model, so it is not cheap. Start with 1–2 tables and a small sample (see below).
 
 ## The prompt for the agent
