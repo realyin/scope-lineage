@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.34.0
+- **Upgrading: re-parse scripts that use `CREATE TEMPORARY TABLE`**, rebuild what was made from those lineages and
+  re-stamp the documents that turn `packet_stale`. Other scripts parse as before and need no rebuild.
+- **Upgrading: `scope-lineage-service` now needs `scope-lineage` 0.34 or later.** Upgrade both together: the new service
+  does not start on an older core.
+- **Upgrading: an existing catalog may show new findings** in `catalog_check.py`, each cleared by a fix or a reason.
+  A catalog or document that uses a new optional field is refused by older versions, so upgrade every reader first.
 - **New (`semantic status`): `leads_unread` names finished documents that were not read against dates or units the packet
   now shows.** Those stay out of `packet_digest`, so a run packed again by a newer version kept reading as done. The flag
   lists the columns: a date column with more than one value inside one partition (which may hold several copies of the
@@ -9,15 +15,15 @@
   daily export changes nothing; a document copies the digest as `profile_leads_digest` (optional; older versions refuse a
   document that has it).
 - **New (ontology skill, on trial): an optional step S11b that evaluates a catalog against the raw material.**
-  `eval_facts.py` states what the run was given and what the catalog leaves unknown (tables left out, columns the
-  dictionary bound, unexplained codes, upstream
-  tasks the scheduler registers whose SQL the run lacks); a number it cannot read is 「读不到」, never 0. `eval_list.py` numbers what the
-  catalog says about a few chosen tables, so that reviewers share one denominator. It refuses the run's own documents as evidence,
-  also when the run links to them elsewhere. `eval_report.py` checks each
-  reviewer's file (missed numbers, quotes that are not in the material), lists what two reviewers judged differently and
-  writes the report. What nobody or only one person judged is never counted as right, and tables not read are named as
-  not read. Four prompts cover checking statements, finding what is missing, modelling, and settling differences. The
-  step blocks nothing and changes no catalog.
+  `eval_facts.py` states what the run was given and what the catalog leaves unknown: tables left out, columns the
+  dictionary bound, unexplained codes, upstream tasks the scheduler registers whose SQL the run lacks. A number it
+  cannot read is 「读不到」, never 0. `eval_list.py` numbers what the catalog says about a few chosen tables, so that
+  reviewers share one denominator; it refuses the run's own documents as evidence, also when the run links to them
+  elsewhere. `eval_report.py` checks each reviewer's file (missed numbers, quotes that are not in the material), lists
+  what two reviewers judged differently and writes the report. What nobody or only one person judged is never counted as
+  right, and tables not read are named as not read. Four prompts cover checking statements, finding what is missing,
+  modelling, and settling differences. The step blocks nothing and changes no catalog. A new guide says when to use it
+  and how to read the report, and has a prompt to hand to another agent.
 - **New (catalog): `inner_snapshot` on a representation, for a table whose one partition holds several copies.** It names
   the column that tells the copies apart and whether there are `many`, `one` or `unknown`. Optional: a catalog without
   it builds, reads and checks byte-for-byte as before. Older versions refuse a catalog that has it.
@@ -170,9 +176,7 @@
   stored table, and a second INSERT lost the marker. Each statement that writes such a table now carries
   `is_session_scoped_relation`, and each source that reads it `session_scoped`, until it is dropped. Its first INSERT no
   longer names an earlier state of the table, which was empty. `fold_session_scoped`, the table-semantics packet and the
-  catalog evidence read through it to the tables behind every INSERT. **Upgrading: re-parse scripts that use
-  `CREATE TEMPORARY TABLE`**, rebuild what was made from those lineages and re-stamp the documents that turn
-  `packet_stale`. Other scripts parse as before.
+  catalog evidence read through it to the tables behind every INSERT. See the upgrade note above.
 
 ## 0.33.0
 - **Upgrading: re-parse Hive scripts.** Lineage of scripts that use `USE db`, `SET var = value`, Hive control

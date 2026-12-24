@@ -27,7 +27,7 @@
 
 ## 需要准备什么
 
-1. **带这一步的 Skill。** 0.33.0 及更早的版本里没有，要用仓库 `main` 的检出。检查方法：
+1. **带这一步的 Skill。** 0.34.0 起才有。它在 Skill 里，pip 包不带 Skill，要用 `v0.34.0` 或更新的仓库检出。检查方法：
    `skills/scope-lineage-ontology/scripts/eval_list.py` 在就可以。
 2. **一个建完目录的运行目录**，里面有 `onto/ontology.json`、`tables.txt`、`corpus/`、`docs/`、`catalog_changes.md`。
 3. **原始材料**：任务 JSON 目录、表元数据目录。有平台实测、查询结果、负责人确认的原文就一起给。

@@ -17,8 +17,9 @@ license = "Apache-2.0"
 # (`search(..., concepts=...)`) and pending gaps typed as a term (`gap_type`) first ship in 0.27.0;
 # the question board's catalog view that no longer stalls on a large catalog with a pending file
 # first ships in 0.28.0; recorded data checks (`observed` in query, context and graph output) first
-# ship in 0.31.0.
-dependencies = ["scope-lineage>=0.31", "mcp>=2.3,<3"]
+# ship in 0.31.0; registered reports (`render.report_context`), without which the service does not start, first ship in
+# 0.34.0.
+dependencies = ["scope-lineage>=0.34", "mcp>=2.3,<3"]
 
 [project.optional-dependencies]
 # The ask panel (`http --ask`): a model answers data questions on the server through the

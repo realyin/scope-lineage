@@ -27,7 +27,7 @@ It also does not change the catalog, does not say why a mistake was made, and do
 
 ## What you need
 
-1. **A skill that has this step.** Version 0.33.0 and earlier do not; use a checkout of the repository's `main`. To check:
+1. **A skill that has this step.** It first ships in 0.34.0. It is part of the skill, which the pip package does not contain, so use a repository checkout at `v0.34.0` or later. To check:
    `skills/scope-lineage-ontology/scripts/eval_list.py` exists.
 2. **A run directory with a finished catalog**: `onto/ontology.json`, `tables.txt`, `corpus/`, `docs/`, `catalog_changes.md`.
 3. **The raw material**: the task JSON directory and the table metadata directory, plus platform measurements, query results and the owner's own confirmations when you have them.
