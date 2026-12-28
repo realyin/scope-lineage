@@ -27,6 +27,7 @@ from .hive_window_functions import repair_two_arg_window_functions
 from .keyword_identifiers import repair_keyword_identifiers
 from .spliced_parameters import quote_spliced_parameters
 from .multi_insert import MultiTableInsert, split_multi_table_inserts
+from .hive_control_statements import is_partition_drop
 from .scope_builder import (
     _is_ctas,
     _is_session_scoped_relation,
@@ -807,6 +808,8 @@ def _parse_task_lineage(
                 _apply_delete(statement, tree, state_builder, gaps)
             elif isinstance(tree, exp.TruncateTable):
                 _apply_truncate(statement, tree, state_builder)
+            elif is_partition_drop(tree):
+                _apply_partition_drop(statement, tree, state_builder)
             elif _is_modeled_drop(tree):
                 _apply_drop(statement, tree, state_builder)
             elif isinstance(tree, exp.Update):
@@ -1562,6 +1565,63 @@ def _apply_truncate(
                     if partition_only
                     else "NO_SURVIVING_ROWS"
                 ),
+                "row_membership_affected_columns": ["*"],
+            },
+        },
+    })
+
+
+def _partition_drop_table(tree: exp.Expression) -> str:
+    if isinstance(tree, exp.Alter):
+        return _table_name(tree.this)
+    parts = str(getattr(tree, "this", "") or "").split()
+    for i, tok in enumerate(parts):
+        if tok.upper() == "TABLE" and i + 1 < len(parts):
+            return parts[i + 1].strip("`;")
+    return ""
+
+
+def _apply_partition_drop(statement: dict, tree: exp.Expression, states: _StateBuilder) -> None:
+    """ALTER DROP PARTITION deletes rows, not columns.
+
+    Category is already row_mutation; apply the state so the whole task is not marked
+    partial. Scheduler parameters keep the tree as Command, so the partition expression
+    is not recovered here.
+    """
+    table = _partition_drop_table(tree)
+    if not table:
+        statement["model_status"] = "ignored"
+        return
+    previous = states.current(table)
+    state = states.transition(
+        previous,
+        table=table,
+        statement_id=statement["statement_id"],
+        effect="RESET_PARTITION",
+        known_empty=previous.known_empty,
+        value_sources={
+            column: list(sources) for column, sources in previous.value_sources.items()
+        },
+        row_membership_sources=list(previous.row_membership_sources),
+        value_condition_sources=previous.value_condition_sources,
+        columns_known=previous.columns_known,
+        missing_reasons=previous.missing_reasons,
+        column_missing_reasons=previous.column_missing_reasons,
+    )
+    statement.update({
+        "model_status": "modeled",
+        "target_table": table,
+        "input_states": [previous.state_id],
+        "output_state": state.state_id,
+        "effect": {
+            "rowset_effect": {
+                "operation": "RESET_PARTITION",
+                "partition_expression": None,
+                "membership_sources": [],
+            },
+            "column_effect": {
+                "schema_preserved": True,
+                "value_mode": "PASSTHROUGH_UNAFFECTED_PARTITIONS",
                 "row_membership_affected_columns": ["*"],
             },
         },

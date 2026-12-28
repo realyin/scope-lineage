@@ -130,13 +130,22 @@ def test_alter_view_as_is_modeled_and_does_not_partial_the_task() -> None:
 
 def test_drop_partition_is_a_row_mutation_not_a_control_statement() -> None:
     # Dropping a partition deletes rows, like TRUNCATE; it must not be ignored as
-    # lineage-free session metadata.
+    # lineage-free session metadata. Scheduler parameters keep the tree as Command.
     for drop in (
         "ALTER TABLE db.src DROP PARTITION (d='2026-01-01')",
         "ALTER TABLE db.src DROP IF EXISTS PARTITION (d='2026-01-01')",
+        "ALTER TABLE db.src DROP IF EXISTS PARTITION(d<='${pre_6date}')",
     ):
-        categories = _categories(f"{drop}; INSERT OVERWRITE TABLE db.tgt SELECT id FROM db.src;")
+        sql = f"{drop}; INSERT OVERWRITE TABLE db.tgt SELECT id FROM db.src;"
+        categories = _categories(sql)
         assert categories[0] == "row_mutation", drop
+        result = parse_task_lineage(
+            sql, task_name="t", schema={"db.src": ["id"], "db.tgt": ["id"]}
+        )
+        assert result.statements[0]["model_status"] == "modeled", drop
+        assert "unsupported_data_change" not in (
+            result.analysis_status.get("blocking_reasons") or []
+        ), drop
 
 
 def test_partition_words_inside_a_literal_do_not_make_an_alter_a_control_statement() -> None:
