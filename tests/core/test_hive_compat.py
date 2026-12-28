@@ -134,7 +134,7 @@ def test_drop_partition_is_a_row_mutation_not_a_control_statement() -> None:
     for drop in (
         "ALTER TABLE db.src DROP PARTITION (d='2026-01-01')",
         "ALTER TABLE db.src DROP IF EXISTS PARTITION (d='2026-01-01')",
-        "ALTER TABLE db.src DROP IF EXISTS PARTITION(d<='${pre_6date}')",
+        "ALTER TABLE db.src DROP IF EXISTS PARTITION(d<='${dt}')",
     ):
         sql = f"{drop}; INSERT OVERWRITE TABLE db.tgt SELECT id FROM db.src;"
         categories = _categories(sql)
