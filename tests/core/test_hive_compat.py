@@ -116,6 +116,18 @@ def _categories(sql: str) -> list[str]:
     return [statement["category"] for statement in result.statements]
 
 
+def test_alter_view_as_is_modeled_and_does_not_partial_the_task() -> None:
+    result = parse_task_lineage(
+        "ALTER VIEW db.v AS SELECT id FROM db.src; "
+        "INSERT OVERWRITE TABLE db.tgt SELECT id FROM db.src;",
+        task_name="t",
+        schema={"db.src": ["id"], "db.tgt": ["id"], "db.v": ["id"]},
+    )
+    assert result.analysis_status == {"status": "complete", "blocking_reasons": []}
+    assert result.statements[0]["model_status"] == "modeled"
+    assert result.statement_lineage["stmt:001"]["target_table"] == "db.v"
+
+
 def test_drop_partition_is_a_row_mutation_not_a_control_statement() -> None:
     # Dropping a partition deletes rows, like TRUNCATE; it must not be ignored as
     # lineage-free session metadata.

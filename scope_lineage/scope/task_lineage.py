@@ -458,6 +458,23 @@ def _apply_use_database(trees: list) -> None:
             table.set("db", exp.to_identifier(current_db))
 
 
+def _rewrite_alter_view_as(tree: exp.Expression) -> exp.Expression:
+    """``ALTER VIEW name AS SELECT`` is a view replacement; model it as CREATE OR REPLACE VIEW.
+
+    Left as ALTER it is an unsupported data change and the whole task goes partial,
+    even though the new definition is the same shape as a CTAS/view write already modeled.
+    """
+    if not isinstance(tree, exp.Alter):
+        return tree
+    if str(tree.args.get("kind") or "").upper() != "VIEW":
+        return tree
+    actions = tree.args.get("actions") or []
+    query = actions[0] if len(actions) == 1 else None
+    if not isinstance(query, exp.Query):
+        return tree
+    return exp.Create(this=tree.this, kind="VIEW", expression=query, replace=True)
+
+
 def _defined_session_view(tree: exp.Expression) -> str | None:
     """The lower-cased name of the database-less view ``tree`` defines, if it defines one.
 
@@ -518,7 +535,10 @@ def _parse_script_trees(
         _normalize_directory_insert_sql(sql)
     )
     normalized, quoted_identifiers = repair_keyword_identifiers(ctas_repaired_sql)
-    trees = sqlglot.parse(normalized, dialect=DIALECT, **PARSE_OPTS)
+    trees = [
+        _rewrite_alter_view_as(tree) if tree is not None else tree
+        for tree in sqlglot.parse(normalized, dialect=DIALECT, **PARSE_OPTS)
+    ]
     _apply_use_database(trees)
     for parsed in trees:
         if strip_comments:
