@@ -2067,9 +2067,10 @@ def _row_condition_fields(
         # was read, and whether it lives only in the session -- so the fold can resolve a
         # temp view's column to the table behind it instead of naming the view.
         return [{"table": relation, "column": column, **_source_state(states, relation)}]
-    fields, generated, incomplete_reasons = _scope_column_roots(result, relation, column)
-    if not fields and not incomplete_reasons and _only_literal_or_system(generated):
-        # A literal or a system value decides nothing about which source rows exist.
+    fields, generated, incomplete_reasons, rowset = _scope_column_roots(
+        result, relation, column
+    )
+    if _closed_without_physical(fields, generated, incomplete_reasons, rowset):
         return []
     if incomplete_reasons or not fields:
         gaps.append(_condition_field_gap(statement_id, relation, column, condition))
@@ -2111,6 +2112,19 @@ def _only_literal_or_system(generated: list[dict]) -> bool:
         source.get("source_type") in {CONSTANT_SCOPE_ID, SYSTEM_SCOPE_ID}
         for source in generated
     )
+
+
+def _closed_without_physical(
+    fields: list, generated: list, incomplete_reasons: list, rowset: list
+) -> bool:
+    """Traced to a closed source that has no physical field to name (F5).
+
+    A literal, a system value, or a row set (``COUNT(*)``) is already a complete
+    trace. Reading "no physical field" as "not traced" is the hole this closes.
+    """
+    if fields or incomplete_reasons:
+        return False
+    return _only_literal_or_system(generated) or bool(rowset)
 
 
 def _merge_column_missing_reasons(
@@ -2455,11 +2469,12 @@ def _merge_condition_sources(
                     _merge_condition_gap(statement_id, column.table, column.name)
                 )
                 continue
-            physical_fields, generated, incomplete_reasons = _merge_condition_physical_fields(
-                result, column.name, states
+            physical_fields, generated, incomplete_reasons, rowset = (
+                _merge_condition_physical_fields(result, column.name, states)
             )
-            if not physical_fields and not incomplete_reasons and _only_literal_or_system(generated):
-                # A USING column that is a literal or a system value decides nothing.
+            if _closed_without_physical(
+                physical_fields, generated, incomplete_reasons, rowset
+            ):
                 continue
             if incomplete_reasons or not physical_fields:
                 gaps.append(
@@ -2474,7 +2489,7 @@ def _merge_condition_physical_fields(
     result: ScopeLineageResult,
     column_name: str,
     states: _StateBuilder | None = None,
-) -> tuple[list[dict], list[dict], list[str]]:
+) -> tuple[list[dict], list[dict], list[str], list[dict]]:
     """The USING relation's fields behind one MERGE condition column.
 
     Stamped like ``_row_condition_fields`` does: a USING relation that is a temp view
@@ -2482,8 +2497,8 @@ def _merge_condition_physical_fields(
     fold could recognise, and the view's name outlived the view (X3).
     """
     if not result.merge_using_scope_id:
-        return [], [], ["merge_using_scope_missing"]
-    fields, generated, incomplete_reasons = _scope_column_roots(
+        return [], [], ["merge_using_scope_missing"], []
+    fields, generated, incomplete_reasons, rowset = _scope_column_roots(
         result, result.merge_using_scope_id, column_name
     )
     return (
@@ -2497,6 +2512,7 @@ def _merge_condition_physical_fields(
         ],
         generated,
         incomplete_reasons,
+        rowset,
     )
 
 
