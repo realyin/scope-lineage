@@ -6,9 +6,9 @@ rows match. The trace says exactly that -- no physical source, one CONSTANT sour
 nothing incomplete -- but the row-condition walk read "no physical field" as "not traced"
 and published ``row_condition_source_unresolved``, which made the whole task ``partial``.
 
-A constant, like a system value, closes the trace the way ``trace_complete`` already
-counts it. A column that truly cannot be traced still is a gap, and the gap now says
-which condition read it.
+A constant, a system value, or a row set (``COUNT(*)``) closes the trace the way
+``trace_complete`` already counts it. A column that truly cannot be traced still is a
+gap, and the gap now says which condition read it.
 """
 
 from __future__ import annotations
@@ -97,6 +97,31 @@ def test_an_untraceable_condition_is_still_a_gap_and_says_which_condition():
     assert gap["logic_block_id"] == block["logic_block_id"]
     assert gap["logic_type"] == "join"
     assert gap["expression"] == block["raw_expression"]
+
+
+def test_a_where_on_a_count_column_is_not_a_gap():
+    result, gaps = _parse(
+        "INSERT OVERWRITE TABLE db.tgt SELECT s.o, 'x' AS v "
+        "FROM (SELECT o, COUNT(*) OVER () * 0.1 AS n FROM db.src) s WHERE s.n > 0"
+    )
+
+    assert gaps == []
+    assert to_task_lineage_dict(result)["analysis_status"]["status"] == "complete"
+
+
+def test_a_merge_condition_on_a_count_using_column_is_not_a_gap():
+    result = parse_task_lineage(
+        "MERGE INTO db.tgt t USING (SELECT o, COUNT(*) OVER () AS n FROM db.src) s "
+        "ON t.o = s.o AND s.n > 0 WHEN MATCHED THEN UPDATE SET t.v = s.o",
+        task_name="t",
+        schema=SCHEMA,
+    )
+
+    assert [
+        gap for gap in result.diagnostics["lineage_fact_gaps"]
+        if gap["gap_type"] == "merge_condition_source_unresolved"
+    ] == []
+    assert to_task_lineage_dict(result)["analysis_status"]["status"] == "complete"
 
 
 def test_a_merge_condition_on_a_constant_using_column_is_not_a_gap():

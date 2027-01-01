@@ -27,6 +27,7 @@ from .hive_window_functions import repair_two_arg_window_functions
 from .keyword_identifiers import repair_keyword_identifiers
 from .spliced_parameters import quote_spliced_parameters
 from .multi_insert import MultiTableInsert, split_multi_table_inserts
+from .hive_control_statements import is_partition_drop
 from .scope_builder import (
     _is_ctas,
     _is_session_scoped_relation,
@@ -458,6 +459,23 @@ def _apply_use_database(trees: list) -> None:
             table.set("db", exp.to_identifier(current_db))
 
 
+def _rewrite_alter_view_as(tree: exp.Expression) -> exp.Expression:
+    """``ALTER VIEW name AS SELECT`` is a view replacement; model it as CREATE OR REPLACE VIEW.
+
+    Left as ALTER it is an unsupported data change and the whole task goes partial,
+    even though the new definition is the same shape as a CTAS/view write already modeled.
+    """
+    if not isinstance(tree, exp.Alter):
+        return tree
+    if str(tree.args.get("kind") or "").upper() != "VIEW":
+        return tree
+    actions = tree.args.get("actions") or []
+    query = actions[0] if len(actions) == 1 else None
+    if not isinstance(query, exp.Query):
+        return tree
+    return exp.Create(this=tree.this, kind="VIEW", expression=query, replace=True)
+
+
 def _defined_session_view(tree: exp.Expression) -> str | None:
     """The lower-cased name of the database-less view ``tree`` defines, if it defines one.
 
@@ -518,7 +536,10 @@ def _parse_script_trees(
         _normalize_directory_insert_sql(sql)
     )
     normalized, quoted_identifiers = repair_keyword_identifiers(ctas_repaired_sql)
-    trees = sqlglot.parse(normalized, dialect=DIALECT, **PARSE_OPTS)
+    trees = [
+        _rewrite_alter_view_as(tree) if tree is not None else tree
+        for tree in sqlglot.parse(normalized, dialect=DIALECT, **PARSE_OPTS)
+    ]
     _apply_use_database(trees)
     for parsed in trees:
         if strip_comments:
@@ -787,6 +808,8 @@ def _parse_task_lineage(
                 _apply_delete(statement, tree, state_builder, gaps)
             elif isinstance(tree, exp.TruncateTable):
                 _apply_truncate(statement, tree, state_builder)
+            elif is_partition_drop(tree):
+                _apply_partition_drop(statement, tree, state_builder)
             elif _is_modeled_drop(tree):
                 _apply_drop(statement, tree, state_builder)
             elif isinstance(tree, exp.Update):
@@ -1548,6 +1571,63 @@ def _apply_truncate(
     })
 
 
+def _partition_drop_table(tree: exp.Expression) -> str:
+    if isinstance(tree, exp.Alter):
+        return _table_name(tree.this)
+    parts = str(getattr(tree, "this", "") or "").split()
+    for i, tok in enumerate(parts):
+        if tok.upper() == "TABLE" and i + 1 < len(parts):
+            return parts[i + 1].strip("`;")
+    return ""
+
+
+def _apply_partition_drop(statement: dict, tree: exp.Expression, states: _StateBuilder) -> None:
+    """ALTER DROP PARTITION deletes rows, not columns.
+
+    Category is already row_mutation; apply the state so the whole task is not marked
+    partial. Scheduler parameters keep the tree as Command, so the partition expression
+    is not recovered here.
+    """
+    table = _partition_drop_table(tree)
+    if not table:
+        statement["model_status"] = "ignored"
+        return
+    previous = states.current(table)
+    state = states.transition(
+        previous,
+        table=table,
+        statement_id=statement["statement_id"],
+        effect="RESET_PARTITION",
+        known_empty=previous.known_empty,
+        value_sources={
+            column: list(sources) for column, sources in previous.value_sources.items()
+        },
+        row_membership_sources=list(previous.row_membership_sources),
+        value_condition_sources=previous.value_condition_sources,
+        columns_known=previous.columns_known,
+        missing_reasons=previous.missing_reasons,
+        column_missing_reasons=previous.column_missing_reasons,
+    )
+    statement.update({
+        "model_status": "modeled",
+        "target_table": table,
+        "input_states": [previous.state_id],
+        "output_state": state.state_id,
+        "effect": {
+            "rowset_effect": {
+                "operation": "RESET_PARTITION",
+                "partition_expression": None,
+                "membership_sources": [],
+            },
+            "column_effect": {
+                "schema_preserved": True,
+                "value_mode": "PASSTHROUGH_UNAFFECTED_PARTITIONS",
+                "row_membership_affected_columns": ["*"],
+            },
+        },
+    })
+
+
 def _apply_update(
     statement: dict,
     tree: exp.Update,
@@ -2067,9 +2147,10 @@ def _row_condition_fields(
         # was read, and whether it lives only in the session -- so the fold can resolve a
         # temp view's column to the table behind it instead of naming the view.
         return [{"table": relation, "column": column, **_source_state(states, relation)}]
-    fields, generated, incomplete_reasons = _scope_column_roots(result, relation, column)
-    if not fields and not incomplete_reasons and _only_literal_or_system(generated):
-        # A literal or a system value decides nothing about which source rows exist.
+    fields, generated, incomplete_reasons, rowset = _scope_column_roots(
+        result, relation, column
+    )
+    if _closed_without_physical(fields, generated, incomplete_reasons, rowset):
         return []
     if incomplete_reasons or not fields:
         gaps.append(_condition_field_gap(statement_id, relation, column, condition))
@@ -2111,6 +2192,19 @@ def _only_literal_or_system(generated: list[dict]) -> bool:
         source.get("source_type") in {CONSTANT_SCOPE_ID, SYSTEM_SCOPE_ID}
         for source in generated
     )
+
+
+def _closed_without_physical(
+    fields: list, generated: list, incomplete_reasons: list, rowset: list
+) -> bool:
+    """Traced to a closed source that has no physical field to name (F5).
+
+    A literal, a system value, or a row set (``COUNT(*)``) is already a complete
+    trace. Reading "no physical field" as "not traced" is the hole this closes.
+    """
+    if fields or incomplete_reasons:
+        return False
+    return _only_literal_or_system(generated) or bool(rowset)
 
 
 def _merge_column_missing_reasons(
@@ -2455,11 +2549,12 @@ def _merge_condition_sources(
                     _merge_condition_gap(statement_id, column.table, column.name)
                 )
                 continue
-            physical_fields, generated, incomplete_reasons = _merge_condition_physical_fields(
-                result, column.name, states
+            physical_fields, generated, incomplete_reasons, rowset = (
+                _merge_condition_physical_fields(result, column.name, states)
             )
-            if not physical_fields and not incomplete_reasons and _only_literal_or_system(generated):
-                # A USING column that is a literal or a system value decides nothing.
+            if _closed_without_physical(
+                physical_fields, generated, incomplete_reasons, rowset
+            ):
                 continue
             if incomplete_reasons or not physical_fields:
                 gaps.append(
@@ -2474,7 +2569,7 @@ def _merge_condition_physical_fields(
     result: ScopeLineageResult,
     column_name: str,
     states: _StateBuilder | None = None,
-) -> tuple[list[dict], list[dict], list[str]]:
+) -> tuple[list[dict], list[dict], list[str], list[dict]]:
     """The USING relation's fields behind one MERGE condition column.
 
     Stamped like ``_row_condition_fields`` does: a USING relation that is a temp view
@@ -2482,8 +2577,8 @@ def _merge_condition_physical_fields(
     fold could recognise, and the view's name outlived the view (X3).
     """
     if not result.merge_using_scope_id:
-        return [], [], ["merge_using_scope_missing"]
-    fields, generated, incomplete_reasons = _scope_column_roots(
+        return [], [], ["merge_using_scope_missing"], []
+    fields, generated, incomplete_reasons, rowset = _scope_column_roots(
         result, result.merge_using_scope_id, column_name
     )
     return (
@@ -2497,6 +2592,7 @@ def _merge_condition_physical_fields(
         ],
         generated,
         incomplete_reasons,
+        rowset,
     )
 
 

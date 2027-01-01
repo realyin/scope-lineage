@@ -17,6 +17,8 @@ ALTERs are judged on their parsed actions, never on the statement text, so the w
 
 from __future__ import annotations
 
+import re
+
 from sqlglot import exp
 
 __all__ = ["is_hive_control_statement", "is_partition_drop"]
@@ -37,6 +39,13 @@ _CONTROL_COMMANDS = (
 # Looked up by name: an older sqlglot without the node simply never matches.
 _ADD_PARTITION = getattr(exp, "AddPartition", None)
 _DROP_PARTITION = getattr(exp, "DropPartition", None)
+# sqlglot folds ALTER with ${param} / IF EXISTS into Command, not exp.Alter.
+_ALTER_DROP_PARTITION_CMD = re.compile(
+    r"(?is)^ALTER\s+TABLE\s+\S+\s+DROP\s+(?:IF\s+EXISTS\s+)?PARTITION\b"
+)
+_ALTER_ADD_PARTITION_CMD = re.compile(
+    r"(?is)^ALTER\s+TABLE\s+\S+\s+ADD\s+(?:IF\s+NOT\s+EXISTS\s+)?PARTITION\b"
+)
 
 
 def _alter_actions_are(tree: exp.Expression, node_type) -> bool:
@@ -48,7 +57,11 @@ def _alter_actions_are(tree: exp.Expression, node_type) -> bool:
 
 def is_partition_drop(tree: exp.Expression) -> bool:
     """Whether ``tree`` is ``ALTER TABLE ... DROP [IF EXISTS] PARTITION ...``."""
-    return _alter_actions_are(tree, _DROP_PARTITION)
+    if _alter_actions_are(tree, _DROP_PARTITION):
+        return True
+    if isinstance(tree, exp.Command):
+        return bool(_ALTER_DROP_PARTITION_CMD.match(str(tree.this or "").strip()))
+    return False
 
 
 def is_hive_control_statement(tree: exp.Expression) -> bool:
@@ -57,6 +70,8 @@ def is_hive_control_statement(tree: exp.Expression) -> bool:
         return False
     if isinstance(tree, exp.Command):
         command = str(tree.this or "").strip().upper()
+        if _ALTER_ADD_PARTITION_CMD.match(command):
+            return True
         return any(command == item or command.startswith(item + " ") for item in _CONTROL_COMMANDS)
     if isinstance(tree, exp.Create):
         return str(tree.args.get("kind") or "").strip().upper() == "FUNCTION"
