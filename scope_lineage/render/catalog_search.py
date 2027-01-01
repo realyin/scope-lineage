@@ -31,6 +31,7 @@ import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from typing import Optional
 
+from .catalog_number_codes import number_codes
 from .catalog_value_meanings import basis_text
 from .catalog_values import code_columns, column_values, is_worded, value_parts
 from .catalog_view import CatalogView, catalog_table_name
@@ -117,7 +118,7 @@ def search_catalog(
     query = _query_tokens(text)
     if not query:
         return result
-    items = _items(CatalogView(document), semantics or {})
+    items = _items(CatalogView(document), semantics or {}, number_codes(text))
     if scope is not None:
         items = [item for item in items if scope & {_table_key(t) for t in item.get("tables") or ()}]
     if owners is not None:
@@ -273,8 +274,11 @@ def _score(item, fields, query: set, weight: Mapping, phrase: str) -> tuple[floa
             hit_here = True
             named = named or label in _NAMING
             factor = base
-            if label == "values" and _written(item["fields"][label][index], phrase):
-                factor = _VALUE_WRITTEN
+            if label == "values":
+                value = item["fields"][label][index]
+                # a bare number is among the stored values only when the text names it as a code
+                if _written(value, phrase) or (value.isdigit() and value in item.get("stored", ())):
+                    factor = _VALUE_WRITTEN
             if label in _NAME_LIKE:
                 factor *= 0.5 + 0.5 * len(common) / len(tokens)
                 value = _fold(item["fields"][label][index])
@@ -382,7 +386,9 @@ def _one_line(text) -> str:
 # -------------------------------------------------------------------- items
 
 
-def _items(view: CatalogView, semantics: Mapping) -> list[dict]:
+def _items(view: CatalogView, semantics: Mapping, codes: Iterable[str] = ()) -> list[dict]:
+    """Every object as what a text can match. ``codes``: the numbers the text writes as codes;
+    of the stored values that are bare numbers only these take part."""
     terms: dict[str, list[str]] = {}
     for term in view.terms:
         terms.setdefault(term.get("refers_to"), []).append(term.get("term"))
@@ -412,7 +418,7 @@ def _items(view: CatalogView, semantics: Mapping) -> list[dict]:
             listed = [v for code in view.attribute_code_sets(attribute) for v in code.get("values") or []]
             meanings = [str(v.get("meaning") or "") for v in listed]
             reads = [read for column in columns for read in column_values(view, *column.rsplit(".", 1))]
-            stored = _worded([v.get("value") for v in listed] + [v for read in reads for v in read["values"]])
+            stored = _worded([v.get("value") for v in listed] + [v for read in reads for v in read["values"]], codes)
             meant = _unique_meanings([m for column in columns for m in view.binding_evidence(
                 *column.rsplit(".", 1)).get("value_meanings") or []])
             attribute_item = _item(
@@ -471,7 +477,7 @@ def _items(view: CatalogView, semantics: Mapping) -> list[dict]:
         # the summary pairs each stored value with its meaning: what to write in SQL
         pairs = [str(v.get("value")) if v.get("kind") == "label" and not v.get("meaning")
                  else f"{v.get('value')}={v.get('meaning') or ''}" for v in values]
-        stored = _worded([v.get("value") for v in values])
+        stored = _worded([v.get("value") for v in values], codes)
         columns = _unique([f"{rep['table']}.{binding['column']}" for rep, binding in code_columns(view, code_set["id"])] + [
             e for e in code_set.get("evidence") or [] if isinstance(e, str) and e.count(".") >= 2])
         code_item = _item(
@@ -504,7 +510,7 @@ def _items(view: CatalogView, semantics: Mapping) -> list[dict]:
                 "semantics": [summary.get("what"), *(summary.get("good_for") or [])],
             }),
         })
-    _report_items(view, items, documents)
+    _report_items(view, items, documents, codes)
     for item in items:
         retired = _retired(view, item)
         if retired is not None:
@@ -512,7 +518,7 @@ def _items(view: CatalogView, semantics: Mapping) -> list[dict]:
     return items
 
 
-def _report_items(view: CatalogView, items: list[dict], documents: Mapping) -> None:
+def _report_items(view: CatalogView, items: list[dict], documents: Mapping, codes: Iterable[str]) -> None:
     """A table registered as a report is found by its columns, the rows it names and the
     metrics it holds: on the table's own item, or on one of its own when no concept is
     represented by it."""
@@ -529,11 +535,11 @@ def _report_items(view: CatalogView, items: list[dict], documents: Mapping) -> N
         })
         if table in held:
             held[table]["fields"] |= said
-            held[table]["stored"] = _worded(rows)
+            held[table]["stored"] = _worded(rows, codes)
             continue
         summary = (documents.get(table) or {}).get("summary") or {}
         items.append({
-            "kind": "table", "tables": [table], "id": table, "name": table, "stored": _worded(rows),
+            "kind": "table", "tables": [table], "id": table, "name": table, "stored": _worded(rows, codes),
             "concepts": _unique([m["on"] for m in metrics if m.get("on")] + [
                 d["concept"] for each in report["views"] for d in each["dimensions"] if d.get("concept")]),
             "summary": report.get("definition") or summary.get("what") or report.get("name") or "",
@@ -598,8 +604,8 @@ def _unique_meanings(meanings: list[dict]) -> list[dict]:
     return list(kept.values())
 
 
-def _worded(values: list) -> list[str]:
-    return _unique([str(value) for value in values if is_worded(value)])
+def _worded(values: list, codes: Iterable[str] = ()) -> list[str]:
+    return _unique([str(value) for value in values if is_worded(value) or str(value) in codes])
 
 
 def _unique(values: list) -> list:

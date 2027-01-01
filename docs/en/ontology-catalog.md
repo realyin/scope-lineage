@@ -1438,7 +1438,10 @@ entries both keep are left.
 | `code_set` | name, terms, id, the meaning of each value, and the values written in words | the columns that store them |
 | `table` | table name, table comment, the name of the concept it carries; with `--semantics`, also what the table-semantics document says it is and is good for | the concept it carries |
 
-A value is "written in words" when it has a CJK character or two letters together; `1` or `Y` takes no part. When the
+A value is "written in words" when it has a CJK character or two letters together; `1` or `Y` takes no part. A value that
+is a bare number of four digits or more takes part only when the text writes it as a code (`6103产品`). With a unit, a
+currency or a comparison (`5000元`, `大于5000`, `金额5000`), in a range or a decimal, it is none; nor is one that reads as a
+year or a date (`2024`, `20240131`), unless the text calls it a code (`编码2008`), quotes it or is nothing else. When the
 text spells out a whole value, or at least three characters that stand for one (the words beside a code, one code of a
 cell of several), the entry carries the stored value in `values_named`. When it spells out what a read value means, the
 entry carries `values_meant`, each with whose word it is. With neither, a column whose values were read carries
