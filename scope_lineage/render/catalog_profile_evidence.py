@@ -45,6 +45,7 @@ from collections.abc import Iterable, Mapping
 from ..catalog.model import Finding
 from ..catalog.digest import bare_table
 from .catalog_read_values import seen_values
+from .catalog_shared_dimensions import shared_dimensions
 from .catalog_value_meanings import dictionary_columns, value_meanings
 from .catalog_evidence import IDENTIFYING_BINDINGS, _Catalog, _ordered_evidence
 from .catalog_view import realises
@@ -127,6 +128,7 @@ def _code_measurements(ontology: Mapping, reps: Mapping, profiles: Mapping, dict
 
     attributes = {a["id"]: a for c in ontology.get("concepts") or [] for a in c.get("attributes") or []}
     code_sets = {c["id"]: c for c in ontology.get("code_sets") or []}
+    shared = shared_dimensions(profiles)
     found: dict[str, dict] = {}
     for table, rep in sorted(reps.items()):
         profile = profiles[table]
@@ -157,7 +159,8 @@ def _code_measurements(ontology: Mapping, reps: Mapping, profiles: Mapping, dict
                     if seen_here:
                         found.setdefault(key, {})["seen_values"] = {
                             **seen_here, "covers": covers, **premise, "as_of": profile["probe"].get("data_date")}
-                        _add_meanings(found[key], column, seen_here["values"], (), dictionary.get(key.lower(), ()))
+                        _add_meanings(found[key], column, seen_here["values"], (), dictionary.get(key.lower(), ()),
+                                      shared.get(key.lower()))
                 continue
             if not values.get("items"):
                 continue
@@ -189,12 +192,13 @@ def _code_measurements(ontology: Mapping, reps: Mapping, profiles: Mapping, dict
             explained = {str(v["value"]) for s in sets for v in (code_sets.get(s) or {}).get("values") or []
                          if v.get("meaning") and not v.get("unconfirmed")} | {
                 str(k) for k, meaning in (binding.get("code_map") or {}).items() if meaning}
-            _add_meanings(found[key], column, entry["values"], explained, dictionary.get(key.lower(), ()))
+            _add_meanings(found[key], column, entry["values"], explained, dictionary.get(key.lower(), ()),
+                          shared.get(key.lower()))
     return found
 
 
-def _add_meanings(entry: dict, column: Mapping, read: list, explained, dictionary) -> None:
-    meanings = value_meanings(column, [v["value"] for v in read], explained, dictionary)
+def _add_meanings(entry: dict, column: Mapping, read: list, explained, dictionary, shared) -> None:
+    meanings = value_meanings(column, [v["value"] for v in read], explained, dictionary, shared)
     if meanings:
         entry["value_meanings"] = meanings
 

@@ -137,6 +137,23 @@ def test_a_dimension_says_whether_the_platform_declared_it(plain) -> None:
         assert meant["K9"] == {"value": "K9", "meaning": "批量退单", "basis": basis, "table": "db.dim_rsn"}
 
 
+def test_a_dimension_of_a_same_named_column_explains_the_values_and_is_found_by_its_words(plain) -> None:
+    other = _profile("db.other")
+    other["columns"] = [{"column": COLUMN, "type": "string", "null_rows": 0, "empty_rows": 0, "flags": [],
+                         "values": {"complete": False, "items": []}, "dimension": {
+                             "table": "db.dim_rsn", "code_column": "c", "name_column": "n", "linked_by": "inferred",
+                             "meanings": {}, "other_meanings": {"K9": "批量退单", "K8": "门店退单"}}}]
+    mine = _profile(WAIVER)
+    mine["columns"] = [{"column": COLUMN, "type": "string", "null_rows": 0, "empty_rows": 0, "flags": [],
+                        "values": {"complete": True, "items": [{"value": "K9", "count": 5}, {"value": "K8", "count": 4}]}}]
+    document = attach_profile_evidence(plain, {WAIVER: mine, "db.other": other})
+    assert ontology_findings(document, "ontology.json") == []
+    meant = document["evidence"]["bindings"][KEY]["value_meanings"]
+    assert [(m["value"], m["basis"], m["from"]) for m in meant] == [
+        ("K9", "dimension_same_name", f"db.other.{COLUMN}"), ("K8", "dimension_same_name", f"db.other.{COLUMN}")]
+    assert "可能是" in render_search_text(search_catalog(document, "批量退单有多少", kinds=["attribute"]))
+
+
 def test_codes_bound_in_the_dictionary_explain_values_and_pieces(plain) -> None:
     applied = {"bound": [{"column_ref": KEY, "set": LOCKS, "values": [{"value": "K9", "meaning": "冻结"}]}],
                "by_pieces": [{"column_ref": KEY, "set": LOCKS, "delimiter": "|", "overlap": "2/2",

@@ -8,9 +8,12 @@ there is, under its ``basis``:
   or by the codes inside a cell of several (then ``piece_of`` is the delimiter);
 - ``dimension``: a dimension table the platform declares for the column;
 - ``dimension_inferred``: a dimension table the exporter guessed;
+- ``dimension_same_name``: a dimension table read for a column of the same name elsewhere, whose
+  codes this column's values are (:mod:`.catalog_shared_dimensions`; ``from`` names that
+  column and ``fit`` how many of the values it holds);
 - ``exporter_inference``: the exporter's own guess at the value's meaning.
 
-The last two are leads, never facts: every text that shows one says nobody confirmed it. A
+The last three are leads, never facts: every text that shows one says nobody confirmed it. A
 value the catalog itself explains is left out.
 """
 
@@ -26,6 +29,7 @@ __all__ = ["basis_text", "dictionary_columns", "meaning_lines", "value_meanings"
 _BASIS = {
     "dimension": "维表，平台登记",
     "dimension_inferred": "维表是导出方推断的，没有确认",
+    "dimension_same_name": "按同名列的维表补，没有确认",
     "exporter_inference": "导出方推断，没有确认",
 }
 _SHOWN = 30
@@ -52,7 +56,8 @@ def dictionary_columns(glossary: Optional[Mapping]) -> dict[str, list[dict]]:
 
 
 def value_meanings(
-    column: Mapping, read: Iterable[str], explained: Iterable[str], dictionary: Iterable[Mapping]
+    column: Mapping, read: Iterable[str], explained: Iterable[str], dictionary: Iterable[Mapping],
+    shared: Optional[Mapping] = None,
 ) -> list[dict]:
     """The meanings of the values ``read`` in a profiled column, ``explained`` ones aside, in
     the order they were read; then the dictionary's meanings of the pieces of its cells."""
@@ -63,6 +68,10 @@ def value_meanings(
     basis = "dimension" if dimension.get("linked_by") == "declared" else "dimension_inferred"
     sources.append({str(value): {"value": str(value), "meaning": meaning, "basis": basis, "table": dimension["table"]}
                     for value, meaning in (dimension.get("meanings") or {}).items()})
+    shared = shared or {}
+    sources.append({value: {"value": value, "meaning": meaning, "basis": "dimension_same_name",
+                            "table": shared["table"], "from": shared["from"], "fit": shared["fit"]}
+                    for value, meaning in (shared.get("meanings") or {}).items()})
     guess = (column.get("candidates") or {}).get("meanings") or {}
     sources.append({str(value): {"value": str(value), "meaning": meaning, "basis": "exporter_inference"}
                     for value, meaning in (guess.get("values") or {}).items()})
@@ -91,6 +100,9 @@ def meaning_lines(meanings: Iterable[Mapping], shown: Optional[set] = None) -> l
             title = "导出方推断（没有确认，不能单凭它定条件）"
         elif m["basis"] == "dimension_inferred":
             title = f"维表 {m['table']}（导出方推断出的维表，没有确认，不能单凭它定条件）"
+        elif m["basis"] == "dimension_same_name":
+            title = (f"维表 {m['table']}（导出方为同名列 {m['from']} 读的，这一列的取值有 {m['fit']} 在里面；"
+                     "没有确认，不能单凭它定条件）")
         elif m["basis"] == "dimension":
             title = f"维表 {m['table']}（平台登记）"
         else:

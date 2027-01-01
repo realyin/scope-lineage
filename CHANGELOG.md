@@ -12,6 +12,13 @@
   dictionary, a dimension table, or a guess of the exporter. A guess is always shown as one.
 - **New (`glossary --dictionary`): a column that stores the dictionary's words (`by_meaning`) or several codes in a cell
   (`by_pieces`) is bound too.** What was bound before is unchanged.
+- **New (`catalog build --table-profiles`): a dimension table read for one column also explains the columns of the same
+  name** that have none, when at least 90% of the column's values are its codes and two or more of those are longer than
+  one character. A column that does not fit is left alone. The meaning is filed as `dimension_same_name` with the column
+  it comes from, and shown as unconfirmed. Run `table_detail_to_profile.py` again first: a profile now keeps the whole
+  selection (`dimension.other_meanings`, `dimension.filter`). An older version refuses such a profile, so upgrade first.
+- **Fixed (`table_detail_to_profile.py`): a grain test the exporter reports as failed no longer stops the conversion.**
+  It is listed in `dropped`. A selection written in a column comment is no longer read as a code.
 - **New (`catalog context`): the values read in a column without a code set**, with their rows, how much of the column
   they cover and what they mean.
 - **New (`catalog search`, `catalog query value`): words lead to the stored value.** The words beside a code, a code

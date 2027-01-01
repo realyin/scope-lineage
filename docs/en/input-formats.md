@@ -567,6 +567,7 @@ profiles written before them stay valid:
 
 | Key | What it says |
 | --- | --- |
+| `columns[].dimension` | the dimension table the exporter read for the column: `meanings` explains the codes the column holds; `other_meanings` holds the rest of the selection and `filter` what selected it, both used only to explain same-named columns elsewhere |
 | `columns[].distribution` | a numeric column's approximate `p25`, `p50`, `p95` and `mean` |
 | `columns[].top_values` | a low-cardinality column's values seen at least twice, with rows; not every value (`values` with `complete: true` is) |
 | `join_checks.verified[]` | a join the platform counted: `target`, `pairs`, `cardinality` (this table to the target, `one_to_one` / `one_to_many` / `many_to_one` / `many_to_many`), whether each side's key is unique, its NULL rows, and the partition read on each side. It holds for the partitions read; only `target_whole_table: true` speaks of the whole target |

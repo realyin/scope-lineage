@@ -24,6 +24,8 @@ exporter's guesses apart from it:
   partitions it read; the joins it could not check stand apart, with the reason;
 - an ``empty`` probe read no rows, so every measurement is dropped (a zero-duplicate
   grain test on no rows proves nothing);
+- a dimension table's codes that this column does not hold stand apart (``other_meanings``):
+  they explain a same-named column whose comment does not name the table;
 - zero-width characters are removed from values and their counts merged; the string
   ``null`` is SQL NULL when its count equals the column's null count; masked values
   are counted, not listed; a value list is ``complete`` only when nothing was cut;
@@ -248,11 +250,16 @@ def facts_of(field: dict, measured: bool, dropped: list) -> dict:
             dictionary = field.get("dictionary") or {}
             if enum.get("meaning_source") == "dim_table" and dictionary.get("dim_table"):
                 seen = {i["value"] for i in values["items"]}
-                meanings = {clean(k): clean(v) for k, v in (dictionary.get("meanings") or {}).items()}
+                where = {clean(str(k)): clean(str(v)) for k, v in (dictionary.get("filter") or {}).items()}
+                # the exporter reads a selection written in the comment as codes too
+                meanings = {clean(k): clean(v) for k, v in (dictionary.get("meanings") or {}).items() if k not in where}
+                others = {k: v for k, v in sorted(meanings.items()) if k not in seen and k.strip() and v}
                 col["dimension"] = {"table": dictionary["dim_table"], "code_column": dictionary.get("code_col"),
                                     "name_column": dictionary.get("name_col"),
                                     "linked_by": "inferred" if dictionary.get("llm_ref") else "declared",
-                                    "meanings": {k: v for k, v in sorted(meanings.items()) if k in seen}}
+                                    "meanings": {k: v for k, v in sorted(meanings.items()) if k in seen},
+                                    **({"filter": where} if where else {}),
+                                    **({"other_meanings": others} if others else {})}
     return col
 
 
@@ -399,6 +406,10 @@ def profile_of(path: Path) -> dict:
     grain = []
     if measured:
         for test in (over.get("grain") or {}).get("tested") or []:
+            if "dup_groups" not in test:
+                dropped.append({"what": f"grain test {'+'.join(test['cols'])}",
+                                "reason": "the exporter reports an error"})
+                continue
             grain.append({"columns": list(test["cols"]), "duplicate_groups": test["dup_groups"],
                           "duplicate_rows": test.get("dup_rows"),
                           "keys_have_null_or_empty": test.get("keys_have_null_or_empty")})

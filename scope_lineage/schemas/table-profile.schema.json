@@ -227,7 +227,9 @@
               "code_column": {"type": "string"},
               "name_column": {"type": "string"},
               "linked_by": {"enum": ["declared", "inferred"]},
-              "meanings": {"type": "object", "additionalProperties": {"type": "string"}}
+              "meanings": {"type": "object", "additionalProperties": {"type": "string"}},
+              "filter": {"type": "object", "description": "The selection of the table that holds the codes, as column and value. Two selections of one table are two code systems.", "additionalProperties": {"type": "string"}},
+              "other_meanings": {"type": "object", "description": "The selection's codes this column was not seen to hold.", "additionalProperties": {"type": "string"}}
             }
           }
         }

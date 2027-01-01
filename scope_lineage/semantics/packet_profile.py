@@ -150,9 +150,17 @@ def values_digest(profile: dict) -> str | None:
     return canonical_digest(sets) if sets else None
 
 
+def _own(profile: dict) -> dict:
+    """The profile without the codes of a dimension table its column does not hold: they are
+    for other tables' columns, and the packet is about this one."""
+    return {**profile, "columns": [
+        {**c, "dimension": {k: v for k, v in c["dimension"].items() if k not in ("filter", "other_meanings")}}
+        if c.get("dimension") else c for c in profile["columns"]]} if profile.get("columns") else profile
+
+
 def side_file(profile: dict, units: list | None = None) -> dict:
     return {"doc_format": SIDE_FORMAT, "table": bare_table(profile["table"]),
-            "values_digest": values_digest(profile), "profile": profile,
+            "values_digest": values_digest(profile), "profile": _own(profile),
             **({"unit_evidence": units} if units else {}), **leads_entry(profile, units)}
 
 

@@ -910,7 +910,7 @@ scope-lineage catalog build examples/catalog-demo --out out/ \
 | `bindings["db.table.column"]` | `nulls` | 平台实测的 NULL 行与空串行，任何绑定列都记 |
 | `bindings["db.table.column"]` | `measured` | 有码值的列（码值集或 `code_map`）：每个实测值的 `rows`、`share` 与是否在码值集里（`listed`）；`unlisted_values`；`complete`（看到了全部取值）以及与 `key_uniqueness` 相同的 `covers` / `premise`；`not_seen`——码值集有、没有一行取到的值，只在全部取值且覆盖全表时 `scope: none`，否则 `none_in_partition`；取值按一个非字母数字的字符拆开、片段是码时记 `multi_code`（其余片段在 `unknown_pieces`） |
 | `bindings["db.table.column"]` | `seen_values` | 没有码值的属性列：各值的 `rows`，以及同样含义的 `covers` / `as_of`；`free_text` 的属性也记，供检索，仍不宜用等号比较。平台列全了的 `complete: true`；没列全的，列出的值占非空行八成以上才记，`complete: false`，并写 `coverage`（占非空行的比例）、`distinct`、`distinct_exact`。没列全的键、摘要、密文清单和平台遮盖过的列不记 |
-| `bindings["db.table.column"]` | `value_meanings` | 读到的值、目录又没说明含义的：每个值一条最强的说法和它的出处 `basis`——`dictionary`（码值字典，要给 `--glossary`；列里存的是说明文字时 `codes` 写对应的码，一格存多个码时 `piece_of` 写分隔符）> `dimension`（平台登记的维表）> `dimension_inferred`（导出方推断的维表）> `exporter_inference`（导出方推断的含义）。后两种没有人确认，不能单凭它定条件 |
+| `bindings["db.table.column"]` | `value_meanings` | 读到的值、目录又没说明含义的：每个值一条最强的说法和它的出处 `basis`——`dictionary`（码值字典，要给 `--glossary`；列里存的是说明文字时 `codes` 写对应的码，一格存多个码时 `piece_of` 写分隔符）> `dimension`（平台登记的维表）> `dimension_inferred`（导出方推断的维表）> `dimension_same_name`（导出方为别处同名列读的维表，`from` 是那一列，`fit` 是这一列的取值有几个在里面）> `exporter_inference`（导出方推断的含义）。同名列的维表只在这一列没有自己的维表、至少 90% 的取值在里面、且其中至少 2 个不是单字符时才用；对不上的列不补。后三种没有人确认，不能单凭它定条件 |
 
 概念页的每条关系多一句「依据：连接 …；基数 …；含义 …」。`catalog validate --table-profiles DIR` 只在带这个选项时多四条：
 `grain_not_unique_measured`（error：粒度键覆盖全表实测不唯一）、`relation_cardinality_measured`（error：平台连接以某端的
