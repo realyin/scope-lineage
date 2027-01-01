@@ -31,7 +31,7 @@ import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from typing import Optional
 
-from .catalog_number_codes import number_codes
+from .catalog_number_codes import WrittenNumber, names_column, numbers_in
 from .catalog_value_meanings import basis_text
 from .catalog_values import code_columns, column_values, is_worded, value_parts
 from .catalog_view import CatalogView, catalog_table_name
@@ -75,9 +75,12 @@ _VALUES_SHOWN = 8
 # How many values near the text a hit without a matching one lists.
 _VALUES_NEAR = 3
 _MEANING_LENGTH = 40
+# How many columns are listed for a number that may be a code of theirs.
+_UNCLEAR_SHOWN = 5
 _DEPRECATED_SHOWN = 3
 _CJK = re.compile(r"[㐀-䶿一-鿿]+")
 _WORD = re.compile(r"[a-z0-9]+")
+_SERIAL = re.compile(r"[^\W\d_]+[\W_]+[0-9]+")
 
 
 def search_catalog(
@@ -118,11 +121,15 @@ def search_catalog(
     query = _query_tokens(text)
     if not query:
         return result
-    items = _items(CatalogView(document), semantics or {}, number_codes(text))
+    written = numbers_in(text)
+    items = _items(CatalogView(document), semantics or {}, {n.number for n in written})
     if scope is not None:
         items = [item for item in items if scope & {_table_key(t) for t in item.get("tables") or ()}]
     if owners is not None:
         items = [item for item in items if owners & set(item.get("concepts") or ())]
+    unclear = _settle_numbers(items, written)
+    if unclear:
+        result["numbers_unclear"] = unclear
     # what is in use alone says how rare a word is
     indexed = [
         (item, {label: [_tokens(value) for value in values] for label, values in item["fields"].items()})
@@ -291,6 +298,42 @@ def _score(item, fields, query: set, weight: Mapping, phrase: str) -> tuple[floa
     return sum(best.values()), named, matched
 
 
+def _settle_numbers(items: list[dict], written: list[WrittenNumber]) -> list[dict]:
+    """Leave each number of the text only with the items it is a code of, and return those the
+    text leaves open: ``[{number, reads_as, stored_in: [{kind, id, name}][, more]}]``.
+
+    The items that store it and that the word beside it names have it to themselves. With none
+    of those, every item that stores it does -- unless it measures, or looks like a date or an
+    amount."""
+    unclear = []
+    for number in _unique([n.number for n in written]):
+        holders = [item for item in items if number in item.get("stored", ())]
+        if not holders:
+            continue
+        uses = [n for n in written if n.number == number]
+        kept = [item for item in holders if "retired" not in item and any(
+            names_column(use, [item["name"], *(item["fields"].get("term") or ())]) for use in uses)]
+        verdicts = {use.verdict for use in uses}
+        if not kept and "code" in verdicts:
+            kept = holders
+        for item in holders:
+            if not any(item is other for other in kept):
+                item["stored"] = [v for v in item["stored"] if v != number]
+                item["fields"]["values"] = [v for v in item["fields"].get("values", ()) if v != number]
+        reads_as = next((v for v in ("date", "amount") if v in verdicts), None)
+        if kept or not reads_as:
+            continue
+        live = [item for item in holders if "retired" not in item]
+        # a code set stands for the attributes it codes, which are listed when they are there
+        live = [item for item in live if item["kind"] != "code_set"] or live
+        if live:
+            unclear.append({
+                "number": number, "reads_as": reads_as,
+                "stored_in": [{k: item[k] for k in ("kind", "id", "name")} for item in live[:_UNCLEAR_SHOWN]],
+                **({"more": len(live) - _UNCLEAR_SHOWN} if len(live) > _UNCLEAR_SHOWN else {})})
+    return unclear
+
+
 def _registered_names_in(item: Mapping, phrase: str) -> list[str]:
     """The item's registered other names (terms, synonyms) written whole in the text.
 
@@ -342,6 +385,8 @@ def _near_in(item: Mapping, query: set) -> list[dict]:
 def _telling_parts(value) -> list[str]:
     """The parts that stand for the whole value: the words beside a code (``RX_门店退单``),
     or the codes of a cell -- not one of several words, which other values share."""
+    if _SERIAL.fullmatch(str(value)):
+        return []  # 供货商-005601: the word is what all of them are
     parts = value_parts(value)
     words = [part for part in parts if _CJK.search(part)]
     return parts if not words else words if len(words) == 1 else []
@@ -387,8 +432,8 @@ def _one_line(text) -> str:
 
 
 def _items(view: CatalogView, semantics: Mapping, codes: Iterable[str] = ()) -> list[dict]:
-    """Every object as what a text can match. ``codes``: the numbers the text writes as codes;
-    of the stored values that are bare numbers only these take part."""
+    """Every object as what a text can match. ``codes``: the numbers the text writes; of the
+    stored values that are bare numbers only these take part (see ``_settle_numbers``)."""
     terms: dict[str, list[str]] = {}
     for term in view.terms:
         terms.setdefault(term.get("refers_to"), []).append(term.get("term"))
@@ -625,8 +670,9 @@ def _clean(fields: Mapping) -> dict:
 
 def render_search_text(result: Mapping) -> str:
     """One line a hit (kind, name, id, summary), and one line saying where it lives; then the
-    deprecated objects that match, each with what to use instead."""
-    return _hits_text(result) + "".join(
+    deprecated objects that match, each with what to use instead. A number that may be a code
+    or not comes first: it changes what was asked."""
+    return _unclear_text(result) + _hits_text(result) + "".join(
         f"已废弃，不要用：[{KIND_TEXT[gone['kind']]}] {gone['name']}"
         + ("" if gone["name"] == gone["id"] else f" {gone['id']}")
         + (f"；改用 {gone['replaced_by']['name']}" + (
@@ -634,6 +680,17 @@ def render_search_text(result: Mapping) -> str:
            if gone.get("replaced_by") else "；目录没有登记替代者") + "\n"
         for gone in result.get("deprecated") or []
     )
+
+
+def _unclear_text(result: Mapping) -> str:
+    lines = []
+    for entry in result.get("numbers_unclear") or []:
+        like = "年份或日期" if entry["reads_as"] == "date" else "金额"
+        names = "、".join(f"{at['name']} {at['id']}" for at in entry["stored_in"])
+        more = f" 等，另有 {entry['more']} 个" if entry.get("more") else ""
+        lines.append(f"「{entry['number']}」看着像{like}，但也是这些列里的取值：{names}{more}。"
+                     f"文字没有说是哪一种，没有按取值匹配；要问提问者\n")
+    return "".join(lines)
 
 
 def _whose(m: Mapping) -> str:

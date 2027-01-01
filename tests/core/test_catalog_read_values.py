@@ -283,3 +283,10 @@ def test_free_text_is_found_by_its_words_and_still_not_for_equality(tmp_path) ->
     sql = f"SELECT 1 FROM {WAIVER} WHERE {COLUMN} = '别的话'"
     rules = {f["rule"] for f in check_sql(document, query_facts(sql))["findings"]}
     assert "free_text_compared" in rules and "value_not_seen" not in rules
+
+
+def test_the_word_before_a_serial_number_does_not_name_the_value(plain) -> None:
+    document = _read(plain, [("供货商-005601", 5), ("0002_超期取消", 4)], complete=True)
+    assert "values_named" not in _named(document, "这两个供货商的网点")
+    assert _named(document, "供货商-005601的网点")["values_named"] == ["供货商-005601"]
+    assert _named(document, "超期取消的网点")["values_named"] == ["0002_超期取消"]

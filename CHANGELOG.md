@@ -17,7 +17,9 @@
 - **New (`catalog search`, `catalog query value`): words lead to the stored value.** The words beside a code, a code
   inside a cell of several and a meaning all find it. When nothing matches, the hit lists what the column stores and the
   values that read most like the text. A value written out in the text now ranks its column like a name does.
-  A code of four digits or more takes part too, unless the text writes it as a year, a date, an amount or a count.
+  A code of four digits or more takes part too, unless the text measures with it. The word
+  beside it picks the column that stores it (`2001渠道`); one that may as well be a year or an amount is not matched but
+  listed in `numbers_unclear` with the columns that store it, for the asker to settle.
 - **Changed (ask guide): an undefined condition is always left as `'待确认'`.** The guide used to let the agent fill in
   one of the column's codes, which ran and looked like an answer; it now lists the candidates for the asker to pick.
 - **Changed (`semantic validate`, table-semantics-prompt@27): a value that is words itself may say what it reads** with
