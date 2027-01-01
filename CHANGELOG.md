@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
-- **Upgrading: run `glossary` and `catalog build` again to get the values below**; no document has to be written again
-  and none turns `packet_stale`. An older version still reads the new ontology, without the
-  new output.
+## 0.35.0
+- **Upgrading: upgrade first, then run `table_detail_to_profile.py`, `glossary` and `catalog build` again, in that
+  order, to get the values below.** An older version refuses a profile that has the new dimension fields; it still reads
+  the new ontology, without the new output. No document has to be written again and none turns `packet_stale`.
+  `table_detail_to_profile.py` is part of the ontology skill, which the pip package does not contain: update the
+  repository checkout too.
 - **New (`catalog build --table-profiles`): a value list the exporter cut short is kept** when it holds at least 80% of
   the column's non-empty rows, marked `complete: false` with its `coverage` and the number of distinct values. Until now
   such a column lost every value. Cut lists of keys, digests or ciphertext, and masked ones, stay out.
@@ -15,8 +17,8 @@
 - **New (`catalog build --table-profiles`): a dimension table read for one column also explains the columns of the same
   name** that have none, when at least 90% of the column's values are its codes and two or more of those are longer than
   one character. A column that does not fit is left alone. The meaning is filed as `dimension_same_name` with the column
-  it comes from, and shown as unconfirmed. Run `table_detail_to_profile.py` again first: a profile now keeps the whole
-  selection (`dimension.other_meanings`, `dimension.filter`). An older version refuses such a profile, so upgrade first.
+  it comes from, and shown as unconfirmed. A profile now keeps the whole selection for it
+  (`dimension.other_meanings`, `dimension.filter`).
 - **Fixed (`table_detail_to_profile.py`): a grain test the exporter reports as failed no longer stops the conversion.**
   It is listed in `dropped`. A selection written in a column comment is no longer read as a code.
 - **New (`catalog context`): the values read in a column without a code set**, with their rows, how much of the column
