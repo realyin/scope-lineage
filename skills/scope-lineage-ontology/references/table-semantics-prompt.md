@@ -1,4 +1,4 @@
-# 表语义提示词（table-semantics-prompt@26）
+# 表语义提示词（table-semantics-prompt@27）
 
 用法：Agent 为每张目标表把这份提示词连同它的材料包 `<packets>/<db.table>/packet.md` 交给模型，
 模型输出一份 `table-semantics/1` JSON（格式见 `docs/zh-CN/table-semantics.md`，Schema 见
@@ -148,7 +148,9 @@ SQL 显示取的是员工 id）时，按实际写，加一条 `conflict` 的 `wa
   （`dictionary`）> 维表（`dimension`，第 7.2 节「维表 … 的含义」，标「导出方推断出的维表」的只当线索、写成推断）
   > 注释 > SQL；码值的 `sources` 照实写。实测有、哪里都没有含义的值不编含义：写成
   `{"value": "<值>", "meaning": "含义未知（只在实测里出现）", "unconfirmed": true, "sources": ["profile"]}`，写进
-  `watch` 并提问。注释列了、实测没有的值不删：在该值上加 `"observed": "none"`（表无分区或带快照前提时）或
+  `watch` 并提问。值本身就是文字的（「超期取消」「RX_门店退单」）不写「含义未知」：`meaning` 照抄值里的文字，一个字不加，
+  `sources` 写 `["profile"]`，不标 `unconfirmed`、不提问；光看字面说不清指什么的（「特殊」「其他一」），`meaning` 写哪里说不清，
+  标 `unconfirmed` 并提问。标「只列了前几个，未截全」的列不写「实测完整取值」「实测全量取值」。注释列了、实测没有的值不删：在该值上加 `"observed": "none"`（表无分区或带快照前提时）或
   `"observed": "none_in_partition"`（其余），写进 `watch`。没写过码值、但第 7.2 节是全量取值的状态/类别列要补上。
   NULL 与空串都出现的列，`watch` 里两个数照写。
 - **来源覆盖**（第 7.3 节）：直接回答「哪些来源真有数据」，写 `summary.scope` / `upstream` 时引用（`sources` 加
@@ -376,7 +378,7 @@ SQL 显示取的是员工 id）时，按实际写，加一条 `conflict` 的 `wa
    依据）、`cycle`、
    `outputs`、`upstream_tasks`、`downstream_tasks`。多个任务写同一张表时改用 `tasks` 列表。
 6. **其余键**：`doc_format` 写 `table-semantics/1`；`table` 写 `库.表`；`packet_digest` 从材料包照抄；
-   `generator` 写 `{"prompt": "table-semantics-prompt@26"}`。调用方给了本体目录里这张表对应的概念与
+   `generator` 写 `{"prompt": "table-semantics-prompt@27"}`。调用方给了本体目录里这张表对应的概念与
    表现类型时，写 `concept`（`{"concept": "concept:<id>", "representation_kind": "<kind>"}`）。
 
 ## 容易写错的地方（来自验收）

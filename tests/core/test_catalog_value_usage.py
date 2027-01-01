@@ -154,12 +154,10 @@ def test_a_value_only_read_says_nobody_listed_it_and_where_it_was_read(plain: di
     assert near["matches"] == [] and near["nearest"][0]["id"] == "城南网点"
 
 
-def test_only_complete_reads_of_plain_attributes_are_kept(tmp_path: Path, plain: dict) -> None:
+def test_only_reads_that_tell_of_no_measure_are_kept(plain: dict) -> None:
     key = f"{WAIVER}.{COLUMN}"
     assert _seen(plain, ["a1"])["evidence"]["bindings"][key]["seen_values"]["values"] == [{"value": "a1", "rows": 5}]
     assert "seen_values" not in str(_seen(plain, ["a1"], complete=False)["evidence"])
-    free = build_ontology(load_catalog(_demo(tmp_path / "free", free_text=True)))
-    assert "seen_values" not in str(_seen(free, ["a1"])["evidence"])
     assert "seen_values" not in str(_seen(plain, ["C1"], column="waive_amt")["evidence"])
 
 

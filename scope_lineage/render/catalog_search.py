@@ -31,8 +31,10 @@ import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from typing import Optional
 
-from .catalog_values import code_columns, column_values, is_worded
+from .catalog_value_meanings import basis_text
+from .catalog_values import code_columns, column_values, is_worded, value_parts
 from .catalog_view import CatalogView, catalog_table_name
+from .glossary_dictionary import fold
 from .report_context import report_columns
 
 __all__ = ["SEARCH_KINDS", "named_finder", "named_objects", "render_search_text", "search_catalog"]
@@ -63,6 +65,15 @@ _SCAFFOLDING = set("每个各哪些多少几是否有没不要会能可以怎如
 _PARTICLES = set("的了吗呢吧么")
 _SCAFFOLDING_WORDS = {"统计", "写出", "列出", "给出", "说明", "请问", "一下", "一共"}
 _SUMMARY_LENGTH = 120
+# A stored value, a part or the meaning of one, written whole in the text and at least this
+# long, names its column as a name does: it is what the reader wants to compare with.
+_TELLING = 3
+_VALUE_WRITTEN = 3.0
+# How many values a hit lists.
+_VALUES_SHOWN = 8
+# How many values near the text a hit without a matching one lists.
+_VALUES_NEAR = 3
+_MEANING_LENGTH = 40
 _DEPRECATED_SHOWN = 3
 _CJK = re.compile(r"[㐀-䶿一-鿿]+")
 _WORD = re.compile(r"[a-z0-9]+")
@@ -127,6 +138,8 @@ def search_catalog(
     weight = {token: math.log(1 + total / frequency.get(token, 1)) for token in query} if total else {
         token: 1.0 for token in query}
     phrase = _fold(text)
+    # a word that names a concept says what is asked about, not which value
+    asked = set().union(*(_tokens(c["name"]) for c in document.get("concepts") or []))
     hits, retired = [], []
     for item, fields in indexed:
         if item["kind"] not in wanted:
@@ -148,7 +161,13 @@ def search_catalog(
                 hit["named_as"] = named_as
             values_named = _values_in(item, phrase)
             if values_named:
-                hit["values_named"] = values_named
+                hit["values_named"] = values_named[:_VALUES_SHOWN]
+            values_meant = _meant_in(item, phrase, values_named)
+            if values_meant:
+                hit["values_meant"] = values_meant[:_VALUES_SHOWN]
+            if item.get("read") and not (values_named or values_meant):
+                near = _near_in(item, query - asked)
+                hit["values_read"] = {**item["read"], **({"near": near} if near else {})}
             if item.get("where"):
                 hit["where"] = item["where"]
             hits.append((hit, _family(item), named))
@@ -254,6 +273,8 @@ def _score(item, fields, query: set, weight: Mapping, phrase: str) -> tuple[floa
             hit_here = True
             named = named or label in _NAMING
             factor = base
+            if label == "values" and _written(item["fields"][label][index], phrase):
+                factor = _VALUE_WRITTEN
             if label in _NAME_LIKE:
                 factor *= 0.5 + 0.5 * len(common) / len(tokens)
                 value = _fold(item["fields"][label][index])
@@ -279,10 +300,54 @@ def _registered_names_in(item: Mapping, phrase: str) -> list[str]:
 
 
 def _values_in(item: Mapping, phrase: str) -> list[str]:
-    """The item's stored values written whole in the text: what to compare its column with."""
-    found = _unique([value for value in item.get("stored") or [] if _fold(value) in phrase])
-    return [value for value in found
-            if not any(_fold(value) in _fold(other) and other != value for other in found)]
+    """The item's stored values written in the text, whole or by a part that tells them
+    (``门店退单`` of ``RX_门店退单``): what to compare its column with."""
+    stored = item.get("stored") or []
+    found = _unique([value for value in stored if _fold(value) in phrase])
+    found = [value for value in found
+             if not any(_fold(value) in _fold(other) and other != value for other in found)]
+    return found or _unique([value for value in stored if _written(value, phrase)])
+
+
+def _meant_in(item: Mapping, phrase: str, named: list) -> list[dict]:
+    """The item's read values whose meaning stands in the text, with whose word it is. A
+    meaning that is only the beginning of a longer one found here is that longer one."""
+    found = []
+    for m in item.get("meant") or []:
+        # as a reader would write it: without the aside in brackets, or one telling part
+        word = fold(m["meaning"]) or _fold(m["meaning"])
+        if m["value"] in named or not is_worded(word):
+            continue
+        if word in phrase or _written(m["meaning"], phrase):
+            found.append((word, m))
+    return [m for word, m in found if not any(word != other and word in other for other, _ in found)]
+
+
+def _near_in(item: Mapping, query: set) -> list[dict]:
+    """The item's read values, by the value or its meaning, that share the most words with
+    the text; the first read first among equals."""
+    meant = {}
+    for m in item.get("meant") or []:
+        meant.setdefault(m["value"], m)
+    entries = [meant.get(value) or {"value": value} for value in item["read_values"]]
+    entries += [m for m in meant.values() if m.get("piece_of")]
+    shared = [(len(_tokens(f"{e['value']} {e.get('meaning') or ''}") & query), e) for e in entries]
+    return [e for count, e in sorted(shared, key=lambda pair: -pair[0]) if count][:_VALUES_NEAR]
+
+
+def _telling_parts(value) -> list[str]:
+    """The parts that stand for the whole value: the words beside a code (``RX_门店退单``),
+    or the codes of a cell -- not one of several words, which other values share."""
+    parts = value_parts(value)
+    words = [part for part in parts if _CJK.search(part)]
+    return parts if not words else words if len(words) == 1 else []
+
+
+def _written(value, phrase: str) -> bool:
+    """Whether the text spells the value, its words without an aside, or a part of it, each
+    long enough to tell."""
+    words = [_fold(value), fold(value), *map(_fold, _telling_parts(value))]
+    return any(len(word) >= _TELLING and is_worded(word) and word in phrase for word in words)
 
 
 def _fold(text) -> str:
@@ -346,20 +411,27 @@ def _items(view: CatalogView, semantics: Mapping) -> list[dict]:
             # values read in columns nobody listed values for: any of them finds the column
             listed = [v for code in view.attribute_code_sets(attribute) for v in code.get("values") or []]
             meanings = [str(v.get("meaning") or "") for v in listed]
-            stored = _worded([v.get("value") for v in listed] + [
-                value for column in columns for read in column_values(view, *column.rsplit(".", 1))
-                for value in read["values"]])
+            reads = [read for column in columns for read in column_values(view, *column.rsplit(".", 1))]
+            stored = _worded([v.get("value") for v in listed] + [v for read in reads for v in read["values"]])
+            meant = _unique_meanings([m for column in columns for m in view.binding_evidence(
+                *column.rsplit(".", 1)).get("value_meanings") or []])
             attribute_item = _item(
                 "attribute", attribute, terms,
                 definition=[attribute.get("definition")],
                 column=[column.rsplit(".", 1)[-1] for column in columns],
-                values=_unique(meanings + stored),
+                values=_unique(meanings + stored + [m["meaning"] for m in meant]),
                 where="；".join([place] + (["、".join(columns)] if columns else [])),
                 family=concept["id"],
             )
             attribute_item["tables"] = [column.rsplit(".", 1)[0] for column in columns]
             attribute_item["concepts"] = [concept["id"]]
             attribute_item["stored"] = stored
+            attribute_item["meant"] = meant
+            if reads and not listed:
+                values = _unique([v for read in reads for v in read["values"] if v.strip()])
+                attribute_item["read"] = {"values": values[:_VALUES_SHOWN], "total": len(values),
+                                          "complete": all(read["complete"] for read in reads)}
+                attribute_item["read_values"] = values
             items.append(attribute_item)
     for metric in view.metrics:
         on = metric.get("on")
@@ -517,6 +589,15 @@ def _item(
     }
 
 
+def _unique_meanings(meanings: list[dict]) -> list[dict]:
+    """One entry a value, meaning and basis, without what only the column's own pack needs."""
+    kept = {}
+    for m in meanings:
+        said = {k: m[k] for k in ("value", "meaning", "basis", "set", "table", "piece_of") if k in m}
+        kept.setdefault((m["value"], m["meaning"], basis_text(m)), said)
+    return list(kept.values())
+
+
 def _worded(values: list) -> list[str]:
     return _unique([str(value) for value in values if is_worded(value)])
 
@@ -549,6 +630,18 @@ def render_search_text(result: Mapping) -> str:
     )
 
 
+def _whose(m: Mapping) -> str:
+    return basis_text(m) + (f"；一格存多个码，用 {m['piece_of']!r} 分隔" if m.get("piece_of") else "")
+
+
+def _value_text(entry: Mapping) -> str:
+    if entry.get("meaning") in (None, entry["value"]):
+        return repr(entry["value"])
+    meaning = entry["meaning"]
+    meaning = meaning if len(meaning) <= _MEANING_LENGTH else meaning[: _MEANING_LENGTH - 1] + "…"
+    return f"{entry['value']!r}={meaning}（{_whose(entry)}）"
+
+
 def _hits_text(result: Mapping) -> str:
     if not result["hits"]:
         if result["query"].get("tables") is not None or result["query"].get("concepts") is not None:
@@ -568,6 +661,17 @@ def _hits_text(result: Mapping) -> str:
         if hit.get("values_named"):
             said = "、".join(f"「{value}」" for value in hit["values_named"])
             lines.append(f"   {said}是它的取值（在哪些列、读没读到过：catalog query value）")
+        for m in hit.get("values_meant") or []:
+            sure = "对应" if m["basis"] in ("dictionary", "dimension") else "可能是"
+            inside = "取值里的" if m.get("piece_of") else "取值"
+            lines.append(f"   「{m['meaning']}」{sure}它的{inside} {_value_text({'value': m['value']})}（{_whose(m)}）")
+        read = hit.get("values_read")
+        if read:
+            total = f"共 {read['total']} 个" if read["complete"] else f"没有列全，读到 {read['total']} 个"
+            lines.append(f"   读到过的取值（{total}）：" + "、".join(repr(v) for v in read["values"])
+                         + ("…" if read["total"] > len(read["values"]) else ""))
+            if read.get("near"):
+                lines.append("   没有直接对应的取值，字面相近的（是不是要问提问者）：" + "、".join(map(_value_text, read["near"])))
         if hit.get("where"):
             lines.append(f"   在：{hit['where']}")
     return "\n".join(lines) + "\n"

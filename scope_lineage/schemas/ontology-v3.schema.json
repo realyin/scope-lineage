@@ -1930,8 +1930,51 @@
             }
           }
         },
+        "value_meanings": {
+          "description": "--table-profiles: what a read value means when the catalog does not say, the strongest word there is and whose it is (--glossary adds the code dictionary's); dimension_inferred and exporter_inference are guesses",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "value",
+              "meaning",
+              "basis"
+            ],
+            "properties": {
+              "value": {
+                "type": "string"
+              },
+              "meaning": {
+                "type": "string"
+              },
+              "basis": {
+                "enum": [
+                  "dictionary",
+                  "dimension",
+                  "dimension_inferred",
+                  "exporter_inference"
+                ]
+              },
+              "set": {
+                "type": "string"
+              },
+              "table": {
+                "type": "string"
+              },
+              "codes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "piece_of": {
+                "type": "string"
+              }
+            }
+          }
+        },
         "seen_values": {
-          "description": "--table-profiles: every value the platform found in an attribute's column that has no codes, as facts",
+          "description": "--table-profiles: the values the platform found in an attribute's column that has no codes, as facts; a list cut short says which share of the rows it covers",
           "type": "object",
           "required": [
             "complete",
@@ -1940,7 +1983,19 @@
           ],
           "properties": {
             "complete": {
-              "const": true
+              "type": "boolean"
+            },
+            "distinct": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "distinct_exact": {
+              "type": "boolean"
+            },
+            "coverage": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
             },
             "covers": {
               "enum": [

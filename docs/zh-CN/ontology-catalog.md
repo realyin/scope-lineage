@@ -898,6 +898,7 @@ scope-lineage catalog build examples/catalog-demo --out out/ \
 ### 平台的连接与键实测：`--table-profiles`
 
 `build --table-profiles DIR` 读 `table-profile/1` 文件（平台导出，每表一份），在目录旁再记两类事；不带这个选项什么都不变。
+再给 `--glossary FILE`（`glossary --dictionary` 写出的 `glossary.json`），就把码值字典对这些实测值的说法一并记上（`value_meanings`）。
 
 | 位置 | 键 | 说什么 |
 | --- | --- | --- |
@@ -908,7 +909,8 @@ scope-lineage catalog build examples/catalog-demo --out out/ \
 | `relation_pairs_unassigned` | -- | 两个概念之间有多条关系、又没有绑定的 `relation` 能分开时的平台连接；不归给任何一条 |
 | `bindings["db.table.column"]` | `nulls` | 平台实测的 NULL 行与空串行，任何绑定列都记 |
 | `bindings["db.table.column"]` | `measured` | 有码值的列（码值集或 `code_map`）：每个实测值的 `rows`、`share` 与是否在码值集里（`listed`）；`unlisted_values`；`complete`（看到了全部取值）以及与 `key_uniqueness` 相同的 `covers` / `premise`；`not_seen`——码值集有、没有一行取到的值，只在全部取值且覆盖全表时 `scope: none`，否则 `none_in_partition`；取值按一个非字母数字的字符拆开、片段是码时记 `multi_code`（其余片段在 `unknown_pieces`） |
-| `bindings["db.table.column"]` | `seen_values` | 没有码值的属性列，平台又列全了取值时：各值的 `rows`，以及同样含义的 `covers` / `as_of`；`free_text` 的属性不记 |
+| `bindings["db.table.column"]` | `seen_values` | 没有码值的属性列：各值的 `rows`，以及同样含义的 `covers` / `as_of`；`free_text` 的属性也记，供检索，仍不宜用等号比较。平台列全了的 `complete: true`；没列全的，列出的值占非空行八成以上才记，`complete: false`，并写 `coverage`（占非空行的比例）、`distinct`、`distinct_exact`。没列全的键、摘要、密文清单和平台遮盖过的列不记 |
+| `bindings["db.table.column"]` | `value_meanings` | 读到的值、目录又没说明含义的：每个值一条最强的说法和它的出处 `basis`——`dictionary`（码值字典，要给 `--glossary`；列里存的是说明文字时 `codes` 写对应的码，一格存多个码时 `piece_of` 写分隔符）> `dimension`（平台登记的维表）> `dimension_inferred`（导出方推断的维表）> `exporter_inference`（导出方推断的含义）。后两种没有人确认，不能单凭它定条件 |
 
 概念页的每条关系多一句「依据：连接 …；基数 …；含义 …」。`catalog validate --table-profiles DIR` 只在带这个选项时多四条：
 `grain_not_unique_measured`（error：粒度键覆盖全表实测不唯一）、`relation_cardinality_measured`（error：平台连接以某端的
@@ -917,7 +919,8 @@ scope-lineage catalog build examples/catalog-demo --out out/ \
 消息里带分区）、
 `grain_not_measured`（一条 warning，列出粒度键没有同列集实测的表），以及 `code_value_form_mismatch`（error：有码值的列覆盖全表看到了
 全部取值，没有一个是码值集的码，也没有一个与码的字符种类相同——列里存的是另一种写法，例如含义文字；字符种类相同、只是没登记的值不报）。
-`catalog context` 把 `measured` 与 `nulls` 作为事实带进该列的取数包，并点明哪些未登记的值写的是某个码的含义。
+`catalog context` 把 `measured`、`seen_values` 与 `nulls` 作为事实带进该列的取数包（`seen_values` 列前 30 个，其余个数写在 `more`），
+`value_meanings` 按出处分行写，并点明哪些未登记的值写的是某个码的含义。
 
 ## 数据核对：`catalog probes`
 
@@ -1153,7 +1156,7 @@ scope-lineage catalog query out/ontology.json table spark_catalog.demo_dwd.dwd_l
 | `carriers` | 概念的 id、名称、同义词或术语 | 所有概念的表里绑定了本概念标识符的列：表、表的概念、列、标识符、方式 |
 | `scope` | 过滤类别（`validity`/有效记录、`deletion`/删除、`dedup`/去重、`partition`/分区、`other`/其他，类别名或其一半都行）或关键词 | 记录范围或所引约束说到它的表，各带这些行（与其类别）、约束与取数方式 |
 | `readers` | 任意一张表的 `库.表`，在不在目录里都行（只有一张已知的表叫这个名字时，不带库名也行） | 哪些目录表读它：血缘证据里 `upstream_tables` 列了它的目录表（`readers`），各带概念和度量绑在它列上的指标；再往下逐跳读这些表的目录表（`further`，各带 `via`：它读的是哪一张）；它本身是目录表时，另列目录外读它的表（`outside_catalog`）。目录没有血缘证据时 `lineage: false`，答不了 |
-| `value` | 一个取值，照数据里的写法（不是取值时按码值的含义再找一遍） | 存着它的列：列出它的码值集和所编码的列、某列的 `code_map`、报表点名的行（`report`，`adds_up` 说能不能与明细行相加）、目录没登记但读到过的列（`matched_by: seen`）。每列的 `read` 写在哪些分区读过、读到没有。没有匹配时 `nearest` 列出相近的取值 |
+| `value` | 一个取值，照数据里的写法（不是取值时按码值的含义再找一遍） | 存着它的列：列出它的码值集和所编码的列、某列的 `code_map`、报表点名的行（`report`，`adds_up` 说能不能与明细行相加）、目录没登记但读到过的列（`matched_by: seen`）；实测值的含义就是它（`meaning`）、它是某个说明文字的码（`code`），都带 `means` 写出处；它只是某些取值里的一段（`part`，`stored` 列出那些取值）。每列的 `read` 写在哪些分区读过、读到没有。没有匹配时 `nearest` 列出相近的取值 |
 
 名称精确匹配（忽略大小写与首尾空格），依次试 id、名称、同义词、术语；不猜。`table`、`column` 与按拼写查
 `identifier` 时，表名和列名同样不分大小写。文本回答只有几行，
@@ -1223,7 +1226,9 @@ scope-lineage catalog search out/ontology.json loan_no --kind identifier --limit
 | `code_set` | 名称、术语、id、各码值的含义、写成文字的值本身 | 存这些值的列 |
 | `table` | 表名、表注释、承载概念的名称；给了 `--semantics` 时加上表语义的「是什么」与适用场景 | 承载的概念 |
 
-「写成文字的值」指含汉字或连着两个字母的值，`1`、`Y` 这类不参与。检索文字里整个写出了某个值时，条目多一项 `values_named`。
+「写成文字的值」指含汉字或连着两个字母的值，`1`、`Y` 这类不参与。检索文字里写出了某个值，或写出了「码_说明」里的说明、
+一格多码里的一个码（至少三个字），条目多一项 `values_named`，列的是要拿去比较的整个取值。写出的是某个值的含义时多一项 `values_meant`，
+每条带出处。都没有、而这一列读过取值时多一项 `values_read`：先列行数最多的 8 个，`near` 是字面最接近的至多 3 个——它们是候选，不是答案。
 
 登记为报表的表，另有报表名称、说明、列名、点了名的行和它装的指标名参与匹配。
 

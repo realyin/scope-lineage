@@ -355,6 +355,10 @@ scope-lineage glossary --lineage /path/to/corpus --out /path/to/dict --increment
   带字典含义、`unlisted_values[]` 是字典里没有的值）；并列时，只有各码值集对每个重合值的含义都相同才绑定
   （`agreeing[]` 列出其余序号），否则进 `ambiguous[]` 并列出各说法；
 - 一个都不重合：`unbound[]`，附已知取值；没有已知取值：`name_only[]`。
+- `by_meaning[]`（有才写）：列里存的是字典的说明文字。不看注释：至少两个不同取值整个等于同一分类的说明（不足三个字的不算）。每个值列出它的全部 `codes`；
+  命中一样多的分类写在 `agreeing`。条件要照列里的文字写，不写码。
+- `by_pieces[]`（有才写）：注释点到这个分类，取值按一个分隔符拆开后至少有两个不同的码。写 `delimiter`、`pieces`、`unknown_pieces`。
+- 这两项不改 `bound`，也不进材料包，所以不会让已有文档过期；`catalog build --glossary` 读它们。
 
 `conflicts[]` 列出与人工确认不同的字典含义；`families[]` 列出同一序号绑到两张及以上表的列（同一业务属性，
 不管列名怎么拼）。列一律写 `db.table.column`，去掉 catalog 前缀。`values[].meaning` 一个都不改：这一块只说明
