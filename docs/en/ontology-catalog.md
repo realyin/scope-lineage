@@ -1033,6 +1033,9 @@ entry at all unless it has `source_joins`). A JOIN
 
 ### A platform's joins and key measurements: `--table-profiles`
 
+With `--glossary FILE` (the `glossary.json` of `glossary --dictionary`) the build also files what the code
+dictionary says of the values read (`value_meanings`).
+
 `build --table-profiles DIR` reads `table-profile/1` files (a platform's export, one file a
 table) and files two more things beside the catalog; without the flag nothing changes.
 
@@ -1045,7 +1048,8 @@ table) and files two more things beside the catalog; without the flag nothing ch
 | `relation_pairs_unassigned` | -- | platform joins between two concepts with several relations that no binding's `relation` tells apart; attributed to none |
 | `bindings["db.table.column"]` | `nulls` | the NULL and empty-string rows the platform measured, for any bound column |
 | `bindings["db.table.column"]` | `measured` | for a column with codes (its code sets, or a `code_map`): each measured value with `rows`, `share` and whether a code set lists it (`listed`); `unlisted_values`; `complete` (every value was seen) and the same `covers` / `premise` as `key_uniqueness`; `not_seen` -- listed values no row holds, `scope: none` only when complete over the whole table, else `none_in_partition`; `multi_code` when values split on a character that is no letter or digit into pieces that are codes (`unknown_pieces` the rest) |
-| `bindings["db.table.column"]` | `seen_values` | for an attribute's column without codes whose every value the platform listed: each value's `rows`, with `covers` / `as_of` as above; none for a `free_text` attribute |
+| `bindings["db.table.column"]` | `seen_values` | for an attribute's column without codes: each value's `rows`, with `covers` / `as_of` as above; a `free_text` attribute has them too, to be found by, still not for `=`. `complete: true` when the platform listed every value. A list it cut short is kept when its values hold at least 80% of the non-empty rows, with `complete: false`, `coverage` (that share), `distinct` and `distinct_exact`; a cut list of keys, digests or ciphertext, or one the platform masked, is not kept |
+| `bindings["db.table.column"]` | `value_meanings` | for values read that the catalog does not explain: the strongest meaning of each and whose word it is, `basis` -- `dictionary` (the code dictionary, with `--glossary`; `codes` when the column stores its words, `piece_of` is the delimiter when a cell holds several codes) > `dimension` (a table the platform declares) > `dimension_inferred` (one the exporter guessed) > `dimension_same_name` (one read for a column of the same name elsewhere: `from` is that column, `fit` how many of this column's values it holds) > `exporter_inference` (the exporter's guess at the meaning). A same-named column's table is used only when this column has none of its own, at least 90% of its values are in it and two or more of those are longer than one character; a column that does not fit gets nothing. Nobody confirmed the last three; no condition should rest on them alone |
 
 The concept page adds 「依据：连接 …；基数 …；含义 …」 to each relation. `catalog validate
 --table-profiles DIR` adds four findings, only with the flag: `grain_not_unique_measured`
@@ -1060,7 +1064,8 @@ message) and `grain_not_measured`
 (error: every value of a column with codes was seen over the whole table, none is a listed
 code, and none is written in the same kinds of characters as one -- the column stores another
 form, meanings say, than the codes; values of the same form that are only unlisted are not
-reported). `catalog context` carries `measured` and `nulls` into the column's pack as facts,
+reported). `catalog context` carries `measured`, `seen_values` (the first 30, the rest counted in `more`), `nulls`
+and, by whose word it is, `value_meanings` into the column's pack as facts,
 and says which unlisted values spell a code's meaning.
 
 ## Data probes: `catalog probes`
@@ -1351,7 +1356,7 @@ scope-lineage catalog query out/ontology.json table spark_catalog.demo_dwd.dwd_l
 | `carriers` | a concept's id, name, synonym or term | every column, in the tables of any concept, binding one of its identifiers: table, the table's concept, column, identifier, and how |
 | `scope` | a kind of filter (`validity`/有效记录, `deletion`/删除, `dedup`/去重, `partition`/分区, `other`/其他; the label or either half of it works too) or a keyword | the tables whose scope lines or cited rules state it, each with those lines (and their kinds), the rules and how to read the table |
 | `readers` | `db.table` of any table, in the catalog or not (the bare table name works when one table the catalog knows has it) | which catalog tables read it: those whose lineage evidence lists it in `upstream_tables` (`readers`), each with its concept and the metrics whose measure is bound to one of its columns; then, hop after hop, the catalog tables reading those (`further`, each with `via`, the table it reads); for a catalog table also the tables outside the catalog that read it (`outside_catalog`). Without lineage evidence `lineage: false`: it cannot tell |
-| `value` | a stored value as the data writes it (when it is none, what a code means) | the columns that hold it: the code sets listing it with the columns they code, a column's `code_map`, the report rows it names (`report`; `adds_up` says whether they add up with the detail rows), and columns where it was read though the catalog lists it nowhere (`matched_by: seen`). Each column's `read` says which partitions were read and whether it was there. With no match, `nearest` lists similar values |
+| `value` | a stored value as the data writes it (when it is none, what a code means) | the columns that hold it: the code sets listing it with the columns they code, a column's `code_map`, the report rows it names (`report`; `adds_up` says whether they add up with the detail rows), and columns where it was read though the catalog lists it nowhere (`matched_by: seen`); read values that mean it (`meaning`) or are the words of that code (`code`), with `means` saying whose word that is; and columns whose values hold it as a part (`part`, those values in `stored`). Each column's `read` says which partitions were read and whether it was there. With no match, `nearest` lists similar values |
 
 Names match exactly, ignoring case and surrounding spaces, in that order (id, then name,
 then synonym, then term); nothing is guessed. Table and column names in `table`, `column`
@@ -1433,8 +1438,22 @@ entries both keep are left.
 | `code_set` | name, terms, id, the meaning of each value, and the values written in words | the columns that store them |
 | `table` | table name, table comment, the name of the concept it carries; with `--semantics`, also what the table-semantics document says it is and is good for | the concept it carries |
 
-A value is "written in words" when it has a CJK character or two letters together; `1` or `Y` takes no part. When the
-text spells out a whole value, the entry carries it in `values_named`.
+A value is "written in words" when it has a CJK character or two letters together; `1` or `Y` takes no part. A value that
+is a bare number of four digits or more depends on what stands beside the number and on which column stores it:
+
+- with a unit, a currency or a comparison (`5000元`, `大于5000`, `金额5000`), in a range or a decimal, it is no value;
+- when the word right beside it is what a column is called (`2001渠道`, `产品编码2001`) and that column stores it, it is a
+  value of that column alone, even if it looks like a year or an amount;
+- otherwise one that looks like a date (`2024`, `20240131`) or a round amount (up to six digits, ending in two zeros) is
+  not matched. The result's `numbers_unclear` says what it looks like (`reads_as`: `date` / `amount`) and which columns
+  store it (`stored_in`), for the asker to settle; nothing is said when no column does. Any other number is taken for a
+  code, and so is one that is the whole text, is quoted or is called a code (`编码2008`).
+
+When the
+text spells out a whole value, or at least three characters that stand for one (the words beside a code, one code of a
+cell of several), the entry carries the stored value in `values_named`. When it spells out what a read value means, the
+entry carries `values_meant`, each with whose word it is. With neither, a column whose values were read carries
+`values_read`: the 8 with the most rows, and in `near` up to 3 that read most like the text -- candidates, not an answer.
 
 A table registered as a report also matches on the report's name, definition and columns, the rows it names and the
 names of the metrics it holds.

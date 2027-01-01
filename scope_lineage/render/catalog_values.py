@@ -17,18 +17,27 @@ from collections.abc import Mapping
 from typing import Optional
 
 from ..catalog.observed import when_text
+from .catalog_value_meanings import basis_text
 from .catalog_view import CatalogView
 
-__all__ = ["code_columns", "column_values", "find_values", "is_worded", "near_values", "value_lines"]
+__all__ = ["code_columns", "column_values", "find_values", "is_worded", "near_values", "value_lines", "value_parts"]
 
 _WORDED = re.compile(r"[㐀-䶿一-鿿]|[^\W\d_]{2}")
 _NEAREST = 5
+_CELLS = 5
 
 
 def is_worded(value) -> bool:
     """Whether a value is written in words -- a CJK character, or two letters together --
     rather than a bare ``1`` or ``Y`` that stands in every other set too."""
     return bool(_WORDED.search(str(value or "")))
+
+
+def value_parts(value) -> list[str]:
+    """The worded parts of a value made of several (``RX_门店退单``, ``|QA|QB|``), cut at
+    anything that is neither a letter, a digit nor a CJK character; none of a plain value."""
+    parts = [part for part in re.split(r"[\W_]+", str(value)) if part]
+    return [part for part in parts if is_worded(part)] if len(parts) > 1 or parts != [str(value)] else []
 
 
 def code_columns(view: CatalogView, code_set_id: str) -> list[tuple[dict, dict]]:
@@ -59,12 +68,15 @@ def column_values(view: CatalogView, table: str, column: str) -> list[dict]:
 
 def find_values(view: CatalogView, term) -> list[dict]:
     """Every place the catalog knows the stored value ``term`` from; when it is no stored
-    value, the listed values with that meaning."""
+    value, the listed values with that meaning. Then the values a read found that mean it, are
+    the words of that code, or hold it as a part -- the value to compare with is theirs."""
     wanted = _fold(term)
     if not wanted:
         return []
-    return _listed(view, wanted, "value") + _rows(view, wanted) + _only_seen(view, wanted) \
+    found = _listed(view, wanted, "value") + _rows(view, wanted) + _only_seen(view, wanted) \
         or _listed(view, wanted, "meaning")
+    placed = {(c["table"], c["column"]) for match in found for c in match["columns"]}
+    return found + _meant(view, wanted, placed) + _holding(view, term, wanted, placed)
 
 
 def near_values(view: CatalogView, term) -> list[dict]:
@@ -146,6 +158,44 @@ def _only_seen(view: CatalogView, wanted: str) -> list[dict]:
     return [{"matched_by": "seen", "value": value, "columns": places} for value, places in columns.items()]
 
 
+def _meant(view: CatalogView, wanted: str, placed: set) -> list[dict]:
+    """Read values whose meaning is ``wanted``, or that are the words of the code ``wanted``."""
+    found: dict[tuple, dict] = {}
+    for rep in view.representations.values():
+        for binding in rep["bindings"]:
+            at = (rep["table"], binding["column"])
+            for m in view.binding_evidence(*at).get("value_meanings") or []:
+                by = ("code" if _fold_in(wanted, m.get("codes") or []) is not None
+                      else "meaning" if _fold(m["meaning"]) == wanted and not m.get("codes") else None)
+                if by is None or at in placed:
+                    continue
+                place = {"table": at[0], "column": at[1]} if m.get("piece_of") else _place(view, *at, m["value"])
+                place |= {k: m[k] for k in ("piece_of",) if k in m}
+                said = {k: m[k] for k in ("meaning", "basis", "set", "table") if k in m}
+                found.setdefault((by, m["value"], basis_text(m)), {
+                    "matched_by": by, "value": m["value"], "means": said, "columns": []})["columns"].append(place)
+    placed |= {(c["table"], c["column"]) for match in found.values() for c in match["columns"]}
+    return list(found.values())
+
+
+def _holding(view: CatalogView, term, wanted: str, placed: set) -> list[dict]:
+    """Columns with read values that hold ``wanted`` as a part, each with the first of them."""
+    if not is_worded(wanted):
+        return []
+    columns = []
+    for rep in view.representations.values():
+        for binding in rep["bindings"]:
+            if (rep["table"], binding["column"]) in placed:
+                continue
+            held = list(dict.fromkeys(
+                value for read in column_values(view, rep["table"], binding["column"]) for value in read["values"]
+                if wanted in _fold(value) and _fold_in(wanted, value_parts(value)) is not None))
+            if held:
+                columns.append({"table": rep["table"], "column": binding["column"], "stored": held[:_CELLS],
+                                **({"stored_more": len(held) - _CELLS} if len(held) > _CELLS else {})})
+    return [{"matched_by": "part", "value": str(term).strip(), "columns": columns}] if columns else []
+
+
 def _known(view: CatalogView, binding: Mapping) -> list[str]:
     sets = view.translating(binding)
     if not sets and binding.get("ref") in view.attributes:
@@ -198,8 +248,17 @@ def value_lines(match: Mapping) -> list[str]:
         head += f" · 报表的行（{'可相加的明细行' if report['adds_up'] else '不能和明细行一起相加'}）"
     if match["matched_by"] == "seen":
         head += " · 目录没有登记，只在读过的数据里见到"
+    if match["matched_by"] == "part":
+        head += " · 不是整个取值，是下面这些取值里的一段（条件要照整个取值写，或按分隔符拆开比较）"
+    if match.get("means"):
+        said = match["means"]
+        head += (f" = {said['meaning']}（{basis_text(said)}）" if said["meaning"] != match["value"]
+                 else f" · 是{basis_text(said)}里这个码的说明文字，列里存的就是它") + " · 目录没有登记"
     columns = [f"  - {c['table']}.{c['column']}"
                + (f"（这一列存的是 {'、'.join(c['holds'])}）" if c.get("holds") and c["holds"] != ["code"] else "")
+               + (f"（一格存多个码，用 {c['piece_of']!r} 分隔；这是其中一段）" if c.get("piece_of") else "")
+               + ("：" + "、".join(repr(v) for v in c["stored"]) if c.get("stored") else "")
+               + (f"；另有 {c['stored_more']} 个" if c.get("stored_more") else "")
                + "".join(f"；{_read_text(read)}" for read in c.get("read") or [])
                for c in match["columns"]]
     return [head, *(columns or ["  - 没有绑定到列"])]

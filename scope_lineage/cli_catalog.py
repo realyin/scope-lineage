@@ -302,6 +302,13 @@ def _add_build_parser(actions) -> None:
             "Without it nothing changes"
         ),
     )
+    build_cmd.add_argument(
+        "--glossary",
+        help=(
+            "The glossary.json of `glossary --dictionary`, with --table-profiles: also attach what the "
+            "code dictionary says of the values the profiles read, for columns whose code sets do not say it"
+        ),
+    )
 
 
 def run_catalog(args: argparse.Namespace) -> int:
@@ -355,10 +362,19 @@ def run_catalog(args: argparse.Namespace) -> int:
         print(render_summary(report), file=sys.stderr)
         print("catalog: not built -- fix the errors above first", file=sys.stderr)
         return 1
+    from .cli import _load_corpus_document
+    from .render.glossary import DOC_FORMAT as GLOSSARY_DOC_FORMAT
+
+    if args.glossary and not profiles:
+        print("--glossary explains the values --table-profiles read: give both", file=sys.stderr)
+        return 2
+    glossary = _load_corpus_document(args.glossary, "--glossary", GLOSSARY_DOC_FORMAT)
+    if isinstance(glossary, int):
+        return glossary
     evidence = _evidence_inputs(args)
     if isinstance(evidence, int):
         return evidence
-    return _write_ontology(catalog, Path(args.out), *evidence, profiles=profiles)
+    return _write_ontology(catalog, Path(args.out), *evidence, profiles=profiles, glossary=glossary)
 
 
 def _table_profiles(args: argparse.Namespace):
@@ -553,13 +569,13 @@ def _evidence_inputs(args: argparse.Namespace):
     return lineage, tables
 
 
-def _write_ontology(catalog, out: Path, lineage=None, tables=None, profiles=None) -> int:
+def _write_ontology(catalog, out: Path, lineage=None, tables=None, profiles=None, glossary=None) -> int:
     from .render.catalog_evidence import attach_evidence
     from .render.catalog_profile_evidence import attach_profile_evidence
 
     document = attach_evidence(build_ontology(catalog), lineage=lineage, tables=tables)
     if profiles:
-        document = attach_profile_evidence(document, profiles)
+        document = attach_profile_evidence(document, profiles, glossary)
     findings = ontology_findings(document, ONTOLOGY_FILENAME)
     if findings:
         for finding in findings:

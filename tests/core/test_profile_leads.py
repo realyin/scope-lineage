@@ -148,3 +148,11 @@ def test_section_7_asks_the_writer_to_copy_the_digest() -> None:
     assert f"`profile_leads_digest` 写成 `{side['leads_digest']}`" in text
     assert "`register_time`" in text and "`amt`" in text
     assert "profile_leads_digest" not in "\n".join(render(side_file(_measured(distinct=1))))
+
+
+def test_the_side_file_leaves_out_the_codes_the_column_does_not_hold() -> None:
+    profile = _measured()
+    table = {"table": "db.dim", "code_column": "c", "name_column": "n", "linked_by": "inferred", "meanings": {"1": "a"}}
+    profile["columns"][0]["dimension"] = {**table, "filter": {"kind": "x"}, "other_meanings": {"2": "b"}}
+    assert side_file(profile)["profile"]["columns"][0]["dimension"] == table
+    assert "other_meanings" in profile["columns"][0]["dimension"]

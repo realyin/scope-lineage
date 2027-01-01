@@ -29,6 +29,7 @@ Without the option, or for a table no profile names, the packet is what it alway
 
 from __future__ import annotations
 
+import unicodedata
 import json
 import math
 import re
@@ -42,6 +43,7 @@ from .unit_evidence import all_zero
 
 SIDE_FILE = "profile.json"
 SIDE_FORMAT = "table-semantics-packet-profile/1"
+CJK = re.compile(r"[㐀-䶿一-鿿]")
 SIDE_KEY = "_profile"  # where a reader of the packets directory puts the side file in memory
 SECTION = "## 7. 数据实测（平台表详情）"
 MAX_VALUES = 30
@@ -148,9 +150,17 @@ def values_digest(profile: dict) -> str | None:
     return canonical_digest(sets) if sets else None
 
 
+def _own(profile: dict) -> dict:
+    """The profile without the codes of a dimension table its column does not hold: they are
+    for other tables' columns, and the packet is about this one."""
+    return {**profile, "columns": [
+        {**c, "dimension": {k: v for k, v in c["dimension"].items() if k not in ("filter", "other_meanings")}}
+        if c.get("dimension") else c for c in profile["columns"]]} if profile.get("columns") else profile
+
+
 def side_file(profile: dict, units: list | None = None) -> dict:
     return {"doc_format": SIDE_FORMAT, "table": bare_table(profile["table"]),
-            "values_digest": values_digest(profile), "profile": profile,
+            "values_digest": values_digest(profile), "profile": _own(profile),
             **({"unit_evidence": units} if units else {}), **leads_entry(profile, units)}
 
 
@@ -186,6 +196,24 @@ def values_digest_problem(document: dict, packet: dict) -> str | None:
     return (f"stale: 文档判本表为全量快照，实测取值按 profile_values_digest {expected}"
             f"（第 7 节），文档写的是 {found or '（没写）'}；取值变了或没对照实测写，"
             "按第 7 节重写码值后把 profile_values_digest 改成第 7 节的值")
+
+
+def _plain(text) -> str:
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(text or ""))).casefold()
+
+
+def says_itself(packet: dict, column: dict, code: dict) -> bool:
+    """Whether a code value is words the platform read in the column and its meaning only
+    repeats them: the whole value, or the words beside its code (``RX_门店退单``)."""
+    value, side = str(code.get("value") or ""), packet.get(SIDE_KEY)
+    if not side or "profile" not in (code.get("sources") or []) or not CJK.search(value):
+        return False
+    words = [part for part in re.split(r"[\W_]+", value) if CJK.search(part)]
+    if _plain(code.get("meaning")) not in {_plain(value), *(map(_plain, words) if len(words) == 1 else ())}:
+        return False
+    name = str(column.get("column", "")).lower()
+    return any(c["column"].lower() == name and any(i["value"] == value for i in (c.get("values") or {}).get("items") or [])
+               for c in side["profile"]["columns"])
 
 
 # ------------------------------------------------------------------ packet.md section 7

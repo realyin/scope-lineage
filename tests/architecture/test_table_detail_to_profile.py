@@ -185,6 +185,18 @@ def test_comment_only_codes_and_masked_rows_are_kept(module, tmp_path) -> None:
     assert values["masked_rows"] == 2 and values["comment_only"] == ["9"]
 
 
+def test_the_rest_of_a_dimension_is_kept_apart_from_the_values_read(module, tmp_path) -> None:
+    f = field("prod", [("P1", 3)], kind="dictionary", meaning_source="dim_table")
+    f["dictionary"] = {"dim_table": "demo_dim.d_misc", "code_col": "v", "name_col": "n", "llm_ref": True,
+                       "filter": {"kind": "Goods", "src": "src"},
+                       "meanings": {"P1": "one", "P2": "two" + ZW, "P3": "", "kind": "Goods", "src": "src]"}}
+    _, path = run(module, tmp_path, export(fields=[f]))
+    dimension = column(load(path), "prod")["dimension"]
+    assert dimension["meanings"] == {"P1": "one"}
+    assert dimension["other_meanings"] == {"P2": "two"}
+    assert dimension["filter"] == {"kind": "Goods", "src": "src"}
+
+
 def test_dimension_meanings_are_kept_for_seen_values_only(module, tmp_path) -> None:
     f = field("prod", [("P1", 3), ("P2" + ZW, 1)], kind="dictionary", meaning_source="dim_table")
     f["dictionary"] = {"dim_table": "demo_dim.d_prod", "code_col": "prod", "name_col": "prod_name",
@@ -192,7 +204,8 @@ def test_dimension_meanings_are_kept_for_seen_values_only(module, tmp_path) -> N
     _, path = run(module, tmp_path, export(fields=[f]))
     assert column(load(path), "prod")["dimension"] == {
         "table": "demo_dim.d_prod", "code_column": "prod", "name_column": "prod_name",
-        "linked_by": "inferred", "meanings": {"P1": "first", "P2": "second"}}
+        "linked_by": "inferred", "meanings": {"P1": "first", "P2": "second"},
+        "other_meanings": {"P3": "third"}}
 
 
 def test_date_checks_are_copied(module, tmp_path) -> None:
@@ -509,3 +522,12 @@ def test_a_profile_without_the_new_fields_is_still_valid(module, tmp_path) -> No
         for key in ("distribution", "top_values", "candidates"):
             c.pop(key, None)
     assert valid(profile)
+
+
+def test_a_grain_test_that_failed_is_dropped_and_said(module, tmp_path) -> None:
+    path = export()
+    tested = path["overview"]["grain"]["tested"]
+    tested.append({"cols": ["a", "b"], "error": "query error", "source": "x", "sql": "s"})
+    _, out = run(module, tmp_path, path)
+    assert len(load(out)["grain_tests"]) == len(tested) - 1
+    assert {"what": "grain test a+b", "reason": "the exporter reports an error"} in load(out)["dropped"]

@@ -705,6 +705,8 @@ def _not_seen(view: CatalogView, statement: Mapping) -> list[dict]:
     for rep, binding, alias, literals in _compared(view, statement):
         if _listed_values(view, binding) or binding["to"] not in ("attribute", "foreign_attribute"):
             continue
+        if (view.attributes.get(binding.get("ref")) or ({},))[0].get("free_text"):
+            continue  # free_text_compared says it: no list of such a column is ever whole
         reads = column_values(view, rep["table"], binding["column"])
         if not any(read["complete"] for read in reads):
             continue

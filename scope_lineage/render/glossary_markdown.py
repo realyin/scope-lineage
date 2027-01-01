@@ -169,6 +169,15 @@ def _dictionary_section(glossary: Mapping) -> list[str]:
                 f"{expr_span(item['column_ref'])}（" + "、".join(
                     _set_label(c) for c in item["candidates"]) + "）"
                 for item in applied[key])]
+    if applied.get("by_meaning"):
+        lines += ["", "- 存的是字典的说明文字（按说明绑定，不看注释；条件要照列里的写法写，不写码）：" + "；".join(
+            f"{expr_span(item['column_ref'])}（{cell(_set_label(item['set']))}，{item['overlap']}）"
+            + cell("、".join(f"{v['value']}={'/'.join(v['codes'])}" for v in item["values"]))
+            for item in applied["by_meaning"])]
+    if applied.get("by_pieces"):
+        lines += ["", "- 一格存多个码（拆开后按码绑定）：" + "；".join(
+            f"{expr_span(item['column_ref'])}（{cell(_set_label(item['set']))}，分隔符 {expr_span(item['delimiter'])}，"
+            f"片段 {item['overlap']}）" for item in applied["by_pieces"])]
     if applied.get("conflicts"):
         lines += ["", f"- {CONFLICT_MARK} 与人工确认不一致：" + "；".join(
             f"{expr_span(item['column_ref'])} {item['value']}：字典「{cell(item['dictionary'])}」，"

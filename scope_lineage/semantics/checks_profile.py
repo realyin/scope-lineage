@@ -10,6 +10,8 @@ day's fact, not a definition, and the writer settles it.
 - a code value the complete measured values lack, not marked ``observed``;
 - a value marked ``observed`` (unseen) that the measurement holds -- the mark is wrong;
 - ``observed: none`` (unseen in the whole table) where the measurement covers a partition;
+- a value that is words itself written as 「含义未知」 (one finding a column);
+- a column whose measured list was cut short, said to have its whole list measured;
 - measured values a code column's ``code_values`` leave out (NULL and '' aside);
 - ``unique: yes`` against duplicates measured on the same columns, ``unique: no`` against
   a whole-table measurement that found none;
@@ -19,11 +21,16 @@ day's fact, not a definition, and the writer settles it.
 
 from __future__ import annotations
 
+import re
+
 from .checks import result
-from .packet_profile import SIDE_KEY, measured, partitioned, snapshot_judged
+from .packet_profile import CJK, SIDE_KEY, measured, partitioned, snapshot_judged
 from .units import agree, is_money, unit_of_word
 
 CODE_CATEGORIES = ("state", "descriptive")
+_UNKNOWN = "含义未知"
+# 「不是全量取值」 is no claim: only the words that call the measured list whole are.
+_CALLED_WHOLE = re.compile(r"实测的?(?:完整|全量|全部)的?取值")
 
 
 def check_profile(document: dict, packet: dict) -> list[dict]:
@@ -60,10 +67,36 @@ def check_profile(document: dict, packet: dict) -> list[dict]:
                 "实测有、文档没写的值：" + "、".join(missing[:20])
                 + ("…" if len(missing) > 20 else "")
                 + "；按第 7 节补上含义（没有含义来源的不编，写进 watch 并提问）")))
+    found += _worded(document, profile)
     found += _uniqueness(document, profile, whole)
     found += _units(document, side.get("unit_evidence") or [])
     # A document the measurement has nothing against says so once, as check 14 does.
     return found or [result("profile", "pass", "columns")]
+
+
+def _worded(document: dict, profile: dict) -> list[dict]:
+    """Values in words called unknown, and lists cut short called whole."""
+    read = {c["column"].lower(): c["values"] for c in profile["columns"] if c.get("values")}
+    found = []
+    for ci, column in enumerate(document.get("columns") or []):
+        values = read.get(str(column.get("column", "")).lower())
+        if not values:
+            continue
+        measured_here = {i["value"] for i in values["items"]}
+        unknown = [str(code["value"]) for code in column.get("code_values") or []
+                   if str(code.get("meaning") or "").startswith(_UNKNOWN) and code.get("value") in measured_here
+                   and CJK.search(str(code["value"]))]
+        if unknown:
+            found.append(result("profile", "warn", f"columns[{ci}].code_values", (
+                "这些值本身就是文字，不写「含义未知」：" + "、".join(unknown[:20]) + ("…" if len(unknown) > 20 else "")
+                + "；meaning 照抄值里的文字，sources 写 profile，不标 unconfirmed；"
+                "光看字面说不清指什么的，meaning 写哪里说不清，留着 unconfirmed")))
+        text = "\n".join(str(column.get(key) or "") for key in ("meaning", "derivation", "null_meaning", "watch"))
+        if not values.get("complete") and _CALLED_WHOLE.search(text):
+            found.append(result("profile", "warn", f"columns[{ci}]", (
+                f"写成了实测全部取值，第 7.2 节这一列却没有列全（只列了 {len(measured_here)} 个）："
+                "改成「只列了前几个，未截全」")))
+    return found
 
 
 def _units(document: dict, evidence: list[dict]) -> list[dict]:

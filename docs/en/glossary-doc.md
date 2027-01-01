@@ -420,6 +420,12 @@ threshold:
   value the same meaning (`agreeing[]` names the others), else `ambiguous[]` lists every
   reading;
 - no shared value: `unbound[]` with the known values; no known value: `name_only[]`.
+- `by_meaning[]` (only when there is one): the column stores the dictionary's words. Comments do not matter: two or more
+  of its values are, whole, meanings of one set (words under three characters do not count). Each value lists all its
+  `codes`; sets that match as many are in `agreeing`. Compare the column with the words, not the code.
+- `by_pieces[]` (only when there is one): a comment names the set and the values, cut at one delimiter, hold two of its
+  codes or more: `delimiter`, `pieces`, `unknown_pieces`.
+- Neither changes `bound` nor enters a packet, so no document turns stale; `catalog build --glossary` reads them.
 
 `conflicts[]` lists a bound meaning that differs from a human-confirmed one; `families[]`
 lists a dictionary group bound on columns of two or more tables (one business attribute,

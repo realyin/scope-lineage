@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+- **Upgrading: run `glossary` and `catalog build` again to get the values below**; no document has to be written again
+  and none turns `packet_stale`. An older version still reads the new ontology, without the
+  new output.
+- **New (`catalog build --table-profiles`): a value list the exporter cut short is kept** when it holds at least 80% of
+  the column's non-empty rows, marked `complete: false` with its `coverage` and the number of distinct values. Until now
+  such a column lost every value. Cut lists of keys, digests or ciphertext, and masked ones, stay out.
+  Free text is kept by the same rule, to be found by its words; `check-sql` still warns against comparing it with `=`.
+- **New (`catalog build --glossary`): `value_meanings` says what a read value means and whose word that is** -- the code
+  dictionary, a dimension table, or a guess of the exporter. A guess is always shown as one.
+- **New (`glossary --dictionary`): a column that stores the dictionary's words (`by_meaning`) or several codes in a cell
+  (`by_pieces`) is bound too.** What was bound before is unchanged.
+- **New (`catalog build --table-profiles`): a dimension table read for one column also explains the columns of the same
+  name** that have none, when at least 90% of the column's values are its codes and two or more of those are longer than
+  one character. A column that does not fit is left alone. The meaning is filed as `dimension_same_name` with the column
+  it comes from, and shown as unconfirmed. Run `table_detail_to_profile.py` again first: a profile now keeps the whole
+  selection (`dimension.other_meanings`, `dimension.filter`). An older version refuses such a profile, so upgrade first.
+- **Fixed (`table_detail_to_profile.py`): a grain test the exporter reports as failed no longer stops the conversion.**
+  It is listed in `dropped`. A selection written in a column comment is no longer read as a code.
+- **New (`catalog context`): the values read in a column without a code set**, with their rows, how much of the column
+  they cover and what they mean.
+- **New (`catalog search`, `catalog query value`): words lead to the stored value.** The words beside a code, a code
+  inside a cell of several and a meaning all find it. When nothing matches, the hit lists what the column stores and the
+  values that read most like the text. A value written out in the text now ranks its column like a name does.
+  A code of four digits or more takes part too, unless the text measures with it. The word
+  beside it picks the column that stores it (`2001渠道`); one that may as well be a year or an amount is not matched but
+  listed in `numbers_unclear` with the columns that store it, for the asker to settle.
+- **Changed (ask guide): an undefined condition is always left as `'待确认'`.** The guide used to let the agent fill in
+  one of the column's codes, which ran and looked like an answer; it now lists the candidates for the asker to pick.
+- **Changed (`semantic validate`, table-semantics-prompt@27): a value that is words itself may say what it reads** with
+  `profile` as its source. Two new warnings: such a value written as 「含义未知」, and a cut list called complete.
+
 ## 0.34.0
 - **Upgrading: re-parse scripts that use `CREATE TEMPORARY TABLE`**, rebuild what was made from those lineages and
   re-stamp the documents that turn `packet_stale`. Other scripts parse as before and need no rebuild.

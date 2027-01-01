@@ -511,6 +511,7 @@ mart.customer_daily,country_code,JP,20
 
 | 键 | 说什么 |
 | --- | --- |
+| `columns[].dimension` | 导出方为这一列读的维表：`meanings` 是这一列出现过的码的含义；`other_meanings` 是同一批码里这一列没出现的，`filter` 是取这批码的条件，两者只用来给别处的同名列补含义 |
 | `columns[].distribution` | 数值列的近似 `p25`、`p50`、`p95`、`mean` |
 | `columns[].top_values` | 低基数列里至少出现两次的值与行数；不是全部取值（全部取值在 `values`，`complete: true`） |
 | `join_checks.verified[]` | 平台数过的关联：`target`、`pairs`、`cardinality`（本表对对方，`one_to_one` / `one_to_many` / `many_to_one` / `many_to_many`）、两侧键是否唯一与 NULL 行数、各读了哪个分区。只对读到的分区成立；`target_whole_table: true` 才是对方整表 |

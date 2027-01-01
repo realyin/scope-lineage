@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 
+from .packet_profile import says_itself
 from .checks_observed import (
     check_observed_grain,
     check_observed_values,
@@ -203,6 +204,8 @@ def check_code_values(document: dict, packet: dict, confirmed=None) -> list[dict
                 re.search(_code_pattern(value, in_comment=True), comments)
                 or re.search(_code_pattern(value, in_comment=False), sql)
             ):
+                results.append(result("code_values", "pass", at))
+            elif says_itself(packet, column, code):
                 results.append(result("code_values", "pass", at))
             else:
                 seen = "观测到它，但含义没有依据；" if seen_value(observation, value) else ""

@@ -95,6 +95,8 @@ from .catalog_joins import (
 from .catalog_query import find_concepts, find_metrics, reader_index
 from .catalog_scopes import constraint_tables
 from .catalog_units import SUPPORTED, UNJUDGED, material_documents, unit_support
+from .catalog_read_values import first_values, seen_lines
+from .catalog_value_meanings import meaning_lines
 from .catalog_view import (
     FREE_TEXT,
     CatalogView,
@@ -1628,6 +1630,10 @@ def _binding(
     for key in ("measured", "nulls"):
         if evidence.get(key):
             answer[key] = evidence[key]
+    if evidence.get("seen_values"):
+        answer["seen_values"] = first_values(evidence["seen_values"])
+    if evidence.get("value_meanings"):
+        answer["value_meanings"] = evidence["value_meanings"]
     return answer
 
 
@@ -2241,7 +2247,8 @@ def _measured_lines(catalog: Mapping) -> list[str]:
     measured = catalog.get("measured")
     if not measured:
         nulls = catalog.get("nulls")
-        return [f"  - 实测空值：NULL {nulls['null_rows']} 行、空串 {nulls['empty_rows']} 行"] if nulls else []
+        return seen_lines(catalog.get("seen_values")) + (
+            [f"  - 实测空值：NULL {nulls['null_rows']} 行、空串 {nulls['empty_rows']} 行"] if nulls else [])
     scope = ("覆盖全表" + ("，按目录声明为快照" if measured.get("premise") else "")
              if measured["covers"] == "whole_table" else "只是读到的分区")
     values = "、".join(
@@ -2311,6 +2318,8 @@ def _column_text(column: Mapping, shown_in: Optional[str] = None) -> list[str]:
             )
             lines.append(f"  - 码值集 {code_set['code_set']}：{pairs}")
         lines += _measured_lines(catalog)
+        seen = catalog.get("seen_values")
+        lines += meaning_lines(catalog.get("value_meanings"), {v["value"] for v in seen["values"]} if seen else None)
     lines += column_report_lines(column.get("report") or {})
     sem = column.get("semantics")
     if sem is None:

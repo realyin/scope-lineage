@@ -44,6 +44,9 @@ from collections.abc import Iterable, Mapping
 
 from ..catalog.model import Finding
 from ..catalog.digest import bare_table
+from .catalog_read_values import seen_values
+from .catalog_shared_dimensions import shared_dimensions
+from .catalog_value_meanings import dictionary_columns, value_meanings
 from .catalog_evidence import IDENTIFYING_BINDINGS, _Catalog, _ordered_evidence
 from .catalog_view import realises
 
@@ -51,8 +54,11 @@ MANY = ("0..*", "1..*")
 SINGLE = ("1", "0..1")
 
 
-def attach_profile_evidence(ontology: Mapping, profiles: Mapping[str, Mapping]) -> dict:
-    """The document with the profiles' evidence merged in; unchanged without profiles."""
+def attach_profile_evidence(
+    ontology: Mapping, profiles: Mapping[str, Mapping], glossary: Mapping | None = None
+) -> dict:
+    """The document with the profiles' evidence merged in; unchanged without profiles. A
+    ``glossary`` adds what its code dictionary says of the values read."""
     if not profiles:
         return dict(ontology)
     profiles = {bare_table(table): profile for table, profile in profiles.items()}
@@ -87,7 +93,7 @@ def attach_profile_evidence(ontology: Mapping, profiles: Mapping[str, Mapping]) 
                 document["evidence"]["representations"].setdefault(table, {})[key] = entry[key]
     if unassigned:
         document["evidence"]["relation_pairs_unassigned"] = unassigned
-    measured = _code_measurements(ontology, reps, profiles)
+    measured = _code_measurements(ontology, reps, profiles, dictionary_columns(glossary))
     if measured:
         bindings = document["evidence"].setdefault("bindings", {})
         for key, entry in sorted(measured.items()):
@@ -113,15 +119,16 @@ def _platform_facts(profile: Mapping) -> dict:
 # ------------------------------------------------------------------ code values
 
 
-def _code_measurements(ontology: Mapping, reps: Mapping, profiles: Mapping) -> dict:
-    """``{"db.table.column": {"nulls"?, "measured"?, "seen_values"?}}`` for the bound columns a
+def _code_measurements(ontology: Mapping, reps: Mapping, profiles: Mapping, dictionary: Mapping) -> dict:
+    """``{"db.table.column": {"nulls"?, "measured"?, "seen_values"?, "value_meanings"?}}`` for the bound columns a
     profile measured: NULL / empty rows for any of them, the values of a column with codes, and
     of a column without any whose attribute is neither a measure nor a time, its values when
-    the platform listed them all."""
+    the platform listed them all or most of its rows (:mod:`.catalog_read_values`)."""
     from .profile_digest import _multi
 
     attributes = {a["id"]: a for c in ontology.get("concepts") or [] for a in c.get("attributes") or []}
     code_sets = {c["id"]: c for c in ontology.get("code_sets") or []}
+    shared = shared_dimensions(profiles)
     found: dict[str, dict] = {}
     for table, rep in sorted(reps.items()):
         profile = profiles[table]
@@ -145,13 +152,15 @@ def _code_measurements(ontology: Mapping, reps: Mapping, profiles: Mapping) -> d
                 sets = [attribute["code_set"]]
             values = column.get("values") or {}
             if not (sets or binding.get("code_map")):
-                if (values.get("items") and values.get("complete") and attribute
-                        and attribute.get("category") not in ("measure", "time")
-                        and not column.get("dates") and not attribute.get("free_text")
+                if (attribute and attribute.get("category") not in ("measure", "time")
+                        and not column.get("dates")
                         and column["column"].lower() not in partitions):
-                    found.setdefault(key, {})["seen_values"] = {
-                        "complete": True, "covers": covers, **premise, "as_of": profile["probe"].get("data_date"),
-                        "values": [{"value": str(i["value"]), "rows": i["count"]} for i in values["items"]]}
+                    seen_here = seen_values(column, rows)
+                    if seen_here:
+                        found.setdefault(key, {})["seen_values"] = {
+                            **seen_here, "covers": covers, **premise, "as_of": profile["probe"].get("data_date")}
+                        _add_meanings(found[key], column, seen_here["values"], (), dictionary.get(key.lower(), ()),
+                                      shared.get(key.lower()))
                 continue
             if not values.get("items"):
                 continue
@@ -180,7 +189,18 @@ def _code_measurements(ontology: Mapping, reps: Mapping, profiles: Mapping) -> d
                 entry["multi_code"] = {k: multi[k] for k in ("delimiter", "values", "pieces", "pieces_known")}
                 entry["multi_code"]["unknown_pieces"] = sorted(pieces - known)
             found.setdefault(key, {})["measured"] = entry
+            explained = {str(v["value"]) for s in sets for v in (code_sets.get(s) or {}).get("values") or []
+                         if v.get("meaning") and not v.get("unconfirmed")} | {
+                str(k) for k, meaning in (binding.get("code_map") or {}).items() if meaning}
+            _add_meanings(found[key], column, entry["values"], explained, dictionary.get(key.lower(), ()),
+                          shared.get(key.lower()))
     return found
+
+
+def _add_meanings(entry: dict, column: Mapping, read: list, explained, dictionary, shared) -> None:
+    meanings = value_meanings(column, [v["value"] for v in read], explained, dictionary, shared)
+    if meanings:
+        entry["value_meanings"] = meanings
 
 
 # ------------------------------------------------------------------ key uniqueness

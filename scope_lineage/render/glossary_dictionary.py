@@ -18,6 +18,15 @@ The rules take no threshold:
   shared value (``agreeing`` names the others), and ``ambiguous`` otherwise;
 - no shared value: ``unbound`` with the known values; no known value: ``name_only``.
 
+Two more readings stand beside these, each in a list of its own that is there only when a
+column has one; ``bound`` is the same with or without them:
+
+- ``by_meaning``: the column stores the dictionary's words. Two or more of its values are,
+  whole, meanings of one set, whatever the comments say. The set sharing the most is taken;
+  sets sharing as many are named in ``agreeing`` and the codes of all of them listed.
+- ``by_pieces``: the column stores several codes in a cell. A candidate set's codes are
+  among the pieces its values give at one delimiter -- two different codes or more.
+
 Columns are named ``db.table.column`` in lower case, a catalog prefix dropped, so the
 corpus's spelling and a profile's meet. A bound set's meanings never overwrite the owner's: a differing owner meaning is a
 ``conflicts`` entry. A group bound on columns of two or more tables is a ``family`` -- one
@@ -62,6 +71,7 @@ def apply_dictionary(
     known = _known_values(glossary, profiles)
     owner = _owner_meanings(glossary)
     result = {key: [] for key in ("bound", "ambiguous", "unbound", "name_only")}
+    pieces: list[dict] = []
     for ref in sorted(set(comments) | set(known)):
         texts = [fold(text) for text in comments.get(ref, ())]
         candidates = [s for s in sets if any(fold(s["name"]) in text for text in texts)]
@@ -69,6 +79,12 @@ def apply_dictionary(
             continue
         kind, entry = _decide(ref, candidates, known.get(ref, set()))
         result[kind].append(entry)
+        cut = _by_pieces(ref, candidates, known.get(ref, set()))
+        if cut:
+            pieces.append(cut)
+    coded = {item["column_ref"] for item in result["bound"]}
+    worded = [entry for ref in sorted(set(known) - coded) if (entry := _by_meaning(ref, sets, known[ref]))]
+    stored = {key: items for key, items in (("by_meaning", worded), ("by_pieces", pieces)) if items}
     conflicts = [
         {"column_ref": item["column_ref"], "value": value["value"],
          "dictionary": value["meaning"], "owner": owner[(item["column_ref"], value["value"])]}
@@ -80,10 +96,11 @@ def apply_dictionary(
     glossary["dictionary_applied"] = {
         "source": dict(dictionary.get("source") or {}),
         **result,
+        **stored,
         "conflicts": conflicts,
         "families": families,
         "summary": {
-            **{key: len(items) for key, items in result.items()},
+            **{key: len(items) for key, items in (result | stored).items()},
             "conflicts": len(conflicts),
             "families": len(families),
         },
@@ -136,6 +153,53 @@ def _decide(ref: str, candidates: list, known: set) -> tuple[str, dict]:
     if len(top) > 1:
         entry["agreeing"] = [_name(c) for c, _ in top[1:]]
     return "bound", entry
+
+
+def _phrase(text) -> str:
+    """A stored text for comparison whole: NFKC, no blanks, lower-cased, asides kept."""
+    return _BLANK.sub("", unicodedata.normalize("NFKC", str(text or ""))).lower()
+
+
+def _by_meaning(ref: str, sets: list, known: set) -> dict | None:
+    """The set whose meanings the column stores. Words of one or two characters (是, 成功)
+    stand in any set and count for none."""
+    phrases = {_phrase(value): value for value in sorted(known) if len(_phrase(value)) >= 3}
+    shared = []
+    for item in sets:
+        codes: dict[str, list] = {}
+        for code, meaning in _meanings(item).items():
+            value = phrases.get(_phrase(meaning))
+            if value is not None and _phrase(code) != _phrase(meaning):
+                codes.setdefault(value, []).append(code)
+        shared.append((item, codes))
+    most = max((len(codes) for _, codes in shared), default=0)
+    if most < 2:
+        return None
+    top = [(item, codes) for item, codes in shared if len(codes) == most]
+    values = sorted({value for _, codes in top for value in codes})
+    entry = {
+        "column_ref": ref, "set": _name(top[0][0]), "overlap": f"{len(values)}/{len(known)}",
+        "values": [{"value": value, "codes": sorted({c for _, codes in top for c in codes.get(value, ())})}
+                   for value in values],
+    }
+    if len(top) > 1:
+        entry["agreeing"] = [_name(item) for item, _ in top[1:]]
+    return entry
+
+
+def _by_pieces(ref: str, candidates: list, known: set) -> dict | None:
+    best = None
+    for delimiter in sorted({c for v in known for c in v if not c.isalnum() and not c.isspace()}):
+        cut = [[p for p in v.split(delimiter) if p] for v in known if delimiter in v]
+        if not any(len(parts) >= 2 for parts in cut):
+            continue
+        kind, entry = _decide(ref, candidates, {p for parts in cut for p in parts})
+        if kind == "bound" and len(entry["values"]) >= 2 and (
+                best is None or len(entry["values"]) > len(best["pieces"])):
+            best = {"column_ref": ref, "set": entry["set"], "delimiter": delimiter, "overlap": entry["overlap"],
+                    "pieces": entry["values"], "unknown_pieces": entry["unlisted_values"],
+                    **({"agreeing": entry["agreeing"]} if "agreeing" in entry else {})}
+    return best
 
 
 def _comments(glossary: Mapping) -> dict[str, list[str]]:
