@@ -246,6 +246,36 @@
           "type": "string",
           "minLength": 1
         },
+        "synonyms": {
+          "description": "Other words people use for this attribute, as a concept's synonyms: what a column comment or a report calls it. Not its own name, and no word that means another attribute",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "contrasts": {
+          "description": "Of a measure: another measure it is taken for, and in one sentence how the two differ",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "with",
+              "how"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "with": {
+                "type": "string",
+                "pattern": "^[a-z][a-z_]*:[a-z0-9_.]+$"
+              },
+              "how": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
         "category": {
           "enum": [
             "descriptive",

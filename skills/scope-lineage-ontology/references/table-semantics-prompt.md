@@ -1,4 +1,4 @@
-# 表语义提示词（table-semantics-prompt@28）
+# 表语义提示词（table-semantics-prompt@29）
 
 用法：Agent 为每张目标表把这份提示词连同它的材料包 `<packets>/<db.table>/packet.md` 交给模型，
 模型输出一份 `table-semantics/1` JSON（格式见 `docs/zh-CN/table-semantics.md`，Schema 见
@@ -362,6 +362,8 @@ SQL 显示取的是员工 id）时，按实际写，加一条 `conflict` 的 `wa
      `code_values` 里。
    - 上游主表或来源列注释里的限定词（增值税、手续费、测试，以及领域配置里的限定词等）要写进 `what` 或相关列的
      `meaning` / `derivation`，不要把它写成一般口径。
+   - `meaning` 里保留材料的原叫法：本列注释、源列注释或字典对同一个东西的叫法不同时，都照原文写出来并说明各出自哪里，不要只留一个
+     （读者会用其中任何一个来问）。
    - `unit`：金额、数量的单位，材料写明时才写；材料包有第 7.7 节时按「数据实测」一节的「单位」写。
    - `null_meaning`：会为空的情形（左关联没匹配上、某分支固定为空等）。MERGE 写入时，4.3「MERGE matched
      UPDATE 可能写入空值」里写「只在 USING 的 UNION 分支 N 来自 LEFT JOIN」的列，只对这些分支的行写「已有行
@@ -369,6 +371,9 @@ SQL 显示取的是员工 id）时，按实际写，加一条 `conflict` 的 `wa
      写回填值」一行列出的列（例如「`<列>`（分支 1、2 写 `''`）」），对应分支写「已有行在某次运行关联未命中时，
      会被覆盖成 `''`」，并按「容易写错的地方」第 5 条写明回填值的两种含义。
    - `watch`：该列的矛盾或风险。
+     度量列还要看一件事：一行由几列决定，而这个数在 SQL 里只随其中一部分列变（按较少的键汇总后再关联回来，或主表的整笔金额
+     被关联 / 展开成多行）时，写一条「只在 <列> 上不同的几行带同一个值，直接相加会重复」，说明从哪一步看出来的；SQL 里看不出来
+     就不写，也不要写「不重复」。
 3. **加工过程（steps）**：3–7 步，每步一句话。
 4. **规则（rules）**：每条过滤 / 关联 / 去重 / 派生 / 合并写 `id`（`r1`…）、`kind`、业务说法 `text`
    和 SQL 原文片段 `sql`（从脚本里原样摘抄，便于校验；不要改写、不要补全）。片段含反斜杠（正则）时按
@@ -380,7 +385,7 @@ SQL 显示取的是员工 id）时，按实际写，加一条 `conflict` 的 `wa
    依据）、`cycle`、
    `outputs`、`upstream_tasks`、`downstream_tasks`。多个任务写同一张表时改用 `tasks` 列表。
 6. **其余键**：`doc_format` 写 `table-semantics/1`；`table` 写 `库.表`；`packet_digest` 从材料包照抄；
-   `generator` 写 `{"prompt": "table-semantics-prompt@28"}`。调用方给了本体目录里这张表对应的概念与
+   `generator` 写 `{"prompt": "table-semantics-prompt@29"}`。调用方给了本体目录里这张表对应的概念与
    表现类型时，写 `concept`（`{"concept": "concept:<id>", "representation_kind": "<kind>"}`）。
 
 ## 容易写错的地方（来自验收）

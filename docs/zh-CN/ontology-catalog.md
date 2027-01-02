@@ -231,7 +231,28 @@ concepts:
 概念的一项业务特征，写在概念内部。`id: attr:<概念 slug>.<slug>`（概念 slug 必须是所属概念的）、
 `name`、`definition`、`category`（`descriptive` / `state` / `measure` / `time`）、`type`、`unit?`、
 `code_set?`、`free_text?`（`true`：人随手填写，不能和 `code_set` 同写）、`derivation?`（文字口径）、`additivity?`（`additive` 任何维度都可相加 /
-`semi_additive` 部分维度可加、跨时间不可加，如余额 / `non_additive` 不可加，如比率）。
+`semi_additive` 部分维度可加、跨时间不可加，如余额 / `non_additive` 不可加，如比率）、`synonyms?`、`contrasts?`。
+
+后两个字段帮读者在业务定义还没定时选对属性，只写材料支持的，没有依据就不写：
+
+- `synonyms`：这个属性的其他叫法，文字列表，形状与概念的 `synonyms` 相同。只写材料里确实这样叫它的名字（某张表的列注释、字典、
+  业务方的原话）；不能与自己的 `name` 相同或互相重复（忽略大小写、全半角）。口径、时点或范围不同的是另一个量，不是别名。
+- `contrasts`：与容易混淆的度量有什么区别，`[{with: attr:…, how: 一句话}]`。只用在度量之间；`with` 是另一个已有的度量属性，每个只写一条。
+  写在一边就够，取数包在两边都显示。`how` 写数的是什么不同（含不含某项、何时的值、谁的钱），不写「在不同的表里」。
+
+它们没有单独的状态：属性自己的 `status` 是 `drafted` 时就是未经确认，读者看到的文本会这样标。
+
+```yaml
+      - id: attr:loan.principal
+        name: 本金
+        definition: 借出的钱。
+        category: measure
+        type: decimal(18,2)
+        additivity: additive
+        synonyms: [借款金额]
+        contrasts:
+          - {with: attr:loan.overdue_penalty, how: 只算借出的钱，不含逾期后另收的罚息}
+```
 
 属性的码值集是它自己的 `code_set`；没有时，是绑定它的各列（`attribute` / `foreign_attribute`）的 `code_sets`，
 按出现顺序去重。所有「这个属性的码」的读者都用这一条规则：A4「码值」格、`catalog query attribute`、缺码值缺口、
@@ -376,7 +397,7 @@ terms:
 | `refresh` | 否 | 更新频率 |
 | `table_status` | 是 | `active` / `deprecated` |
 | `replaced_by` | 否 | 废弃表的替代表 |
-| `bindings` | 是 | `[{column, to, ref?, via?, relation?, derivation?, time_role?, code_map?, code_sets?, code_sets_by?, holds?, lang?}]` |
+| `bindings` | 是 | `[{column, to, ref?, via?, relation?, derivation?, time_role?, repeats_over?, code_map?, code_sets?, code_sets_by?, holds?, lang?}]` |
 
 源表（只被读、语料里没有任务写它；表语义 `kind: source`，digest 写 `Source table`）也可以有表现：同一概念已有被任务写的核心表时
 它是 `extension` 或别的类型，没有时可以是 `core`；`grain.source` 只能是 `declared` / `inferred`；`evidence` 写表名或读它的任务。
@@ -395,6 +416,18 @@ terms:
 
 绑定可选的 `time_role` 说明这一列承载哪种时间：`valid_from` / `valid_to`（拉链行的有效期起止）、
 `partition`（分区）、`event_time`（事件发生时间）、`record_time`（行写入时间）、`business_date`（所属业务日）。
+
+绑定可选的 `repeats_over` 说明这张表把同一笔数存了几遍：列出本表的列名，只在这些列上不同的几行，存的是同一笔数，直接相加会重复。
+例如一行是一笔借据的一期、每期都带着整笔本金的表，本金那一列写 `repeats_over: [term_no]`：先按粒度里其余的列每组取一行，再加。
+
+- 不写：没人看过，不知道；
+- 写空列表 `[]`：看过了，不同的行存的不是同一笔数；
+- 只写在绑到度量属性的列上（`attribute` / `foreign_attribute`），列必须是本表绑定过的、并且在粒度里；粒度没有全写成列时只能核对前一半，
+  `validate` 提醒 `repeats_over_grain_unknown`。
+
+它和另外几个字段各说各的：`additivity` 说这个量本身跨哪些维度能加，不管存在哪张表；`repeats_over` 说这张表怎么存它，所以同一个
+`additive` 的本金，在借据表上不重复，在分期表上重复，`additivity` 都不改。每个分区各有一份全量用 `time` 和 `time_role` 说，
+一个分区里又叠几份用 `inner_snapshot` 说，都不写进 `repeats_over`。
 
 绑定的 `to` 说明这一列是什么：
 
@@ -630,6 +663,9 @@ scope-lineage catalog validate examples/catalog-demo --json
 | `term_refers_to` | `refers_to` 不存在 |
 | `representation_concept` | 表现的 `concept` 不是概念 |
 | `representation_grain` | 粒度里有一项不是标识符 |
+| `attribute_synonyms` | 属性的 `synonyms` 里有它自己的名称，或同一个叫法写了两次 |
+| `attribute_contrasts` | `contrasts` 写在了不是度量的属性上，`with` 不是已有的度量属性、就是它自己，或同一个写了两次 |
+| `binding_repeats_over` | `repeats_over` 写在了没绑到度量属性的列上，点名的列不是本表绑定的，或不在本表粒度里 |
 | `inner_snapshot` | `inner_snapshot` 的列没有绑定、就是分区列，或这个表现没有绑定分区列 |
 | `duplicate_table` | 同一张表有两个表现（表名不分大小写） |
 | `duplicate_column` | 同一个表现里一列绑定了两次 |
@@ -687,6 +723,7 @@ scope-lineage catalog validate examples/catalog-demo --json
 | --- | --- |
 | `state_attribute_without_states` | 概念有 `state` 类属性且有码值集（按「属性」一节的规则），却没有 `states` |
 | `measure_without_unit` | `measure` 类属性没有 `unit`，`notes` 也没写「待 owner 确认：单位」（材料没给单位时起草者写的那句话；写了的不报） |
+| `repeats_over_grain_unknown` | `repeats_over` 点名的列，没法核对在不在粒度里：这张表的粒度没有全写成列 |
 | `zipper_without_validity` | `zipper` 表现没有 `time_role: valid_from` 的绑定，或没有 `valid_to` 的绑定 |
 | `participation_without_event` | 手写的 `participation` 关系两端都不是事件 |
 | `generalization_cycle` | `generalization` 关系绕成环（每个环报一次，从环里 id 最小的概念报） |
@@ -790,6 +827,8 @@ scope-lineage catalog build examples/catalog-demo --out out/
 - 顶层 `reports` 列表（按表名排序；行的取值一律为文字，`null` 保留；每份 `views` 的三个列表总是写出）与 `counts.reports` 只在目录登记了报表时才有；
 - 绑定的 `code_sets_by`、`holds`、`lang` 原样带出，跟在 `code_sets` 之后；`code_sets_by: lookup` 与 `holds: [code]` 不输出（与不写同义），
   所以没写它们的目录输出与以前逐字节相同；
+- 属性的 `synonyms`、`contrasts` 有内容才输出；绑定的 `repeats_over` 写了就输出，空列表也输出（「看过了，不重复」与没写不是一回事）。
+  没写它们的目录输出与以前逐字节相同；
 - 每个事件参与者变成一条 `participation` 关系 `rel:<事件 slug>.<role_name>`，从事件指向参与者，
   基数为 `{from: "0..*", to: "1"}`（`one`）或 `"1..*"`（`many`），带 `derived_from` 以及事件的
   status 与 source。这样的 id 不能再手写一次。
@@ -1301,7 +1340,7 @@ scope-lineage catalog context out/ontology.json --semantics docs/ \
 条目引用它就留着，只在引用它的条目都被略去时才一起略去。略去了东西时，文本写一行
 `聚焦 …：另有 N 条注意 / 规则 / 待确认问题未列出（去掉 --focus 看全部）——注意 n 条、规则 n 条、待确认问题 n 条，都只点名其他字段`；
 一条都没略时写 `聚焦 …：注意、规则、待确认问题都已列出，没有略去`。包里写着「另有 N 条未列出」时，不能据此说目录「没有」。
-`--brief` 和 `--focus` 不改概念和 `--column` 的回答。表语义文档里的出处（`sources`、`confidence`）和加工步骤不进包：它们说明
+`--focus` 不改概念和 `--column` 的回答；`--brief` 不改概念，在 `--column` 里只收短别名、区别和借来的取值（见下）。表语义文档里的出处（`sources`、`confidence`）和加工步骤不进包：它们说明
 表是怎么做出来的，不是怎么查；下游和上游留着，因为「改了它会影响谁」「这两张表是不是同一份数」是对着表问的。
 
 **上游与同源。** 每张表多一项 `upstream`（文本在「目录」之后一节 `## 上游`）：本表从哪些表加工而来，一张表一条。来源有两处：
@@ -1317,6 +1356,23 @@ scope-lineage catalog context out/ontology.json --semantics docs/ \
 **已回答的问题带着回答。** 表语义里 `status` 为 `answered` 的问题（比如用 `semantic confirm` 写回过的），在表和字段两处都多带
 `answer`、`answered_by`、`answered_on`（文档里有哪项带哪项）；文本在问题的下一行写 `  - 回答：…（回答人，日期）`。没回答的问题
 和原来一样。回答留在「待确认问题」里，不另起一节；已回答的问题在 `--focus` 下按 `about` 留或略，略去的条数照旧计。
+
+**定义没定时也用得上的三项。** 目录写了才有，所在条目没确认过的都标「（目录草拟，未经确认）」，JSON 里列在 `unconfirmed`：
+
+- 字段的 `synonyms`（别名）和 `contrasts`（与哪个度量有什么区别）。区别写在哪一边，两边的字段都显示；写在对方上的带 `said_by`，
+  文本写「（写在对方上）」，读的时候注意那句话是从对方的角度说的；
+- 字段的 `repeats_over`，以及表上的 `repeats`（按重复的列分组，每组列出度量列；`--brief` 也保留），以及指标的 `measure.repeats`
+  （它的度量在哪些表上会重复）。文本写「只在 … 上不同的几行存的是同一笔数，直接相加会重复」；空列表写「已核对：不同的行存的不是同一笔数」；
+  目录没写的什么都不说，不能当成「不重复」。
+
+`--brief` 时别名最多 5 个、区别最多 3 条，其余写个数（`synonyms_more`、`contrasts_more`）。
+
+**本列没有读到取值时，看同一属性在别处的取值。** 一列没有任何实测或观测的取值、而同一个属性在别的表上绑的列有，字段多一项
+`values_elsewhere`：`[{column, complete, when, values, more?, readers?, shares_none?}]`，文本写明来自哪张表哪一列、本列没有读到、是否适用于本表没有证明。
+它只是写条件前先去查本列的线索，不是本表的取值：不写进 `measured` / `seen_values`，`check-sql` 与 `query value` 都不认它。
+只在存法相同的列之间借（`holds`、`lang`、码值集相同，两边的 `code_map` 不冲突）；度量、时间和自由文字不借。列全了的排在前，
+其次是读了全表的，再其次是读的人多的表；最多两列、每列 12 个值，`--brief` 一列 8 个，其余写个数。列出的两列没有一个相同的值时，
+后一项带 `shares_none`，文本写明各表收的取值不同。
 
 **度量的单位对照材料。** 带 `--semantics` 时，`measure` 类属性的单位——列的绑定上的，以及以它为度量的指标上的（`--concept`
 给概念或指标）——要和表语义对照。按属性判断：它所绑的列里只要有一列在其表语义文档里有 `unit`，单位就算有依据，照原样打印。
@@ -1686,7 +1742,7 @@ Schema 在 `scope_lineage/schemas/catalog-fragment.schema.json`。
 scope-lineage catalog digest out/semantics [--catalog examples/catalog-demo] \
   [--lineage out/lineage [--schema examples/metadata]] [--tables out/tables/tables.json] \
   [--only demo_dwd.dwd_party_customer_info_df ...] [--packets out/packets] \
-  [--confirmations out/confirmations] --out out/digest
+  [--confirmations out/confirmations] [--leads] --out out/digest
 ```
 
 读目录下每份合法的 `table-semantics/1` 文档（确认文件等工具自己的文档跳过；不合 schema 的文档跳过并在
@@ -1711,6 +1767,16 @@ catalog 前缀）；某个码值集 `lookup` 所指的表算「码值来源」�
 存在才读）判定；没有材料包时打印一行说明没有检查。`invalid` 按 owner 的确认判定，与 `semantic validate` 的第 3、4 项
 相同：`--confirmations` 是一个 `semantic-confirmations/1` 文件或放这类文件的目录（不给时用文档目录旁边的
 `confirmations/`，存在才读；读到时 stderr 打印一行）。产出和退出码不变。
+
+给 `--leads`（要同时给 `--catalog`）时，另写 `answer-leads.md` 与 `answer-leads.json`（`catalog-leads/1`），是起草 `synonyms`、`contrasts`、
+`repeats_over` 时读的材料；`digest.md`、`digest.json` 不变。目录里要已经有这些属性和绑定，所以一般在合并之后对着合并结果跑：
+
+- `names`：同一个属性，各列的说法与它的名称不同的，逐个列出说法和出处（给了 `--tables` 取列注释，否则取表语义含义的开头）；
+- `alike`：名称相同、又没有 `contrasts` 说明区别的几个度量，各自的概念、定义、口径、单位和所在的列；
+- `repeats`：粒度由几列组成的表（技术列和分区列不算），它的度量列有哪些与重复有关的事实：经哪个 JOIN 按哪些键带进来（给了 `--lineage`）、
+  取自哪张粒度更粗的表、表语义里提到重复或展开的原文；没有找到事实的度量只列名字（`nothing_said_of`）。
+
+每条都写出处，不下结论：注释可能写错，同名的可能本来就是一个，粒度更粗的来源也可能已经按行拆开。已经填了的不再列。
 
 给 `--lineage`（一个 `lineage.json`，或在其下递归查找的目录，与 `catalog build --lineage` 相同）时，每个列出的列
 还会按写这张表的语句说明：它的值经过哪些被关联的输入读出、这些行按什么常量条件挑出——也就是写码值集
@@ -1739,10 +1805,10 @@ catalog 前缀）；某个码值集 `lookup` 所指的表算「码值来源」�
   JOIN（聚合之下的被聚合折叠）；连接键有一个对不到本表的列就不写这一项；几条语句写同一列时各写各的，并带
   `source`（`<任务>/<语句>`）。不比较、不按 `fan_out` 过滤：键没盖住这张表的行粒度时，同键的多行带同一个值，比较由
   `catalog_check.py` 做。md 写 `joined in through <rule> on <键> (fan-out: <状态>)`。起草时，键没盖住粒度、确实重复的，
-  在度量属性和以它为度量的指标的 `notes` 写「在 <库.表> 里同 <键> 的多行带同一个值，按 <键> 每组取一行后再加」，
-  `additivity` 不为此改——这个值在它自己的粒度上仍然可加，错在按本表的行相加；读 SQL 判断不重复的，在
-  `catalog_changes.md` 写 `<属性 id> repeats skip: <理由>`。`catalog_check.py --digest` 的 `measure_repeats_within_grain`
-  报既没这样写 `notes`、也没写 skip 行的 `additive` 度量属性；
+  在这一列的绑定上写 `repeats_over`（粒度里不在键里的那些列）；粒度没有全写成列、说不出是哪些列时，才在度量属性的 `notes` 写
+  「在 <库.表> 里同 <键> 的多行带同一个值，按 <键> 每组取一行后再加」。`additivity` 不为此改——这个值在它自己的粒度上仍然可加，
+  错在按本表的行相加。读 SQL 判断不重复的，绑定写 `repeats_over: []`，或在 `catalog_changes.md` 写 `<属性 id> repeats skip: <理由>`。
+  `catalog_check.py --digest` 的 `measure_repeats_within_grain` 报这几样都没写的 `additive` 度量属性；
 
 什么算：只有经 JOIN 进入（或途经被关联的子查询 / CTE）的值才有条件；条件是与字符串字面量的单个等值比较，
 写在 JOIN 的 `ON` 里、被关联子查询 / CTE 的 `WHERE` 里，或同一查询 `WHERE` 里限定被关联别名本身的位置。

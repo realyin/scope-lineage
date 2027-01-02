@@ -46,6 +46,7 @@ from .validate import validate_catalog
 CHANGES_FORMAT = "catalog-changes/1"
 CHANGES_SCHEMA = "catalog-changes"
 OWNER, MATERIAL = "owner", "material"
+_DRAFTED_FROM_MATERIAL = ("synonyms", "contrasts", "repeats_over")
 
 
 @dataclass
@@ -414,6 +415,21 @@ def _allow(editor: Editor, found: Found, basis: str) -> None:
         )
 
 
+def _allow_drafted(editor: Editor, found: Found, field_name: str, basis: str) -> None:
+    """A name, a contrast or a repeat the material suggests is read with the status of what it
+    stands on. An object with no status of its own takes its holder's: under a confirmed one
+    the draft would read as the owner's word, so it is refused there too."""
+    if basis == OWNER or field_name not in _DRAFTED_FROM_MATERIAL or found.obj.get("status"):
+        return
+    up = parent_target(found.target)
+    holder = editor.tree.find(up) if up else None
+    if holder is not None and holder.obj.get("status") == "confirmed":
+        raise TargetProblem(
+            f"{found.target['kind']} {label(found.target)} has no status of its own and is read as confirmed, like "
+            f"{holder.target['kind']} {label(holder.target)}; only a change with basis owner may write its {field_name}"
+        )
+
+
 def _new_item(target: dict, item: dict, basis: str) -> dict:
     kind = KINDS[target["kind"]]
     item = copy.deepcopy(item)
@@ -436,6 +452,7 @@ def _claims_owner(status, source) -> None:
 
 def _update(editor: Editor, found: Found, op: dict, basis: str) -> None:
     target, name = found.target, op["field"]
+    _allow_drafted(editor, found, name, basis)
     kind = KINDS[target["kind"]]
     if name in {key for _name, key in kind.address}:
         raise TargetProblem(f"{name} is part of the address of a {kind.name}; add the new one and remove the old one")

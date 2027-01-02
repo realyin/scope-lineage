@@ -5,7 +5,7 @@ from __future__ import annotations
 import unicodedata
 from collections import defaultdict
 
-from .index import binding_carries, build_index, named_by
+from .index import binding_carries, build_index, grain_of, named_by
 from .model import Catalog, Finding
 from .reports import unbound_columns
 
@@ -57,6 +57,7 @@ def soft_checks(catalog: Catalog) -> list[Finding]:
         *_unmapped_bindings(catalog),
         *unbound_columns(catalog),
         *_grain_identifiers_unbound(catalog),
+        *_repeats_over_an_unknown_grain(catalog),
         *_self_references_without_relation_named(catalog),
         *_relation_cardinalities_reversed(catalog),
         *_foreign_identifiers_without_relation(catalog),
@@ -82,6 +83,23 @@ def _grain_identifiers_unbound(catalog: Catalog) -> list[Finding]:
                     "grain_identifier_unbound", file, representation["table"],
                     f"grain identifier {identifier!r} is bound by no column of this table, "
                     "so the grain cannot be compared with the table's keys",
+                ))
+    return findings
+
+
+def _repeats_over_an_unknown_grain(catalog: Catalog) -> list[Finding]:
+    """A binding naming the columns its number repeats over, on a table whose grain the catalog
+    does not spell out in columns: whether they are part of it cannot be checked."""
+    findings = []
+    for file, representation in catalog.records("mapping"):
+        grain, whole = grain_of(representation)
+        for binding in representation["bindings"] if not whole else []:
+            unknown = [c for c in binding.get("repeats_over") or [] if c.casefold() not in grain]
+            if unknown:
+                findings.append(Finding(
+                    "repeats_over_grain_unknown", file, f"{representation['table']}.{binding['column']}",
+                    f"repeats_over names {', '.join(unknown)}, and the grain of this table is not written "
+                    "as columns; write it, so the two can be compared",
                 ))
     return findings
 

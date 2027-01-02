@@ -80,7 +80,8 @@ these kinds of omission:
                                      grain (and whether it is declared, inferred or proven) and
                                      fan-out status, and the ``sum`` + ``additive`` metrics over
                                      it; an empty grain is not compared. Cleared when the
-                                     attribute is no longer ``additive``, when its ``notes`` name
+                                     binding says ``repeats_over`` (an empty list too: somebody
+                                     looked), when the attribute is no longer ``additive``, when its ``notes`` name
                                      every listed table (by ``db.table`` or the table name), or
                                      by ``<attribute id> repeats skip: <reason>``;
   binding_kind_mismatch              (cleared by ``<db.table.column> kind skip: …``) a code
@@ -873,6 +874,8 @@ def _repeat_findings(ontology: dict, digest: dict, changes: str) -> list[str]:
     skipped = {m.lower() for m in re.findall(r"([\w:.]+)`?\s+repeats\s+skip", changes)}
     joins = _digest_joins(digest)
     bound = _bound_columns(ontology)
+    settled = {(rep["table"].lower(), binding["column"].lower()) for rep in ontology.get("representations") or []
+               for binding in rep.get("bindings") or [] if "repeats_over" in binding}
     findings = []
     for attribute in _measures(ontology):
         if attribute.get("additivity") != "additive" or attribute["id"].lower() in skipped:
@@ -880,7 +883,7 @@ def _repeat_findings(ontology: dict, digest: dict, changes: str) -> list[str]:
         places = []
         for table, column in bound.get(attribute["id"]) or []:
             fact = joins.get((table.lower(), column.lower()))
-            if fact is None or not fact[1]:
+            if fact is None or not fact[1] or (table.lower(), column.lower()) in settled:
                 continue
             hops, grain, source = fact
             open_hops = [
@@ -906,9 +909,9 @@ def _repeat_findings(ontology: dict, digest: dict, changes: str) -> list[str]:
         uses = ("；以它为度量的 sum + additive 指标：" + "、".join(f"{m}（sum）" for m in metrics)) if metrics else ""
         findings.append(
             f"measure_repeats_within_grain  {attribute['id']}：{said}——同键的多行带同一个值{uses}。"
-            "读 SQL 确认：重复的，在属性（和这些指标）的 notes 为每张列出的表写「在 <库.表> 里同 <键> 的多行带同一个值，"
-            "按 <键> 每组取一行后再加」（additivity 不为此改）；"
-            f"不重复的，在 catalog_changes.md 写一行 `{attribute['id']} repeats skip: <理由>`"
+            "读 SQL 确认：重复的，在列出的每一列的绑定写 repeats_over（粒度里不在键里的那些列），粒度没有全写成列、点不出名的才在属性的 "
+            "notes 写「在 <库.表> 里同 <键> 的多行带同一个值，按 <键> 每组取一行后再加」（additivity 不为此改）；"
+            f"不重复的，绑定写 repeats_over: []，或在 catalog_changes.md 写一行 `{attribute['id']} repeats skip: <理由>`"
         )
     return findings
 

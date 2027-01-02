@@ -7,6 +7,7 @@ and otherwise ignored, so one duplicate does not fan out into a page of referenc
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Optional
@@ -83,6 +84,10 @@ class Index:
             return (concept_id,)
         player = self.get(concept_id).obj["player"]
         return (concept_id, player) if self.concept_kind(player) == "entity" else None
+
+    def is_measure(self, attribute_id) -> bool:
+        entry = self.get(attribute_id)
+        return entry is not None and entry.type == "attribute" and entry.obj.get("category") == "measure"
 
     def held_code_sets(self, binding: dict) -> list[str]:
         """The code sets a column's values relate to (``holds`` says how): the binding's
@@ -236,3 +241,22 @@ def _check_prefix(index: Index, object_type: str, object_id: str, file: str, own
         index.findings.append(
             Finding("id_prefix", file, object_id, f"{what} needs an id starting {expected!r}")
         )
+
+
+def folded_name(name: str) -> str:
+    """What two spellings of one name share: width, case and outer blanks aside."""
+    return unicodedata.normalize("NFKC", name).casefold().strip()
+
+
+def grain_of(representation: Mapping) -> tuple[set[str], bool]:
+    """The columns that make a row of the table (lower case), and whether those are all of
+    them: not when a grain identifier is bound by no column, when ``extra`` says a thing in
+    words instead of naming a column, or when no grain is written."""
+    grain = representation["grain"]
+    bindings = representation.get("bindings") or []
+    keys = [b for b in bindings if b.get("to") in ("identifier", "foreign_identifier")]
+    names = {b["column"].casefold() for b in bindings}
+    extra = {str(name).casefold() for name in grain.get("extra") or []}
+    found = {b["column"].casefold() for b in keys if b.get("ref") in grain["identifiers"]} | (extra & names)
+    whole = set(grain["identifiers"]) <= {b.get("ref") for b in keys} and extra <= names
+    return found, whole and bool(found)

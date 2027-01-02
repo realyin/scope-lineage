@@ -65,6 +65,7 @@ ENTRIES: tuple[tuple[str, str, str, str], ...] = (
     ("blocked", "blocked 的文档与它的 FAIL 原文", "S5", PROCESS),
     ("blocked.txt", "blocked 的表", "S5", PROCESS),
     ("digest", "起草目录用的材料摘要 digest.md / digest.json", "S10b", PROCESS),
+    ("leads", "补别名、区别和重复用的线索 answer-leads.md / answer-leads.json", "S10f", PROCESS),
     ("catalog", "起点目录加分组方案的修改", "S10a、S10c", PROCESS),
     ("catalog_plan.md", "目录分组方案", "S10c", PROCESS),
     ("catalog_touched.txt", "旧目录里提到本轮表的条目", "S10a", PROCESS),

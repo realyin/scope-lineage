@@ -1,10 +1,11 @@
-"""A measure repeated within its table's grain is recorded in ``notes``, not in ``additivity``.
+"""A measure repeated within its table's grain is recorded on the binding, not in ``additivity``.
 
 A value brought in through a JOIN on keys that do not cover the table's grain is still
 additive at its own grain; what is wrong is summing it over this table's rows. So the
 drafting prompts that handle measures (T5, T6 and the fragment prompt) tell the drafter to
-read the digest's ``joined in through … on <keys>`` line, write in ``notes`` which keys to
-take one row per in which table, keep the ``additivity`` the definitions give, and close
+read the digest's ``joined in through … on <keys>`` line, write on the column's binding which
+grain columns the number repeats over (``repeats_over``; in ``notes`` only when the grain is
+not all written as columns), keep the ``additivity`` the definitions give, and close
 ``measure_repeats_within_grain`` with a skip line when the SQL shows the value does not
 repeat. None of them tells the drafter to change ``additivity`` for this reason.
 """
@@ -30,13 +31,29 @@ def _paragraph(text: str) -> str:
     return "\n".join(lines[start:end])
 
 
-def test_each_prompt_reads_the_digest_line_and_records_the_repeat_in_notes() -> None:
+def test_each_prompt_reads_the_digest_line_and_records_the_repeat_on_the_binding() -> None:
     for place in PROMPTS:
         text = (REFS / place).read_text(encoding="utf-8")
         assert LINE in text, place
         paragraph = _paragraph(text)
         assert NOTE in paragraph and "notes" in paragraph, place
         assert "repeats skip" in paragraph, place
+        assert paragraph.index("repeats_over") < paragraph.index(NOTE), place
+
+
+def test_the_fields_are_drafted_from_the_material_or_left_out() -> None:
+    prompt = (REFS / "catalog-fragment-prompt.md").read_text(encoding="utf-8")
+    rule = prompt[prompt.index("- **别名、区别、重复："):prompt.index("- **分区内快照列照 digest 抄。**")]
+    for field in ("synonyms", "contrasts", "repeats_over"):
+        assert f"`{field}`" in rule, field
+    assert "有依据才写" in rule and "drafted" in rule and "不要猜" in rule
+
+
+def test_an_existing_catalog_is_filled_from_the_leads_by_a_recorded_change() -> None:
+    step = (REFS / "steps/S10f.md").read_text(encoding="utf-8")
+    part = step[step.index("**补别名、区别和重复**"):step.index("**重放的冲突**")]
+    assert '--catalog "$RUN/merged"' in part and "--leads" in part
+    assert "表语义和片段都不用重写" in part and '"basis": "material"' in part
 
 
 def test_no_prompt_changes_additivity_for_a_repeat() -> None:

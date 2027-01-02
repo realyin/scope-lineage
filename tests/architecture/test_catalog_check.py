@@ -719,6 +719,18 @@ def test_notes_naming_every_listed_table_clear_it_and_one_of_two_does_not(tmp_pa
     assert _repeats(tmp_path, ontology, digest) == []
 
 
+@pytest.mark.parametrize("over", [["line_no"], []])
+def test_a_binding_that_says_over_which_columns_it_repeats_clears_it(tmp_path, over):
+    """An empty list clears it too: somebody looked. Only that table's column is settled."""
+    ontology, digest = _repeat_catalog(), _repeat_digest()
+    _second_table(ontology, digest, ["rec_id"], "risk")
+    column = next(b for b in _bindings(ontology, "demo_dwd.task_det") if b.get("ref") == "attr:task.amount")
+    column["repeats_over"] = over
+    (line,) = _repeats(tmp_path, ontology, digest)
+    assert "demo_dwd.record_det.amount" in line and "demo_dwd.task_det" not in line
+    assert "repeats_over" in line
+
+
 def test_a_skip_line_clears_it(tmp_path):
     changes = "- `attr:task.amount` repeats skip: 上游每个 task_id 只有一行明细\n"
     assert _repeats(tmp_path, _repeat_catalog(), _repeat_digest(), changes) == []
