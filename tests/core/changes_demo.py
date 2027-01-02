@@ -58,6 +58,10 @@ def remove(target: dict) -> dict:
     return {"op": "remove", "target": target}
 
 
+def merge_ops(target: dict, into: str) -> dict:
+    return {"op": "merge", "target": target, "into": into}
+
+
 def write_change(run: Path, document: dict) -> Path:
     path = run / "draft.json"
     path.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")

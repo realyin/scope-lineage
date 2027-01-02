@@ -29,8 +29,9 @@
   带 `keyed_by: "row_identifier"`（md 写 `keyed by this table's row identifier`）的读取读的是同一条记录的属性行：
   读出的列绑成属性，不建码值集。
   度量列下的 `joined in through <规则> on <键>`（`digest.json` 里的 `joined_in`）说这个值经哪个连接带进来：键没盖住表的行粒度
-  （Grain）时，新建或已有的度量属性 `notes` 写「在 <库.表> 里同 <键> 的多行带同一个值，按 <键> 每组取一行后再加」，
-  `additivity` 不为这个缘故改；读 SQL 判断不重复的，回复里说明理由，由编排者写 `<属性 id> repeats skip: <理由>`。
+  （Grain）时，在这一列的绑定上写 `repeats_over`：粒度里不在键里的那些列（见下面「规则」）。粒度没有全写成列、点不出名时，才在
+  度量属性的 `notes` 写「在 <库.表> 里同 <键> 的多行带同一个值，按 <键> 每组取一行后再加」。`additivity` 不为这个缘故改；读 SQL 判断
+  不重复的，绑定写 `repeats_over: []`，点不了的在回复里说明理由，由编排者写 `<属性 id> repeats skip: <理由>`。
   有这一行的列不必为这些事实去读 SQL；标了 `order unknown` 的，或 digest 不是带 `--lineage` 生成的，才读 SQL。
   `key_of` 里写着 `read by no column`（`read_by` 为空）的读取没有任何列读它的值：是死关联或只用来过滤行，
   不是码值集的证据。
@@ -50,6 +51,7 @@
       {"id": "attr:<concept slug>.<slug>", "name": "中文名", "definition": "一句话",
        "category": "descriptive|state|measure|time", "type": "string|decimal(18,2)|...",
        "unit": "可选", "code_set": "可选 code:<slug>", "derivation": "可选，跨表一致的口径",
+       "synonyms": ["可选，材料里的其他叫法"], "contrasts": [{"with": "attr:另一个度量", "how": "可选，一句话区别"}],
        "status": "drafted", "source": "comment|sql|mixed|llm", "evidence": ["库.表.列"]}
     ]
   },
@@ -75,7 +77,8 @@
      "scope": ["记录范围的业务说法"], "table_status": "active|deprecated",
      "bindings": [
        {"column": "列", "to": "attribute|identifier|foreign_identifier|foreign_attribute|technical|unmapped",
-        "ref": "attr:...|id:...", "derivation": "可选，本表特有口径", "code_map": {"值": "含义"},
+        "ref": "attr:...|id:...", "derivation": "可选，本表特有口径",
+        "repeats_over": ["可选，只用在度量列：只在这些粒度列上不同的几行存的是同一笔数；[] 表示查过不重复"], "code_map": {"值": "含义"},
         "code_sets": ["可选，按查找顺序 code:a", "code:b"],
         "code_sets_by": "可选，只写 source：各来源/分支各用其中一个码值集；不写即按查找顺序",
         "holds": ["可选，列存的形式，翻译后在前、原码在后：meaning|key|code；不写即只存码"], "lang": "可选，存含义时的语言，如 zh"}
@@ -95,6 +98,16 @@
 
 - **属性是业务属性，不是列。**同一业务含义在多张表、多个列名出现，只建一个属性，多列绑定到它。id 用英文
   slug，名称用中文。先查当前目录里这个概念已有的属性，有就复用，不要换个 id 重建。
+- **别名、区别、重复：有依据才写，没有就不写这个键。**三项都跟着所在条目的 `status: drafted`，读者看到时标着未经确认；业务定义没定不妨碍写，
+  写的是材料里已经有的事实。
+  - 属性的 `synonyms`：本组的表或字典里真这样叫它的名字（各表列注释的不同说法）。不写自己想的近义词、英文列名、比它宽的词（「金额」）、
+    另一个属性的名称；口径、时点或范围不同的是另一个量，不是别名。
+  - 度量属性的 `contrasts`：与名称相同或相近的另一个度量差在哪，一句话，`with` 写它的 id（本片段新建的或目录里已有的）。依据是两边的
+    定义、派生或 SQL：含不含某一项、何时的值、谁的钱。只能说出「在不同的表里」的不算区别，不写；看着是同一个量的，在回复里告诉编排者。
+    写在一边就够。
+  - 度量列绑定的 `repeats_over`：一行由几列决定、而这个数只随其中一部分列变的，写其余那些列（都要在本表粒度里）。依据是 `joined in through`
+    的键、派生里的汇总键、SQL 里关联或展开到更细的行。SQL 里看得出每行各存各的，写 `[]`；看不出来就不写，不要猜，也不要整张表照抄一个值。
+    每个分区一份全量、一个分区里几份快照不写在这里。
 - **分区内快照列照 digest 抄。**digest 里这张表有「Inner snapshot」一行时，表现写 `inner_snapshot`，`column` 和 `copies`
   原样抄；没有这一行就不写这个键。这一列照常绑定，不要绑 `time_role: partition`；分区列本身的绑定要有 `time_role: partition`。
 - **每张表的每一列都要有 binding。**

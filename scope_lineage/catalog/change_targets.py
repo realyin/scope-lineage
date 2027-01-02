@@ -316,6 +316,12 @@ class Tree:
                     column = columns.get((str(found.target["table"]).lower(), text))
                     if column:
                         out.append(Reference(found.target, path, column, True))
+                elif top == "repeats_over" and found.target["kind"] == "binding":
+                    here = str(found.target["table"]).lower()
+                    column = next((name for (table, key), name in columns.items()
+                                   if table == here and str(key).casefold() == text.casefold()), None)
+                    if column:
+                        out.append(Reference(found.target, path, column, True))
         return out
 
 
