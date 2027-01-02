@@ -117,6 +117,21 @@ def test_many_left_out_tables_are_named_only_when_the_text_is_about_them() -> No
     assert "unmapped" not in search_catalog(document, "客户 demo_dwd")
 
 
+def test_few_left_out_tables_are_not_named_when_the_text_is_about_something_else() -> None:
+    document = _built({LEFT_OUT: 50}, {LEFT_OUT: "核销流水表"})
+    assert "unmapped" not in search_catalog(document, "客户有多少个")
+    assert [t["table"] for t in search_catalog(document, f"看 {LEFT_OUT}")["unmapped"]] == [LEFT_OUT]
+
+
+def test_a_word_the_catalog_uses_itself_does_not_bring_a_left_out_table() -> None:
+    """One such word says nothing; the comment written out, or most of it, does."""
+    document = _built({LEFT_OUT: 50}, {LEFT_OUT: "还款核销流水表"})
+    assert "unmapped" not in search_catalog(document, "每个客户的还款金额")
+    assert search_catalog(document, "还款核销流水")["unmapped"]
+    worded = _built({LEFT_OUT: 50}, {LEFT_OUT: "还款金额"})
+    assert search_catalog(worded, "还款金额")["unmapped"], "every word of it is in the text"
+
+
 def test_a_left_out_table_is_told_from_one_nobody_knows() -> None:
     document = _built({LOAN: 3, LEFT_OUT: 50}, {LEFT_OUT: "核销流水表"})
     for table, known in ((LEFT_OUT, True), ("demo_dwd.nobody_df", False)):

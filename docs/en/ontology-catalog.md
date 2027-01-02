@@ -1422,7 +1422,8 @@ name, a one-line `summary`, where it lives (`where`) and the fields that matched
 When the text writes out whole one of the entry's registered other names (a term or synonym pointing at it,
 not its own name), the entry gains `named_as` listing them, and the text output adds a line saying the
 catalog registers that word as its name: a column found by that name is not to be judged again by its own
-name. `--table` (`db.table`, repeatable) keeps only entries that live on those tables: attributes,
+name. When the word comes from the attribute's `synonyms` and the attribute is not confirmed yet, `named_as_status`
+says so and the text marks it 「（草拟，未确认）」. `--table` (`db.table`, repeatable) keeps only entries that live on those tables: attributes,
 identifiers and code sets bound to their columns, metrics measured there, the concepts they carry and the
 tables themselves. Use it to look for the other parts of a question on the tables that hold the measure;
 nothing found there only says those tables register nothing close, not that a table lacks the column.
@@ -1435,7 +1436,7 @@ entries both keep are left.
 | --- | --- | --- |
 | `concept` | name, synonyms, terms referring to it, id, definition | its representation tables |
 | `metric` | name, terms, id, definition and filter | the concept it is computed on |
-| `attribute` | name, terms, id, definition, the names of the columns bound to it, the meanings of their known values and the values written in words | its concept and the bound table columns |
+| `attribute` | name, synonyms, terms, id, definition, the names of the columns bound to it, the meanings of their known values and the values written in words | its concept and the bound table columns |
 | `identifier` | name, terms, id, physical spellings, notes | the concept it identifies |
 | `code_set` | name, terms, id, the meaning of each value, and the values written in words | the columns that store them |
 | `table` | table name, table comment, the name of the concept it carries; with `--semantics`, also what the table-semantics document says it is and is good for | the concept it carries |
@@ -1478,6 +1479,36 @@ column name still finds its attribute or identifier first. The JSON shape does n
 A deprecated object (`status: deprecated`, or a table whose `table_status` is `deprecated`; the attributes of a
 deprecated concept go with it) is no candidate. When the text is close to some, the result gains `deprecated`, the
 closest few (3 at most) each with its `replaced_by`, and the text output adds a line saying what to use instead.
+
+When the text asks for a measure, the result gains `like_measures`, the measures close in meaning side by side (after
+the entries in the text output): the column whose name reads most like the question comes first, which does not make it
+the one asked about. What is asked is read off the end of a measure's name: the end says what kind of number it is
+(还款**金额**, 信用**额度**, repayment **amount**), the words before say which. These are close, each with its reason in
+`why`:
+
+- its name is the word asked, or a synonym or term registers it;
+- it ends the same, and the word before the end stands in its name, its definition or the name of its concept;
+- its definition writes the word asked, or the definition of a measure of that name writes this one's name;
+- the catalog's `contrasts` says how it differs from a measure of that name;
+- it lies on the most read table of a concept the text names and a metric uses it (not looked for without reader counts).
+
+An end alone (金额) also takes one word in common with the rest of the text, unless the end is itself a concept's name
+(额度). A text that writes no measure and only asks how much of a concept (多少钱, 合计) gets the measures that add up on
+its most read table. A question of how many things there are lists none, and neither does one with a single measure and
+nothing to compare.
+
+Those of the asked name come first, then the order is by how many characters or words a name adds to the one asked and by
+how many downstream tasks read its table. At most 8 are listed, `total` counts all and `more` the ones left out; when many
+share the name, the others keep some places. Each has `id`, `name`, `definition`, `concept`, its most read column
+(`column`; the others are only counted, `more_columns`), what a row of that table is (`row`: the table-semantics document's words,
+else the grain columns), `time` and the downstream tasks `readers`; where there is material also `contrasts` (how it
+differs from another measure) and `repeats_over` (rows that differ only in these columns store the same amount, so a plain
+sum counts it again), each marked when not confirmed. It helps compare and says nothing of which is right: being used more
+does not prove a definition.
+
+A table the platform profiled and the catalog leaves out is listed in `unmapped` (「没进目录：…」) only when it is related: the
+text spells its name, covers at least half of its comment, or shares with the comment a word that no object of the catalog is
+called by. Sharing a word the catalog uses itself does not count.
 
 Scores only order the list and are not comparable across searches. `search` offers
 candidates; it does not choose for the reader and never changes the catalog: once chosen, take the id to
