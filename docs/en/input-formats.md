@@ -73,7 +73,7 @@ Use the current scheduler export structure:
 Core currently consumes:
 
 - `meta.task_name`, falling back to `meta.task_id` and then the file name;
-- `meta.sql`, which must be a non-empty string;
+- `meta.sql`, the script that ran; a task without one is described under [workflows and tasks with no SQL](#workflows-and-tasks-with-no-sql);
 - `meta.upstream_tasks` and `meta.downstream_tasks`, written to `lineage.json.task_dependencies`;
 - `meta.task_id`, `meta.task_name`, `meta.project_name` (falling back to `meta.project_code`),
   `meta.owner`, `meta.schedule`, `meta.schedule_cycle`, `meta.description`, and `meta.expect_date`,
@@ -145,7 +145,7 @@ fields beside it:
 
 - `meta.task_sql`: the script as the scheduler stores it, with its `${name}` parameters. When it is a
   non-empty string, `parse` reads it instead of `meta.sql`; without it (or when it is empty) nothing
-  changes. `meta.sql` is still required.
+  changes. `meta.sql` is still required beside it.
 - `meta.task_parameters`: the parameter list, as an object `{name: definition}` or a list of
   `{"name", "value"}` items (`paramKey` / `paramValue` are accepted for the two keys), each with an
   optional `description` the user writes. A definition is kept verbatim and never interpreted (a date
@@ -180,6 +180,24 @@ task JSON without the two fields; `semantic packet` needs no matching switch.
 `meta.task_sql` that is not a string, a malformed parameter list, or one name given two different
 definitions is an input error, never a silent fallback. A legacy task JSON without `meta` does not
 read the two fields. Neither field reaches `lineage.json`'s `task_meta`.
+
+### Workflows and tasks with no SQL
+
+A workflow exported as one task JSON has an empty `meta.sql`; its scripts are in `meta.subtasks[]`, each
+shaped like a `meta` object, and `meta.workflow_dag` (`nodes` with `id` and `label`, `edges` with `source`
+and `target`) says what runs after what. `parse` reads every subtask as a task of its own:
+
+- its name is `<workflow>__<subtask>`, with `__<task_id>` appended when two subtasks share a name. Its
+  `task_meta` carries `workflow_name` and, when registered, `workflow_task_id`;
+- owner, project, schedule, description and expected date are the workflow's where the subtask gives none;
+- its upstream and downstream tasks come from the DAG, then from what it registers itself. The first
+  and last subtasks take the workflow's own;
+- a subtask that cannot be read is an input failure by itself; the others are still parsed.
+
+A task with no SQL anywhere (a data sync, usually) is not a failure: it is printed, counted as `no_sql` in
+the summary line and, in a batch, listed in `tasks_without_sql.json` in `--out`. It has no lineage. SQL
+that was lost is a failure: the export reports an error, `task_sql` is there without `sql`, or a workflow
+comes without its subtasks. A run that parsed nothing ends non-zero.
 
 ### Task directory
 
@@ -614,7 +632,7 @@ diagnostics.
 
 ## Input errors versus lineage uncertainty
 
-- A missing file, unreadable JSON, an empty `meta.sql`, a `meta.task_sql` that is not a string, or a malformed `meta.task_parameters`: an input error, and the CLI fails;
+- A missing file, unreadable JSON, SQL that was lost (see [workflows and tasks with no SQL](#workflows-and-tasks-with-no-sql)), a `meta.task_sql` that is not a string, or a malformed `meta.task_parameters`: an input error, and the CLI fails;
 - SQL syntax that forms no supported write statement: `parse_status=failed`;
 - SQL that parses but lacks a Schema, an alias, or a unique field source: lineage artifacts may still exist, with the uncertainty expressed through warnings, `trace_complete=false`, or a fact gap;
 - `--allow-partial` only decides whether a batch command returns non-zero on a local failure; it raises the credibility of no lineage fact.

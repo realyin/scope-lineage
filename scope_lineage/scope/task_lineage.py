@@ -85,6 +85,14 @@ TASK_META_LIST_FIELDS = (
     ("downstream_tasks", ("downstream_tasks",)),
 )
 
+# A workflow's subtask says which workflow it was read out of. The two keys are published only
+# for a subtask, never as null: absent means "not read out of a workflow". Their sources are
+# set by ``task_workflow.workflow_subtasks`` and are no exporter's keys.
+TASK_META_WORKFLOW_FIELDS = (
+    ("workflow_name", ("_workflow_name",)),
+    ("workflow_task_id", ("_workflow_task_id",)),
+)
+
 
 def normalize_task_meta(
     task_meta: Mapping[str, object] | None, *, redact: bool = True
@@ -113,8 +121,14 @@ def normalize_task_meta(
         for name, sources in TASK_META_LIST_FIELDS
         if (names := _task_meta_list(task_meta, sources))
     }
-    if not lists and not any(value is not None for value in normalized.values()):
+    workflow = {
+        name: value
+        for name, sources in TASK_META_WORKFLOW_FIELDS
+        if (value := _task_meta_value(task_meta, sources)) is not None
+    }
+    if not lists and not workflow and not any(value is not None for value in normalized.values()):
         return None
+    normalized.update(workflow)
     normalized.update(lists)
     return normalized
 

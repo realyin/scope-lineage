@@ -67,7 +67,7 @@ scope-lineage parse --sql-file task.sql --out /tmp/lineage
 Core 当前消费：
 
 - `meta.task_name`，缺失时依次使用 `meta.task_id` 和文件名；
-- `meta.sql`，必须是非空字符串；
+- `meta.sql`，实际运行的脚本；没有 SQL 的任务见[工作流与没有 SQL 的任务](#工作流与没有-sql-的任务)；
 - `meta.upstream_tasks`、`meta.downstream_tasks`，写入 `lineage.json.task_dependencies`；
 - `meta.task_id`、`meta.task_name`、`meta.project_name`（缺失时 `meta.project_code`）、`meta.owner`、
   `meta.schedule`、`meta.schedule_cycle`、`meta.description`、`meta.expect_date`，以中立键名写入
@@ -128,7 +128,7 @@ Core 当前消费：
 ```
 
 - `meta.task_sql`：调度平台保存的脚本，`${name}` 参数没有替换。它是非空字符串时，`parse` 读它而不是 `meta.sql`；
-  没有这个字段（或为空）时与以前完全相同。`meta.sql` 仍然必须有。
+  没有这个字段（或为空）时与以前完全相同。有它时 `meta.sql` 仍然必须有。
 - `meta.task_parameters`：参数表，写成对象 `{名字: 定义}`，或列表，每项 `{"name", "value"}`（`paramKey` /
   `paramValue` 作为这两个键的别名也接受），可带一句使用者自己写的 `description`。定义原样保留，工具不解读它
   （日期写法是调度平台的）。只在有 `meta.task_sql` 时才读。
@@ -152,6 +152,21 @@ Core 当前消费：
 
 `meta.task_sql` 不是字符串、参数表形状不对、同一个名字给了两个不同的定义：都是输入错误，不静默回退。没有 `meta`
 的旧式任务 JSON 不认这两个字段。两个字段都不会进 `lineage.json` 的 `task_meta`。
+
+### 工作流与没有 SQL 的任务
+
+工作流导出成一个任务 JSON 时 `meta.sql` 是空的：脚本在 `meta.subtasks[]` 里，每项的形状与 `meta` 相同；
+`meta.workflow_dag`（`nodes` 有 `id`、`label`，`edges` 有 `source`、`target`）说明先后。`parse` 把每个子任务当作一个任务：
+
+- 任务名是 `<工作流>__<子任务>`，两个子任务同名时再加 `__<task_id>`；`task_meta` 带 `workflow_name`，登记了才有
+  `workflow_task_id`；
+- 子任务没写的负责人、项目、调度、说明、期望日期取工作流的；
+- 上下游任务先取 DAG，再取它自己登记的；最前和最后的子任务取工作流的上下游；
+- 读不了的子任务单独算输入失败，其余照常解析。
+
+哪里都没有 SQL 的任务（多半是数据同步）不算失败：会打印出来，在摘要行计作 `no_sql`，批量时列进 `--out` 下的
+`tasks_without_sql.json`；它没有血缘。SQL 丢了才算失败：导出报了错、有 `task_sql` 却没有 `sql`、工作流没带子任务。
+什么都没解析出来时退出码非 0。
 
 ### 任务目录
 
@@ -548,7 +563,7 @@ mart.customer_daily,country_code,JP,20
 
 ## 输入错误与血缘不确定性的区别
 
-- 文件不存在、JSON 无法读取、`meta.sql` 为空，`meta.task_sql` 不是字符串或 `meta.task_parameters` 形状不对：输入错误，CLI 返回失败；
+- 文件不存在、JSON 无法读取、SQL 丢失（见[工作流与没有 SQL 的任务](#工作流与没有-sql-的任务)），`meta.task_sql` 不是字符串或 `meta.task_parameters` 形状不对：输入错误，CLI 返回失败；
 - SQL 语法无法形成支持的写表语句：`parse_status=failed`；
 - SQL 可以解析但缺 Schema、alias 或唯一字段来源：可能仍有 Lineage 产物，同时通过 warning、`trace_complete=false` 或 fact gap 表达不确定性；
 - `--allow-partial` 只决定批量命令是否因局部失败返回非零，不会提高任何血缘事实的可信度。

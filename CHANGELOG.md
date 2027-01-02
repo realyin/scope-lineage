@@ -28,6 +28,11 @@
 - **New (`catalog build`): a warning when the catalog maps no table.** The build still succeeds.
 - **Changed (ask guide, table-semantics-prompt@28): an unconfirmed unit, or a few negative rows, is no reason not to sum a
   column.** The answer says so beside the sum.
+- **New (`parse`): the SQL of a workflow's subtasks is read.** A workflow exported as one task JSON used to fail as an
+  input. Each subtask is now a task of its own, named `<workflow>__<subtask>`, ordered by the workflow's DAG.
+  `semantic packet` quotes the right subtask. An incremental batch of the ontology skill still stops on such a task.
+- **Changed (`parse`): a task with no SQL is reported apart, no longer as `input_failed`** (`no_sql=` in the summary,
+  `tasks_without_sql.json` in a batch). SQL that was lost is still a failure. Any other input gives the same output.
 
 ## 0.35.0
 - **Upgrading: upgrade first, then run `table_detail_to_profile.py`, `glossary` and `catalog build` again, in that
