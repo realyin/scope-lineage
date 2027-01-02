@@ -25,6 +25,10 @@ facts (``scope.query_facts``) and reports, once a column summed or once a table:
   (``kept_by``), which takes them for the real key. A key with empty values proves nothing, its
   rows fall into one group.
 
+- ``measure_repeat_unchecked``, two objects: the grain holds another object of the row's own kind
+  (``self_reference``: the loan this one was turned into) and the query never mentions it
+  (``linked``). The figure may be that object's, stored on each row that points to it.
+
 Most sums over a table with several grain columns are right, and an agent acts on every line it
 reads, so the unknown case is narrow: the grain holds an identifier (the object) and the column
 left open is an attribute of it, no time and no measure -- a row is then finer than the object by a
@@ -81,7 +85,12 @@ def measure_repeat_findings(view: CatalogView, statement: Mapping,
             kept_by = _one_row_by(scopes, reads, table, rep, measured["columns"]) if measured else None
             if kept_by is None and not _as_they_are(scopes, reads):
                 measured = None
-            if columns:
+            linked = [] if binding.get("repeats_over") is not None else [
+                c for c in _linked_objects(rep)
+                if _untouched(scopes, reads, c) or _one_row_a_pair(scopes, reads, table, rep, c)]
+            if linked:
+                unknown.setdefault(rep["table"], _whose(rep, binding, linked, columns, added, measured))
+            elif columns:
                 settled = len(columns) < 2 or measured  # one column may be the instalment; a repeated key lacks one
                 asked = [] if settled else _row_questions(rep, semantics_of(rep["table"]), columns)
                 unknown.setdefault(rep["table"], _unknown(rep, binding, columns, added, measured, asked))
@@ -209,6 +218,26 @@ def _breakdowns(view: CatalogView, rep: Mapping) -> list[str]:
             and (view.attributes.get(b.get("ref")) or ({},))[0].get("category") not in ("time", "measure")]
 
 
+def _linked_objects(rep: Mapping) -> list[str]:
+    """The grain columns that hold another object of the row's own kind: the loan this one was
+    turned into. A reference to another kind is left out: its figures usually show whose they are."""
+    own = {column.casefold() for column in grain_columns(rep) or []}
+    return [b["column"] for b in rep["bindings"] if b["column"].casefold() in own and b.get("self_reference")]
+
+
+def _one_row_a_pair(scopes: Mapping, reads: list[AggregateRead], table: str, rep: Mapping, column: str) -> bool:
+    """Whether the only reduction on the way kept one row by both objects of a row: the rows
+    that point to one and the same other object are all still there."""
+    own = {b["column"].casefold() for b in rep["bindings"] if b["to"] == "identifier"}
+    numbered = [refs for read in reads for scope in _way(scopes, read)
+                if (refs := [ref for ref in scope["refs"] if ref.get("numbered_by")])]
+    by = [{t["column"].casefold() for ref in refs for t in ref["targets"] if t["table"] == table} for refs in numbered]
+    return bool(by) and all(column.casefold() in columns and columns & own for columns in by) \
+        and grouped_by(reads, column) == "no" \
+        and not any(_mentions(tree, column, read) for read in reads for tree, _ in read.trees) \
+        and not any(scope["group_by"] or scope.get("distinct") for read in reads for scope in _way(scopes, read))
+
+
 def _untouched(scopes: Mapping, reads: list[AggregateRead], column: str) -> bool:
     """Whether the rows reach the SUM as the table has them and no condition or GROUP BY
     speaks of the column."""
@@ -308,6 +337,30 @@ def _unknown(rep: Mapping, binding: Mapping, columns: list, added: str, measured
     catalog = {"open": columns, "keys": keys, **({"questions": asked} if asked else {})}
     if measured:
         message += f"另外，{_counted(measured)}：粒度可能漏了一列，也可能同一行存了几遍，答案里一并说明。"
+        catalog["duplicate_groups"] = measured["duplicate_groups"]
+    return _finding("measure_repeat_unchecked", rep, binding, message, catalog)
+
+
+def _whose(rep: Mapping, binding: Mapping, linked: list, columns: list, added: str,
+           measured: Optional[Mapping]) -> dict:
+    """Two objects of one kind in a row. The answers saw that the other one has many rows and
+    still looked for repeats by the whole row key, where there are none to find."""
+    grain, column = grain_columns(rep) or [], binding["column"]
+    bound = {b["column"].casefold(): b for b in rep["bindings"]}
+    own = [each for each in grain if bound.get(each.casefold(), {}).get("to") in IDENTIFYING_BINDINGS
+           and each not in linked]
+    keys = linked + [each for each in grain if each not in own + linked]
+    message = (
+        f"{rep['table']} 的一行是 {_listed(grain)}，连着两个同类对象：{_listed(own)} 和 {_listed(linked)}。"
+        f"{column} 是这一行自己的数，还是 {_listed(linked)} 那一个对象的数，目录没有记录；是后者时，几行指向同一个对象，"
+        f"{added} 会把同一笔数算几次。先看 {column} 的列说明和来源写的是哪一侧的数，再在答案里给两段 SQL：一段直接相加；"
+        f"一段每个对象只算一次，子查询里 GROUP BY {_listed(keys)}，再加上外层的分组列，取 MAX({column})，外层再加总，"
+        f"顺带数出组内 {column} 的 MIN 和 MAX 不相等的组（这样的组多，说明各行各记各的，直接相加才对）。"
+        "按整个行键去重或核对看不出这种重复。写明先用哪一段、为什么，两个数差在哪。"
+    )
+    catalog = {"open": columns, "linked": linked, "keys": keys}
+    if measured:
+        message += f"另外，{_counted(measured)}，答案里一并说明。"
         catalog["duplicate_groups"] = measured["duplicate_groups"]
     return _finding("measure_repeat_unchecked", rep, binding, message, catalog)
 
