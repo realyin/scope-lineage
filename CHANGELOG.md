@@ -11,6 +11,19 @@
   is measured unique, and is a part of the grain or the grain has measured duplicates. It never fails a document.
 - **Fixed (`semantic validate`): in a code list written without separators, the number of the next code is no longer
   read as part of a meaning** (`0:no1:yes`).
+- **Upgrading for the platform's joins: run `catalog build --table-profiles` again.** An older version refuses the new
+  ontology, so upgrade every reader first. `catalog_check.py` belongs to the ontology skill: update the checkout too.
+- **New (`catalog build --table-profiles`): the platform's joins are sorted again by the finished catalog**, in
+  `profile-digest.json` beside `ontology.json`. The digest made before drafting calls every join unmapped, so the
+  completeness check had nothing to ask. It now reads the new file, reports a stale one (`profile_digest_stale`), and
+  also asks about a key joined to a column not bound as that key (`join_key_unbound`).
+- **New: a join to a table outside the catalog can support a relation** (`outside_joins`, basis `platform_outside`), when
+  the other column is recognisably the same identifier. It is filed apart from joins inside the catalog and ranks below
+  them. `catalog_check.py` lists the missing tables joined most, as suggestions.
+- **New (`catalog context`): how many platform tasks join on each column pair.** The skeleton takes the backed pair most
+  of them use. Two or three tasks are followed only to a pair the catalog shows to be no coarser, so that one report's
+  habit does not make sums count twice. Pairs the catalog does not back are named and never joined on.
+- **New (`check-sql`): `join_differs_from_platform` (info)** when a backed join is not on the pair most tasks use.
 - **Upgrading: run `catalog build --table-profiles` again to get the reader counts and the tables left out.** An older
   version refuses the new ontology, so upgrade every reader first.
 - **New (`catalog build --table-profiles`): how many downstream tasks read each table.** `catalog search` names the
