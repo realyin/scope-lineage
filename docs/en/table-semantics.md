@@ -400,6 +400,8 @@ content:
 | `target.columns[]`, `inputs[].columns[]` | `comment_markers` | the full-width markers of the comment (`【key:value】`, the key starting with an ASCII letter), split out as `[{key, value?}]`. Their meaning is the data owner's and the tool gives none; the comment is unchanged |
 | top level | `comment_marker_keys` | how often each marker key occurs, with one example column; `packet.md` lists them in its opening lines, saying a marker is no business fact until its meaning is recorded |
 | `target.columns[]`, `inputs[].columns[]` | `comment_refs` | the comment's `[db.table.col]` / `[db.table]` / `[table.col]` references as `{ref, status, near?}`, `status` being `in_run` (a corpus task reads or writes the table, by the table cards), `metadata_only` (only the metadata knows it) or `unknown`; an `unknown` one may list in `near` the run's tables whose names, past their first layer prefix, extend one another -- a lead, not proven the same table |
+| `target.columns[]`, `inputs[].columns[]` | `description` | the column's long description, masked as comments are, only when it says more than the comment. It comes from the metadata (`columnDesc` / `column_desc` / `description`, see `--schema`), else from the table's platform profile. It is declared text, as a comment is: check 3 accepts a code it spells out, and 7.7 reads a unit it states. `comment` is unchanged, and no lineage output carries it; `packet.md` shows it in a 「平台长说明」 column |
+| `target.columns[]`, `inputs[].columns[]` | `description_refs` | the table and column references of the description, as `comment_refs`; `db.table[col]` and `db.table[part=value]` are read too |
 
 With `--only`, a `--schema` directory is read for the packet's tables only; another table a
 comment references is read on demand, so the references read as they do in a full run.
@@ -463,7 +465,9 @@ schema ships as `scope_lineage/schemas/table-profile.schema.json`). A table it n
   are unique and whether their keys hold NULL or '', which columns hold a complete value
   list (for a table without partitions, the values too), NULL and '' together, the
   exporter's flags, date issues, the source values, the platform's join conditions that
-  belong to the table, and whether a platform task dedups it before joining. Only these
+  belong to the table, whether a platform task dedups it before joining, and
+  `declared_keys` (`{primary_key?, unique?}`: the columns somebody marked so on the
+  platform; a declaration, absent when nothing is marked). Only these
   enter `packet_digest`: row counts, shares, dates and task numbers do not, so re-exporting
   a table changes the digest only when a conclusion changed.
 - `profile.json` beside it: the profile and `values_digest`, the digest of a partitioned
@@ -484,8 +488,28 @@ schema ships as `scope_lineage/schemas/table-profile.schema.json`). A table it n
   counted reads its cardinality with the partition of each side. The exporter's guesses are
   marked 「候选」, apart from the rest.
 
+**Declarations and leads in section 7.** A profile may also hold what the platform declares
+and what the exporter suspects. Each part appears only when the profile has it:
+
+- 7.1 says who proposed each tested key set, puts a declared primary or unique key beside the
+  grain measured for the same columns (partition columns aside) -- it agrees, it conflicts,
+  or it was never tested -- and names the exporter's choice of grain as an unconfirmed
+  candidate. Where the two conflict the measurement holds.
+- 7.3 sets the sources the platform's quality task expects against those measured: declared
+  and not read, read and not declared.
+- 7.4 gives the share of rows that hold a time column's latest value, where it is half of them or
+  more (the others stay in `profile.json`): a count, and only a lead
+  that the column records a load time.
+- 7.8 lists the platform's quality checks (what they check, not that they passed) and the
+  partition values they expect; then, as candidates and leads, the exporter's column category,
+  additivity, business dates and sensitive columns, its pitfalls and its risks. Join advice is
+  counted there and kept in `profile.json`.
+
+Nothing in 7.8 is confirmed: a document states it only when a comment, the SQL or a
+measurement supports it, and cites that. An empty probe shows the declarations only.
+
 **Unit evidence (7.7 and `unit_evidence[]`).** For each numeric column, whatever speaks of its
-unit is compared: the column's comment; the table's comment (for amounts only); the source
+unit is compared: the column's comment and its long description; the table's comment (for amounts only); the source
 columns' comments carried along the SQL and converted by the constants it multiplies or
 divides by (a source in 万元 times 10000 is in 元); the exporter's guess; and the size of the
 values. `status` is `suggested` (comments or SQL name a unit and agree; `confidence: high` when
@@ -496,7 +520,7 @@ and never name a unit, and nothing here is confirmed. Its limits: sources are fo
 the table's own producing tasks, a source's unit must be in its comments, and a product or
 quotient of two columns, a count or an unknown function ends the trail.
 
-Quantiles, frequent values, counted joins, candidates and unit evidence are not in
+Quantiles, frequent values, counted joins, expected sources, quality checks, candidates, leads and unit evidence are not in
 packet.json, and so not in `packet_digest`.
 
 A profile whose probe read no rows concludes nothing but its status. A table no profile
@@ -639,7 +663,7 @@ The fourteen checks (thirteen against the packet, the fourteenth on the prose al
 | --- | --- | --- | --- |
 | 1 | `coverage` | a target column is missing, a column is extra or repeated, or the order differs from the table's | — |
 | 2 | `source_columns` | a source column is neither in that column's lineage nor in any input table (the column's lineage is its producers' sources plus their `lookup_keys`: for a value read off a constant row set such as an inline dictionary, the physical keys deciding which row is read) | it is only in an input table's metadata, not in the column's lineage |
-| 3 | `code_values` | a code value not marked `unconfirmed` appears neither in the related comments nor in the SQL, and the dictionary does not confirm it on the column or a source column it reads (`confirmed_values`). The value must stand alone, not inside a longer word or number; only in a comment (the column's, a source column's, the SQL header's) may a value ending in a digit run straight into letters (the `2` of `1普通2VIP回访`). An empty value (`""`, or blanks) is no text to find: it passes only when a producer of the column writes `''` (`literal_outputs`: a COALESCE / NVL fallback, a constant, a CASE / IF branch), not when `''` is only compared in a condition. A column every producer of which is `constant_only` holds its constants and nothing else: each of its code values, `unconfirmed` too, must be one of them, and a column that only writes NULL has none. A packet without `literal_outputs` has no such column. With confirmations, a value the owner confirmed for this table and column needs no comment or SQL behind it; every confirmed value must then be in the column, not `unconfirmed`, with the confirmed meaning (compared after NFKC and folding whitespace), and the message says to write it as confirmed, never to mark it `unconfirmed`. The constant column and the empty value still come first: a confirmed value such a column never writes fails as a confirmation that contradicts the SQL, to take back to the owner. An observed value is never a code: one seen only in the data, written as a code without `unconfirmed`, still fails (the message adds 「观测到它，但含义没有依据」). With observations: values on an identifier column, or an `observed_values` slot that is not the confirmation's | with a confirmed observation of the column (`observed_on` only when the column passes that single source column through by direct projections -- a CASE or computed column is not compared): one warning per column for the observed values off the code list (「有观测取值、没有码值表」 when it has none; a `time` or `measure` column without a code list is not reported); a code value the observation asked about and did not see (`absent`) is not reported -- a few partitions cannot tell a code is gone, and the page shows 「没有出现 …」; an `observed_values` slot without confirmations to check it against |
+| 3 | `code_values` | a code value not marked `unconfirmed` appears neither in the related comments and long descriptions nor in the SQL, and the dictionary does not confirm it on the column or a source column it reads (`confirmed_values`). The value must stand alone, not inside a longer word or number; only in a comment (the column's, a source column's, the SQL header's) may a value ending in a digit run straight into letters (the `2` of `1普通2VIP回访`). An empty value (`""`, or blanks) is no text to find: it passes only when a producer of the column writes `''` (`literal_outputs`: a COALESCE / NVL fallback, a constant, a CASE / IF branch), not when `''` is only compared in a condition. A column every producer of which is `constant_only` holds its constants and nothing else: each of its code values, `unconfirmed` too, must be one of them, and a column that only writes NULL has none. A packet without `literal_outputs` has no such column. With confirmations, a value the owner confirmed for this table and column needs no comment or SQL behind it; every confirmed value must then be in the column, not `unconfirmed`, with the confirmed meaning (compared after NFKC and folding whitespace), and the message says to write it as confirmed, never to mark it `unconfirmed`. The constant column and the empty value still come first: a confirmed value such a column never writes fails as a confirmation that contradicts the SQL, to take back to the owner. An observed value is never a code: one seen only in the data, written as a code without `unconfirmed`, still fails (the message adds 「观测到它，但含义没有依据」). With observations: values on an identifier column, or an `observed_values` slot that is not the confirmation's | with a confirmed observation of the column (`observed_on` only when the column passes that single source column through by direct projections -- a CASE or computed column is not compared): one warning per column for the observed values off the code list (「有观测取值、没有码值表」 when it has none; a `time` or `measure` column without a code list is not reported); a code value the observation asked about and did not see (`absent`) is not reported -- a few partitions cannot tell a code is gone, and the page shows 「没有出现 …」; an `observed_values` slot without confirmations to check it against |
 | 4 | `grain` | a grain column is not a target column, or `grain_source: proven` has no proven key in the packet. With a confirmed row: a confirmed `grain_columns` differs from the document's set, a confirmed `unique` from its value, or either is confirmed and `grain_source` is `inferred`. With observations: `grain_source: observed` without `row.observed`, or with a `unique` other than the observation's, or grain columns that do not contain the counted ones (unique) or equal them (not unique); `observed` or `row.observed` when the confirmations have no row observation for the table; a `row.observed` that is not the confirmation's; `inferred` with a confirmed row observation (the replay writes `observed`). An observation never makes `proven` | the claimed grain columns differ from the proven key; a `declared` grain the confirmed observation contradicts (「声明与观测不一致」: `unique` yes against no, or other columns than those counted; `unique: unknown` on the counted columns contradicts nothing); an `observed` grain whose `text` and `note` do not say 观测; `observed` without confirmations to check it against |
 | 5 | `rules` | a non-partition filter is not cited by any `rules[].sql`, a quoted `sql` is not found in the task SQL (normalized), or a `rule_refs` entry names no rule. A quote cites a filter when it, or one of its AND conjuncts (comments dropped), equals the filter in some form; when the quote is a whole statement (a SELECT, an INSERT … SELECT), so does each conjunct of every WHERE / HAVING / ON in it, nested subqueries included; a longer quote that merely contains the filter's text (a CASE branch, a MERGE condition) cites nothing. A filter with `right_of` and a `right_side_kind` of `rank_first` or `values` need not be cited; one with `right_of` alone must be, by a rule, and the message says to keep it out of `summary.scope`. The fix quotes that one condition, not the whole WHERE | the packet has no SQL to check a quote against |
 | 6 | `neighbours` | an upstream table is not in the packet's 4.4 or 第 3 节 (a session relation never counts: a §3 entry marked `session_scoped`, a 4.4 name listed in `unresolved_session_relations`), or a downstream task (or the table it is said to write) is not known; an `observed_inputs` table is not a lineage input, or `observed_inputs` is not the confirmations' (per input table and set of columns) | the downstream task is known but the tables it writes are not; `observed_inputs` without confirmations to check it against |

@@ -70,8 +70,9 @@ def test_all_zero_is_a_numeric_column_whose_only_value_is_zero() -> None:
 # ---------------------------------------------------------------- the evidence, end to end
 
 
-def _column(name, kind="decimal(18,2)", comment="", partition=False) -> dict:
-    return {"columnName": name, "columnType": kind, "columnComment": comment, "isPartition": partition}
+def _column(name, kind="decimal(18,2)", comment="", partition=False, desc="") -> dict:
+    return {"columnName": name, "columnType": kind, "columnComment": comment, "isPartition": partition,
+            **({"columnDesc": desc} if desc else {})}
 
 
 def _table(name, desc, *columns) -> dict:
@@ -97,15 +98,15 @@ def _profile(table, *columns, **over) -> dict:
 
 
 def _units(tmp_path: Path, select: str, *profiles, plan_comment="", table_comment="订单计划", target_comment="",
-           prelude="", target_desc="订单周报", column="plan_amt", source_column="plan_amt") -> dict:
+           prelude="", target_desc="订单周报", column="plan_amt", source_column="plan_amt", target_long="", plan_long="") -> dict:
     corpus = tmp_path / "corpus"
     sql = f"{prelude}INSERT OVERWRITE TABLE {TARGET} PARTITION (dt='${{bdp.system.bizdate}}')\n{select}"
     write_json(corpus / "tasks" / "ads_order_week.json",
                {"meta": {"task_id": 1, "task_name": "ads_order_week", "sql": sql}})
     write_json(corpus / "schema_info.json", {"tables": [
-        _table(TARGET, target_desc, _column("order_type", "string"), _column(column, comment=target_comment),
+        _table(TARGET, target_desc, _column("order_type", "string"), _column(column, comment=target_comment, desc=target_long),
                _column("dt", "string", partition=True)),
-        _table(SOURCE, table_comment, _column("order_type", "string"), _column(source_column, comment=plan_comment),
+        _table(SOURCE, table_comment, _column("order_type", "string"), _column(source_column, comment=plan_comment, desc=plan_long),
                _column("factor", "decimal(10,4)"), _column("dt", "string", partition=True)),
         _table(OTHER, "订单事实", _column("order_type", "string"), _column("pay_amt"),
                _column("dt", "string", partition=True)),
@@ -170,6 +171,16 @@ def test_the_columns_own_comment_outranks_a_guess(tmp_path) -> None:
     assert any("以注释为准" in note for note in entry["notes"])
 
 
+def test_a_columns_long_description_states_a_unit_as_its_comment_does(tmp_path) -> None:
+    entry = _units(tmp_path / "own", SUM_TIMES, target_comment="计划额", target_long="计划金额，单位：元")["plan_amt"]
+    assert (entry["status"], entry["unit"], entry["confidence"]) == ("suggested", "元", "high")
+    assert "列长说明「计划金额，单位：元」" in entry["evidence"][0]["text"]
+    entry = _units(tmp_path / "source", SUM_TIMES, plan_comment="计划额", plan_long="计划金额，单位：万元")["plan_amt"]
+    assert (entry["status"], entry["unit"]) == ("suggested", "元")
+    entry = _units(tmp_path / "both", SUM_TIMES, target_comment="计划额（单位：万元）", target_long="单位：元")["plan_amt"]
+    assert entry["status"] == "conflict" and entry["unit"] is None
+
+
 def test_two_comments_that_differ_after_conversion_are_a_conflict(tmp_path) -> None:
     entry = _units(tmp_path, SUM_TIMES, target_comment="计划金额（万元）", plan_comment="单位：万元")["plan_amt"]
     assert entry["status"] == "conflict" and _kinds(entry) == ["column_comment", "sql"]
@@ -216,6 +227,13 @@ def test_other_arithmetic_is_noted_or_not_followed(tmp_path, value, status) -> N
 
 PLAIN = f"SELECT order_type, plan_amt FROM {SOURCE}"
 TINY = {"p25": 0.004, "p50": 0.03, "p95": 40.0, "mean": 5.0}
+
+
+def test_a_unit_guessed_by_rule_is_not_called_an_inference(tmp_path) -> None:
+    measured = _measured("plan_amt", unit="元")
+    measured["candidates"]["unit"].update(source="exporter_rule", model=None, confidence=None, evidence=None)
+    text = _units(tmp_path, SUM_TIMES, _profile(TARGET, measured))["plan_amt"]["evidence"][-1]["text"]
+    assert text == "导出方按规则猜为 元"
 
 
 def test_values_below_the_smallest_coin_speak_against_a_guess(tmp_path) -> None:

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from ..redaction import redact
 from . import packet_facts as facts
-from .names import bare_table
+from .names import bare_table, folded_text
 from .packet_comments import comment_markers
 from .packet_context import date_literals, scheduling_parameters, upstream_unmatched
 from .packet_leads import (
@@ -28,6 +28,11 @@ from .packet_notes import merge_block, statement_findings
 
 def _comment(text) -> str | None:
     return redact(text) if text else None
+
+
+def _says_more(text: str | None, than: str | None) -> bool:
+    """Whether ``text`` says something ``than`` does not already say, spacing aside."""
+    return bool(text) and folded_text(text) not in folded_text(than)
 
 
 # ------------------------------------------------------------------ target
@@ -48,23 +53,43 @@ def target_section(table: str, statements: list, corpus) -> dict:
         "table": table,
         "comment": comment,
         **corpus.confirmed.table_source(table, comment),
-        "description": _comment(meta.get("description")),
+        "description": _table_description(table, comment, meta, corpus),
         "layer": meta.get("layer") or card.get("layer"),
         "domain": meta.get("domain") or card.get("domain"),
         "metadata_source": source,
         "columns": [
             _column(table, {"name": column["name"], "type": column.get("type"),
                             "comment": _comment(column.get("comment"))},
-                    {"partition": column["name"] in partitions}, corpus)
+                    {"partition": column["name"] in partitions}, corpus, column.get("description"))
             for column in columns
         ],
     }
 
 
-def _column(table: str, head: dict, rest: dict, corpus) -> dict:
+def _table_description(table: str, comment: str | None, meta: dict, corpus) -> str | None:
+    """The metadata's long description, or where it has none the platform profile's."""
+    if meta.get("description"):
+        return _comment(meta["description"])
+    told = _comment(corpus.platform_description(table))
+    return told if _says_more(told, comment) else None
+
+
+def _description(table: str, head: dict, described, corpus) -> dict:
+    """``description`` and ``description_refs``: a column's long description, masked like
+    its comment, only where it says more than the comment does. The metadata's, or where
+    it has none the platform profile's: both are what the platform holds."""
+    text = _comment(described) or _comment(corpus.platform_description(table, head["name"]))
+    if not _says_more(text, head["comment"]):
+        return {}
+    refs = corpus.references.described(text)
+    return {"description": text, **({"description_refs": refs} if refs else {})}
+
+
+def _column(table: str, head: dict, rest: dict, corpus, described=None) -> dict:
     """One column entry: ``comment_source`` right behind the comment, confirmed values last.
 
-    The comment's markers and table references follow it, each only when there is some.
+    The comment's markers and table references follow it, then the long description
+    (``described``) with its references, each only when there is some.
     """
     markers = comment_markers(head["comment"])
     refs = corpus.references.refs(head["comment"])
@@ -73,6 +98,7 @@ def _column(table: str, head: dict, rest: dict, corpus) -> dict:
         **corpus.confirmed.column_source(table, head["name"], head["comment"]),
         **({"comment_markers": markers} if markers else {}),
         **({"comment_refs": refs} if refs else {}),
+        **_description(table, head, described, corpus),
         **rest,
         **corpus.confirmed.values(table, head["name"]),
         **corpus.confirmed.dictionary(table, head["name"]),
@@ -248,6 +274,7 @@ def _producer_headers(table: str, producers: list, corpus) -> list[dict]:
 def _finish_input(entry: dict, rules: list[dict], corpus) -> dict:
     declared, used, produced = entry.pop("_declared"), entry.pop("_used"), entry.pop("_produced")
     used = facts.with_partition_usages(used, facts.partition_read_columns(entry["table"], rules))
+    described = {str(column.get("name")): column.get("description") for column in declared}
     columns = [
         _column(entry["table"],
                 {"name": column["name"], "type": column["type"],
@@ -255,7 +282,7 @@ def _finish_input(entry: dict, rules: list[dict], corpus) -> dict:
                 {"partition": column["partition"],
                  "used": column["name"] in used,
                  "usages": used.get(column["name"], [])},
-                corpus)
+                corpus, described.get(column["name"]))
         for column in facts.time_columns(declared, list(used), entry["partition_columns"])
     ]
     written = _producer_columns(produced, used)

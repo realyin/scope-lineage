@@ -8,10 +8,12 @@ things come of a table's profile:
   NULL or '', which columns hold a complete low-cardinality value list (for a table
   without partitions, the values themselves), NULL and '' together, the exporter's flags,
   date issues, the source values, the platform's filters on the table and whether a
-  platform task dedups it before joining. Counts, dates, task numbers and display order
-  are left out: re-exporting the same table tomorrow changes none of these. So are the
-  exporter's guesses, distributions, frequent values, join checks and the unit evidence
-  that rests on them: a quantile crossing a threshold makes no document stale.
+  platform task dedups it before joining, and the keys the platform declares. Counts, dates,
+  task numbers and display order are left out: re-exporting the same table tomorrow changes
+  none of these. So are the exporter's guesses, distributions, frequent values, join checks,
+  the sources expected but not read, and the unit evidence that rests on them: a quantile
+  crossing a threshold makes no document stale. (The profile's long descriptions are no
+  conclusions either: the packet shows them in its sections 1 and 3, :mod:`.packet_sections`.)
 - ``profile.json`` beside the packet: the profile itself and ``values_digest``. A
   partitioned table's value sets speak of the measured partition only, so they are not
   conclusions; they are digested apart and bind a document only when it judges each
@@ -21,8 +23,9 @@ things come of a table's profile:
   It also holds ``unit_evidence`` (:mod:`.unit_evidence`) when some column has any, and
   ``leads`` (:mod:`.profile_leads`): the columns whose dates or stated unit a document should
   have been read against, though they make none stale.
-- packet.md section 7: every measurement with its partition and date, for the writer, and
-  apart from them, marked 候选, what the exporter guessed.
+- packet.md section 7: every measurement with its partition and date, for the writer;
+  beside them what the platform declares, said to be declared (a key next to the grain
+  measured for it); and apart from both, marked 候选 or 线索, what the exporter guessed.
 
 Without the option, or for a table no profile names, the packet is what it always was.
 """
@@ -35,11 +38,13 @@ import math
 import re
 from pathlib import Path
 
+from ..render.markdown_text import cell
 from .digests import canonical_digest
 from .names import bare_table
 from .profile_leads import leads_entry
 from .schema import TABLE_PROFILE_FORMAT, schema_errors
 from .unit_evidence import all_zero
+from .units import is_numeric
 
 SIDE_FILE = "profile.json"
 SIDE_FORMAT = "table-semantics-packet-profile/1"
@@ -100,6 +105,14 @@ def _complete(column: dict) -> list[str] | None:
     return sorted(item["value"] for item in values["items"])
 
 
+def declared_keys(profile: dict) -> dict[str, list[str]]:
+    """``{"primary_key": [column], "unique": [column]}`` as somebody marked them on the
+    platform, a kind without a column left out. Never a measurement."""
+    marked = {kind: sorted(c["column"] for c in profile["columns"] if (c.get("declared") or {}).get(mark))
+              for kind, mark in (("primary_key", "is_primary_key"), ("unique", "is_unique"))}
+    return {kind: columns for kind, columns in marked.items() if columns}
+
+
 def conclusions(profile: dict) -> dict:
     """What a document is written from, and nothing that moves with the date (3A.4)."""
     whole = not partitioned(profile)
@@ -138,6 +151,7 @@ def conclusions(profile: dict) -> dict:
         "sources": {column: sorted(set(values)) for column, values in sorted(sources.items())},
         "filters": sorted({item["condition"] for item in usage["filters"]}),
         "dedup_before_join": usage["dedup_before_join_tasks"] > 0,
+        **({"declared_keys": declared} if (declared := declared_keys(profile)) else {}),
     }
 
 
@@ -236,7 +250,7 @@ def render(side: dict) -> list[str]:
              f"状态 {probe['status']}，模式 {probe['mode']}，行数 {probe.get('rows')}。" + _reading_note(side), ""]
     if not measured(profile):
         return lines + ["> 探查没读到行：实测全部作废，本节没有可用的实测（空表证明不了唯一，也证明不了取值）。", "",
-                        *_leads_note(side), *_units(side)]
+                        *_leads_note(side), *_declared_only(profile), *_units(side), *_platform_leads(profile)]
     if partitioned(profile):
         lines += [f"> 范围：实测只覆盖分区 {where or '（未知）'}。下面的唯一性和取值都是「该分区内」的观察。"
                   "你按 SQL 判定本表每个分区是全量快照（`refresh.time: snapshot` 且 `confidence: high`）时，"
@@ -248,7 +262,7 @@ def render(side: dict) -> list[str]:
     lines += _leads_note(side)
     rows = probe.get("rows")
     lines += _keys(profile) + _values(profile, rows) + _sources(profile, rows) + _dates(profile) \
-        + _quality(profile) + _usage(profile) + _units(side)
+        + _quality(profile) + _usage(profile) + _units(side) + _platform_leads(profile)
     if profile["dropped"]:
         lines += ["导出转换时丢弃：" + "；".join(f"{d['what']}（{d['reason']}）" for d in profile["dropped"]), ""]
     return lines
@@ -266,7 +280,9 @@ def _leads_note(side: dict) -> list[str]:
 
 
 def _reading_note(side: dict) -> str:
-    if not side.get("unit_evidence") and not any(c.get("candidates") for c in side["profile"]["columns"]):
+    profile = side["profile"]
+    if not side.get("unit_evidence") and not profile.get("candidates") \
+            and not any(c.get("candidates") for c in profile["columns"]):
         return "只是事实，不含导出方的推断。"
     return ("数出来的是事实；标「候选」的是导出方按列名、注释猜的，不是事实，"
             "没有别的依据时不写进文档。")
@@ -274,14 +290,68 @@ def _reading_note(side: dict) -> str:
 
 def _keys(profile: dict) -> list[str]:
     tests = profile["grain_tests"]
+    declared = _declared(profile)
     if not tests:
-        return ["### 7.1 行与键", "", "没有键的实测。", ""]
-    lines = ["### 7.1 行与键", "", "| 列组 | 重复组 | 重复行 | 键含空值 |", "| --- | --- | --- | --- |"]
+        return ["### 7.1 行与键", "", "没有键的实测。", "", *declared]
+    proposed = any(test.get("source") for test in tests)
+    lines = ["### 7.1 行与键", "", "| 列组 | 重复组 | 重复行 | 键含空值 |" + (" 谁提出测它 |" if proposed else ""),
+             "| --- | --- | --- | --- |" + (" --- |" if proposed else "")]
     for test in tests:
         lines.append(f"| {', '.join(_code(c) for c in test['columns'])} | {test['duplicate_groups']} | "
                      f"{test.get('duplicate_rows') if test.get('duplicate_rows') is not None else '-'} | "
-                     f"{'是' if test.get('keys_have_null_or_empty') else '否'} |")
-    return lines + ["", "重复组为 0 才说明该列组唯一；键含空值时不判。", ""]
+                     f"{'是' if test.get('keys_have_null_or_empty') else '否'} |"
+                     + (f" {_proposer(test.get('source'))} |" if proposed else ""))
+    return lines + ["", "重复组为 0 才说明该列组唯一；键含空值时不判。", "", *declared]
+
+
+_PROPOSERS = {
+    "platform_key": "平台登记的主键", "platform_unique": "平台登记的唯一约束", "platform_key_with_id": "平台主键加编号列",
+    "downstream_join_key": "下游任务的关联键", "id_name": "按名字像编号", "id_combination": "编号列的组合",
+    "exporter_inference": "导出方推断"}
+
+
+def _proposer(source) -> str:
+    return _PROPOSERS.get(source) or cell(source or "-")
+
+
+def _declared(profile: dict) -> list[str]:
+    """What the platform declares of the keys, each next to the grain measured for it, and the
+    key set the exporter picked."""
+    declared = declared_keys(profile)
+    lines = []
+    if "primary_key" in declared:
+        columns = declared["primary_key"]
+        lines.append(f"- 平台声明的主键（声明，不是实测）{'、'.join(map(_code, columns))}：{_against(columns, profile)}")
+    for column in declared.get("unique", []):
+        lines.append(f"- 平台声明唯一的列 {_code(column)}（声明，不是实测）：{_against([column], profile)}")
+    chosen = (profile.get("candidates") or {}).get("grain")
+    if chosen:
+        lines.append(f"- 候选粒度（导出方从测出唯一的列组里挑的，未确认）：{'、'.join(map(_code, chosen['columns']))}"
+                     f"，由来：{_proposer(chosen['source'])}。唯一是实测，选它作粒度不是；对照第 4.3 节的键再定")
+    return [*lines, ""] if lines else []
+
+
+def _against(columns: list[str], profile: dict) -> str:
+    """The test of exactly these columns; or, a partition being fixed, of these but for the
+    partition columns."""
+    fixed = {str(c).lower() for c in profile["platform"].get("partition_columns") or []}
+    wanted = {c.lower() for c in columns}
+    named = [({c.lower() for c in test["columns"]}, test) for test in profile["grain_tests"]]
+    test = next((t for names, t in named if names == wanted), None)
+    if test is None and wanted - fixed:
+        test = next((t for names, t in named if names - fixed == wanted - fixed), None)
+    if test is None:
+        return "没有测过这个列组，不能当作唯一"
+    if test.get("keys_have_null_or_empty"):
+        return f"实测重复组 {test['duplicate_groups']}，键含空值，实测不判"
+    if test["duplicate_groups"]:
+        return f"实测重复组 {test['duplicate_groups']}，与声明不符：粒度以实测为准，冲突写进 `watch`"
+    return f"实测重复组 0，{'该分区内' if fixed else ''}唯一，与声明相符"
+
+
+def _declared_only(profile: dict) -> list[str]:
+    found = _declared(profile)
+    return ["### 7.1 行与键", "", "没有键的实测。", "", *found] if found else []
 
 
 def _values(profile: dict, rows) -> list[str]:
@@ -332,11 +402,32 @@ def _sources(profile: dict, rows) -> list[str]:
     lines = ["### 7.3 来源覆盖", ""]
     for item in profile["source_coverage"]:
         lines.append(f"- {_code(item['column'])} = {_code(item['value'])}：{item['rows']} 行（{_pct(item['rows'], rows)}）")
-    return lines + [""]
+    return lines + _source_conflict(profile) + [""]
+
+
+def _source_conflict(profile: dict) -> list[str]:
+    found = profile.get("source_conflict")
+    if not found or not (found["missing"] or found["unexpected"]):
+        return []
+    read = "、".join(f"{k}={v}" for k, v in profile["probe"]["partitions"].items()) or "全表"
+    said = [f"登记了、没测到 {'、'.join(map(_code, found['missing']))}"] if found["missing"] else []
+    said += [f"测到了、没登记 {'、'.join(map(_code, found['unexpected']))}"] if found["unexpected"] else []
+    of = f"按 {_code(found['column'])}，" if found.get("column") else ""
+    return [f"- 来源冲突（平台质量任务登记的来源对实测，{read}）：{of}{'；'.join(said)}。可能已停写、还没接入，"
+            "也可能是登记过时：来源以实测为准，差异写进 `watch`，不写原因"]
+
+
+def _latest(lead: dict, named: bool = False) -> str:
+    value = f" {lead['latest']} " if named else ""
+    return f"最新值{value}占 {lead['rows_at_latest']} 行（{_pct(lead['rows_at_latest'], lead.get('rows'))}）"
 
 
 def _dates(profile: dict) -> list[str]:
     lines = []
+    told = profile.get("snapshot_leads") or []
+    leads = {lead["column"]: lead for lead in told if 2 * lead["rows_at_latest"] >= (lead.get("rows") or 0)}
+    few = len(told) - len(leads)
+    shown = bool(leads)
     for column in profile["columns"]:
         dates = column.get("dates")
         if not dates:
@@ -353,9 +444,15 @@ def _dates(profile: dict) -> list[str]:
             marks.append(f"格式错 {dates['format_invalid_rows']} 行")
         if dates.get("mixed_format"):
             marks.append("格式混用")
+        if column["column"] in leads:
+            marks.append(_latest(leads.pop(column["column"])))
         detail = "；".join(marks)
         lines.append(f"- {_code(column['column'])}：最早 {dates.get('min')}，最晚 {dates.get('max')}"
                      + (f"；{detail}" if detail else ""))
+    lines += [f"- {_code(name)}：{_latest(lead, named=True)}" for name, lead in leads.items()]
+    if shown:
+        lines += ["", "「最新值占多少行」是数出来的，怎么解释只是线索：几乎每行都是最新值的列，多半记的是加工或快照时间，"
+                  "不是业务发生的日期；对照 SQL 再写。" + (f"不到一半的 {few} 列见 profile.json。" if few else "")]
     return (["### 7.4 时间列", ""] + lines + [""]) if lines else []
 
 
@@ -463,6 +560,75 @@ def _units(side: dict) -> list[str]:
             lines.append(f"- 只有导出方按列名、注释的推断，{unit or '没有写明的单位'}：" + "、".join(map(_code, columns)))
         lines.append("")
     return lines
+
+
+_CATEGORIES = (("identifier", "标识列"), ("foreign_key", "外键列"), ("measure", "度量列"), ("time", "时间列"))
+_ADDITIVITY = (("additive", "可加"), ("within_partition", "同一分区内可加，跨分区不可加"), ("not_additive", "不可加"))
+
+
+def _by(guess: dict) -> str:
+    """Who guessed, and how sure; the evidence stays in profile.json."""
+    if guess.get("source") == "exporter_rule":
+        return "导出方规则"
+    return f"导出方推断，置信度 {guess.get('confidence') or '未给'}"
+
+
+def _grouped(profile: dict, kind: str, wanted) -> dict[tuple, list[str]]:
+    groups: dict[tuple, list[str]] = {}
+    for column in profile["columns"]:
+        guess = (column.get("candidates") or {}).get(kind)
+        if guess and wanted(column):
+            groups.setdefault((guess["value"], _by(guess)), []).append(column["column"])
+    return groups
+
+
+def _platform_leads(profile: dict) -> list[str]:
+    """7.8: what the platform's quality tasks declare, and what the exporter suspects of the
+    columns and the table. Nothing in it is measured and nothing in it is confirmed."""
+    lines = _quality_checks(profile)
+    for kind, head, words, wanted in (
+            ("category", "候选", _CATEGORIES, lambda _column: True),
+            ("additivity", "候选可加性：", _ADDITIVITY, _added_up)):
+        groups = _grouped(profile, kind, wanted)
+        for value, name in words:
+            lines += [f"- {head}{name}（{by}）：{'、'.join(map(_code, columns))}"
+                      for (found, by), columns in sorted(groups.items()) if found == value]
+    marked = {kind: [c["column"] for c in profile["columns"] if (c.get("candidates") or {}).get(kind)]
+              for kind in ("business_date", "sensitive")}
+    if marked["business_date"]:
+        lines.append(f"- 候选业务日期（导出方推断）：{'、'.join(map(_code, marked['business_date']))}")
+    if marked["sensitive"]:
+        lines.append(f"- 候选敏感列（导出方标的；要在文档里写它们的取值，先问能不能写）：{'、'.join(map(_code, marked['sensitive']))}")
+    guesses = profile.get("candidates") or {}
+    lines += [f"- 线索（导出方推断，严重度 {item.get('severity') or '未给'}）：{cell(item['text'])}"
+              for item in guesses.get("pitfalls") or []]
+    lines += [f"- 线索（导出方规则）：{cell(risk)}" for risk in profile.get("risks") or []]
+    if guesses.get("join_advice"):
+        lines.append(f"- 连接建议：导出方另给了 {len(guesses['join_advice'])} 条，见同目录 profile.json；7.6 的用法和"
+                     "实测比它可靠")
+    if not lines:
+        return []
+    return ["### 7.8 平台登记与导出方的线索（候选和线索没有一条经过确认）", "", *lines, "",
+            "候选和线索只告诉你去哪里核对：注释、SQL 或上面的实测支持才写进文档，写的时候引那处依据；只有它们作依据的，"
+            "不写成事实，要紧的写成一个问题。", ""]
+
+
+def _added_up(column: dict) -> bool:
+    """A number that is no date: nobody adds up the others."""
+    category = ((column.get("candidates") or {}).get("category") or {}).get("value")
+    return is_numeric(column.get("type")) and category != "time"
+
+
+def _quality_checks(profile: dict) -> list[str]:
+    checks = profile.get("quality_checks") or []
+    said = list(dict.fromkeys(check["description"] for check in checks if check["description"]))
+    expected: dict[str, set] = {}
+    for check in checks:
+        for name, values in check["expected_partitions"].items():
+            expected.setdefault(name, set()).update(values)
+    lines = [f"- 平台登记的质量检查（说明它查什么，不说明查过了）：{'；'.join(map(cell, said))}"] if said else []
+    return lines + [f"- 质量任务登记的分区取值 {_code(name)}：{'、'.join(map(_code, sorted(values)))}（登记，不是实测）"
+                    for name, values in sorted(expected.items())]
 
 
 _UNIT_TITLES = (

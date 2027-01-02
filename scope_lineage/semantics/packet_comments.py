@@ -9,6 +9,10 @@
   ``near``: tables of the run whose names, past their first layer prefix, extend one
   another -- a lead, not the same table.
 
+A column's long description is read for references only (:meth:`References.described`); it
+also writes them ``db.table[col]``, often with the selection that holds its codes
+(``db.table[code_type=STATUS]``).
+
 The comment itself is never changed: check 3 still reads code values off it.
 """
 
@@ -19,6 +23,7 @@ from typing import Callable, Iterable
 
 _MARKER = re.compile(r"【([A-Za-z][A-Za-z0-9]*)(?:[:：]([^】]*))?】")
 _REFERENCE = re.compile(r"\[([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+){1,2})\]")
+_BRACKETED = re.compile(r"(?<![\w.])([A-Za-z_]\w*\.[A-Za-z_]\w*)\[([^\[\]\n]{1,120})\]")
 _LAYER_PREFIX = re.compile(r"^[a-z]+_")
 
 IN_RUN, METADATA_ONLY, UNKNOWN = "in_run", "metadata_only", "unknown"
@@ -61,6 +66,18 @@ class References:
             if entry not in found:
                 found.append(entry)
         return found
+
+    def described(self, text) -> list[dict]:
+        """The references of a long description, either form, in the order written."""
+        text = str(text or "")
+        found = [(match.start(), match.group(0), match.group(1)) for match in _BRACKETED.finditer(text)]
+        found += [(match.start(), match.group(1), match.group(1)) for match in _REFERENCE.finditer(text)]
+        entries: list[dict] = []
+        for _, ref, table in sorted(found):
+            entry = {"ref": ref, **self._resolve(table)}
+            if entry not in entries:
+                entries.append(entry)
+        return entries
 
     def _resolve(self, ref: str) -> dict:
         parts = ref.split(".")

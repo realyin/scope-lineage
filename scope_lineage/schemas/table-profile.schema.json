@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "table-profile/1",
-  "description": "What a platform measured about one table, and how the platform's SQL uses it, as another tool exported it. Facts, and apart from them the exporter's guesses (columns[].candidates: never a fact, each with its source); no owner names. The tool never queries a database; an adapter turns a platform export into this shape. A reader judges whether a measurement covers the whole table (see probe.partitions) at the point of use.",
+  "description": "What a platform measured about one table, and how the platform's SQL uses it, as another tool exported it. Facts, what the platform only declares (columns[].declared, quality_checks, the descriptions: not measured), and apart from both the exporter's guesses (candidates and columns[].candidates: never a fact, each with its source); no owner names. The tool never queries a database; an adapter turns a platform export into this shape. A reader judges whether a measurement covers the whole table (see probe.partitions) at the point of use.",
   "type": "object",
   "required": ["doc_format", "table", "source", "platform", "probe", "grain_tests", "source_coverage", "columns", "usage", "dropped"],
   "additionalProperties": false,
@@ -26,6 +26,7 @@
       "additionalProperties": false,
       "properties": {
         "table_alias": {"type": ["string", "null"]},
+        "description": {"type": "string", "description": "The table's long description as the platform holds it, contact details masked"},
         "lifecycle": {"type": ["integer", "string", "null"]},
         "data_level": {"type": ["string", "null"]},
         "sensitive_level": {"type": ["string", "null"]},
@@ -57,7 +58,8 @@
           "columns": {"type": "array", "items": {"type": "string"}, "minItems": 1},
           "duplicate_groups": {"type": "integer", "minimum": 0},
           "duplicate_rows": {"type": ["integer", "null"], "minimum": 0},
-          "keys_have_null_or_empty": {"type": ["boolean", "null"]}
+          "keys_have_null_or_empty": {"type": ["boolean", "null"]},
+          "source": {"type": "string", "description": "Who proposed this key set: platform_key, platform_unique, platform_key_with_id, downstream_join_key, id_name, id_combination, exporter_inference, or the exporter's own word. The counts are measured whoever proposed it"}
         }
       }
     },
@@ -127,6 +129,18 @@
         "properties": {
           "column": {"type": "string"},
           "type": {"type": ["string", "null"]},
+          "description": {"type": "string", "description": "The column's long description as the platform holds it, contact details masked; often says what codes mean or which table explains them"},
+          "declared": {
+            "type": "object",
+            "description": "Marks a person set on the platform: declarations, never measurements. Compare with grain_tests and null_rows. What is_null means (may be NULL, or was seen NULL) the exporter does not say.",
+            "additionalProperties": false,
+            "properties": {
+              "is_primary_key": {"type": "boolean"},
+              "is_unique": {"type": "boolean"},
+              "is_null": {"type": "boolean"},
+              "is_enum": {"type": "boolean"}
+            }
+          },
           "null_rows": {"type": ["integer", "null"], "minimum": 0},
           "empty_rows": {"type": ["integer", "null"], "minimum": 0},
           "distinct": {"type": ["integer", "null"], "minimum": 0},
@@ -180,7 +194,35 @@
                   "confidence": {"type": ["string", "null"]},
                   "evidence": {"type": ["string", "null"]}
                 }
-              }
+              },
+              "category": {
+                "type": "object",
+                "description": "What kind of column it seems to be",
+                "required": ["value", "source", "confidence", "evidence"],
+                "additionalProperties": false,
+                "properties": {
+                  "value": {"enum": ["identifier", "foreign_key", "measure", "time", "description", "other"]},
+                  "source": {"type": "string"},
+                  "model": {"type": ["string", "null"]},
+                  "confidence": {"type": ["string", "null"]},
+                  "evidence": {"type": ["string", "null"]}
+                }
+              },
+              "additivity": {
+                "type": "object",
+                "description": "Whether the column's values seem to add up. within_partition: inside one date partition, not across them",
+                "required": ["value", "source", "confidence", "evidence"],
+                "additionalProperties": false,
+                "properties": {
+                  "value": {"enum": ["additive", "within_partition", "not_additive"]},
+                  "source": {"type": "string"},
+                  "model": {"type": ["string", "null"]},
+                  "confidence": {"type": ["string", "null"]},
+                  "evidence": {"type": ["string", "null"]}
+                }
+              },
+              "business_date": {"$ref": "#/definitions/marked_by", "description": "The column seems to date what the row is about"},
+              "sensitive": {"$ref": "#/definitions/marked_by", "description": "The column seems to hold personal or sensitive data; none of its values is in this profile beyond what the platform already listed"}
             }
           },
           "dates": {
@@ -231,6 +273,87 @@
               "filter": {"type": "object", "description": "The selection of the table that holds the codes, as column and value. Two selections of one table are two code systems.", "additionalProperties": {"type": "string"}},
               "other_meanings": {"type": "object", "description": "The selection's codes this column was not seen to hold.", "additionalProperties": {"type": "string"}}
             }
+          }
+        }
+      }
+    },
+    "quality_checks": {
+      "type": "array",
+      "description": "The platform's quality tasks on the table, as they describe themselves. Declarations: nothing here says a check passed.",
+      "items": {
+        "type": "object",
+        "required": ["description", "expected_partitions"],
+        "additionalProperties": false,
+        "properties": {
+          "description": {"type": ["string", "null"]},
+          "expected_partitions": {"type": "object", "description": "Partition column -> the values the task expects to find; the date partition is left out", "additionalProperties": {"type": "array", "items": {"type": "string"}}}
+        }
+      }
+    },
+    "source_conflict": {
+      "type": "object",
+      "description": "The source values the quality checks expect against those the probe read. It speaks of the partition read.",
+      "required": ["column", "expected", "measured", "missing", "unexpected"],
+      "additionalProperties": false,
+      "properties": {
+        "column": {"type": ["string", "null"]},
+        "expected": {"$ref": "#/definitions/words"},
+        "measured": {"$ref": "#/definitions/words"},
+        "missing": {"$ref": "#/definitions/words"},
+        "unexpected": {"$ref": "#/definitions/words"}
+      }
+    },
+    "snapshot_leads": {
+      "type": "array",
+      "description": "How many of the rows read hold a date-like column's latest value. Nearly all: the column may say when the rows were copied, not when something happened. A count, and only a lead.",
+      "items": {
+        "type": "object",
+        "required": ["column", "latest", "rows_at_latest", "rows"],
+        "additionalProperties": false,
+        "properties": {
+          "column": {"type": "string"},
+          "latest": {"type": ["string", "null"]},
+          "rows_at_latest": {"type": "integer", "minimum": 0},
+          "rows": {"type": ["integer", "null"], "minimum": 0},
+          "distinct": {"type": ["integer", "null"], "minimum": 0}
+        }
+      }
+    },
+    "risks": {"$ref": "#/definitions/words", "description": "What the exporter's rules found risky in the producing SQL. Leads."},
+    "candidates": {
+      "type": "object",
+      "description": "The exporter's guesses about the whole table. Not facts.",
+      "additionalProperties": false,
+      "properties": {
+        "grain": {
+          "type": "object",
+          "description": "The key set the exporter picked among those its tests found unique: the count is a fact (grain_tests), the choice is not",
+          "required": ["columns", "source"],
+          "additionalProperties": false,
+          "properties": {"columns": {"type": "array", "items": {"type": "string"}, "minItems": 1}, "source": {"type": "string"}}
+        },
+        "pitfalls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["text", "source"],
+            "additionalProperties": false,
+            "properties": {
+              "text": {"type": "string"},
+              "severity": {"type": ["string", "null"]},
+              "about": {"$ref": "#/definitions/words", "description": "The measurements the exporter says it rests on"},
+              "source": {"type": "string"},
+              "model": {"type": ["string", "null"]}
+            }
+          }
+        },
+        "join_advice": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["text", "source"],
+            "additionalProperties": false,
+            "properties": {"text": {"type": "string"}, "source": {"type": "string"}, "model": {"type": ["string", "null"]}}
           }
         }
       }
@@ -286,6 +409,16 @@
     }
   },
   "definitions": {
+    "words": {"type": "array", "items": {"type": "string"}},
+    "marked_by": {
+      "type": "object",
+      "required": ["sources"],
+      "additionalProperties": false,
+      "properties": {
+        "sources": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "exporter_inference (a model), exporter_rule"},
+        "model": {"type": ["string", "null"]}
+      }
+    },
     "pairs": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2}, "description": "[this table's column, the target's column], sorted"}
   }
 }
