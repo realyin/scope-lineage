@@ -8,7 +8,9 @@ Three optional facts of the catalog, each shown with whether somebody confirmed 
   because its sentence speaks from that side.
 - ``repeats_over`` belongs to one table's column: rows that differ only in those columns store
   the same number. None at all means nobody looked, and nothing is said; an empty list means
-  somebody looked and no number repeats.
+  somebody looked and no number repeats. A drafted empty list is only as good as the grain it
+  was read against: where nothing proves what makes a row (``nothing_repeats_doubted``) it is
+  not passed on as checked.
 """
 
 from __future__ import annotations
@@ -19,12 +21,14 @@ from typing import Optional
 from .catalog_view import CatalogView
 
 __all__ = [
-    "answering_fields", "answering_lines", "measure_repeats", "measure_repeat_lines", "table_repeats",
-    "table_repeat_lines",
+    "answering_fields", "answering_lines", "measure_repeats", "measure_repeat_lines",
+    "nothing_repeats_doubted", "table_repeats", "table_repeat_lines",
 ]
 
 DRAFTED = "（目录草拟，未经确认）"
 CHECKED = "已核对：不同的行存的不是同一笔数"
+DOUBTED = ("材料写着不同的行存的不是同一笔数，但这张表的一行由哪几列确定没有证明：同一笔数有没有多行，"
+           "相加前自己核对")
 # How many a brief pack shows; the rest are counted.
 _BRIEF_NAMES, _BRIEF_CONTRASTS, _BRIEF_COLUMNS = 5, 3, 10
 
@@ -33,11 +37,22 @@ def _unconfirmed(obj: Mapping) -> bool:
     return obj.get("status") != "confirmed"
 
 
+def nothing_repeats_doubted(view: CatalogView, rep: Mapping, binding: Mapping) -> bool:
+    """Whether a drafted "no number repeats" stands on a grain nothing proves. What was measured
+    in the data decides; without a measurement, whether the SQL proves the grain."""
+    if binding.get("repeats_over") != [] or not _unconfirmed(binding):
+        return False
+    measured = (view.rep_evidence(rep["table"]).get("key_uniqueness") or {}).get("status")
+    if measured in ("unique", "duplicates", "keys_null"):
+        return measured != "unique"
+    return (rep.get("grain") or {}).get("source") != "proven"
+
+
 def _mark(unconfirmed: bool) -> str:
     return DRAFTED if unconfirmed else ""
 
 
-def answering_fields(view: CatalogView, binding: Mapping, brief: bool = False) -> dict:
+def answering_fields(view: CatalogView, rep: Mapping, binding: Mapping, brief: bool = False) -> dict:
     """The three fields of one column, with ``unconfirmed`` naming those nobody confirmed;
     empty when the catalog says none of them."""
     found: dict = {}
@@ -59,6 +74,8 @@ def answering_fields(view: CatalogView, binding: Mapping, brief: bool = False) -
     if "repeats_over" in binding:
         found["repeats_over"] = list(binding["repeats_over"])
         drafted += ["repeats_over"] if _unconfirmed(binding) else []
+        if nothing_repeats_doubted(view, rep, binding):
+            found["row_unproven"] = True
     return {**found, "unconfirmed": drafted} if drafted else found
 
 
@@ -86,17 +103,18 @@ def answering_lines(catalog: Mapping) -> list[str]:
     if catalog.get("contrasts_more"):
         lines.append(f"  - 另有 {catalog['contrasts_more']} 条区别没有列出（去掉 --brief 看）")
     if "repeats_over" in catalog:
-        lines.append(f"  - {_repeat_text(catalog['repeats_over'])}{_mark('repeats_over' in drafted)}")
+        lines.append(f"  - {_repeat_text(catalog['repeats_over'], catalog.get('row_unproven'))}"
+                     f"{_mark('repeats_over' in drafted)}")
     return lines
 
 
-def _repeat_text(columns: list) -> str:
+def _repeat_text(columns: list, doubted: Optional[bool] = False) -> str:
     if not columns:
-        return CHECKED
+        return DOUBTED if doubted else CHECKED
     return (f"只在 {'、'.join(columns)} 上不同的几行存的是同一笔数，直接相加会重复：先按粒度里其余的列每组取一行再加")
 
 
-def table_repeats(rep: Mapping) -> list[dict]:
+def table_repeats(view: CatalogView, rep: Mapping) -> list[dict]:
     """A table's measures by the columns they repeat over, each group once."""
     groups: dict[tuple, dict] = {}
     for binding in rep["bindings"]:
@@ -105,6 +123,8 @@ def table_repeats(rep: Mapping) -> list[dict]:
         over = list(binding["repeats_over"])
         group = groups.setdefault(tuple(c.casefold() for c in over), {"repeats_over": over, "columns": []})
         group["columns"].append(binding["column"])
+        if nothing_repeats_doubted(view, rep, binding):
+            group["row_unproven"] = True
         if _unconfirmed(binding):
             group.setdefault("unconfirmed", []).append(binding["column"])
     return list(groups.values())
@@ -120,7 +140,8 @@ def table_repeat_lines(groups: list, brief: bool = False) -> list[str]:
             if not columns:
                 continue
             more = f" 等 {len(columns)} 列" if len(columns) > len(shown) else ""
-            lines.append(f"- 度量 {'、'.join(shown)}{more} {_repeat_text(group['repeats_over'])}{_mark(unconfirmed)}")
+            doubted = unconfirmed and group.get("row_unproven")
+            lines.append(f"- 度量 {'、'.join(shown)}{more} {_repeat_text(group['repeats_over'], doubted)}{_mark(unconfirmed)}")
     return lines
 
 

@@ -484,7 +484,9 @@ loan and term that carries the whole principal on every term has `repeats_over: 
 per group of the other grain columns, then add.
 
 - absent: nobody looked, so it is not known;
-- an empty list `[]`: somebody looked, and no two rows store one number;
+- an empty list `[]`: somebody looked, and no two rows store one number. One nobody confirmed counts only where the
+  table's grain can be relied on: measured unique, or, with no measurement, proven by the SQL (`grain.source: proven`).
+  Elsewhere the pack says that nothing proves what makes a row, and `check-sql` reads it as absent;
 - written only on a column bound to a measure attribute (`attribute` / `foreign_attribute`); each column must be bound in
   the same table and be in its grain. Where the grain is not all written as columns only the first can be checked, and
   `validate` warns `repeats_over_grain_unknown`.
@@ -1646,7 +1648,8 @@ questions rather than in a section of its own; under `--focus` an answered quest
   the sentence speaks from that side;
 - a column's `repeats_over`, a table's `repeats` (its measure columns grouped by the columns they repeat over; kept under
   `--brief`) and a metric's `measure.repeats` (the tables on which its measure repeats). The text says
-  「只在 … 上不同的几行存的是同一笔数，直接相加会重复」, and 「已核对：不同的行存的不是同一笔数」 for an empty list. Where the
+  「只在 … 上不同的几行存的是同一笔数，直接相加会重复」, and 「已核对：不同的行存的不是同一笔数」 for an empty list;
+  an unconfirmed one on a grain that cannot be relied on carries `row_unproven` and says to check before adding. Where the
   catalog says nothing the pack says nothing, which is not "does not repeat".
 
 Under `--brief` at most 5 other names and 3 contrasts are shown and the rest counted (`synonyms_more`, `contrasts_more`).

@@ -970,7 +970,7 @@ def _table(
         ],
         **({"partition": _partition(rep, document)} if partition_reading(rep) else {}),
         **({"inner_snapshot": found} if (found := inner_snapshot(rep)) else {}),
-        **({"repeats": repeats} if (repeats := table_repeats(rep)) else {}),
+        **({"repeats": repeats} if (repeats := table_repeats(view, rep)) else {}),
         "joins": _joins(view, rep, brief=brief),
         **report_entry(view, rep["table"]),
     }
@@ -1656,7 +1656,7 @@ def _binding(
     for key in _BINDING_KEYS:
         if binding.get(key) not in (None, "", [], False):
             answer[key] = binding[key]
-    answer.update(answering_fields(view, binding, brief))
+    answer.update(answering_fields(view, view.representation(table), binding, brief))
     evidence = view.binding_evidence(table, binding["column"])
     if evidence.get("expression"):
         answer["expression"] = evidence["expression"]

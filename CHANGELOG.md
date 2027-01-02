@@ -18,6 +18,27 @@
 - **New (`catalog build`): a warning when the catalog maps no table.** The build still succeeds.
 - **Changed (ask guide, table-semantics-prompt@28): an unconfirmed unit, or a few negative rows, is no reason not to sum a
   column.** The answer says so beside the sum.
+- **Changed (ask guide): an answer runs even when a definition is missing.** The query takes the best founded reading, kept
+  behind a `/* 待确认：… */` comment, and the answer states the assumption first and lists the other readings. The bare
+  `'待确认'` filler remains only when there is no ground at all, next to a query that runs without the condition.
+- **New (`check-sql`): `unreplaced_parameter`, `measure_repeated`, `measure_repeat_unchecked`.** A scheduler parameter left in a
+  condition, and a SUM over rows that store the same figure. `placeholder_value_compared` is now a warning that lists the
+  values when the column has some whose meaning is known; such a query makes `check-sql` exit with 1.
+- **New (`catalog search`): measures close in meaning side by side (`like_measures`).** When a text asks for a measure, up to
+  8 candidates with their definition, column, what a row is, readers and why each is listed. The order of the hits is
+  unchanged. A profiled table left out of the catalog is named only when the text is about it.
+- **New (catalog): `synonyms` and `contrasts` on an attribute, `repeats_over` on a binding.** Other names, how a measure differs
+  from another, and the columns over which a table repeats one number. All optional; a catalog without them builds byte for
+  byte as before. An older version reads the new ontology but refuses catalog files that use the fields. An unconfirmed
+  `repeats_over: []` is believed only where the table's grain is proven or measured unique.
+- **New (`catalog digest --leads`)**: what the materials say on each of the three, with sources, so an existing catalog can be
+  filled without rewriting table semantics.
+- **New (`catalog context`)**: shows the three fields, marked when unconfirmed, and, for a column nobody read values of, the
+  values the same attribute holds in other tables (`values_elsewhere`), which `check-sql` does not count as this table's.
+- **Fixed (`catalog context`, `check-sql`): a grain made of another object's identifier is known.** Such a table was said to have
+  no recorded grain, so joins and sums that count rows twice went unmentioned.
+- **Changed (ontology skill)**: a repeated measure is recorded in `repeats_over` instead of `notes`; `table-semantics-prompt@29`
+  asks for repeated measures and keeps the material's own wordings. Existing documents need no rewrite.
 
 ## 0.35.0
 - **Upgrading: upgrade first, then run `table_detail_to_profile.py`, `glossary` and `catalog build` again, in that

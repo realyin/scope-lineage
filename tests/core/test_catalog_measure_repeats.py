@@ -170,7 +170,8 @@ def _without(change) -> dict:
     lambda d: _binding(d, "quota_group").update(time_role="event_time"),
     lambda d: _binding(d, "quota_group").update(ref="attr:customer.registered_at"),  # a time
     lambda d: _binding(d, "quota_group").update(ref="attr:loan.principal"),  # an amount: no breakdown
-    lambda d: _binding(d, "credit_limit").update(repeats_over=[]),  # known: repeats over nothing
+    lambda d: (_binding(d, "credit_limit").update(repeats_over=[]),  # known: repeats over nothing
+               _rep(d)["grain"].update(source="proven")),
     lambda d: _attribute(d, "attr:borrower.credit_limit").update(additivity="additive"),
     lambda d: _attribute(d, "attr:borrower.credit_limit").update(additivity="semi_additive"),
     lambda d: d["metrics"].append({"id": "metric:limit", "name": "授信总额", "on": "role:borrower",
@@ -179,6 +180,29 @@ def _without(change) -> dict:
 ])
 def test_the_note_is_left_out_when_the_catalog_settles_it(change) -> None:
     assert _found(_without(change), SUM) == []
+
+
+@pytest.mark.parametrize("source, uniqueness, doubted", [
+    ("inferred", None, True),
+    ("declared", "untested", True),
+    ("proven", "duplicates", True),  # what was measured outweighs what was read off the SQL
+    ("proven", "keys_null", True),
+    ("inferred", "unique", False),
+    ("proven", "untested", False),
+])
+def test_repeats_over_nothing_is_only_as_good_as_the_grain(source, uniqueness, doubted) -> None:
+    document = _document(repeats_over=[], status="drafted")
+    _rep(document)["grain"]["source"] = source
+    if uniqueness:
+        document.setdefault("evidence", {}).setdefault("representations", {}).setdefault(BORROWER, {})[
+            "key_uniqueness"] = {"columns": ["customer_id", "quota_group"], "status": uniqueness}
+    assert _found(document, SUM) == ([UNCHECKED] if doubted else [])
+
+
+def test_repeats_over_nothing_that_somebody_confirmed_is_taken_as_said() -> None:
+    document = _document(repeats_over=[], status="confirmed")
+    _rep(document)["grain"]["source"] = "inferred"
+    assert _found(document, SUM) == []
 
 
 def test_a_drafted_additivity_is_a_guess_and_settles_nothing() -> None:

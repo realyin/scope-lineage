@@ -11,7 +11,8 @@ facts (``scope.query_facts``) and reports, once a column summed or once a table:
   or a GROUP BY the check cannot evaluate is on the column, a window is on the way (it may keep
   one row of each), or a subquery does not hand the column on. The facts do not say whether that
   subquery is a SELECT DISTINCT, so it may have reduced the rows.
-- ``measure_repeat_unchecked``, unknown: no ``repeats_over`` at all, and the SUM runs over a
+- ``measure_repeat_unchecked``, unknown: no ``repeats_over`` at all (or a drafted empty one on a
+  table whose grain nothing proves), and the SUM runs over a
   column of the grain the query does not mention.
 
 Most sums over a table with several grain columns are right, and an agent acts on every line it
@@ -32,6 +33,7 @@ from collections.abc import Iterator, Mapping
 from typing import Optional
 
 from .aggregate_reads import AggregateRead, added_columns, grouped_by, is_column, reads_added
+from .catalog_answering import nothing_repeats_doubted
 from .catalog_joins import grain_columns
 from .catalog_view import IDENTIFYING_BINDINGS, CatalogView
 from .inner_snapshot_rows import _held, _unreadable
@@ -52,7 +54,7 @@ def measure_repeat_findings(view: CatalogView, statement: Mapping) -> list[dict]
     for scope, aggregate, ref, rep, binding in _sums(view, statement):
         reads = reads_added(scopes, scope, aggregate, ref, rep["table"])
         added = f"SUM({ref['alias'] + '.' if ref['alias'] else ''}{ref['column']})"
-        if binding.get("repeats_over") is not None:
+        if binding.get("repeats_over") is not None and not nothing_repeats_doubted(view, rep, binding):
             listed = _spelt(rep, binding["repeats_over"])
             state = {column: _open(scopes, reads, column) for column in listed}
             for verdict, rule in ((_SURE, "measure_repeated"), (_UNSURE, "measure_repeat_unchecked")):

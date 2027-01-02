@@ -271,12 +271,29 @@ def test_the_table_says_which_measures_repeat_even_when_brief(document: dict) ->
         assert "principal_amt 只在 term_no 上不同的几行存的是同一笔数" in render_context_text(pack)
 
 
-def test_checked_columns_are_said_to_be_checked(document: dict) -> None:
+def _nothing_repeats(document: dict, source: str) -> dict:
     found = copy.deepcopy(document)
     _binding(found, LOAN, "principal_amt")["repeats_over"] = []
+    next(r for r in found["representations"] if r["table"] == LOAN)["grain"]["source"] = source
+    return found
+
+
+def test_checked_columns_are_said_to_be_checked(document: dict) -> None:
+    found = _nothing_repeats(document, "proven")
     assert "已核对：不同的行存的不是同一笔数" in _column(found, "principal_amt")[1]
     text = render_context_text(context_pack(found, None, tables=[LOAN]))
     assert "principal_amt 已核对：不同的行存的不是同一笔数" in text
+
+
+def test_checked_is_not_said_where_nobody_knows_what_makes_a_row(document: dict) -> None:
+    found = _nothing_repeats(document, "inferred")
+    catalog, column = _column(found, "principal_amt")
+    table = render_context_text(context_pack(found, None, tables=[LOAN]))
+
+    assert catalog["repeats_over"] == [] and catalog["row_unproven"] is True
+    for text in (column, table):
+        assert "已核对" not in text
+        assert "这张表的一行由哪几列确定没有证明" in text
 
 
 def test_a_brief_pack_shows_the_first_few_and_counts_the_rest(document: dict) -> None:
