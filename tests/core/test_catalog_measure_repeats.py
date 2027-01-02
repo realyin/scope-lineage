@@ -142,6 +142,36 @@ def test_an_unstated_measure_is_one_note_that_says_what_a_row_is(unknown: dict) 
     assert "材料没有确认过" in finding["message"]
 
 
+def test_the_note_gives_the_other_way_to_add_up(unknown: dict) -> None:
+    """Saying "it may repeat" leaves the asker with one number that may be wrong: the note hands
+    over the statement that counts each figure once, to stand beside the plain SUM."""
+    (finding,) = [f for f in check_sql(unknown, query_facts(SUM))["findings"] if f["rule"] == UNCHECKED]
+
+    assert "两段 SQL" in finding["message"]
+    assert "GROUP BY customer_id" in finding["message"] and "MAX(credit_limit)" in finding["message"]
+    assert "MIN 和 MAX 不相等" in finding["message"]  # how the data settles it
+    assert finding["catalog"]["keys"] == ["customer_id"]
+
+
+def test_the_other_way_to_add_up_is_itself_silent(unknown: dict) -> None:
+    other = (f"SELECT SUM(x.hi), SUM(CASE WHEN x.lo <> x.hi THEN 1 ELSE 0 END) FROM (SELECT b.customer_id,"
+             f" MAX(b.credit_limit) AS hi, MIN(b.credit_limit) AS lo FROM {BORROWER} b WHERE {DAY}"
+             " GROUP BY b.customer_id) x")
+    assert _found(unknown, other) == []
+
+
+def test_a_long_grain_is_cut_in_the_message_and_whole_in_the_finding() -> None:
+    document = _document()
+    names = [f"kind_{n}" for n in range(9)]
+    for name in names:
+        _rep(document)["bindings"].append({"column": name, "to": "attribute", "ref": "attr:customer.gender"})
+    _rep(document)["grain"]["extra"] = names
+    (finding,) = [f for f in check_sql(document, query_facts(SUM))["findings"] if f["rule"] == UNCHECKED]
+
+    assert finding["catalog"]["open"] == names
+    assert "kind_5 等 9 列" in finding["message"] and "kind_8" not in finding["message"]
+
+
 @pytest.mark.parametrize("sql", [
     "SELECT SUM(b.credit_limit) FROM {t} b WHERE {day} AND b.quota_group = 'A'",
     # the writer has dealt with the column: nothing to remind of

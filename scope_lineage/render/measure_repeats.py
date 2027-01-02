@@ -13,7 +13,8 @@ facts (``scope.query_facts``) and reports, once a column summed or once a table:
   subquery is a SELECT DISTINCT, so it may have reduced the rows.
 - ``measure_repeat_unchecked``, unknown: no ``repeats_over`` at all (or a drafted empty one on a
   table whose grain nothing proves), and the SUM runs over a
-  column of the grain the query does not mention.
+  column of the grain the query does not mention. The message gives the statement that counts
+  each figure once, to be answered beside the plain SUM; ``keys`` are the columns it groups by.
 
 Most sums over a table with several grain columns are right, and an agent acts on every line it
 reads, so the unknown case is narrow: the grain holds an identifier (the object) and the column
@@ -40,7 +41,7 @@ from .inner_snapshot_rows import _held, _unreadable
 
 __all__ = ["measure_repeat_findings"]
 
-_SHOWN = 6  # grain columns named in a message; the finding itself lists them all
+_SHOWN = 6  # columns named in a message; the finding itself lists them all
 _SURE, _UNSURE = "sure", "unsure"
 _ATTRIBUTE_BINDINGS = ("attribute", "foreign_attribute")
 _ADDS_UP = ("additive", "semi_additive")  # semi: over everything but time, which is never asked
@@ -219,14 +220,23 @@ def _known(rule: str, rep: Mapping, binding: Mapping, columns: list, listed: lis
 
 
 def _unknown(rep: Mapping, binding: Mapping, columns: list, added: str) -> dict:
-    columns_of_row = grain_columns(rep) or []
-    grain = "、".join(columns_of_row[:_SHOWN]) + (f" 等 {len(columns_of_row)} 列" if len(columns_of_row) > _SHOWN else "")
-    names = "、".join(columns)
+    """Nobody knows which way is right, so the note hands over the other one: an answer that only
+    says "it may repeat" leaves the asker with one number that may be wrong."""
+    grain = grain_columns(rep) or []
+    opened = {column.casefold() for column in columns}
+    keys = [column for column in grain if column.casefold() not in opened]
+    column = binding["column"]
     message = (
-        f"{rep['table']} 的一行是 {grain}，{added} 会把不同 {names} 的行加在一起。这几行是各记一部分，"
-        "还是重复存着同一笔数，材料没有确认过：答案里说明表的一行是什么和这一处假设。"
+        f"{rep['table']} 的一行是 {_listed(grain)}，{added} 会把不同 {_listed(columns)} 的行加在一起。这几行是各记一部分，"
+        "还是重复存着同一笔数，材料没有确认过。答案里给两段 SQL：一段直接相加；一段每组只算一次，子查询里 "
+        f"GROUP BY {_listed(keys)}（外层的分组列也写进去）取 MAX({column})，外层再加总。写明先用哪一段、为什么，两个数差在哪。"
+        f"第二段顺带数出组内 {column} 的 MIN 和 MAX 不相等的组：有这样的组，就不是单纯的重复。"
     )
-    return _finding("measure_repeat_unchecked", rep, binding, message, {"open": columns})
+    return _finding("measure_repeat_unchecked", rep, binding, message, {"open": columns, "keys": keys})
+
+
+def _listed(columns: list) -> str:
+    return "、".join(columns[:_SHOWN]) + (f" 等 {len(columns)} 列" if len(columns) > _SHOWN else "")
 
 
 def _finding(rule: str, rep: Mapping, binding: Mapping, message: str, catalog: dict) -> dict:

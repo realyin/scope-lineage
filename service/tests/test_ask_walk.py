@@ -210,6 +210,7 @@ def test_the_walk_says_what_to_do_with_the_new_findings() -> None:
     for rule in ("unreplaced_parameter", "placeholder_value_compared", "measure_repeated", "measure_repeat_unchecked"):
         assert f"`{rule}`" in step5
     assert "提问者贴来的调度 SQL" in step5
+    assert "给两段 SQL（直接相加、每组只算一次），只写「可能偏大」不算处理" in step5
 
 
 def test_the_walk_grows_no_longer() -> None:
