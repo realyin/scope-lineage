@@ -18,18 +18,23 @@ the documents count: one a browsing page still holds in its record file is not r
 
 What a drafter needs to write constraints and derivations rides along from the document
 itself: each table's ``rules`` (``{id, kind, text}``), and each listed column's
-``derivation``, ``null_meaning`` and ``watch`` when the document has them. A constraint
+``derivation`` (or ``branches``, ``{branch, text}`` per write branch), ``null_meaning`` and
+``watch`` when the document has them. A constraint
 names the rule it carries as ``<db.table>#<rule id>``. Given the physical column types of
 the corpus's table cards (``--tables``), a column also says its ``type``.
 
 The documents are read as plain JSON (legal ``table-semantics/1`` documents, checked by
 the caller); this package imports nothing from the table-semantics package.
+
+``dimension_references`` lists the dimension tables that columns of two tables or more name in
+their texts (:mod:`.dimension_references`); a digest with none has no such key.
 """
 
 from __future__ import annotations
 
 from typing import Optional
 
+from .dimension_references import dimension_references, reference_lines
 from .model import Catalog
 
 DIGEST_FORMAT = "catalog-digest/1"
@@ -59,6 +64,7 @@ def digest_tables(
     catalog: Optional[Catalog] = None,
     lookups: Optional[dict] = None,
     column_types: Optional[dict] = None,
+    column_texts: Optional[dict] = None,
 ) -> dict:
     """The digest of ``documents`` in table order; with ``catalog``, what it does not cover.
 
@@ -71,6 +77,10 @@ def digest_tables(
 
     ``column_types`` is ``{db.table: {column: physical type}}`` (both keys lower case), as
     ``column_types_of`` reads it from table cards: each listed column it names gains ``type``.
+
+    ``column_texts`` is ``{db.table: {column: [text, ...]}}`` (both keys lower case): what the
+    metadata says of a column beside the document's ``meaning``; read only for the dimension
+    tables it names.
     """
     facts = (lookups or {}).get("tables") or {}
     types = column_types or {}
@@ -86,9 +96,21 @@ def digest_tables(
         key=lambda pair: pair[0]["table"],
     )
     digest: dict = {"doc_format": DIGEST_FORMAT, "tables": [entry for entry, _ in pairs]}
+    named = dimension_references(_column_words(documents, column_texts or {}))
+    if named:
+        digest["dimension_references"] = named
     if catalog is not None:
         digest["catalog"] = _catalog_gaps(catalog, pairs)
     return digest
+
+
+def _column_words(documents: list[dict], texts: dict):
+    for document in documents:
+        table = bare_table(document["table"])
+        said = texts.get(table) or {}
+        for column in document["columns"]:
+            name = column["column"].lower()
+            yield table, name, column["category"], [column["meaning"], *said.get(name, ())]
 
 
 def column_types_of(tables: dict) -> dict:
@@ -237,6 +259,8 @@ def _column(
     for key in ("derivation", "null_meaning", "watch"):
         if str(column.get(key) or "").strip():
             result[key] = column[key]
+    if column.get("branches"):
+        result["branches"] = [{"branch": b["branch"], "text": b["text"]} for b in column["branches"]]
     if column.get("observed_values"):
         result["observed_values"] = column["observed_values"]
     if facts:
@@ -385,6 +409,8 @@ def render_digest_markdown(digest: dict) -> str:
     ]
     if "catalog" in digest:
         lines += _catalog_section(digest["catalog"])
+    if "dimension_references" in digest:
+        lines += reference_lines(digest["dimension_references"])
     for entry in digest["tables"]:
         lines += _table_section(entry)
     return "\n".join(lines).rstrip() + "\n"

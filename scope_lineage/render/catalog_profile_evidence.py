@@ -150,8 +150,8 @@ def _platform_facts(profile: Mapping) -> dict:
 
 
 def _code_measurements(ontology: Mapping, reps: Mapping, profiles: Mapping, dictionary: Mapping) -> dict:
-    """``{"db.table.column": {"nulls"?, "measured"?, "seen_values"?, "value_meanings"?}}`` for the bound columns a
-    profile measured: NULL / empty rows for any of them, the values of a column with codes, and
+    """``{"db.table.column": {"nulls"?, "unit_guess"?, "measured"?, "seen_values"?, "value_meanings"?}}`` for the
+    bound columns a profile measured: the unit the exporter guessed for a measure that has none, NULL / empty rows for any of them, the values of a column with codes, and
     of a column without any whose attribute is neither a measure nor a time, its values when
     the platform listed them all or most of its rows (:mod:`.catalog_read_values`)."""
     from .profile_digest import _multi
@@ -175,9 +175,14 @@ def _code_measurements(ontology: Mapping, reps: Mapping, profiles: Mapping, dict
             key = f"{table}.{binding['column']}"
             if column.get("null_rows") or column.get("empty_rows"):
                 found.setdefault(key, {})["nulls"] = {
-                    "null_rows": column.get("null_rows") or 0, "empty_rows": column.get("empty_rows") or 0}
+                    "null_rows": column.get("null_rows") or 0, "empty_rows": column.get("empty_rows") or 0,
+                    **({"rows": rows, "covers": covers, **premise, "as_of": profile["probe"].get("data_date")}
+                       if rows is not None else {})}
             sets = list(binding.get("code_sets") or [])
             attribute = attributes.get(binding.get("ref")) or {}
+            guess = (column.get("candidates") or {}).get("unit") or {}
+            if attribute.get("category") == "measure" and not attribute.get("unit") and guess.get("value"):
+                found.setdefault(key, {})["unit_guess"] = guess["value"]
             if not sets and attribute.get("code_set"):
                 sets = [attribute["code_set"]]
             values = column.get("values") or {}

@@ -32,13 +32,16 @@ def _values(name, values, complete=True, nulls=0, empty=0):
             "values": {"complete": complete, "items": [{"value": v, "count": n} for v, n in values]}}
 
 
-def _document(*columns, partitions=("dt",), snapshot=True):
+def _document(*columns, partitions=("dt",), snapshot=True, units=True):
     doc = profile(LOAN, partitions=partitions)
     doc["probe"]["rows"] = 100
     doc["columns"] = list(columns)
     ontology = build_ontology(load_catalog(DEMO))
     if not snapshot:
         next(r for r in ontology["representations"] if r["table"] == LOAN)["time"] = "incremental"
+    if not units:
+        for attribute in (a for c in ontology["concepts"] for a in c.get("attributes") or []):
+            attribute.pop("unit", None)
     return attach_profile_evidence(ontology, {LOAN: doc})
 
 
@@ -66,7 +69,30 @@ def test_unseen_values_are_none_only_where_the_measurement_speaks_of_the_whole_t
 
 def test_nulls_are_filed_for_any_bound_column() -> None:
     document = _document({"column": "principal_amt", "type": "decimal", "null_rows": 4, "empty_rows": 0})
-    assert document["evidence"]["bindings"][f"{LOAN}.principal_amt"]["nulls"] == {"null_rows": 4, "empty_rows": 0}
+    assert document["evidence"]["bindings"][f"{LOAN}.principal_amt"]["nulls"] == {
+        "null_rows": 4, "empty_rows": 0, "rows": 100, "covers": "whole_table", "premise": "snapshot",
+        "as_of": profile(LOAN)["probe"]["data_date"]}
+
+
+def _column_page(*columns, **more) -> str:
+    return render_context_text(context_pack(_document(*columns, **more), {}, columns=[f"{LOAN}.principal_amt"]))
+
+
+def test_a_blank_column_is_said_to_be_blank_with_the_rows_read() -> None:
+    blank = {"column": "principal_amt", "type": "decimal", "null_rows": 60, "empty_rows": 40}
+    page = _column_page(blank)
+    assert "实测全空" in page and "共 100 行，NULL 60 行、空串 40 行" in page and "覆盖全表，按目录声明为快照" in page
+    assert "别的分区没看" in _column_page(blank, snapshot=False)
+    page = _column_page({**blank, "empty_rows": 39})
+    assert "实测全空" not in page and "实测空值：NULL 60 行、空串 39 行，共 100 行" in page
+
+
+def test_a_guessed_unit_is_shown_as_a_candidate_only_where_the_catalog_has_none() -> None:
+    guess = {"value": "元", "source": "exporter_inference", "confidence": "high", "evidence": "本金"}
+    column = {"column": "principal_amt", "type": "decimal", "null_rows": 0, "empty_rows": 0,
+              "candidates": {"unit": guess}}
+    assert "单位候选：元（导出方按列名、注释推测，没有确认）" in _column_page(column, units=False)
+    assert "单位候选" not in _column_page(column)
 
 
 def test_cells_holding_several_codes_are_counted() -> None:

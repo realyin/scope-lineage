@@ -15,6 +15,20 @@
   the wrong one on the other side) and says which columns hold no number; a synonym only the table semantics uses is none.
 - **New (`catalog validate`): `contrast_told_twice` (warning)** when two measures each describe how they differ from the
   other; the message prints both sentences, which may disagree.
+- **Upgrading for the new catalog checks: run `catalog digest` and `catalog build --table-profiles` again.** An older
+  version refuses the new ontology, so upgrade every reader first. An existing catalog may show new findings; correct
+  them or answer each with its skip line. `catalog_check.py` belongs to the ontology skill: update the checkout too.
+- **New (`catalog digest`): the dimension tables that column comments name** (`dimension_references`). When several tables
+  point at one dimension, their columns hold the key of one object, product or channel say, and the draft often had
+  no concept for it. `catalog_check.py` asks for a concept or a reason (`dimension_without_concept`).
+- **New (`catalog_check.py`): `measured_values_unlisted`**: values the platform read that the column's code set lacks. A
+  few are named one by one; a set missing more than twenty only has to say which table lists them.
+- **Fixed (`catalog digest`): a column whose formula differs by write branch lost it.** `digest.json` copied `derivation`
+  but not `branches`, where the document puts such formulas, so a drafter saw no derivation at all.
+- **New (`catalog context`): a column found blank is said to be blank**, with the rows read and whether that was the whole
+  table. A measure with no unit shows the unit the exporter guessed, as an unconfirmed candidate.
+- **Fixed (ontology skill): the drafting prompt said `digest.md` and `digest.json` hold the same.** Derivations, the
+  meaning of NULL and a column's cautions are only in `digest.json`; it now says when to look there.
 - **Fixed (`check-sql`): a SUM over a table the catalog spells with capitals no longer crashes the check.**
 - **Changed (`check-sql`): `unreplaced_parameter` also sees a parameter without quotes (`dt = ${bizdate}`) or inside a
   function (`DATE_SUB('${bizdate}', 1)`)**, in any condition. Such a query now makes `check-sql` exit with 1.
