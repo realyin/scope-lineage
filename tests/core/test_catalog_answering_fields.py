@@ -296,6 +296,44 @@ def test_checked_is_not_said_where_nobody_knows_what_makes_a_row(document: dict)
         assert "这张表的一行由哪几列确定没有证明" in text
 
 
+MEASURED = {"columns": ["loan_no", "term_no"], "status": "duplicates", "duplicate_groups": 7, "covers": "whole_table"}
+
+
+def _with_key(document: dict, over: list, **measured) -> dict:
+    """The built demo with ``over`` on the principal and the platform's count of the grain key."""
+    found = copy.deepcopy(document)
+    _binding(found, LOAN, "principal_amt")["repeats_over"] = over
+    found.setdefault("evidence", {}).setdefault("representations", {}).setdefault(LOAN, {})["key_uniqueness"] = {
+        **MEASURED, **measured}
+    return found
+
+
+@pytest.mark.parametrize("status", ["duplicates", "keys_null"])
+def test_an_empty_list_promises_nothing_where_the_grain_was_measured_to_repeat(document: dict, status: str) -> None:
+    found = _with_key(document, [], status=status)
+    catalog, text = _column(found, "principal_amt")
+    assert catalog["row_unproven"] is True and catalog["duplicate_groups"] == 7
+    for said in (text, render_context_text(context_pack(found, None, tables=[LOAN], brief=True))):
+        assert "没有证明（实测粒度列有 7 组重复）" in said
+        assert "已核对：不同的行存的不是同一笔数" not in said
+
+
+def test_a_list_that_names_columns_is_not_hedged(document: dict) -> None:
+    catalog, text = _column(_with_key(document, ["term_no"]), "principal_amt")
+    assert "row_unproven" not in catalog and "直接相加会重复" in text
+
+
+def test_a_value_nobody_adds_up_is_told_to_be_read_once_not_added(document: dict) -> None:
+    found = copy.deepcopy(document)
+    _attribute(found, PRINCIPAL)["additivity"] = "non_additive"
+    pack = context_pack(found, None, tables=[LOAN], columns=[f"{LOAN}.principal_amt"])
+    assert pack["tables"][0]["repeats"][0]["additivity"] == "non_additive"
+    assert pack["columns"][0]["catalog"]["repeats_additivity"] == "non_additive"
+    text = render_context_text(pack)
+    assert text.count("只在 term_no 上不同的几行存的是同一个值：取其中一行，这个值本来就不能相加") == 2
+    assert "取一行再加" not in text
+
+
 def test_a_brief_pack_shows_the_first_few_and_counts_the_rest(document: dict) -> None:
     found = copy.deepcopy(document)
     principal = _attribute(found, PRINCIPAL)

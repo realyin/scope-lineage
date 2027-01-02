@@ -49,6 +49,16 @@ def test_the_fields_are_drafted_from_the_material_or_left_out() -> None:
     assert "有依据才写" in rule and "drafted" in rule and "不要猜" in rule
 
 
+def test_the_rule_says_when_not_to_write_the_empty_list_and_which_names_collide() -> None:
+    """What a first round of filling got wrong or read differently from drafter to drafter."""
+    prompt = (REFS / "catalog-fragment-prompt.md").read_text(encoding="utf-8")
+    rule = prompt[prompt.index("- **别名、区别、重复："):prompt.index("- **分区内快照列照 digest 抄。**")]
+    step = (REFS / "steps/S10f.md").read_text(encoding="utf-8")
+    part = step[step.index("**补别名、区别和重复**"):step.index("**重放的冲突**")]
+    for text in (rule, part):
+        assert "粒度列不唯一" in text and "常量" in text and "同一概念" in text and "上游的 SQL" in text
+
+
 def test_an_existing_catalog_is_filled_from_the_leads_by_a_recorded_change() -> None:
     step = (REFS / "steps/S10f.md").read_text(encoding="utf-8")
     part = step[step.index("**补别名、区别和重复**"):step.index("**重放的冲突**")]

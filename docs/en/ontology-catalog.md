@@ -487,6 +487,8 @@ per group of the other grain columns, then add.
 - an empty list `[]`: somebody looked, and no two rows store one number. One nobody confirmed counts only where the
   table's grain can be relied on: measured unique, or, with no measurement, proven by the SQL (`grain.source: proven`).
   Elsewhere the pack says that nothing proves what makes a row, and `check-sql` reads it as absent;
+  Where the grain is known not to be unique (the platform counted duplicates, or, uncounted, the table semantics says
+  `unique: no`) it is not written at all: `catalog_check.py` reports `empty_repeats_on_shared_grain`;
 - written only on a column bound to a measure attribute (`attribute` / `foreign_attribute`); each column must be bound in
   the same table and be in its grain. Where the grain is not all written as columns only the first can be checked, and
   `validate` warns `repeats_over_grain_unknown`.
@@ -1655,7 +1657,9 @@ questions rather than in a section of its own; under `--focus` an answered quest
 - a column's `repeats_over`, a table's `repeats` (its measure columns grouped by the columns they repeat over; kept under
   `--brief`) and a metric's `measure.repeats` (the tables on which its measure repeats). The text says
   「只在 … 上不同的几行存的是同一笔数，直接相加会重复」, and 「已核对：不同的行存的不是同一笔数」 for an empty list;
-  an unconfirmed one on a grain that cannot be relied on carries `row_unproven` and says to check before adding. Where the
+  an unconfirmed one on a grain that cannot be relied on carries `row_unproven`
+  (and `duplicate_groups`, told in the text, where the platform counted some) and says to check before adding. A `non_additive` value (days, rates) is told to be read from one row and
+  never added (`repeats_additivity` on a column, `additivity` on a table's groups and a metric). Where the
   catalog says nothing the pack says nothing, which is not "does not repeat".
 
 Under `--brief` at most 5 other names and 3 contrasts are shown and the rest counted (`synonyms_more`, `contrasts_more`).
@@ -2200,13 +2204,16 @@ to read when drafting `synonyms`, `contrasts` and `repeats_over`. `digest.md` an
 attributes and bindings have to be in the catalog already, so it is usually run on the merged one:
 
 - `names`: an attribute whose columns are described in other words than its name, each wording with its source (the column
-  comment with `--tables`, else the opening words of the meaning in the table semantics);
+  comment with `--tables`, else the opening words of the meaning in the table semantics). One that only adds blanks,
+  punctuation, a 的 or a bracketed remark is left out; one that is already another attribute's name or synonym says whose
+  (`names_also`, those of the same concept first);
 - `alike`: measures of one name that no `contrasts` tells apart, with the concept, definition, derivation, unit and columns
-  of each;
+  of each, and what one row of those tables is (`rows`);
 - `repeats`: for a table whose grain has several columns (technical and partition columns aside), the facts on its measure
   columns that bear on repetition: the JOIN and keys the value is brought in through (with `--lineage`), a source table of a
   coarser grain, and the table semantics' own words on repetition or expansion; measures with none are named only
-  (`nothing_said_of`).
+  (`nothing_said_of`), those the semantics names no source column for (often a constant, `no_source_column`) and those never
+  added up (`not_added_up`) apart; `grain_unique` says whether the grain is unique.
 
 Every lead names its source and concludes nothing: a comment may be wrong, two measures of one name may be one, and a
 coarser source may already have been split over the rows. What is filled in is not listed again.
@@ -2260,7 +2267,7 @@ binding's `holds` are written from, so the drafter need not go back to the SQL f
   cannot be named, do the measure attribute's `notes` say
   「在 <库.表> 里同 <键> 的多行带同一个值，按 <键> 每组取一行后再加」. Its `additivity` is not changed
   for this -- the value is still additive at its own grain, what is wrong is summing it over this
-  table's rows. One the SQL shows does not repeat gets `repeats_over: []` on the binding, or
+  table's rows. One the SQL shows does not repeat, on a grain that is not `unique: no`, gets `repeats_over: []` on the binding, or
   `<attribute id> repeats skip: <reason>` in `catalog_changes.md`. `catalog_check.py --digest`
   reports, as `measure_repeats_within_grain`, an `additive` measure attribute with none of these.
 

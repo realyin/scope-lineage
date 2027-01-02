@@ -10,7 +10,8 @@ Three optional facts of the catalog, each shown with whether somebody confirmed 
   the same number. None at all means nobody looked, and nothing is said; an empty list means
   somebody looked and no number repeats. A drafted empty list is only as good as the grain it
   was read against: where nothing proves what makes a row (``nothing_repeats_doubted``) it is
-  not passed on as checked.
+  not passed on as checked. A value that is never added (``non_additive``: days, rates) is told
+  to be read from one row, not to be read once and then added.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ __all__ = [
 
 DRAFTED = "（目录草拟，未经确认）"
 CHECKED = "已核对：不同的行存的不是同一笔数"
-DOUBTED = ("材料写着不同的行存的不是同一笔数，但这张表的一行由哪几列确定没有证明：同一笔数有没有多行，"
+DOUBTED = ("材料写着不同的行存的不是同一笔数，但这张表的一行由哪几列确定没有证明{counted}：同一笔数有没有多行，"
            "相加前自己核对")
 # How many a brief pack shows; the rest are counted.
 _BRIEF_NAMES, _BRIEF_CONTRASTS, _BRIEF_COLUMNS = 5, 3, 10
@@ -46,6 +47,19 @@ def nothing_repeats_doubted(view: CatalogView, rep: Mapping, binding: Mapping) -
     if measured in ("unique", "duplicates", "keys_null"):
         return measured != "unique"
     return (rep.get("grain") or {}).get("source") != "proven"
+
+
+def _doubt(view: CatalogView, rep: Mapping, binding: Mapping) -> dict:
+    """``row_unproven`` for a doubted empty list, with the duplicates the platform counted."""
+    if not nothing_repeats_doubted(view, rep, binding):
+        return {}
+    groups = (view.rep_evidence(rep["table"]).get("key_uniqueness") or {}).get("duplicate_groups")
+    return {"row_unproven": True, **({"duplicate_groups": groups} if groups else {})}
+
+
+def _never_added(view: CatalogView, binding: Mapping) -> bool:
+    ref = binding.get("ref")
+    return ref in view.attributes and view.attributes[ref][0].get("additivity") == "non_additive"
 
 
 def _mark(unconfirmed: bool) -> str:
@@ -74,8 +88,9 @@ def answering_fields(view: CatalogView, rep: Mapping, binding: Mapping, brief: b
     if "repeats_over" in binding:
         found["repeats_over"] = list(binding["repeats_over"])
         drafted += ["repeats_over"] if _unconfirmed(binding) else []
-        if nothing_repeats_doubted(view, rep, binding):
-            found["row_unproven"] = True
+        found.update(_doubt(view, rep, binding))
+        if found["repeats_over"] and _never_added(view, binding):
+            found["repeats_additivity"] = "non_additive"
     return {**found, "unconfirmed": drafted} if drafted else found
 
 
@@ -103,14 +118,18 @@ def answering_lines(catalog: Mapping) -> list[str]:
     if catalog.get("contrasts_more"):
         lines.append(f"  - 另有 {catalog['contrasts_more']} 条区别没有列出（去掉 --brief 看）")
     if "repeats_over" in catalog:
-        lines.append(f"  - {_repeat_text(catalog['repeats_over'], catalog.get('row_unproven'))}"
-                     f"{_mark('repeats_over' in drafted)}")
+        said = _repeat_text(catalog["repeats_over"], catalog, catalog.get("repeats_additivity"))
+        lines.append(f"  - {said}{_mark('repeats_over' in drafted)}")
     return lines
 
 
-def _repeat_text(columns: list, doubted: Optional[bool] = False) -> str:
+def _repeat_text(columns: list, doubt: Mapping, additivity: Optional[str] = None) -> str:
     if not columns:
-        return DOUBTED if doubted else CHECKED
+        groups = doubt.get("duplicate_groups")
+        return DOUBTED.format(counted=f"（实测粒度列有 {groups} 组重复）" if groups else "") \
+            if doubt.get("row_unproven") else CHECKED
+    if additivity == "non_additive":
+        return f"只在 {'、'.join(columns)} 上不同的几行存的是同一个值：取其中一行，这个值本来就不能相加"
     return (f"只在 {'、'.join(columns)} 上不同的几行存的是同一笔数，直接相加会重复：先按粒度里其余的列每组取一行再加")
 
 
@@ -121,10 +140,11 @@ def table_repeats(view: CatalogView, rep: Mapping) -> list[dict]:
         if "repeats_over" not in binding:
             continue
         over = list(binding["repeats_over"])
-        group = groups.setdefault(tuple(c.casefold() for c in over), {"repeats_over": over, "columns": []})
+        never = bool(over) and _never_added(view, binding)
+        group = groups.setdefault((never, *(c.casefold() for c in over)), {
+            "repeats_over": over, "columns": [], **({"additivity": "non_additive"} if never else {})})
         group["columns"].append(binding["column"])
-        if nothing_repeats_doubted(view, rep, binding):
-            group["row_unproven"] = True
+        group.update(_doubt(view, rep, binding))
         if _unconfirmed(binding):
             group.setdefault("unconfirmed", []).append(binding["column"])
     return list(groups.values())
@@ -140,8 +160,8 @@ def table_repeat_lines(groups: list, brief: bool = False) -> list[str]:
             if not columns:
                 continue
             more = f" 等 {len(columns)} 列" if len(columns) > len(shown) else ""
-            doubted = unconfirmed and group.get("row_unproven")
-            lines.append(f"- 度量 {'、'.join(shown)}{more} {_repeat_text(group['repeats_over'], doubted)}{_mark(unconfirmed)}")
+            said = _repeat_text(group["repeats_over"], group if unconfirmed else {}, group.get("additivity"))
+            lines.append(f"- 度量 {'、'.join(shown)}{more} {said}{_mark(unconfirmed)}")
     return lines
 
 
@@ -149,11 +169,12 @@ def measure_repeats(view: CatalogView, measure: str) -> list[dict]:
     """The columns of a metric's measure whose number repeats within their table."""
     return [
         {"column": f"{rep['table']}.{binding['column']}", "repeats_over": list(binding["repeats_over"]),
+         **({"additivity": "non_additive"} if _never_added(view, binding) else {}),
          **({"unconfirmed": True} if _unconfirmed(binding) else {})}
         for rep, binding in view.bindings_of(measure) if binding.get("repeats_over")
     ]
 
 
 def measure_repeat_lines(measure: Mapping) -> list[str]:
-    return [f"  - {item['column']} {_repeat_text(item['repeats_over'])}{_mark(bool(item.get('unconfirmed')))}"
+    return [f"  - {item['column']} {_repeat_text(item['repeats_over'], {}, item.get('additivity'))}{_mark(bool(item.get('unconfirmed')))}"
             for item in measure.get("repeats") or []]

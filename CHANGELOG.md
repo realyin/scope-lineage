@@ -45,10 +45,15 @@
 - **New (catalog): `synonyms` and `contrasts` on an attribute, `repeats_over` on a binding.** Other names, how a measure differs
   from another, and the columns over which a table repeats one number. All optional; a catalog without them builds byte for
   byte as before. An older version reads the new ontology but refuses catalog files that use the fields. An unconfirmed
-  `repeats_over: []` is believed only where the table's grain is proven or measured unique.
+  `repeats_over: []` is believed only where the table's grain is proven or measured unique; elsewhere `catalog context`
+  says so, with the duplicates the platform counted.
+- **New (`catalog_check.py`): `empty_repeats_on_shared_grain`** reports an unconfirmed `repeats_over: []` on a table whose
+  grain is known not to be unique.
 - **New (`catalog digest --leads`)**: what the materials say on each of the three, with sources, so an existing catalog can be
-  filled without rewriting table semantics.
-- **New (`catalog context`)**: shows the three fields, marked when unconfirmed, and, for a column nobody read values of, the
+  filled without rewriting table semantics. A wording that says no more than the name is left out, one that is already
+  another attribute's name says whose, and values nobody adds up or with no source column are listed apart.
+- **New (`catalog context`)**: shows the three fields, marked when unconfirmed (a repeated value that is never added, such
+  as days or a rate, is told to be read from one row), and, for a column nobody read values of, the
   values the same attribute holds in other tables (`values_elsewhere`), which `check-sql` does not count as this table's.
 - **Fixed (`catalog context`, `check-sql`): a grain made of another object's identifier is known.** Such a table was said to have
   no recorded grain, so joins and sums that count rows twice went unmentioned.

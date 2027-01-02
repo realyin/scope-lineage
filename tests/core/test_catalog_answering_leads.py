@@ -8,6 +8,8 @@ import copy
 import json
 from pathlib import Path
 
+import pytest
+
 from scope_lineage.catalog import digest_tables, load_catalog
 from scope_lineage.catalog.answering_leads import answering_leads, column_comments_of, render_leads_markdown
 from scope_lineage.cli import main
@@ -65,7 +67,8 @@ def _names(leads: dict, attribute=PRINCIPAL) -> list[dict]:
 def test_another_wording_names_where_it_is_written(tmp_path) -> None:
     root = _catalog(tmp_path)
     assert _names(_leads(root, _terms())) == [
-        {"text": "放款金额", "from": "table semantics", "columns": [f"{LOAN}.principal_amt"]}]
+        {"text": "放款金额", "from": "table semantics", "columns": [f"{LOAN}.principal_amt"],
+         "names_also": [{"id": "attr:disbursement.amount", "same_concept": False}]}]
     assert _names(_leads(root, _terms(), comments={LOAN: {"principal_amt": "贷款本金(元)"}})) == [
         {"text": "贷款本金(元)", "from": "column comment", "columns": [f"{LOAN}.principal_amt"]}]
 
@@ -135,6 +138,67 @@ def test_the_text_says_it_concludes_nothing_and_names_every_source(tmp_path) -> 
     assert f"放款金额 [table semantics: {LOAN}.principal_amt]" in text
     assert f"read from {BASE}.principal_amt, whose table has one row per loan_no [table semantics]" in text
     assert "相加会重复 [table semantics, watch]" in text
+
+
+@pytest.mark.parametrize("meaning", ["本金的", "本金（元）：x", "本金 / 本-金"])
+def test_a_wording_that_says_no_more_than_the_name_is_no_lead(tmp_path, meaning) -> None:
+    assert _names(_leads(_catalog(tmp_path), _terms(meaning=meaning))) == []
+
+
+def test_a_date_time_is_a_time(tmp_path) -> None:
+    root = _catalog(tmp_path, lambda a: a.update(name="放款时间"))
+    assert _names(_leads(root, _terms(meaning="放款日期时间"))) == []
+
+
+def test_a_qualifier_the_name_carries_and_the_wording_drops_is_still_a_lead(tmp_path) -> None:
+    root = _catalog(tmp_path, lambda a: a.update(name="本金（账单表）"))
+    assert [w["text"] for w in _names(_leads(root, _terms(meaning="本金")))] == ["本金"]
+
+
+def test_a_bracket_inside_a_name_does_not_cut_it_and_two_names_are_two_wordings(tmp_path) -> None:
+    texts = [w["text"] for w in _names(_leads(_catalog(tmp_path), _terms(meaning="当期（最近一期）借款金额 / 借出金额：x")))]
+    assert texts == ["当期借款金额", "借出金额"]
+
+
+def test_a_wording_that_names_another_attribute_says_which(tmp_path) -> None:
+    """The demo's disbursement has a 放款金额 of its own; the same concept's comes first."""
+    leads = _leads(_catalog(tmp_path, second="放款金额"), _terms())
+    (wording,) = _names(leads)
+    assert wording["names_also"] == [{"id": PENALTY, "same_concept": True},
+                                     {"id": "attr:disbursement.amount", "same_concept": False}]
+    assert f"already names `{PENALTY}` of the same concept" in render_leads_markdown(leads)
+    (tmp_path / "x").mkdir()
+    assert "names_also" not in _names(_leads(_catalog(tmp_path / "x"), _terms(meaning="借出的钱")))[0]
+
+
+def _loan_rows(leads: dict) -> dict:
+    return item(leads["repeats"], "table", LOAN)
+
+
+def test_a_grain_said_not_to_be_unique_warns_against_the_empty_list(tmp_path) -> None:
+    for answer in ("no", "yes"):
+        (tmp_path / answer).mkdir()
+        document = _terms()
+        document["summary"]["row"]["unique"] = answer
+        leads = _leads(_catalog(tmp_path / answer), document)
+        assert _loan_rows(leads)["grain_unique"] == answer
+        assert ("write no empty list" in render_leads_markdown(leads)) is (answer == "no")
+
+
+def test_columns_without_a_source_and_values_nobody_adds_are_listed_apart(tmp_path) -> None:
+    (tmp_path / "a").mkdir()
+    constant = _loan_rows(_leads(_catalog(tmp_path / "a"), _terms(source_columns=[], derivation="常量 0")))
+    assert constant["no_source_column"] == ["principal_amt"] and "principal_amt" not in constant["nothing_said_of"]
+    (tmp_path / "b").mkdir()
+    rate = _loan_rows(_leads(_catalog(tmp_path / "b", lambda a: a.update(additivity="non_additive")), _terms()))
+    assert rate["not_added_up"] == ["principal_amt"] and "principal_amt" not in rate["nothing_said_of"]
+
+
+def test_look_alikes_say_what_one_row_of_their_tables_is(tmp_path) -> None:
+    leads = _leads(_catalog(tmp_path), _terms())
+    principal = item(leads["alike"][0]["attributes"], PRINCIPAL)
+    assert {"table": LOAN, "one_row_per": ["loan_no", "term_no"]} in principal["rows"]
+    assert f"{LOAN} has one row per loan_no, term_no" in render_leads_markdown(leads)
 
 
 def test_comments_are_read_from_the_table_cards() -> None:
