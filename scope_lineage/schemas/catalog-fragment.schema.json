@@ -132,6 +132,36 @@
           "type": "string",
           "minLength": 1
         },
+        "synonyms": {
+          "description": "Other words people use for this attribute, as a concept's synonyms: what a column comment or a report calls it. Not its own name, and no word that means another attribute",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "contrasts": {
+          "description": "Of a measure: another measure it is taken for, and in one sentence how the two differ",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "with",
+              "how"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "with": {
+                "type": "string",
+                "pattern": "^[a-z][a-z_]*:[a-z0-9_.]+$"
+              },
+              "how": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
         "category": {
           "enum": [
             "descriptive",
@@ -901,6 +931,15 @@
         "derivation": {
           "type": "string",
           "minLength": 1
+        },
+        "repeats_over": {
+          "description": "Of a measure's column: columns of this table's grain. Rows that differ only in them store one and the same number, so adding them up counts it again: take one row a group first. Absent: not known. Empty: checked, no two rows store the same number. additivity says how the quantity adds up, wherever it is stored; this says how one table stores it",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "time_role": {
           "description": "What time this column carries: valid_from / valid_to (the validity window of a zipper row), partition (the load partition), event_time (when the event happened), record_time (when the row was written), business_date (the business day it counts for)",

@@ -391,11 +391,21 @@ def _about(text, item: dict) -> bool:
 
 
 def _stops(owner: str, check: dict) -> list[dict]:
-    """Why one checked SQL cannot run as it is: its placeholders and check errors."""
+    """Why one checked SQL cannot run as it is: a placeholder with no value behind it or on a
+    column the table does not have, a parameter nobody replaced, and check errors."""
     stop = []
     for holder in check.get("placeholders") or []:
-        stop.append({"text": f"{owner}还没定：" + _short(holder.get("text"), 60),
-                     "effect": "占位列表里没有，查询会报错" if _missing_column(check, holder) else "填上之前按示意值取数"})
+        if _missing_column(check, holder):
+            stop.append({"text": f"{owner}还没定：" + _short(holder.get("text"), 60),
+                         "effect": "占位列表里没有，查询会报错"})
+        elif _unfilled(check, holder):
+            stop.append({"text": f"{owner}还没定：" + _short(holder.get("text"), 60),
+                         "effect": "填上取值之前取不到行（写成排除时是没有排除）"})
+    for finding in check.get("findings") or []:
+        if finding.get("rule") == "unreplaced_parameter":
+            values = list(dict.fromkeys(p["value"] for p in finding.get("parameters") or []))
+            stop.append({"text": f"{owner}还有没替换的参数：" + _short("、".join(values), 60),
+                         "effect": "换成具体值之前取不到行"})
     for finding in check.get("findings") or []:
         if finding.get("severity") == "error" and not any(
                 finding.get("column") == h.get("column") for h in check.get("placeholders") or []):
@@ -403,10 +413,19 @@ def _stops(owner: str, check: dict) -> list[dict]:
     return stop
 
 
+def _assumed(owner: str, check: dict) -> list[dict]:
+    """The placeholders followed by a real value: the SQL runs, on an assumption."""
+    return [{"text": f"{owner}按假设写的：" + _short(holder.get("text"), 60),
+             "effect": "不是这样的话，要改这一处，数会变"}
+            for holder in check.get("placeholders") or []
+            if not _missing_column(check, holder) and not _unfilled(check, holder)]
+
+
 def _verdict(view: dict, items: list, check: dict | None, sql: str | None, block: dict,
              asks: list[dict]) -> dict:
     """The closing line: can the SQL run as it is, what is still open, what it does to the
-    number. Fixed order: a placeholder or a check error stops it; an item found only
+    number. Fixed order: a placeholder left without a value, an unreplaced parameter or a
+    check error stops it; a placeholder written with an assumed value, an item found only
     approximately or not at all, a sum over a table whose rows are not proven unique, or a
     question waiting for the asker asks for a confirmation. With several asks each line says
     whose SQL it is about."""
@@ -415,6 +434,7 @@ def _verdict(view: dict, items: list, check: dict | None, sql: str | None, block
     checked += [(f"#{ask['topic']} {ask['topic_name']}：", ask.get("check") or {}) for ask in asks]
     stops = [_stops(owner, result) for owner, result in checked]
     stop = [line for lines in stops for line in lines]
+    confirm += [line for owner, result in checked for line in _assumed(owner, result)]
     held = any(result.get("placeholders") for _, result in checked)
     sql = "\n".join(text for text in [sql, *(ask.get("sql") for ask in asks)] if text)
     if sql:
@@ -471,6 +491,16 @@ def _format(plan, block: dict, items: list, findings: dict, sql: str | None) -> 
 
 def _missing_column(check: dict, holder: dict) -> bool:
     return any(f.get("rule") == "unknown_column" and f.get("column") == holder.get("column")
+               for f in check.get("findings") or [])
+
+
+def _unfilled(check: dict, holder: dict) -> bool:
+    """Whether the placeholder's column is still compared with the filler, no value of it."""
+    column = holder.get("column") or str(holder.get("written") or "").rpartition(".")[2]
+    return any(f.get("rule") == "placeholder_value_compared"
+               and str(f.get("column") or "").lower() == column.lower()
+               and holder.get("table") in (None, f.get("table"))
+               and f.get("statement") == holder.get("statement")
                for f in check.get("findings") or [])
 
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from .index import Index, binding_carries, build_index, derived_relation_id, named_by
+from .index import Index, binding_carries, build_index, derived_relation_id, folded_name, grain_of, named_by
 from .model import Catalog, Finding
 from .reports import report_findings
 
@@ -181,6 +181,8 @@ def _concept(checks: _Checks, file: str, concept: dict) -> None:
     if "states" in concept:
         _states(checks, file, concept)
     for attribute in concept.get("attributes") or []:
+        _synonyms(checks, file, attribute)
+        _contrasts(checks, file, attribute)
         if "code_set" in attribute:
             checks.expect(
                 "attribute_code_set", file, attribute["id"], attribute["code_set"],
@@ -191,6 +193,37 @@ def _concept(checks: _Checks, file: str, concept: dict) -> None:
                     "attribute_free_text", file, attribute["id"],
                     "free_text says its values cannot be listed, and code_set names a list of them",
                 )
+
+
+def _synonyms(checks: _Checks, file: str, attribute: dict) -> None:
+    """Another name is another one: neither the attribute's own nor one already listed."""
+    seen = {folded_name(attribute["name"])}
+    for name in attribute.get("synonyms") or []:
+        if folded_name(name) in seen:
+            checks.fail(
+                "attribute_synonyms", file, attribute["id"],
+                f"{name!r} is the attribute's own name, or is listed twice",
+            )
+        seen.add(folded_name(name))
+
+
+def _contrasts(checks: _Checks, file: str, attribute: dict) -> None:
+    """A measure tells itself apart from other measures, each once."""
+    at, seen = attribute["id"], set()
+    contrasts = attribute.get("contrasts") or []
+    if contrasts and attribute["category"] != "measure":
+        checks.fail("attribute_contrasts", file, at, "contrasts is said of a measure")
+        return
+    for contrast in contrasts:
+        other = contrast["with"]
+        if other == at:
+            checks.fail("attribute_contrasts", file, at, "contrasts names the attribute itself")
+        elif other in seen:
+            checks.fail("attribute_contrasts", file, at, f"{other!r} is listed twice; say it in one sentence")
+        elif not checks.index.is_measure(other):
+            what = "is no measure" if checks.index.is_type(other, "attribute") else _describe(checks.index, other)
+            checks.fail("attribute_contrasts", file, at, f"{other!r} {what}; expected another measure attribute")
+        seen.add(other)
 
 
 def _role(checks: _Checks, file: str, role: dict) -> None:
@@ -327,6 +360,7 @@ def _representation(checks: _Checks, file: str, representation: dict) -> None:
         if count > 1:
             checks.fail("duplicate_column", file, f"{table}.{column}", f"bound {count} times")
     _inner_snapshot(checks, file, representation)
+    _repeats_over(checks, file, representation)
     owners = checks.index.binding_owners(representation["concept"]) if concept_ok else None
     if owners is None:
         return  # no concept to judge the bindings against; reported above
@@ -353,6 +387,29 @@ def _inner_snapshot(checks: _Checks, file: str, representation: dict) -> None:
             "inner_snapshot", file, at,
             "inner_snapshot needs the partition the copies are in: no binding has time_role partition",
         )
+
+
+def _repeats_over(checks: _Checks, file: str, representation: dict) -> None:
+    """Said of a measure's column, and naming columns of this table's grain: a column outside
+    it tells no two rows apart. Where the grain is not spelled out in columns, only that the
+    table has the column is checked; the rest is a warning (``repeats_over_grain_unknown``)."""
+    bound = {b["column"].casefold() for b in representation["bindings"]}
+    grain, whole = grain_of(representation)
+    for binding in representation["bindings"]:
+        if "repeats_over" not in binding:
+            continue
+        at = f"{representation['table']}.{binding['column']}"
+        if binding["to"] not in ("attribute", "foreign_attribute") or not checks.index.is_measure(binding.get("ref")):
+            checks.fail("binding_repeats_over", file, at, "repeats_over is said of a column holding a measure")
+            continue
+        for column in binding["repeats_over"]:
+            if column.casefold() not in bound:
+                checks.fail("binding_repeats_over", file, at, f"{column!r} is not a column of this table")
+            elif whole and column.casefold() not in grain:
+                checks.fail(
+                    "binding_repeats_over", file, at,
+                    f"{column!r} is not in this table's grain ({', '.join(sorted(grain))})",
+                )
 
 
 def _binding(checks: _Checks, file: str, at: str, binding: dict, owners, by_column) -> None:

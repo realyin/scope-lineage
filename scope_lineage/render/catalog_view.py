@@ -318,6 +318,7 @@ class CatalogView:
         self.attributes = {
             a["id"]: (a, c) for c in self.concepts.values() for a in c.get("attributes") or []
         }
+        self._contrasted: Optional[dict[str, list]] = None
         self.identifiers = {i["id"]: i for i in document.get("identifiers") or []}
         self.code_sets = {s["id"]: s for s in document.get("code_sets") or []}
         # db.table (lower case) -> the code sets whose values it holds, by id
@@ -635,6 +636,15 @@ class CatalogView:
 
     def roles_played_by(self, concept_id: str) -> list[dict]:
         return [c for c in self.concepts.values() if c.get("player") == concept_id]
+
+    def contrasted_by(self, attribute_id: str) -> list[tuple[str, dict]]:
+        """``(id, attribute)`` of the measures that say how they differ from this one."""
+        if self._contrasted is None:
+            self._contrasted = {}
+            for other_id, (other, _concept) in self.attributes.items():
+                for contrast in other.get("contrasts") or []:
+                    self._contrasted.setdefault(contrast["with"], []).append((other_id, other))
+        return self._contrasted.get(attribute_id, [])
 
     def bindings_of(self, ref: str) -> list[tuple[dict, dict]]:
         return list(self.bindings_by_ref.get(ref) or [])

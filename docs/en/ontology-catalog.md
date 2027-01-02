@@ -256,7 +256,32 @@ attr:<concept slug>.<slug>` (the concept slug must be the owning concept's), `na
 `definition`, `category` (`descriptive` / `state` / `measure` / `time`), `type`, `unit?`,
 `code_set?`, `free_text?` (`true`: people write it freely; not together with `code_set`), `derivation?` (how it is computed, in words), `additivity?` (`additive` — adds
 up over every dimension / `semi_additive` — over some, not over time, like a balance /
-`non_additive` — never, like a ratio or a rate).
+`non_additive` — never, like a ratio or a rate), `synonyms?`, `contrasts?`.
+
+The last two help a reader pick the right attribute while a business definition is still open. Write only what
+the material supports, and nothing without a basis:
+
+- `synonyms`: the attribute's other names, a list of texts shaped as a concept's `synonyms`. Only names the
+  material really uses for it (a table's column comment, a dictionary, the business's own words); none may equal its
+  own `name` or repeat another (case and width aside). A name for another scope, moment or rule is another quantity.
+- `contrasts`: how it differs from a measure it is taken for, `[{with: attr:…, how: one sentence}]`. Only between
+  measures; `with` is another existing measure attribute, each named once. One side is enough: the context pack shows it
+  on both. `how` says what is counted differently (what is included, as of when, whose money), not "in other tables".
+
+Neither has a status of its own: under an attribute whose `status` is `drafted` they are unconfirmed, and the text a
+reader sees says so.
+
+```yaml
+      - id: attr:loan.principal
+        name: 本金
+        definition: 借出的钱。
+        category: measure
+        type: decimal(18,2)
+        additivity: additive
+        synonyms: [借款金额]
+        contrasts:
+          - {with: attr:loan.overdue_penalty, how: 只算借出的钱，不含逾期后另收的罚息}
+```
 
 An attribute's code sets are its own `code_set`; when it has none, they are the `code_sets`
 of the columns bound to it (as `attribute` or `foreign_attribute`), each counted once, in
@@ -426,7 +451,7 @@ representation per table).
 | `refresh` | no | update frequency |
 | `table_status` | yes | `active` / `deprecated` |
 | `replaced_by` | no | the table that replaces a deprecated one |
-| `bindings` | yes | `[{column, to, ref?, via?, relation?, derivation?, time_role?, code_map?, code_sets?, code_sets_by?, holds?, lang?}]` |
+| `bindings` | yes | `[{column, to, ref?, via?, relation?, derivation?, time_role?, repeats_over?, code_map?, code_sets?, code_sets_by?, holds?, lang?}]` |
 
 The optional `inner_snapshot` (`{column, copies}`) is for a table whose one physical partition itself holds several
 copies: one `dt`, say, carries every record once per `week_date`, so a sum that pins only `dt` adds the copies up.
@@ -452,6 +477,26 @@ task that reads it.
 A binding's optional `time_role` says what time the column carries: `valid_from` /
 `valid_to` (the validity window of a zipper row), `partition`, `event_time`, `record_time`
 (when the row was written) or `business_date` (the business day it counts for).
+
+A binding's optional `repeats_over` says that this table stores one number several times: it lists columns of the table,
+and rows that differ only in those columns store the same number, so adding them counts it again. A table of one row per
+loan and term that carries the whole principal on every term has `repeats_over: [term_no]` on its principal: take one row
+per group of the other grain columns, then add.
+
+- absent: nobody looked, so it is not known;
+- an empty list `[]`: somebody looked, and no two rows store one number. One nobody confirmed counts only where the
+  table's grain can be relied on: measured unique, or, with no measurement, proven by the SQL (`grain.source: proven`).
+  Elsewhere the pack says that nothing proves what makes a row, and `check-sql` reads it as absent;
+  Where the grain is known not to be unique (the platform counted duplicates, or, uncounted, the table semantics says
+  `unique: no`) it is not written at all: `catalog_check.py` reports `empty_repeats_on_shared_grain`;
+- written only on a column bound to a measure attribute (`attribute` / `foreign_attribute`); each column must be bound in
+  the same table and be in its grain. Where the grain is not all written as columns only the first can be checked, and
+  `validate` warns `repeats_over_grain_unknown`.
+
+It does not overlap its neighbours: `additivity` says over which dimensions the quantity itself adds up, wherever it is
+stored; `repeats_over` says how this table stores it, so one `additive` principal repeats in the table of terms and not in
+the table of loans, and its `additivity` changes for neither. A full copy per partition is said by `time` and `time_role`,
+several copies inside one partition by `inner_snapshot`; neither goes into `repeats_over`.
 
 A binding's `to` says what the column is:
 
@@ -726,6 +771,9 @@ directory, no manifest, YAML without PyYAML).
 | `term_refers_to` | `refers_to` does not exist |
 | `representation_concept` | the representation's `concept` is not a concept |
 | `representation_grain` | a grain identifier is not an identifier |
+| `attribute_synonyms` | an attribute's `synonyms` hold its own name, or one name twice |
+| `attribute_contrasts` | `contrasts` on an attribute that is no measure, a `with` that is no existing measure attribute or is the attribute itself, or one named twice |
+| `binding_repeats_over` | `repeats_over` on a column not bound to a measure attribute, or naming a column the table does not bind or that is not in its grain |
 | `inner_snapshot` | the column of `inner_snapshot` is not bound, is the partition itself, or no column of the representation is bound as the partition |
 | `duplicate_table` | a table is represented twice (table names ignore case) |
 | `duplicate_column` | a column is bound twice in one representation |
@@ -784,6 +832,7 @@ Semantic completeness — places where the catalog says less than its own shape 
 | --- | --- |
 | `state_attribute_without_states` | a concept has a `state` attribute with a code set (by the rule under Attribute) and no `states` |
 | `measure_without_unit` | a `measure` attribute has no `unit`, and its `notes` do not carry 「待 owner 确认：单位」 (the sentence a drafter writes when the material gives no unit; such a measure is not warned) |
+| `repeats_over_grain_unknown` | whether the columns `repeats_over` names are in the grain cannot be checked: the table's grain is not all written as columns |
 | `zipper_without_validity` | a `zipper` representation has no binding with `time_role: valid_from`, or none with `valid_to` |
 | `participation_without_event` | a declared `participation` relation has no event at either end |
 | `generalization_cycle` | `generalization` relations run in a circle (named once, from its smallest concept) |
@@ -902,6 +951,9 @@ is a scope-lineage bug, not a fault in the catalog:
 - a binding's `code_sets_by`, `holds` and `lang` follow its `code_sets`, as written;
   `code_sets_by: lookup` and `holds: [code]` are not written out (they are what an absent key
   means), so a catalog without them builds byte-for-byte as before;
+- an attribute's `synonyms` and `contrasts` are written only when there are some; a binding's `repeats_over` whenever it
+  was written, an empty list included ("looked, does not repeat" is not the same as absent). A catalog without them
+  builds byte-for-byte as before;
 - each event participant becomes a `participation` relation `rel:<event slug>.<role_name>`
   from the event to the participant, cardinality `{from: "0..*", to: "1"}` for `one` or
   `"1..*"` for `many`, carrying `derived_from` and the event's status and source. Such an
@@ -1428,7 +1480,8 @@ name, a one-line `summary`, where it lives (`where`) and the fields that matched
 When the text writes out whole one of the entry's registered other names (a term or synonym pointing at it,
 not its own name), the entry gains `named_as` listing them, and the text output adds a line saying the
 catalog registers that word as its name: a column found by that name is not to be judged again by its own
-name. `--table` (`db.table`, repeatable) keeps only entries that live on those tables: attributes,
+name. When the word comes from the attribute's `synonyms` and the attribute is not confirmed yet, `named_as_status`
+says so and the text marks it 「（草拟，未确认）」. `--table` (`db.table`, repeatable) keeps only entries that live on those tables: attributes,
 identifiers and code sets bound to their columns, metrics measured there, the concepts they carry and the
 tables themselves. Use it to look for the other parts of a question on the tables that hold the measure;
 nothing found there only says those tables register nothing close, not that a table lacks the column.
@@ -1441,7 +1494,7 @@ entries both keep are left.
 | --- | --- | --- |
 | `concept` | name, synonyms, terms referring to it, id, definition | its representation tables |
 | `metric` | name, terms, id, definition and filter | the concept it is computed on |
-| `attribute` | name, terms, id, definition, the names of the columns bound to it, the meanings of their known values and the values written in words | its concept and the bound table columns |
+| `attribute` | name, synonyms, terms, id, definition, the names of the columns bound to it, the meanings of their known values and the values written in words | its concept and the bound table columns |
 | `identifier` | name, terms, id, physical spellings, notes | the concept it identifies |
 | `code_set` | name, terms, id, the meaning of each value, and the values written in words | the columns that store them |
 | `table` | table name, table comment, the name of the concept it carries; with `--semantics`, also what the table-semantics document says it is and is good for | the concept it carries |
@@ -1484,6 +1537,36 @@ column name still finds its attribute or identifier first. The JSON shape does n
 A deprecated object (`status: deprecated`, or a table whose `table_status` is `deprecated`; the attributes of a
 deprecated concept go with it) is no candidate. When the text is close to some, the result gains `deprecated`, the
 closest few (3 at most) each with its `replaced_by`, and the text output adds a line saying what to use instead.
+
+When the text asks for a measure, the result gains `like_measures`, the measures close in meaning side by side (after
+the entries in the text output): the column whose name reads most like the question comes first, which does not make it
+the one asked about. What is asked is read off the end of a measure's name: the end says what kind of number it is
+(还款**金额**, 信用**额度**, repayment **amount**), the words before say which. These are close, each with its reason in
+`why`:
+
+- its name is the word asked, or a synonym or term registers it;
+- it ends the same, and the word before the end stands in its name, its definition or the name of its concept;
+- its definition writes the word asked, or the definition of a measure of that name writes this one's name;
+- the catalog's `contrasts` says how it differs from a measure of that name;
+- it lies on the most read table of a concept the text names and a metric uses it (not looked for without reader counts).
+
+An end alone (金额) also takes one word in common with the rest of the text, unless the end is itself a concept's name
+(额度). A text that writes no measure and only asks how much of a concept (多少钱, 合计) gets the measures that add up on
+its most read table. A question of how many things there are lists none, and neither does one with a single measure and
+nothing to compare.
+
+Those of the asked name come first, then the order is by how many characters or words a name adds to the one asked and by
+how many downstream tasks read its table. At most 8 are listed, `total` counts all and `more` the ones left out; when many
+share the name, the others keep some places. Each has `id`, `name`, `definition`, `concept`, its most read column
+(`column`; the others are only counted, `more_columns`), what a row of that table is (`row`: the table-semantics document's words,
+else the grain columns), `time` and the downstream tasks `readers`; where there is material also `contrasts` (how it
+differs from another measure) and `repeats_over` (rows that differ only in these columns store the same amount, so a plain
+sum counts it again), each marked when not confirmed. It helps compare and says nothing of which is right: being used more
+does not prove a definition.
+
+A table the platform profiled and the catalog leaves out is listed in `unmapped` (「没进目录：…」) only when it is related: the
+text spells its name, covers at least half of its comment, or shares with the comment a word that no object of the catalog is
+called by. Sharing a word the catalog uses itself does not count.
 
 Scores only order the list and are not comparable across searches. `search` offers
 candidates; it does not choose for the reader and never changes the catalog: once chosen, take the id to
@@ -1537,7 +1620,8 @@ as before). A rule carries no column reference of its own, so it stays while a s
 and leaves only with the items that cited it. When anything was left out the text says so in one line,
 `聚焦 …：另有 N 条注意 / 规则 / 待确认问题未列出（去掉 --focus 看全部）——注意 n 条、规则 n 条、待确认问题 n 条，都只点名其他字段`,
 and when nothing was, `聚焦 …：注意、规则、待确认问题都已列出，没有略去`: a pack saying N more are not listed
-never supports "the catalog has none". `--brief` and `--focus` leave concepts and `--column` answers as they are.
+never supports "the catalog has none". `--focus` leaves concepts and `--column` answers as they are; `--brief` leaves concepts, and under `--column` only cuts
+other names, contrasts and borrowed values short (below).
 Provenance in the table-semantics document (`sources`, `confidence`) and the processing steps stay out of the
 pack: they say how the table was built, not how to query it; downstream readers and upstream tables are kept,
 because "what does a change here reach" and "are these two tables the same numbers" are asked of a table.
@@ -1563,6 +1647,32 @@ document has -- under the table and under a named column, and the text gives the
 question as `  - 回答：…（who，date）`. A question not answered is as before. The answer stays under the open
 questions rather than in a section of its own; under `--focus` an answered question is kept or left out by
 `about`, and the left-out counts are counted as before.
+
+**Three facts that help while a definition is open.** Each is there only when the catalog has it, and is marked
+「（目录草拟，未经确认）」 (in the JSON, listed in `unconfirmed`) when the entry it stands on is not confirmed:
+
+- a column's `synonyms` (别名) and `contrasts` (how it differs from which measure). A contrast shows on both measures
+  whichever side it is written on; one written on the other side carries `said_by`, and the text says 「（写在对方上）」:
+  the sentence speaks from that side;
+- a column's `repeats_over`, a table's `repeats` (its measure columns grouped by the columns they repeat over; kept under
+  `--brief`) and a metric's `measure.repeats` (the tables on which its measure repeats). The text says
+  「只在 … 上不同的几行存的是同一笔数，直接相加会重复」, and 「已核对：不同的行存的不是同一笔数」 for an empty list;
+  an unconfirmed one on a grain that cannot be relied on carries `row_unproven`
+  (and `duplicate_groups`, told in the text, where the platform counted some) and says to check before adding. A `non_additive` value (days, rates) is told to be read from one row and
+  never added (`repeats_additivity` on a column, `additivity` on a table's groups and a metric). Where the
+  catalog says nothing the pack says nothing, which is not "does not repeat".
+
+Under `--brief` at most 5 other names and 3 contrasts are shown and the rest counted (`synonyms_more`, `contrasts_more`).
+
+**A column nobody read values of shows the same attribute's values elsewhere.** When a column has no measured or observed
+value while another table's column of the same attribute has, the column gains `values_elsewhere`:
+`[{column, complete, when, values, more?, readers?, shares_none?}]`, and the text says which table and column they come from, that this
+column was not read, and that nothing proves they apply here. They are a lead for querying the column itself before
+writing a condition, not this table's values: they never enter `measured` or `seen_values`, and neither `check-sql` nor
+`query value` counts them. Only columns that store the thing alike lend (the same `holds`, `lang` and code sets, no
+conflicting `code_map`); a measure, a time and a free text do not. Complete lists come first, then reads of a whole table,
+then the tables read most; at most two columns of 12 values, under `--brief` one of 8, the rest counted. When the two share
+no value, the second carries `shares_none` and the text says that tables hold different values of the attribute.
 
 **A measure's unit against the material.** With `--semantics`, the unit of a `measure` attribute -- on a
 column's binding, and on a metric over that measure (`--concept` with a concept or a metric) -- is compared with
@@ -1713,11 +1823,15 @@ nothing or says `info`:
 | `join_differs_from_platform` | info | a JOIN the catalog backs, on other columns than the pair more than half of the platform's tasks joining the two tables use (the pair the context pack's skeleton takes, two or three tasks counting only for a pair no coarser); the message gives both counts | the build had no `--table-profiles`; no pair has a majority, or only two or three tasks use it and the catalog does not show it to be no coarser; the JOIN holds that pair, or another used as often |
 | `missing_partition_filter` | warning | a read of a `snapshot` table with a `time_role: partition` column (each partition a full copy), or a zipper's `valid_from` / `valid_to` columns, has no WHERE or JOIN ON predicate on any column of that group anywhere in the statement that reaches this read | any column of the group is used in a predicate that reaches the read (through a CTE too); the table has no such time role; the partition of an `incremental` table (the write batch: a period is read across partitions), of a zipper, or of a table whose `time` is `unknown` |
 | `fan_out_unaggregated` | warning | a SUM or COUNT (not DISTINCT, not windowed) over columns of one directly read table A, while a table B read directly in the same SELECT and joined to A has a recorded grain that the join columns plus B's predicate-pinned columns do not cover; only B decides, A's own grain does not matter | B's grain is covered by the join columns and pinned columns (a zipper's window pins its start) or by the GROUP BY; B is reduced in a subquery first; a SEMI / ANTI join; `COUNT(*)`; B has no recorded grain |
+| `measure_repeated` | warning | the binding of a column a SUM adds up lists columns in `repeats_over` (rows that differ only there store one and the same figure), and one of them is neither held to one value nor grouped by, nor were the rows reduced to one a figure first | held to one value; grouped by it; grouped away in a subquery first; MAX / MIN, COUNT, SUM(DISTINCT) and window aggregates are not judged |
+| `measure_repeat_unchecked` | info | two cases. `repeats_over` is there but it cannot be settled: the column has a condition or grouping that cannot be read, a window is on the way, or a subquery does not hand the column on (whether it is a SELECT DISTINCT cannot be seen). There is no `repeats_over` (nobody knows whether the figure repeats): beside an identifier, the grain has an attribute column that is neither a time nor a measure, and the query never mentions it; says what a row of the table is and gives the form that counts each figure once (`catalog.keys` are the columns it groups by), to be answered beside the plain sum | the finding above on the same column; with no `repeats_over`: an empty `repeats_over` (known not to repeat), a confirmed `additivity` (`additive` / `semi_additive`) or a confirmed metric that sums the measure, a grain of identifiers alone, a column bound as `technical`, any condition or grouping that uses the column, a table registered as a report |
 | `report_view_not_fixed` | warning | a SUM, COUNT or AVG over a column of a table registered as a report that has several layouts (`fix`), and the query pins none | the column is pinned to one value, or grouped by |
 | `report_rows_overlap` | warning | the same aggregates add up rows that are not all in one `additive_rows` group; lists those rows and a condition that works | the rows selected are in one group, or a single row; grouped by the row column; DISTINCT, windows, MAX / MIN |
 | `report_rows_unchecked` | info | one of the two above would be reported, but the column also has a condition or grouping that cannot be read (a function, a subquery, a join to another table) | -- |
 | `code_value_unknown` | warning | a column whose binding or attribute lists code values is compared with `=` or `IN` to a literal not among them; lists the values, and says whether the partitions read hold it | the value is listed (`1` matches `'1'`); the code set's values live in a lookup table; the column stores meanings or keys (`holds`) |
 | `free_text_compared` | warning | a column whose attribute is `free_text` compared with `=` or `IN`: its other spellings are missed | another condition such as `LIKE`; the attribute is not `free_text` |
+| `unreplaced_parameter` | warning | a quoted value compared with a column in a WHERE, JOIN ON or CASE condition still holds a parameter nobody replaced: `${…}`, `$[…]`, `{{ … }}`, `#{…}`, `@@{…}`, `%(…)s`, or the whole value is `$name` or `{name}`; one finding a statement, listing each place. Fill it in to run the query; in a scheduled query handed over for review it is normal | the parameter is outside a condition; an unquoted parameter (`dt = ${bizdate}`) and one inside a function are not seen. The value is not judged as a code value either |
+| `placeholder_value_compared` | warning / info | a column is compared with `=` or `IN` (`NOT IN` too) to the filler `'待确认'`: as written it matches no row, or excludes none. A warning that lists them when the column has values whose meaning is known (code values, a `code_map`, or values read in the data that the dictionary or a platform-registered dimension table explains); an info when it has none | a real value follows the placeholder comment |
 | `value_not_seen` | info | a column whose values the catalog does not list, compared with a value absent from what was read; names the partitions read | no read saw every value; the column has codes (then `code_value_unknown`) |
 | `identifier_codes_unconfirmed` | warning | two columns joined as one identifier, one of them spelt with `codes_unconfirmed` | both sides are one column of one table; no such mark on the spelling |
 | `partition_value_format` | warning | a partition column (`time_role: partition`) compared with a date literal whose shape (`yyyyMMdd` or `yyyy-MM-dd`) differs from the column's shape in the table semantics: the one shape every literal compared with that column there shares, or, with no such literal, the one date pattern the column's own entry writes | no `--semantics`; no shape or several shapes found; the literal is not a date |
@@ -1728,7 +1842,10 @@ nothing or says `info`:
 Where the full column list lives: the built document records a table's columns only as its bindings, and a
 catalog may bind some of a table's columns and not others. The only statement of how many columns a table
 has is the table card count that `build --tables` attaches, so without it `unknown_column` never claims a
-column is absent. `missing_partition_filter` reads `time_role` and the representation's `time` only: a `dt` column
+column is absent. With no `repeats_over` the note is kept narrow: most sums over a table with several grain
+columns are right, and a note on each would teach the reader to skip it. The price is that a figure repeated
+over two identifiers (an order's amount on every item line), or over a column bound as `technical`, goes
+unmentioned; write `repeats_over` on the binding to have it reported. `missing_partition_filter` reads `time_role` and the representation's `time` only: a `dt` column
 bound as `technical` without a time role is not taken for a partition, however it is named. A partition whose form
 the catalog leaves `unknown` gets no finding at all, not even an `info`: an agent acts on every line it reads, and a
 line that cannot say whether a partition predicate is needed pushes it to add one; `context` says in that case to
@@ -1751,16 +1868,16 @@ column and the text around where parsing broke), or it holds no query.
 ### Placeholders for a missing definition
 
 For a business word the catalog does not define (what counts as "reached", which code values mean "not
-contacted", how a category is decided) the agent does not guess: it leaves a placeholder in the query saying
-which definition is missing, and the query still parses. A placeholder is a comment starting with `待确认`
-and a colon (`:` or `：`), written beside a neutral predicate or value:
+contacted", how a category is decided) the agent writes the best founded reading as a condition that runs, and
+leaves a placeholder in the query saying which definition is missing. A placeholder is a comment starting with
+`待确认` and a colon (`:` or `：`), written beside a predicate or value, with real values after it:
 
 ```sql
 SELECT COUNT(*) AS cnt
 FROM demo_dwd.dwd_party_customer_info_df c
 WHERE c.dt = '2024-01-31'
   AND c.gender_cd IN (/* 待确认：性别码除 F、M、U 外还有哪些值 */ 'F', 'M')
-  AND /* 待确认：注销的客户算不算 */ 1 = 1
+  AND c.verify_status = /* 待确认：「有效客户」指已实名的客户吗；这里按已实名（1）算 */ '1'
 ```
 
 `check-sql` lists each one under `placeholders` in its result (`statement`, `text`, `written`, `table`,
@@ -2039,7 +2156,7 @@ The schema is `scope_lineage/schemas/catalog-fragment.schema.json`.
 scope-lineage catalog digest out/semantics [--catalog examples/catalog-demo] \
   [--lineage out/lineage [--schema examples/metadata]] [--tables out/tables/tables.json] \
   [--only demo_dwd.dwd_party_customer_info_df ...] [--packets out/packets] \
-  [--confirmations out/confirmations] --out out/digest
+  [--confirmations out/confirmations] [--leads] --out out/digest
 ```
 
 Reads every legal `table-semantics/1` document in the directory (the toolchain's own
@@ -2081,6 +2198,25 @@ confirmations as checks 3 and 4 of `semantic validate` do: `--confirmations` is 
 `semantic-confirmations/1` file or a directory of them (default: `confirmations/` beside the
 documents directory, when it exists; a line on stderr says when they are read). The output
 and the exit code do not change.
+
+With `--leads` (which needs `--catalog`), `answer-leads.md` and `answer-leads.json` (`catalog-leads/1`) are written too: what
+to read when drafting `synonyms`, `contrasts` and `repeats_over`. `digest.md` and `digest.json` do not change. The
+attributes and bindings have to be in the catalog already, so it is usually run on the merged one:
+
+- `names`: an attribute whose columns are described in other words than its name, each wording with its source (the column
+  comment with `--tables`, else the opening words of the meaning in the table semantics). One that only adds blanks,
+  punctuation, a 的 or a bracketed remark is left out; one that is already another attribute's name or synonym says whose
+  (`names_also`, those of the same concept first);
+- `alike`: measures of one name that no `contrasts` tells apart, with the concept, definition, derivation, unit and columns
+  of each, and what one row of those tables is (`rows`);
+- `repeats`: for a table whose grain has several columns (technical and partition columns aside), the facts on its measure
+  columns that bear on repetition: the JOIN and keys the value is brought in through (with `--lineage`), a source table of a
+  coarser grain, and the table semantics' own words on repetition or expansion; measures with none are named only
+  (`nothing_said_of`), those the semantics names no source column for (often a constant, `no_source_column`) and those never
+  added up (`not_added_up`) apart; `grain_unique` says whether the grain is unique.
+
+Every lead names its source and concludes nothing: a comment may be wrong, two measures of one name may be one, and a
+coarser source may already have been split over the rows. What is filled in is not listed again.
 
 With `--lineage` (one `lineage.json`, or a directory searched for them, as `catalog build
 --lineage` reads it) each listed column also says, from the statements that write its
@@ -2126,12 +2262,14 @@ binding's `holds` are written from, so the drafter need not go back to the SQL f
   (`<task>/<statement>`). Nothing is compared or filtered by `fan_out`: keys that do not cover
   the table's row grain mean rows sharing the key carry the same value, and `catalog_check.py`
   makes that comparison. The md says `joined in through <rule> on <keys> (fan-out: <status>)`.
-  When drafting, a value that does repeat gets, in the `notes` of its measure attribute and of
-  each metric over it, 「在 <库.表> 里同 <键> 的多行带同一个值，按 <键> 每组取一行后再加」; its
-  `additivity` is not changed for this -- the value is still additive at its own grain, what is
-  wrong is summing it over this table's rows. One the SQL shows does not repeat gets
+  When drafting, a value that does repeat gets `repeats_over` on the column's binding (the grain
+  columns not among the keys); only when the grain is not all written as columns, so that they
+  cannot be named, do the measure attribute's `notes` say
+  「在 <库.表> 里同 <键> 的多行带同一个值，按 <键> 每组取一行后再加」. Its `additivity` is not changed
+  for this -- the value is still additive at its own grain, what is wrong is summing it over this
+  table's rows. One the SQL shows does not repeat, on a grain that is not `unique: no`, gets `repeats_over: []` on the binding, or
   `<attribute id> repeats skip: <reason>` in `catalog_changes.md`. `catalog_check.py --digest`
-  reports, as `measure_repeats_within_grain`, an `additive` measure attribute with neither.
+  reports, as `measure_repeats_within_grain`, an `additive` measure attribute with none of these.
 
 What counts: only a value that enters through a JOIN (or passes through a joined
 subquery / CTE) has conditions; a condition is a single equality with a string literal, in

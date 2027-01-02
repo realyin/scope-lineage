@@ -243,7 +243,7 @@ CHOOSE = {
 # say what is left instead of a fourth rewording.
 SEARCH_NOTE_AT = 3
 SEARCH_NOTE = ("\n（{item} 这一项已搜 {n} 次：改用限定表的检索（tables=度量那一项全部候选所在的表；状态、类型的说法加 "
-               "kinds=[\"code_set\"]），或者按近似列加占位、只留占位处理，不再换说法重搜。）\n")
+               "kinds=[\"code_set\"]），或者按第 4 步取最有依据的写并加占位注释，不再换说法重搜。）\n")
 ITEM_ARG = {"type": "string", "description": "The plan item (E1, E2, ...) this call is for"}
 ASKS_ARG = {"type": "array", "items": {"type": "integer", "minimum": 1},
             "description": "Only when the message asks several things and gets several SQLs: which of them "

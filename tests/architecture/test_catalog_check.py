@@ -719,6 +719,18 @@ def test_notes_naming_every_listed_table_clear_it_and_one_of_two_does_not(tmp_pa
     assert _repeats(tmp_path, ontology, digest) == []
 
 
+@pytest.mark.parametrize("over", [["line_no"], []])
+def test_a_binding_that_says_over_which_columns_it_repeats_clears_it(tmp_path, over):
+    """An empty list clears it too: somebody looked. Only that table's column is settled."""
+    ontology, digest = _repeat_catalog(), _repeat_digest()
+    _second_table(ontology, digest, ["rec_id"], "risk")
+    column = next(b for b in _bindings(ontology, "demo_dwd.task_det") if b.get("ref") == "attr:task.amount")
+    column["repeats_over"] = over
+    (line,) = _repeats(tmp_path, ontology, digest)
+    assert "demo_dwd.record_det.amount" in line and "demo_dwd.task_det" not in line
+    assert "repeats_over" in line
+
+
 def test_a_skip_line_clears_it(tmp_path):
     changes = "- `attr:task.amount` repeats skip: 上游每个 task_id 只有一行明细\n"
     assert _repeats(tmp_path, _repeat_catalog(), _repeat_digest(), changes) == []
@@ -1122,3 +1134,56 @@ def test_copies_carried_or_never_said_are_not_reported(tmp_path, said, held):
 def test_a_snapshot_skip_line_clears_copies_left_out(tmp_path):
     changes = "- `demo_dwd.task_det` snapshot skip: owner 说只有一份\n"
     assert _copies_run(tmp_path, {"column": "week_date", "copies": "many"}, None, changes) == []
+
+
+# ---- empty_repeats_on_shared_grain: "does not repeat" said where rows share the grain ----
+
+EMPTY = "empty_repeats_on_shared_grain"
+
+
+def _checked_empty(over=()) -> dict:
+    ontology = _repeat_catalog()
+    column = next(b for b in _bindings(ontology, "demo_dwd.task_det") if b.get("ref") == "attr:task.amount")
+    column["repeats_over"] = list(over)
+    return ontology
+
+
+def _unique(digest: dict, answer: str) -> dict:
+    digest["tables"][0]["grain"]["unique"] = answer
+    return digest
+
+
+def _empties(tmp_path, ontology, digest=None, changes: str = "") -> list[str]:
+    path = tmp_path / "catalog_changes.md"
+    path.write_text(changes, encoding="utf-8")
+    extra = ["--digest", str(_save_digest(tmp_path, digest))] if digest else []
+    return _lines(_check_with(_save(tmp_path, ontology), "--changes", str(path), *extra), EMPTY)
+
+
+def test_an_empty_list_on_a_grain_the_semantics_says_repeats_is_reported(tmp_path):
+    (line,) = _empties(tmp_path, _checked_empty(), _unique(_repeat_digest(), "no"))
+    assert "demo_dwd.task_det" in line and "amount" in line and "去掉" in line
+    for answer in ("yes", "unknown"):
+        assert _empties(tmp_path, _checked_empty(), _unique(_repeat_digest(), answer)) == []
+
+
+def test_a_measured_duplicate_is_enough_and_a_measured_unique_outweighs_the_semantics(tmp_path):
+    ontology = _checked_empty()
+    key = {"columns": ["task_id"], "status": "duplicates", "duplicate_groups": 3}
+    ontology.setdefault("evidence", {}).setdefault("representations", {})["demo_dwd.task_det"] = {"key_uniqueness": key}
+    (line,) = _empties(tmp_path, ontology)
+    assert "3" in line
+    key.update(status="unique", duplicate_groups=0)
+    assert _empties(tmp_path, ontology, _unique(_repeat_digest(), "no")) == []
+
+
+def test_named_columns_or_a_skip_line_are_not_reported(tmp_path):
+    digest = _unique(_repeat_digest(), "no")
+    assert _empties(tmp_path, _checked_empty(["line_no"]), digest) == []
+    assert _empties(tmp_path, _checked_empty(), digest, "- `demo_dwd.task_det` repeats skip: 重复的行各是一笔\n") == []
+
+
+def test_an_empty_list_the_owner_confirmed_is_taken_as_said(tmp_path):
+    ontology = _checked_empty()
+    next(b for b in _bindings(ontology, "demo_dwd.task_det") if b.get("repeats_over") == [])["status"] = "confirmed"
+    assert _empties(tmp_path, ontology, _unique(_repeat_digest(), "no")) == []

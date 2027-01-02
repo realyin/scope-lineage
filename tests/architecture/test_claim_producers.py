@@ -110,6 +110,7 @@ PRODUCERS: dict[str, tuple[str, ...]] = {
 READERS: frozenset[str] = frozenset({
     # a grain the catalog says SQL proves gets no data probe
     "catalog/probes.py:_grain",
+    "render/catalog_answering.py:nothing_repeats_doubted",
     "render/catalog_evidence.py:_grain",
     "render/catalog_evidence.py:grain_conflicts",
     "render/catalog_gaps.py:conflict_text",

@@ -18,7 +18,7 @@ import copy
 from dataclasses import dataclass, field
 
 from .change_targets import _PROSE, KINDS, TargetProblem, Tree, by_itself, canonical, key_of, label, parent_target
-from .index import derived_relation_id
+from .index import derived_relation_id, folded_name
 
 # A code set's values have no ids: which value of one is which of the other is not said by a map of ids.
 CARRIED = tuple(k.name for k in KINDS.values() if k.address == (("id", "id"),) and k.name != "code_set")
@@ -95,9 +95,14 @@ def carry_out(editor, planned: Plan) -> None:
         for old, new in planned.pairs:
             if tree.find(new) is None:
                 _carry(editor, old, new)
+        names = [(copy.deepcopy(tree.find(old).obj), new) for old, new in planned.pairs
+                 if old["kind"] == "attribute" and old["id"] in planned.folded]
         editor.remove(source)
         if planned.op == "merge" and source["kind"] == "concept" and source["id"] in planned.folded:
             _keep_names(editor, gone, to)
+        for attribute, new in names:
+            if attribute.get("synonyms"):  # one that registered no other name is dropped as it always was
+                _keep_names(editor, attribute, new, folded_name)
         for found in tree.all():
             _follow(editor, found, planned.ids)
         _own_columns(editor, set(planned.ids.values()))
@@ -117,12 +122,12 @@ def _carry(editor, old: dict, new: dict) -> None:
     editor.came_from(new, old)
 
 
-def _keep_names(editor, gone: dict, to: dict) -> None:
-    """What people called the merged concept still finds the one that stayed."""
+def _keep_names(editor, gone: dict, to: dict, alike=str) -> None:
+    """What people called the merged object still finds the one that stayed."""
     kept = editor.tree.find(to).obj
     names = list(kept.get("synonyms") or [])
     for name in [gone.get("name"), *(gone.get("synonyms") or [])]:
-        if name and name != kept.get("name") and name not in names:
+        if name and alike(name) not in {alike(held) for held in (kept.get("name") or "", *names)}:
             names.append(name)
     if names != (kept.get("synonyms") or []):
         editor.set(to, "synonyms", names)
@@ -134,6 +139,8 @@ def _follow(editor, found, ids: dict[str, str]) -> None:
     now = rewritten(own, ids)
     if now == own:
         return
+    if now.get("contrasts"):  # the two it told apart are one now, or it said the same difference of both
+        now["contrasts"] = _still_apart(now["contrasts"], str(found.target.get("id")))
     target = {name: value if name == "kind" else ids.get(value, value) for name, value in found.target.items()}
     if key_of(target) != key_of(found.target) and "id" not in target:  # a term is addressed by what it refers to
         if editor.tree.find(target) is None:
@@ -141,8 +148,19 @@ def _follow(editor, found, ids: dict[str, str]) -> None:
         editor.remove(found.target)
         return
     for name in now:
-        if now[name] != own[name]:
+        if name == "contrasts" and not now[name]:
+            editor.drop(found.target, name)
+        elif now[name] != own[name]:
             editor.set(found.target, name, now[name])
+
+
+def _still_apart(contrasts: list[dict], own: str) -> list[dict]:
+    """Of each other measure the first thing said, and nothing of the measure itself."""
+    kept: dict[str, dict] = {}
+    for contrast in contrasts:
+        if contrast["with"] != own:
+            kept.setdefault(contrast["with"], contrast)
+    return list(kept.values())
 
 
 def _own_columns(editor, touched: set[str]) -> None:

@@ -567,27 +567,125 @@ def test_a_column_with_no_code_set_is_not_judged(document: dict) -> None:
 # ------------------------------------- rule 7: placeholder_value_compared
 
 
-def test_the_placeholder_filler_in_not_in_is_noted(document: dict) -> None:
-    """``NOT IN ('待确认')`` excludes nothing: the answer must say so. A note, not a warning:
-    the placeholder itself is a legitimate gap."""
-    result = _check(
-        document, f"SELECT l.loan_no FROM {LOAN} l WHERE l.loan_status NOT IN ('待确认')"
-    )
+@pytest.mark.parametrize("condition", ["NOT IN ('待确认')", "= '待确认'", "IN (/* 待确认：结清 */ '待确认')"])
+def test_the_placeholder_filler_beside_known_codes_is_a_warning_that_lists_them(
+    document: dict, condition: str
+) -> None:
+    """The column has codes with meanings, so a condition that runs could have been written."""
+    result = _check(document, f"SELECT l.loan_no FROM {LOAN} l WHERE l.loan_status {condition}")
     (finding,) = _rule(result, "placeholder_value_compared")
-    assert finding["severity"] == "info"
+    assert finding["severity"] == "warning"
     assert (finding["table"], finding["column"]) == (LOAN, "loan_status")
     assert "排除不掉" in finding["message"] and "取不到" in finding["message"]
+    assert "1=normal、2=overdue、3=settled" in finding["message"]
+    # a value whose meaning nobody confirmed is no ground to choose it
+    assert [v["value"] for v in finding["catalog"]["values"]] == ["1", "2", "3"]
     assert _rule(result, "code_value_unknown") == []  # the filler is not judged as a code
 
 
-def test_the_placeholder_filler_with_equals_is_noted(document: dict) -> None:
+def test_the_placeholder_filler_with_no_known_code_stays_a_note(document: dict) -> None:
     result = _check(document, f"SELECT l.loan_no FROM {LOAN} l WHERE l.loan_no = '待确认'")
-    assert [f["column"] for f in _rule(result, "placeholder_value_compared")] == ["loan_no"]
+    (finding,) = _rule(result, "placeholder_value_compared")
+    assert (finding["column"], finding["severity"]) == ("loan_no", "info")
+    assert "catalog" not in finding
+
+
+def test_codes_with_no_confirmed_meaning_do_not_raise_the_filler_to_a_warning(document: dict) -> None:
+    changed = copy.deepcopy(document)
+    (codes,) = [c for c in changed["code_sets"] if c["id"] == "code:loan_status"]
+    for value in codes["values"]:
+        value["unconfirmed"] = True
+    result = _check(changed, f"SELECT l.loan_no FROM {LOAN} l WHERE l.loan_status = '待确认'")
+    assert [f["severity"] for f in _rule(result, "placeholder_value_compared")] == ["info"]
+
+
+@pytest.mark.parametrize("basis, severity", [
+    ({"basis": "dictionary", "set": "贷款 借据 状态"}, "warning"),
+    ({"basis": "dimension", "table": "demo_dim.dim_state"}, "warning"),
+    ({"basis": "exporter_inference"}, "info"),  # a guess nobody confirmed
+])
+def test_a_read_value_the_owners_dictionary_explains_is_ground_too(
+    document: dict, basis: dict, severity: str
+) -> None:
+    changed = copy.deepcopy(document)
+    changed["evidence"]["bindings"].setdefault(f"{LOAN}.loan_no", {})["value_meanings"] = [
+        {"value": "K1", "meaning": "样例借据", **basis}]
+    result = _check(changed, f"SELECT l.loan_no FROM {LOAN} l WHERE l.loan_no = '待确认'")
+    (finding,) = _rule(result, "placeholder_value_compared")
+    assert finding["severity"] == severity
+    assert ("K1=样例借据" in finding["message"]) is (severity == "warning")
+
+
+def test_a_placeholder_followed_by_a_real_value_runs_and_is_only_the_pending_note(document: dict) -> None:
+    result = _check(
+        document,
+        f"SELECT l.loan_no FROM {LOAN} l WHERE l.dt = '2024-01-01' "
+        "AND l.loan_status IN (/* 待确认：哪些状态算未结清 */ '1', '2')",
+    )
+    assert [(f["rule"], f["severity"]) for f in result["findings"]] == [("pending_definition", "info")]
+    (hole,) = result["placeholders"]
+    assert (hole["table"], hole["column"]) == (LOAN, "loan_status")
 
 
 def test_a_comment_placeholder_with_no_filler_is_not_this_warning(document: dict) -> None:
     result = _check(document, f"SELECT l.loan_no FROM {LOAN} l WHERE /* 待确认：结清 */ 1 = 1")
     assert _rule(result, "placeholder_value_compared") == []
+
+
+# ------------------------------------------- rule: unreplaced_parameter
+
+
+@pytest.mark.parametrize("condition, written", [
+    ("l.dt = '${bizdate}'", "${bizdate}"),
+    ("l.dt = '${hiveconf:bizdate}'", "${hiveconf:bizdate}"),
+    ("l.dt >= '${yyyyMMdd-1}'", "${yyyyMMdd-1}"),
+    ("l.dt BETWEEN '${start}' AND '2024-01-31'", "${start}"),
+    ("l.dt IN ('2024-01-01', '{{ ds }}')", "{{ ds }}"),
+    ("l.dt = '$[yyyymmdd-1]'", "$[yyyymmdd-1]"),
+    ("l.dt = '#{day}'", "#{day}"),
+    ("l.dt = '@@{yyyyMMdd}'", "@@{yyyyMMdd}"),
+    ("l.dt = '%(day)s'", "%(day)s"),
+    ("l.dt = '$bizdate'", "$bizdate"),
+    ("l.dt = '{bizdate}'", "{bizdate}"),
+    ("l.dt <> '${bizdate}'", "${bizdate}"),
+    ("l.loan_no LIKE '${prefix}%'", "${prefix}%"),
+])
+def test_a_parameter_left_in_a_condition_is_a_warning(document: dict, condition: str, written: str) -> None:
+    result = _check(document, f"SELECT l.loan_no FROM {LOAN} l WHERE {condition}")
+    (finding,) = _rule(result, "unreplaced_parameter")
+    assert finding["severity"] == "warning"
+    assert [p["value"] for p in finding["parameters"]] == [written]
+    assert finding["parameters"][0]["table"] == LOAN
+    # a query of one's own needs a value; a scheduled one the asker pasted is fine as it is
+    assert written in finding["message"] and "换成具体值" in finding["message"]
+    assert "调度" in finding["message"] and "不用改" in finding["message"]
+
+
+def test_a_statement_full_of_parameters_is_one_warning(document: dict) -> None:
+    result = _check(
+        document,
+        f"SELECT l.loan_no FROM {LOAN} l JOIN {CUSTOMER} c ON l.customer_id = c.customer_id "
+        "AND c.dt = '${bizdate}' WHERE l.dt = '${bizdate}' AND l.loan_status = '${state}'",
+    )
+    (finding,) = _rule(result, "unreplaced_parameter")
+    assert {(p["table"], p["column"], p["value"]) for p in finding["parameters"]} == {
+        (LOAN, "dt", "${bizdate}"), (CUSTOMER, "dt", "${bizdate}"), (LOAN, "loan_status", "${state}")}
+    assert _rule(result, "code_value_unknown") == []  # a parameter is no code value
+
+
+@pytest.mark.parametrize("condition", [
+    "l.dt = '2024-01-01'",
+    "l.dt = (SELECT MAX(dt) FROM demo_dwd.dwd_lending_loan_df WHERE dt <= '2024-01-01')",
+    "l.loan_no IN ('A$1', '{}', '50%', '{\"a\": 1}', '#12', '$')",
+])
+def test_a_plain_value_is_no_parameter(document: dict, condition: str) -> None:
+    result = _check(document, f"SELECT l.loan_no FROM {LOAN} l WHERE {condition}")
+    assert _rule(result, "unreplaced_parameter") == []
+
+
+def test_a_parameter_outside_a_condition_is_not_judged(document: dict) -> None:
+    result = _check(document, f"SELECT '${{bizdate}}' AS d, l.loan_no FROM {LOAN} l WHERE l.dt = '2024-01-01'")
+    assert _rule(result, "unreplaced_parameter") == []
 
 
 # ----------------------------------------- rule 8: partition_value_format

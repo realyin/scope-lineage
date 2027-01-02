@@ -44,6 +44,7 @@ from .catalog import (
     validate_catalog,
     write_documents,
 )
+from .catalog.answering_leads import answering_leads, column_comments_of, render_leads_markdown
 from .catalog.digest import column_types_of
 from .catalog.merge import KINDS
 from .cli_only import add_directory, add_only, take_back_directory
@@ -54,6 +55,8 @@ DIGEST_JSON = "digest.json"
 DIGEST_MD = "digest.md"
 PROFILE_DIGEST_JSON = "profile-digest.json"
 PROFILE_DIGEST_MD = "profile-digest.md"
+LEADS_JSON = "answer-leads.json"
+LEADS_MD = "answer-leads.md"
 
 
 def add_draft_parsers(actions) -> None:
@@ -113,6 +116,16 @@ def add_draft_parsers(actions) -> None:
         "--dictionary",
         help="With --table-profiles: a code-dictionary/1 file; adds the owner's condition definitions",
     )
+    digest.add_argument(
+        "--leads",
+        action="store_true",
+        help=(
+            f"With --catalog: also write {LEADS_MD} and {LEADS_JSON} -- other wordings of an "
+            "attribute, measures of one name nothing tells apart, and facts on whether a measure "
+            "repeats over a table's rows, for drafting synonyms, contrasts and repeats_over. "
+            "--tables adds the column comments, --lineage the JOINs. The digest is unchanged"
+        ),
+    )
     add_packets_option(digest)
     add_confirmations_option(digest, "confirmations/ beside the directory")
     merge = actions.add_parser(
@@ -167,6 +180,9 @@ def run_digest(args: argparse.Namespace) -> int:
     if args.schema and not args.lineage:
         print("--schema is read only with --lineage", file=sys.stderr)
         return 2
+    if args.leads and not args.catalog:
+        print("--leads needs --catalog: a lead is about an attribute or a binding", file=sys.stderr)
+        return 2
     packets = packets_directory(args)
     if isinstance(packets, int):
         return packets
@@ -176,9 +192,10 @@ def run_digest(args: argparse.Namespace) -> int:
     lookups = _value_lookups(args.lineage, args.schema) if args.lineage else None
     if isinstance(lookups, int):
         return lookups
-    column_types = _column_types(args.tables)
-    if isinstance(column_types, int):
-        return column_types
+    cards = _table_cards(args.tables)
+    if isinstance(cards, int):
+        return cards
+    column_types = column_types_of(cards) if cards is not None else None
     extra = _profile_inputs(args)
     if isinstance(extra, int):
         return extra
@@ -201,6 +218,8 @@ def run_digest(args: argparse.Namespace) -> int:
     if extra is not None:
         ontology = build_ontology(catalog) if catalog is not None else None
         write_profile_digest(out, [entry["table"] for entry in digest["tables"]], ontology, *extra)
+    if args.leads:
+        _write_leads(out, answering_leads(digest, documents, catalog, column_comments_of(cards or {})))
     warn_unfit(documents, packets, confirmations=confirmations)
     if lookups is not None:
         written = lookups["tables"]
@@ -283,15 +302,21 @@ def write_profile_digest(out: Path, tables, ontology, profiles, glossary, dictio
     )
 
 
-def _column_types(path: str | None):
-    """``--tables`` read into ``{db.table: {column: type}}``, None without it, or the exit code."""
+def _write_leads(out: Path, leads: dict) -> None:
+    (out / LEADS_JSON).write_text(json.dumps(leads, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (out / LEADS_MD).write_text(render_leads_markdown(leads), encoding="utf-8")
+    print(
+        f"  leads: {len(leads['names'])} attribute(s) worded otherwise, {len(leads['alike'])} name(s) shared by "
+        f"measures, {len(leads['repeats'])} table(s) whose measures may repeat -> {out / LEADS_MD}"
+    )
+
+
+def _table_cards(path: str | None):
+    """The ``--tables`` document, None without it, or the exit code."""
     from .cli import _load_corpus_document
     from .render.table_cards import DOC_FORMAT as TABLES_DOC_FORMAT
 
-    tables = _load_corpus_document(path, "--tables", TABLES_DOC_FORMAT)
-    if tables is None or isinstance(tables, int):
-        return tables
-    return column_types_of(tables)
+    return _load_corpus_document(path, "--tables", TABLES_DOC_FORMAT)
 
 
 def _value_lookups(lineage: str, schema_path: str | None):

@@ -10,6 +10,9 @@ Normalised means a reader never has to know how the catalog was written:
 - a text ``arises_when`` becomes ``{condition}``; a ``lookup`` filter is sorted by column, its literals text;
 - table names are lower-case (``DEMO_DWD.T`` and ``demo_dwd.t`` are one Hive table, and
   the lineage contract spells every table in lower case, so evidence and queries match);
+- an attribute's ``synonyms`` and ``contrasts`` are written only when there are some; a
+  binding's ``repeats_over`` whenever the author wrote it, because an empty one says "checked,
+  no number repeats" and none at all says nobody looked;
 - lists are sorted by id (terms by term then target, representations and reports by table), so
   moving an object to another file does not change a byte of the output. Lists inside
   an object -- attributes, values, bindings -- keep the author's order, which means
@@ -249,7 +252,12 @@ def _attribute(obj: dict, concept: dict) -> dict:
         "id", "name", "definition", "category", "type", "unit", "code_set", "free_text",
         "derivation", "additivity", "replaced_by",
     )
-    return {**_pick(obj, keys), **_common(obj, concept)}
+    out = _pick(obj, keys)
+    if obj.get("synonyms"):
+        out["synonyms"] = list(obj["synonyms"])
+    if obj.get("contrasts"):
+        out["contrasts"] = [_pick(contrast, ("with", "how")) for contrast in obj["contrasts"]]
+    return {**out, **_common(obj, concept)}
 
 
 def _relation(obj: dict) -> dict:
@@ -334,6 +342,8 @@ def _binding(obj: dict, representation: dict, own_ids: set) -> dict:
     if obj["to"] == "foreign_identifier" and obj["ref"] in own_ids:
         out["self_reference"] = True
     out.update(_pick(obj, ("relation", "derivation")))
+    if "repeats_over" in obj:
+        out["repeats_over"] = list(obj["repeats_over"])
     if "code_map" in obj:
         out["code_map"] = {str(key): value for key, value in obj["code_map"].items()}
     if "code_sets" in obj:
