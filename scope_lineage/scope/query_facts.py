@@ -19,7 +19,7 @@ attributed to any of them (``ambiguous``): without a schema, picking one would b
 Each reference says the clause it sits in (``clause``); one in the condition of a CASE WHEN
 or IF also carries ``condition: True`` -- a filter written inside an aggregate; one inside a
 window carries ``window: True``. A scope that selects ``*`` says so (``star``): what it hands
-on is more than its references.
+on is more than its references. A SELECT DISTINCT carries ``distinct: True``.
 
 Which rows an aggregate adds up is told by ``filters``: the scope's own, one condition tree
 for each WHERE and JOIN ON (``row_filters``), those of the scopes it reads (``inputs``), and
@@ -207,6 +207,7 @@ def _scope(scope: Scope, ids: dict) -> dict:
         "inputs": [ids[id(leaf)] for _node, source in scope.selected_sources.values()
                    if isinstance(source, Scope) for leaf in _leaf_scopes(source) if id(leaf) in ids],
         "star": bool(select.args.get("expressions")) and select.is_star,
+        **({"distinct": True} if select.args.get("distinct") else {}),
         "refs": list(refs.values()),
         "joins": _joins(select, refs),
         "aggregates": _aggregates(select, refs),
