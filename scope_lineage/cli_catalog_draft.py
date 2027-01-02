@@ -207,7 +207,8 @@ def run_digest(args: argparse.Namespace) -> int:
         documents = _only(documents, args.only)
         if isinstance(documents, int):
             return documents
-    digest = digest_tables(documents, catalog, lookups=lookups, column_types=column_types)
+    digest = digest_tables(documents, catalog, lookups=lookups, column_types=column_types,
+                           column_texts=_column_texts(documents, packets, extra))
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / DIGEST_JSON).write_text(
@@ -249,6 +250,22 @@ def run_digest(args: argparse.Namespace) -> int:
                if gaps["code_set_sources"] else "")
         )
     return 1 if skipped else 0
+
+
+def _column_texts(documents: list[dict], packets: Path | None, extra) -> dict:
+    """``{db.table: {column: [text, ...]}}``: each column's comment and long description, from the
+    packets and the platform's profiles."""
+    from .cli_semantic import _read_packet
+
+    found: dict[str, dict[str, list[str]]] = {}
+    for table in (bare_table(document["table"]) for document in documents):
+        said = found.setdefault(table, {})
+        packet = (_read_packet(packets, table) if packets is not None else None) or {}
+        profile = next((p for t, p in (extra[0] if extra else {}).items() if bare_table(t) == table), {})
+        for column in [*((packet.get("target") or {}).get("columns") or []), *(profile.get("columns") or [])]:
+            name = str(column.get("name") or column.get("column") or "").lower()
+            said.setdefault(name, []).extend(column[k] for k in ("comment", "description") if column.get(k))
+    return found
 
 
 def _profile_inputs(args: argparse.Namespace):

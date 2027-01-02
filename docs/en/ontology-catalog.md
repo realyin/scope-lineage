@@ -1102,7 +1102,8 @@ table) and files two more things beside the catalog; without the flag nothing ch
 | `representations["db.table"]` | `platform_readers` | how many downstream tasks of the platform read the table (0 is written; no profile, no key). `catalog search` orders the tables of a hit by it, most read first, with the counts, deprecated and intermediate tables last; `catalog context` says it with the table's catalog facts. A hint for choosing between similar tables, not a proof that one answers the question |
 | `unmapped_tables` | -- | profiled tables the catalog holds neither as a representation nor as a report: `table`, `comment`, `readers`. `catalog search`, `catalog context` and `check-sql` say such a table exists on the platform but is not in the catalog; no SQL should be written from it |
 | `relation_pairs_unassigned` | -- | platform joins between two concepts with several relations that no binding's `relation` tells apart; attributed to none |
-| `bindings["db.table.column"]` | `nulls` | the NULL and empty-string rows the platform measured, for any bound column |
+| `bindings["db.table.column"]` | `nulls` | the NULL and empty-string rows the platform measured, for any bound column, with the `rows` read, `covers` and `as_of`. When they add up to `rows`, `catalog context` says the column is blank |
+| `bindings["db.table.column"]` | `unit_guess` | for a measure the catalog gives no unit: the unit the exporter guessed. A candidate: `catalog context` shows it as one, and it never becomes `unit` |
 | `bindings["db.table.column"]` | `measured` | for a column with codes (its code sets, or a `code_map`): each measured value with `rows`, `share` and whether a code set lists it (`listed`); `unlisted_values`; `complete` (every value was seen) and the same `covers` / `premise` as `key_uniqueness`; `not_seen` -- listed values no row holds, `scope: none` only when complete over the whole table, else `none_in_partition`; `multi_code` when values split on a character that is no letter or digit into pieces that are codes (`unknown_pieces` the rest) |
 | `bindings["db.table.column"]` | `seen_values` | for an attribute's column without codes: each value's `rows`, with `covers` / `as_of` as above; a `free_text` attribute has them too, to be found by, still not for `=`. `complete: true` when the platform listed every value. A list it cut short is kept when its values hold at least 80% of the non-empty rows, with `complete: false`, `coverage` (that share), `distinct` and `distinct_exact`; a cut list of keys, digests or ciphertext, or one the platform masked, is not kept |
 | `bindings["db.table.column"]` | `value_meanings` | for values read that the catalog does not explain: the strongest meaning of each and whose word it is, `basis` -- `dictionary` (the code dictionary, with `--glossary`; `codes` when the column stores its words, `piece_of` is the delimiter when a cell holds several codes) > `dimension` (a table the platform declares) > `dimension_inferred` (one the exporter guessed) > `dimension_same_name` (one read for a column of the same name elsewhere: `from` is that column, `fit` how many of this column's values it holds) > `exporter_inference` (the exporter's guess at the meaning). A same-named column's table is used only when this column has none of its own, at least 90% of its values are in it and two or more of those are longer than one character; a column that does not fit gets nothing. Nobody confirmed the last three; no condition should rest on them alone |
@@ -2168,7 +2169,8 @@ is skipped with a line on stderr) and writes `digest.md` and `digest.json`
 - what a row is, the grain columns (with their source and whether they are unique), the
   time semantics (`snapshot` / `incremental` / `zipper`) and how to read it, the scope;
 - identifier, foreign-identifier, state, time, measure and descriptive columns (each with
-  its meaning, and its codes when it has them; in `digest.json` also its `derivation`,
+  its meaning, and its codes when it has them; in `digest.json` also its `derivation`
+  -- or `branches`, `[{branch, text}]`, when write branches compute it differently --,
   `null_meaning` and `watch` when the document has them, and with `--tables` — a
   `tables.json` from `scope-lineage tables` — its physical `type`); technical columns by
   name only;
@@ -2186,7 +2188,16 @@ With `--catalog` a "catalog coverage" section comes first: tables with no repres
 and columns of represented tables with no binding (table names match ignoring case and a
 catalog prefix); a table a code set's `lookup` names counts as a code-set source
 (`code_set_sources`: table → code set ids), not as a table with no representation; each
-table's section also ends with its standing in the catalog. The
+table's section also ends with its standing in the catalog.
+
+When columns of two tables or more name one dimension table in their texts
+(`dim.dim_x[key]`, `dim.dim_x.key`), a section "Dimension tables the columns name" lists it,
+`dimension_references` in `digest.json` (`[{table, key, spellings, columns, tables}]`): the
+columns hold the key of one object, which is a lead to a concept. Read are the document's
+`meaning`, and the column comments and long descriptions in the packets and in
+`--table-profiles`. Calendars, dictionaries named with a condition (`[type=…]`) and tables
+keyed by a combination of columns are left out; names with the same key that differ by a few
+letters count as one, with every spelling in `spellings`. With none there is no such key. The
 output is deterministic: the same inputs give byte-identical files.
 
 A document that is `packet_stale` (written against another packet), `invalid` (fails a

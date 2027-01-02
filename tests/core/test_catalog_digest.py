@@ -255,6 +255,17 @@ def test_each_table_carries_its_rules(tmp_path: Path) -> None:
     assert "- Rule r2 (dedup): 每个客户号按更新时间倒序编号" in text
 
 
+def test_a_column_written_by_several_branches_keeps_each_formula() -> None:
+    document = copy.deepcopy(read_json(EXAMPLE))
+    column = document["columns"][0]
+    branches = [{"branch": "b1", "text": "取自 a.x"}, {"branch": "b2", "text": "取自 b.y"}]
+    column.update(derivation="", branches=branches)
+    [table] = digest_tables([document])["tables"]
+    listed = [c for key, value in table.items() if key.endswith("_columns") for c in value if isinstance(c, dict)]
+    (found,) = [c for c in listed if c["column"] == column["column"]]
+    assert found["branches"] == branches and "derivation" not in found
+
+
 def test_a_document_without_rules_gives_an_empty_list() -> None:
     document = copy.deepcopy(read_json(EXAMPLE))
     document.pop("rules", None)

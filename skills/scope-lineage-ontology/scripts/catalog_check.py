@@ -150,7 +150,18 @@ these kinds of omission:
   code_sets_alike                    (cleared by ``<code set id> <code set id> alike skip: …``, in
                                      either order) two code sets that share at least four fifths of
                                      the smaller one's worded values (three or more): perhaps one
-                                     set drafted twice.
+                                     set drafted twice;
+  measured_values_unlisted           (an ontology built with ``--table-profiles``; cleared by
+                                     ``<code set id> values skip: …``) values the platform read in
+                                     a set's columns that the set does not list. Up to twenty are
+                                     named, each to be added; more, and the set only has to say
+                                     which table lists them (``lookup``). Blank cells, values that
+                                     are meanings of the set and columns that hold the meaning
+                                     (``holds``) are not counted;
+  dimension_without_concept          (with ``--digest``; cleared by ``<dimension table> concept
+                                     skip: …``) a dimension table the comments of several tables'
+                                     columns name (``dimension_references``), none of whose columns
+                                     is bound to an identifier: the object they name has no concept;
 
 With ``--lineage`` (``$RUN/artifacts``, every ``lineage.json`` under it):
 
@@ -222,6 +233,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import answer_check  # noqa: E402
 import change_ledger  # noqa: E402
 import report_check  # noqa: E402
 import source_check  # noqa: E402
@@ -281,6 +293,7 @@ def check(
     findings += report_check.findings(ontology, digest, changes)
     findings += _empty_repeat_findings(ontology, digest, changes)
     findings += value_check.findings(ontology, changes)
+    findings += answer_check.findings(ontology, digest, changes)
     if digest is not None:
         findings += _rule_findings(ontology, digest, changes)
         findings += _inner_snapshot_findings(ontology, digest, changes)

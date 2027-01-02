@@ -21,7 +21,10 @@
 
 **只读这些**
 
-1. 起草材料 `/RUN/digest/digest.md`（结构化的同一份是 `digest.json`）：这是起草概念的**全部输入**。只在你要用的某个
+1. 起草材料 `/RUN/digest/digest.md`，连同 `digest.json`：这是起草概念的**全部输入**。两份不完全一样：列的 `derivation`（几个写入分支口径不同时是 `branches`，逐分支写；怎么算出来的）、
+   `null_meaning`（为空是什么意思）、`watch`（要注意什么）**只在 `digest.json` 里**，`digest.md` 不列。不用通读 `digest.json`；下面几种情形
+   去查那一列：判断两列是不是同一套编号；两个度量名称相近、要说出差别；给度量定 `additivity`、给指标写 `filter`；规则的 skip 理由说口径在
+   `derivation` 里。只在你要用的某个
    digest 字段**缺失**时（例如某列没有 meaning、某张表没有 Rules、某列没有码值而你要写 `states`），才读那张表文档
    `/RUN/docs/<表>.json` 里对应的那个字段；读了就在用到它的条目 `notes` 里写明「digest 缺 <表>.<字段>，取自表语义」。
    digest 里有、只是你觉得写得不够细的，不算缺失，不读文档；不要通读整份表语义。
@@ -309,7 +312,7 @@ b. **规则 → 约束**：digest 每张表 Rules 里 `kind` 是 `filter`、`ded
      照上一条建约束，列进指标的 `constraints`；管整张报表的（例如全为 0 的行不出），写进报表的 `definition` 和 `rules`。
      只管几行、某一列或整张报表的都不建约束，也不列进指标的 `constraints`。换一张表算同一个业务对象仍然成立的规则，才照上一条建约束。
    - 或在 `/RUN/catalog_changes.md` 写一行 `<库.表>#rN skip: <理由>`（例如「只限定读哪个分区，不是业务约束」「技术性去重，
-     不改变业务含义」）。
+     不改变业务含义」）。照实写这条规则的理由，不要给一类规则套同一句；只决定关联右侧读哪些行的，就这么写。
    漏一条，S10g 的漏做检查就报 `unabsorbed_rule`。
 c. **度量**：你建的每个 `category: measure` 属性，单位以 digest 为准（digest 的列后面方括号里写的就是表语义给的单位）：
    它所绑的列在 digest 里有单位的，照写 `unit`；所绑的列在 digest 里都没有单位的，**不写 `unit`**，只在 `notes` 写
@@ -351,6 +354,13 @@ f. **关系候选**（只在有 profile-digest 时）：直接关系候选、自
    属性族（码值字典同一分类绑到多张表的列）一族建**一个**属性，分组方案的「说明」里写明各表哪一列绑它；口径定义原文在写状态、
    指标时引用，`notes` 写「依据码值字典 <分类> 的口径定义」。S10g 的漏做检查按建好的目录重新分类，对没有去向的候选报
    `relation_candidate_unanswered`，对连接键没绑成同一标识的报 `join_key_unbound`。
+g. **维表引用**：`digest.md` 有「Dimension tables the columns name」一节时，每一条都要有去向。它列的是两张以上的表在列注释里点名的同一张维表：
+   这些列存的是同一类对象的编码。是业务对象的（产品、渠道、机构这类），照第 2 条「没有自己的表的对象」建概念和标识符，把列出的列写进
+   `spellings`，在分组方案「说明」里点名让片段绑 `foreign_identifier`。绑之前先比各列的取值（`digest.json` 的 `observed_values`、列说明）：
+   同名的列可能存着两套写法（`0017` 和 `17`，位数不同，或一边带前缀），直接相等关联不上——每套写法各建一个标识符，都写进这个概念的
+   `identified_by`，`notes` 写明怎么互换；没有取值可比的，在 `notes` 写「取值没有核对」。不是的（通用的地区、币种编码），在 `/RUN/catalog_changes.md`
+   写一行 `<维表> concept skip: <理由>`。同一行里 `also spelled` 的几个名字是注释的不同拼写。「本轮没有这张维表」不是不建的理由。
+   没有去向的，S10g 报 `dimension_without_concept`。
 
 **自检**（改到 0 error 为止）
 

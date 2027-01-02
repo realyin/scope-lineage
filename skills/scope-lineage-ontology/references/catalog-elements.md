@@ -635,7 +635,7 @@ stderr 说明），按表名排序写出 `digest.md` 与 `digest.json`（`catalo
 - 一句话说明、文档写的概念与表现类型；
 - 行含义、粒度列（及来源、是否唯一）、时间语义（`snapshot` / `incremental` / `zipper`）与取数方式、记录范围；
 - 标识列、外部标识列、状态列、时间列、度量列、描述列（各带含义，有码值时带码值；`digest.json` 里文档有时还带
-  `derivation`、`null_meaning`、`watch`，给 `--tables`（`scope-lineage tables` 写的 `tables.json`）时带物理类型 `type`），技术列只列名；
+  `derivation`（几个写入分支口径不同时是 `branches`：`[{branch, text}]`）、`null_meaning`、`watch`，给 `--tables`（`scope-lineage tables` 写的 `tables.json`）时带物理类型 `type`），技术列只列名；
 - 表的 `rules`（`[{id, kind, text}]`，`digest.md` 里是 `- Rule r1 (filter): ...`）；承接某条规则的约束在 `rules` 里写 `<库.表>#<id>`；
 - 由哪些表加工而来（带角色）、被哪些表读取；要注意的点（`watch`）与未回答的问题；
 - 已回答的问题连同答案（`answered_questions`：`[{id, text, answer}]`，有记录时带 `answered_by`、`answered_on`；
@@ -644,7 +644,12 @@ stderr 说明），按表名排序写出 `digest.md` 与 `digest.json`（`catalo
 
 给 `--catalog` 时，开头多一段「目录覆盖」：没有表现的表，以及已有表现的表里没有绑定的列（表名忽略大小写与
 catalog 前缀）；某个码值集 `lookup` 所指的表算「码值来源」（`code_set_sources`：表 → 码值集 id），不算没有表现的表；
-每张表的段落末尾也标出它在目录里的情况。输出是确定的：同样的输入，逐字节相同。
+每张表的段落末尾也标出它在目录里的情况。
+
+两张以上的表在列的文字里点名同一张维表（`dim.dim_x[key]`、`dim.dim_x.key`）时，多一段「Dimension tables the columns name」，
+`digest.json` 里是 `dimension_references`（`[{table, key, spellings, columns, tables}]`）：这些列存的是同一类对象的键，是概念的线索。
+读的是文档的 `meaning`，以及材料包和 `--table-profiles` 里的列注释与长说明。日期维表、带条件的通用码表（`[type=…]`）、多列组合的维表
+不列；键相同、名字只差几个字母的算一张，`spellings` 列出各种写法。没有就没有这个键。输出是确定的：同样的输入，逐字节相同。
 
 `packet_stale`（按另一版材料包写成）、`invalid`（`semantic validate` 有检查失败）或没有材料包的文档照常进摘要，
 但与 `semantic render` 一样在 stderr 按标记各打一行点名：对照 `--packets`（不给时用文档目录旁边的 `packets/`，
