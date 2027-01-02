@@ -2,8 +2,7 @@
 
 A declared key stands next to the grain measured for it; expected sources next to those
 read; the category, additivity, business dates, grain choice and pitfalls are marked 候选 or
-线索 and never reach the conclusions. Only the declared keys do: they change when somebody
-edits the table, not when a day passes."""
+线索. None of it reaches the conclusions, so none makes a document stale."""
 
 from __future__ import annotations
 
@@ -27,7 +26,7 @@ def told(**over) -> dict:
     """A profile with every optional part this file is about."""
     doc = profile(**over)
     columns = {c["column"]: c for c in doc["columns"]}
-    columns["customer_id"].update(declared={"is_primary_key": True, "is_unique": False}, candidates={
+    columns["customer_id"].update(declared={"is_unique": False}, candidates={
         "category": {"value": "identifier", **SIGNED}, "sensitive": {"sources": ["exporter_rule"], "model": None}})
     columns["gender_cd"]["candidates"] = {"category": {"value": "description", **RULED}}
     columns["register_time"]["candidates"] = {
@@ -38,6 +37,7 @@ def told(**over) -> dict:
         "distinct_exact": True, "flags": [], "min": "1.00", "max": "9.00", "candidates": {
             "category": {"value": "measure", **SIGNED}, "additivity": {"value": "within_partition", **SIGNED}}})
     doc["grain_tests"][0]["source"] = "platform_key"
+    doc["platform"]["primary_key"] = ["customer_id"]
     doc.update(
         quality_checks=[{"description": "主键唯一性校验", "expected_partitions": {"src": ["a", "c"]}}],
         source_conflict={"column": "src", "expected": ["a", "c"], "measured": ["a", "b"], "missing": ["c"],
@@ -63,27 +63,27 @@ def test_the_new_parts_are_valid_and_a_profile_without_them_still_is(tmp_path, l
 
     assert schema_errors(told(), TABLE_PROFILE_FORMAT) == [] == schema_errors(profile(), TABLE_PROFILE_FORMAT)
     plain = page(packed(tmp_path, lineage, profile()))
-    assert "7.8" not in plain and "声明" not in plain and "候选" not in plain and "提出" not in plain
+    assert "7.8" not in plain and "登记" not in plain and "候选" not in plain and "提出" not in plain
 
 
 @pytest.mark.parametrize("test, said", [
-    ({"duplicate_groups": 0}, "实测重复组 0，该分区内唯一，与声明相符"),
-    ({"duplicate_groups": 7}, "实测重复组 7，与声明不符：粒度以实测为准，冲突写进 `watch`"),
+    ({"duplicate_groups": 0}, "实测重复组 0，该分区内唯一，与登记相符"),
+    ({"duplicate_groups": 7}, "实测重复组 7，与登记不符：粒度以实测为准，冲突写进 `watch`"),
     ({"duplicate_groups": 0, "keys_have_null_or_empty": True}, "键含空值，实测不判"),
-    ({"columns": ["customer_id", "dt"]}, "实测重复组 0，该分区内唯一，与声明相符"),
+    ({"columns": ["customer_id", "dt"]}, "实测重复组 0，该分区内唯一，与登记相符"),
     ({"columns": ["gender_cd"]}, "没有测过这个列组，不能当作唯一"),
 ])
 def test_a_declared_key_stands_next_to_the_grain_measured_for_it(tmp_path, lineage, test, said) -> None:
     doc = told()
     doc["grain_tests"][0].update(test)
-    found = line(page(packed(tmp_path, lineage, doc)), "- 平台声明的主键")
-    assert "`customer_id`" in found and "声明，不是实测" in found and said in found
+    found = line(page(packed(tmp_path, lineage, doc)), "- 平台登记的主键")
+    assert "`customer_id`" in found and "登记的，不是实测" in found and said in found
 
 
 def test_a_column_declared_unique_is_compared_too(tmp_path, lineage) -> None:
     doc = told()
     doc["columns"][1]["declared"] = {"is_unique": True}
-    assert "没有测过" in line(page(packed(tmp_path, lineage, doc)), "- 平台声明唯一的列 `gender_cd`")
+    assert "没有测过" in line(page(packed(tmp_path, lineage, doc)), "- 平台登记唯一的列 `gender_cd`")
 
 
 def test_the_choice_of_grain_and_who_proposed_each_test_are_shown(tmp_path, lineage) -> None:
@@ -121,25 +121,19 @@ def test_candidates_are_grouped_and_marked_unconfirmed(tmp_path, lineage) -> Non
     assert "不可加" not in section.replace("跨分区不可加", "") and "候选描述" not in section
 
 
-def test_only_the_declared_keys_reach_the_digest(tmp_path, lineage) -> None:
+def test_none_of_it_reaches_the_digest(tmp_path, lineage) -> None:
     def digest(doc, name):
         return packet_of(packed(tmp_path, lineage, doc, name=name))["packet_digest"]
 
-    base = told()
-    first = digest(base, "a")
-    moved = told()
+    bare = told()
     for key in ("quality_checks", "source_conflict", "snapshot_leads", "risks", "candidates"):
-        moved.pop(key)
-    for column in moved["columns"]:
+        bare.pop(key)
+    for column in bare["columns"]:
         column.pop("candidates", None)
-    moved["grain_tests"][0].pop("source")
-    assert digest(moved, "b") == first
-    conclusions = packet_of(packed(tmp_path, lineage, base, name="c"))["profile"]
-    assert conclusions["declared_keys"] == {"primary_key": ["customer_id"]}
-    undeclared = told()
-    undeclared["columns"][0].pop("declared")
-    assert digest(undeclared, "d") != first
-    assert "declared_keys" not in packet_of(packed(tmp_path, lineage, undeclared, name="e"))["profile"]
+        column.pop("declared", None)
+    bare["grain_tests"][0].pop("source")
+    bare["platform"].pop("primary_key")
+    assert digest(bare, "a") == digest(told(), "b")
 
 
 def test_an_empty_probe_still_shows_what_is_declared(tmp_path, lineage) -> None:
@@ -150,6 +144,5 @@ def test_an_empty_probe_still_shows_what_is_declared(tmp_path, lineage) -> None:
         doc.pop(key)
     packets = packed(tmp_path, lineage, doc)
     text = page(packets)
-    assert "没有测过这个列组" in line(text, "- 平台声明的主键") and "主键唯一性校验" in text
-    assert packet_of(packets)["profile"]["declared_keys"] == {"primary_key": ["customer_id"]}
+    assert "没有测过这个列组" in line(text, "- 平台登记的主键") and "主键唯一性校验" in text
     assert read_json(packets / DEMO_TABLE / "profile.json")["profile"]["quality_checks"]

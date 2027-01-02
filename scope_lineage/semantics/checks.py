@@ -312,11 +312,15 @@ def _described(packet: dict, value: str, meaning: object) -> bool:
 
 
 def _column_comments(packet: dict, name: str) -> str:
+    return "\n".join(column_texts(packet, name))
+
+
+def column_texts(packet: dict, name: str) -> list[str]:
     """What the metadata writes of the target column and of the columns it comes from: each
     one's comment and its long description."""
     columns = [c for c in packet["target"]["columns"] if c["name"] == name]
     columns += [c for _, c in _source_columns(packet, name)]
-    return "\n".join(text for c in columns for text in (c["comment"], c.get("description")) if text)
+    return [text for c in columns for text in (c["comment"], c.get("description")) if text]
 
 
 def _sources(packet: dict, name: str) -> set[str]:

@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
-from .checks import confirmed_values, dictionary_values, result, source_comments
+from .checks import column_texts, confirmed_values, dictionary_values, result, source_comments
 from .checks_meaning import ASIDE
 from .comment_values import listed_labels, value_labels
 from .names import bare_table
@@ -72,8 +72,7 @@ _LEADING_MARKS = re.compile(r"^[\W_]+")
 
 
 def _comments(packet: dict, name: str) -> list[str]:
-    target = [c["comment"] for c in packet["target"]["columns"] if c["name"] == name and c["comment"]]
-    return target + [comment for _, comment in source_comments(packet, name)]
+    return column_texts(packet, name)
 
 
 def _documented(at: str, code: dict, comments: list[str], sql: str) -> dict:

@@ -44,6 +44,8 @@
         "description": {"type": ["string", "null"]},
         "expect_date": {"type": ["string", "null"]},
         "source_file": {"type": ["string", "null"], "description": "元数据所来自的输入文件(相对批量输入根目录)。"},
+        "workflow_name": {"type": "string", "description": "仅当本任务是从工作流任务的 subtasks 里读出时存在:所属工作流的任务名(任务名为 `<工作流>__<子任务>`)。"},
+        "workflow_task_id": {"type": "string", "description": "所属工作流的调度 task_id;工作流没有登记 task_id 时不存在。"},
         "upstream_tasks": {"type": "array", "items": {"type": "string"}, "description": "调度侧登记的上游任务名(B4),去重、保序。空列表不发布本键;本键是调度登记,不是本工具证明的血缘。"},
         "downstream_tasks": {"type": "array", "items": {"type": "string"}, "description": "调度侧登记的下游任务名(B4),去重、保序。空列表不发布本键;与语料证明的 downstream_consumers 是两回事。"}
       }

@@ -222,7 +222,7 @@ def _description_note(packet: dict) -> list[str]:
                for column in item["columns"]):
         return []
     return ["- 平台长说明：「平台长说明」一列是平台登记的字段说明，和注释一样是人写的、没有核对过；它写明的码值含义、"
-            "业务规则、维表可以照写，`sources` 写 `metadata`；与注释、SQL 或实测不同时两边都写进 `watch`"]
+            "业务规则、维表可以照写，`sources` 写 `comment`；与注释、SQL 或实测不同时两边都写进 `watch`"]
 
 
 _REF_STATUS = {

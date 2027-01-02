@@ -8,11 +8,11 @@ things come of a table's profile:
   NULL or '', which columns hold a complete low-cardinality value list (for a table
   without partitions, the values themselves), NULL and '' together, the exporter's flags,
   date issues, the source values, the platform's filters on the table and whether a
-  platform task dedups it before joining, and the keys the platform declares. Counts, dates,
-  task numbers and display order are left out: re-exporting the same table tomorrow changes
-  none of these. So are the exporter's guesses, distributions, frequent values, join checks,
-  the sources expected but not read, and the unit evidence that rests on them: a quantile
-  crossing a threshold makes no document stale. (The profile's long descriptions are no
+  platform task dedups it before joining. Counts, dates, task numbers and display order
+  are left out: re-exporting the same table tomorrow changes none of these. So are the
+  exporter's guesses, distributions, frequent values, join checks, the keys and sources the
+  platform declares, and the unit evidence that rests on them: a quantile crossing a
+  threshold makes no document stale. (The profile's long descriptions are no
   conclusions either: the packet shows them in its sections 1 and 3, :mod:`.packet_sections`.)
 - ``profile.json`` beside the packet: the profile itself and ``values_digest``. A
   partitioned table's value sets speak of the measured partition only, so they are not
@@ -105,14 +105,6 @@ def _complete(column: dict) -> list[str] | None:
     return sorted(item["value"] for item in values["items"])
 
 
-def declared_keys(profile: dict) -> dict[str, list[str]]:
-    """``{"primary_key": [column], "unique": [column]}`` as somebody marked them on the
-    platform, a kind without a column left out. Never a measurement."""
-    marked = {kind: sorted(c["column"] for c in profile["columns"] if (c.get("declared") or {}).get(mark))
-              for kind, mark in (("primary_key", "is_primary_key"), ("unique", "is_unique"))}
-    return {kind: columns for kind, columns in marked.items() if columns}
-
-
 def conclusions(profile: dict) -> dict:
     """What a document is written from, and nothing that moves with the date (3A.4)."""
     whole = not partitioned(profile)
@@ -151,7 +143,6 @@ def conclusions(profile: dict) -> dict:
         "sources": {column: sorted(set(values)) for column, values in sorted(sources.items())},
         "filters": sorted({item["condition"] for item in usage["filters"]}),
         "dedup_before_join": usage["dedup_before_join_tasks"] > 0,
-        **({"declared_keys": declared} if (declared := declared_keys(profile)) else {}),
     }
 
 
@@ -317,13 +308,12 @@ def _proposer(source) -> str:
 def _declared(profile: dict) -> list[str]:
     """What the platform declares of the keys, each next to the grain measured for it, and the
     key set the exporter picked."""
-    declared = declared_keys(profile)
     lines = []
-    if "primary_key" in declared:
-        columns = declared["primary_key"]
-        lines.append(f"- 平台声明的主键（声明，不是实测）{'、'.join(map(_code, columns))}：{_against(columns, profile)}")
-    for column in declared.get("unique", []):
-        lines.append(f"- 平台声明唯一的列 {_code(column)}（声明，不是实测）：{_against([column], profile)}")
+    columns = profile["platform"].get("primary_key")
+    if columns:
+        lines.append(f"- 平台登记的主键（登记的，不是实测）{'、'.join(map(_code, columns))}：{_against(columns, profile)}")
+    for column in (c["column"] for c in profile["columns"] if (c.get("declared") or {}).get("is_unique")):
+        lines.append(f"- 平台登记唯一的列 {_code(column)}（登记的，不是实测）：{_against([column], profile)}")
     chosen = (profile.get("candidates") or {}).get("grain")
     if chosen:
         lines.append(f"- 候选粒度（导出方从测出唯一的列组里挑的，未确认）：{'、'.join(map(_code, chosen['columns']))}"
@@ -345,8 +335,8 @@ def _against(columns: list[str], profile: dict) -> str:
     if test.get("keys_have_null_or_empty"):
         return f"实测重复组 {test['duplicate_groups']}，键含空值，实测不判"
     if test["duplicate_groups"]:
-        return f"实测重复组 {test['duplicate_groups']}，与声明不符：粒度以实测为准，冲突写进 `watch`"
-    return f"实测重复组 0，{'该分区内' if fixed else ''}唯一，与声明相符"
+        return f"实测重复组 {test['duplicate_groups']}，与登记不符：粒度以实测为准，冲突写进 `watch`"
+    return f"实测重复组 0，{'该分区内' if fixed else ''}唯一，与登记相符"
 
 
 def _declared_only(profile: dict) -> list[str]:

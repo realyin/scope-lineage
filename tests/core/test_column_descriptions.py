@@ -19,6 +19,8 @@ from scope_lineage.metadata.schema_metadata import (
     normalize_schema_map,
 )
 
+from scope_lineage.semantics.comment_values import value_labels
+
 from .table_semantics_demo import (
     DEMO_TABLE,
     SOURCE_TABLE,
@@ -187,3 +189,25 @@ def test_a_code_the_description_spells_out_has_its_ground(tmp_path) -> None:
 
     assert failures(packed(tmp_path, "plain"))
     assert not failures(packed(tmp_path, "long", target={"gender_cd": "性别：F 女，Q9 未说明"}))
+
+
+def test_a_meaning_the_description_gives_is_no_open_question(tmp_path) -> None:
+    packets = packed(tmp_path, "long", target={"gender_cd": "性别：F 女，Q9-未说明"})
+    document = example(packets)
+    column = next(c for c in document["columns"] if c["column"] == "gender_cd")
+    column["code_values"] = [*(column.get("code_values") or []),
+                             {"value": "Q9", "meaning": "待确认", "unconfirmed": True, "sources": ["metadata"]}]
+    failures = validate(tmp_path, packets, document)["failures"]
+    assert any(f["check"] == "documented_meaning" and "Q9" in f["message"] for f in failures)
+
+
+@pytest.mark.parametrize("text, labels", [
+    ("标志：0:未变更1:已变更", {"0": "未变更", "1": "已变更"}),
+    ("结果：0:端内\\1:端外", {"0": "端内", "1": "端外"}),
+    ("意向：1）RAO：同意甲2）BSAO：同意乙3）TO：超时", {"RAO": "同意甲", "BSAO": "同意乙", "TO": "超时"}),
+    ("阶段（1-阶段1，2-阶段2）", {"1": "阶段1", "2": "阶段2"}),
+    ("1-阶段1，2-阶段2", {"1": "阶段1", "2": "阶段2"}),
+])
+def test_the_number_of_the_next_item_is_no_part_of_a_meaning(text, labels) -> None:
+    found = value_labels(text)
+    assert {k: found[k] for k in labels} == labels

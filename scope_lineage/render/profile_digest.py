@@ -37,6 +37,7 @@ from typing import Optional
 
 from ..catalog.digest import bare_table
 from .catalog_evidence import IDENTIFYING_BINDINGS, _Catalog
+from .catalog_platform_pairs import outside_joins, technical_column
 from .catalog_profile_evidence import pair_checks
 from .catalog_view import realises
 
@@ -100,6 +101,14 @@ class _Joins:
         self.outside: dict[str, dict] = {}
         self.pairs: dict[tuple, dict] = {}        # (column, column) -> {tasks, types}
         self.checks = pair_checks(profiles)
+        self.stands_for: dict[str, dict] = {}     # outside table -> {identifier, relations}
+        matched = {table: profiles[table] for table in run if table in profiles}
+        for relation, found in outside_joins(catalog, matched, self.checks).items():
+            for pair in found["by_pair"]:
+                slot = self.stands_for.setdefault(
+                    pair["outside_column"].rpartition(".")[0],
+                    {"identifier": pair["identifier"], "relations": set()})
+                slot["relations"].add(relation)
         seen: set = set()
         for table in run:
             profile = profiles.get(table)
@@ -124,11 +133,7 @@ class _Joins:
                     self._classify(table, target, pairs, join)
 
     def _technical(self, table: str, column: str, profiles: Mapping) -> bool:
-        profile = profiles.get(table) or {}
-        if column in [str(c).lower() for c in (profile.get("platform") or {}).get("partition_columns") or []]:
-            return True
-        rep = self.catalog.reps.get(table) or {}
-        return any(b["column"].lower() == column and b["to"] == "technical" for b in rep.get("bindings") or [])
+        return technical_column(self.catalog, profiles, table, column)
 
     def _pair(self, ends, task, join_type) -> None:
         key = tuple(f"{t}.{c}" for t, c in ends)
@@ -250,7 +255,10 @@ class _Joins:
     def missing(self) -> list[dict]:
         return sorted(
             ({"table": table, "tasks": len(slot["tasks"]), "from_tables": sorted(slot["from"]),
-              "columns": sorted(slot["columns"])} for table, slot in self.outside.items()),
+              "columns": sorted(slot["columns"]),
+              **({"identifier": found["identifier"], "relations": sorted(found["relations"])}
+                 if (found := self.stands_for.get(table)) else {})}
+             for table, slot in self.outside.items()),
             key=lambda e: (-e["tasks"], e["table"]),
         )
 
@@ -446,10 +454,13 @@ def render_profile_digest(digest: Mapping) -> str:
                 lines.append(f"  - {_code(pair['columns'][0])} = {_code(pair['columns'][1])}："
                              f"{pair['tasks']} 个任务，{'/'.join(pair['join_types'])}{bound}{_key_check(pair)}")
     if digest["missing_tables"]:
-        lines += ["", "## 缺表候选", "", "本批与目录之外、被本批的表连接的表（不建关系，供决定是否加表）。"
+        lines += ["", "## 缺表候选", "", "本批与目录之外、被本批的表连接的表（不建关系，供决定是否加表）；"
+                  "排在前面的、写着「支持关系」的建议补充。"
                   + _shown(digest["missing_tables"]), ""]
         lines += [f"- {_code(e['table'])}：{e['tasks']} 个任务，来自 " + "、".join(map(_code, e["from_tables"]))
-                  + "，连接列 " + "、".join(map(_code, e["columns"])) for e in digest["missing_tables"][:SHOWN_ROWS]]
+                  + "，连接列 " + "、".join(map(_code, e["columns"]))
+                  + (f"；按标识 {_code(e['identifier'])} 连接，支持关系 " + "、".join(map(_code, e["relations"]))
+                     if e.get("relations") else "") for e in digest["missing_tables"][:SHOWN_ROWS]]
     if digest["identifier_alignment"]:
         lines += ["", "## 标识对齐", "", "连接键两侧列名不同的键对：两侧取值形态与绑定，供判断是否同一标识的另一拼写。"
                   + _shown(digest["identifier_alignment"]), "",

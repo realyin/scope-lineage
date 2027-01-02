@@ -14,9 +14,9 @@ exporter's guesses apart from it:
 - people (owners, task owners) never reach the profile; a name, an e-mail address, a phone or
   an ID number left in a text is masked;
 - what the platform declares is kept as declared, not as measured: the column and table
-  descriptions, the key marks (``columns[].declared``; a mark that holds no boolean is a
-  type or a code put in the wrong place, and is dropped) and the quality checks with the
-  partitions they expect;
+  descriptions, the primary key (``platform.primary_key``), the other marks
+  (``columns[].declared``; a mark that holds no boolean is a type or a code put in the wrong
+  place, and is dropped) and the quality checks with the partitions they expect;
 - what the exporter inferred goes under ``candidates`` with its source (a model,
   ``exporter_inference``, or its rules, ``exporter_rule``), never among the facts: a column's
   unit, value meanings, category, additivity, whether it is a business date or sensitive; the
@@ -80,7 +80,7 @@ RESTATED = re.compile(r"取值为\s*[“\"'「『]?(.*?)[”\"'」』]")  # "the
 CJK = re.compile(r"[\u4e00-\u9fff]")
 MAX_WRAPPING = 15
 INFERRED, RULE = "exporter_inference", "exporter_rule"
-MARKS = {"isPk": "is_primary_key", "isUnique": "is_unique", "isNull": "is_null", "isEnum": "is_enum"}
+MARKS = {"isUnique": "is_unique", "isNull": "is_null", "isEnum": "is_enum"}
 CATEGORIES = {"标识": "identifier", "外键": "foreign_key", "度量": "measure", "时间": "time", "描述": "description",
               "其他": "other"}
 ADDITIVITY = {"可加": "additive", "不可加": "not_additive", "同 dt 可加，跨 dt 不可加": "within_partition"}
@@ -387,12 +387,24 @@ def marks_of(field: dict) -> dict:
     return {name: boolean(marks[key]) for key, name in MARKS.items() if boolean(marks.get(key)) is not None}
 
 
+def primary_key_of(fields: list, dropped: list) -> list[str]:
+    """The columns the platform marks as the primary key."""
+    key = []
+    for field in fields:
+        value = (field.get("platform_constraint") or {}).get("isPk")
+        if boolean(value):
+            key.append(field["name"])
+        elif value not in (None, "") and boolean(value) is None:
+            dropped.append({"what": f"primary key mark of {field['name']}", "reason": "it holds neither true nor false"})
+    return key
+
+
 def misplaced_marks(fields: list, people: list) -> list[dict]:
     """The marks that hold neither true nor false, one entry a mark and wrong value."""
     wrong: dict = defaultdict(list)
     for field in fields:
         for key, value in (field.get("platform_constraint") or {}).items():
-            if value not in (None, "") and (key not in MARKS or boolean(value) is None):
+            if key != "isPk" and value not in (None, "") and (key not in MARKS or boolean(value) is None):
                 wrong[(key, prose(str(value), people, 20) or "blank")].append(field["name"])
     return [{"what": f"platform mark {key} of {listed(sorted(names))}",
              "reason": f"holds '{value}', not true or false" if key in MARKS else "a mark this script does not know"}
@@ -670,6 +682,7 @@ def profile_of(path: Path) -> dict:
     checks = join_checks_of(doc, table, measured)
     description = table_description(plat, people, dropped)
     columns = [column_of(f, measured, dropped, guesses) for f in fields]
+    key = primary_key_of(fields, dropped)
     dropped += misplaced_marks(fields, people)
     more = {"source_conflict": source_conflict_of(over, coverage, dropped) if measured else None,
             "snapshot_leads": snapshot_leads_of(over, fields, dropped) if measured else None,
@@ -685,6 +698,7 @@ def profile_of(path: Path) -> dict:
                      "data_level": text_or_none(plat.get("data_level")),
                      "sensitive_level": text_or_none(plat.get("sensitive_level")),
                      "partition_columns": list(tab.get("partition_cols") or over.get("partition_cols") or []),
+                     **({"primary_key": key} if key else {}),
                      "write_mode": over.get("write_mode"), "ddl": plat.get("ddl")},
         "probe": {"status": status, "mode": over.get("stats_mode"), "rows": over.get("row_count"),
                   "data_date": data_date,

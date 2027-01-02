@@ -20,6 +20,9 @@ _PAIR = re.compile(
 _GLUED = re.compile(
     rf"(?<![A-Za-z0-9_])(\d{{1,4}}|[A-Z]{{1,3}})([一-鿿][^{_STOP}0-9A-Za-z]{{0,19}})"
 )
+# ``0:未变更1:变更`` and ``1）A：甲2）B：乙``: digits at a label's end, before a colon or a bracket
+# that closes nothing, number the next item.
+_NEXT_ITEM = re.compile(r"(?<=.)\\?\d{1,4}$")
 # ``A或B或C`` lists values; the word between two of them is not a meaning.
 _CONJUNCTIONS = frozenset({"或", "或者", "和", "与", "及", "至", "到"})
 # A label that opens with a unit or a counter says how much, not what: ``近30天``,
@@ -38,7 +41,10 @@ def value_labels(comment) -> dict[str, str]:
     """
     text = str(comment or "")
     found: dict[str, str] = {}
-    for value, label in _PAIR.findall(text):
+    at = 0
+    while match := _PAIR.search(text, at):
+        value, label = match.group(1), _own_label(match, text)
+        at = match.start(2) + len(label)
         if label not in _CONJUNCTIONS:
             found.setdefault(value, label)
     glued = [(value, label) for value, label in _GLUED.findall(text)
@@ -47,6 +53,15 @@ def value_labels(comment) -> dict[str, str]:
         for value, label in glued:
             found.setdefault(value, label)
     return found
+
+
+def _own_label(match: re.Match, text: str) -> str:
+    """The label of one pair, without the number of the item written straight behind it."""
+    before, label, after = text[:match.end()], match.group(2), text[match.end():].lstrip()[:1]
+    closes_nothing = before.count("(") + before.count("（") <= before.count(")") + before.count("）")
+    if after in (":", "：") or (after in (")", "）") and closes_nothing):
+        return _NEXT_ITEM.sub("", label)
+    return label
 
 
 def glued_codes(pairs: list[tuple[str, str]]) -> bool:

@@ -905,7 +905,9 @@ scope-lineage catalog build examples/catalog-demo --out out/ \
 | `representations["db.table"]` | `key_uniqueness` | 粒度键的实测：`grain.identifiers` 所绑的列加 `grain.extra`，只认列集合完全相同的那组实测：`status`（`unique`、`duplicates`、`keys_null`、`untested`）、`duplicate_groups`、`as_of`、`partitions`，以及 `covers`：无分区表为 `whole_table`，有分区且目录声明为 `snapshot` 的也算（此时带 `premise: snapshot`），其余为 `partition_only` |
 | `representations["db.table"]` | `platform`、`platform_downstream` | 平台给表定的级别（`sensitive_level`、`data_level`），以及平台下游 SQL 写入的表与任务数；`catalog context` 在该表的取数包里写出敏感级别 |
 | `relations["rel:..."]` | `platform_joins` | 平台上按两端之一的同一标识连接的 join，每个任务、每个键对只计一次：`tasks`、`by_pair[]`（`from_column`、`to_column`、`tasks`、`join_types`）、`unresolved_tasks`。平台数过两侧关联键的键对另有 `cardinality_check`：`from_unique`、`to_unique`、每端的 `covers`（该端无分区、整表读过才是 `whole_table`，否则 `partition_only`）、`partitions`、`as_of`；去掉分区列后仍是多列的检查不记（联合唯一说明不了单列）。自关联只计实现它的 `self_reference` 列上的连接 |
-| `relations["rel:..."]` | `basis` | 每一面取最强的依据：`link`（`owner` > `platform_sql` > `corpus_sql` > `carried` > `inferred`）、`cardinality`（`owner` > `measured`：平台连接以某端的粒度键连上、且该键覆盖全表实测唯一，或 `cardinality_check` 整表读过某端且该端唯一；只读一个分区的检查不抬高依据 > `carried` > `inferred`）、`meaning`（`owner` 或 `inferred`：SQL 证明不了动词） |
+| `relations["rel:..."]` | `basis` | 每一面取最强的依据：`link`（`owner` > `platform_sql` > `corpus_sql` > `platform_outside` > `carried` > `inferred`）、`cardinality`（`owner` > `measured`：平台连接以某端的粒度键连上、且该键覆盖全表实测唯一，或 `cardinality_check` 整表读过某端且该端唯一；只读一个分区的检查不抬高依据 > `carried` > `inferred`）、`meaning`（`owner` 或 `inferred`：SQL 证明不了动词） |
+| `relations["rel:..."]` | `outside_joins` | 平台上从一端的外键列连到**目录外**的表：`tasks`、`by_pair[]`（`column`、`outside_column`、`identifier`、`tasks`、`join_types`）。对端那张表目录里没有，只能按列名认：它的列正好是、且只是这个标识的拼写才算；同时还按别的标识被连、只有一张目录表连它、或实测一个键有多行的表不算。与 `platform_joins` 分开记，依据也低一档（`platform_outside`） |
+| `table_joins` | -- | 每两张不同的目录表，平台任务按哪些列对连接、各有几个任务（`tables`、`tasks`、`by_pair[]`：`left`、`right`、`tasks`），不管有没有关系或标识作依据；分区列与技术列已去掉。取数包和 `check-sql` 用它给有依据的列对排先后，不用它证明依据 |
 | `representations["db.table"]` | `platform_readers` | 平台上有多少个下游任务读这张表（0 也写；没有画像就没有这个键）。`catalog search` 按它把一条命中的几张表从多到少排并写出数字，废弃表和中间表排在后面；`catalog context` 写在表的目录一节。只是挑同类表的线索，不证明口径对 |
 | `unmapped_tables` | -- | 有画像、目录里却既没有表示也没有报表的表：`table`、`comment`、`readers`。`catalog search`、`catalog context`、`check-sql` 点到它时说「平台上有这张表，但它没进目录」，不据它写 SQL |
 | `relation_pairs_unassigned` | -- | 两个概念之间有多条关系、又没有绑定的 `relation` 能分开时的平台连接；不归给任何一条 |
@@ -913,6 +915,9 @@ scope-lineage catalog build examples/catalog-demo --out out/ \
 | `bindings["db.table.column"]` | `measured` | 有码值的列（码值集或 `code_map`）：每个实测值的 `rows`、`share` 与是否在码值集里（`listed`）；`unlisted_values`；`complete`（看到了全部取值）以及与 `key_uniqueness` 相同的 `covers` / `premise`；`not_seen`——码值集有、没有一行取到的值，只在全部取值且覆盖全表时 `scope: none`，否则 `none_in_partition`；取值按一个非字母数字的字符拆开、片段是码时记 `multi_code`（其余片段在 `unknown_pieces`） |
 | `bindings["db.table.column"]` | `seen_values` | 没有码值的属性列：各值的 `rows`，以及同样含义的 `covers` / `as_of`；`free_text` 的属性也记，供检索，仍不宜用等号比较。平台列全了的 `complete: true`；没列全的，列出的值占非空行八成以上才记，`complete: false`，并写 `coverage`（占非空行的比例）、`distinct`、`distinct_exact`。没列全的键、摘要、密文清单和平台遮盖过的列不记 |
 | `bindings["db.table.column"]` | `value_meanings` | 读到的值、目录又没说明含义的：每个值一条最强的说法和它的出处 `basis`——`dictionary`（码值字典，要给 `--glossary`；列里存的是说明文字时 `codes` 写对应的码，一格存多个码时 `piece_of` 写分隔符）> `dimension`（平台登记的维表）> `dimension_inferred`（导出方推断的维表）> `dimension_same_name`（导出方为别处同名列读的维表，`from` 是那一列，`fit` 是这一列的取值有几个在里面）> `exporter_inference`（导出方推断的含义）。同名列的维表只在这一列没有自己的维表、至少 90% 的取值在里面、且其中至少 2 个不是单字符时才用；对不上的列不补。后三种没有人确认，不能单凭它定条件 |
+
+`build --table-profiles` 还在 `ontology.json` 旁写 `profile-digest.json` 与 `profile-digest.md`：把平台连接按建好的目录重新分类（格式见 `catalog digest`），
+剩下的 `direct`、`self`、`gap` 就是还没有交代的连接。
 
 概念页的每条关系多一句「依据：连接 …；基数 …；含义 …」。`catalog validate --table-profiles DIR` 只在带这个选项时多四条：
 `grain_not_unique_measured`（error：粒度键覆盖全表实测不唯一）、`relation_cardinality_measured`（error：平台连接以某端的
@@ -1356,6 +1361,9 @@ scope-lineage catalog context out/ontology.json \
 - **有依据的关联列对**（`pairs`）：目录支持的两表之间的列对——两列是同一个标识（`basis: identifier`），或语料里
   见过正好这一对的 JOIN（`basis: seen_join`，带上关系）。这就是 `check-sql` 判 `join_not_recorded` 的同一个判断，
   出自同一个共用模块（`render/catalog_joins.py`），给的建议和做的检查不会对不上。
+- **平台怎么连**（`platform`，只在构建带过 `--table-profiles` 时有）：每对有依据的列写 `platform_tasks`（几个任务这样连），
+  `platform` 写连接这两张表的任务总数 `tasks` 和平台用过、目录没有依据的列对 `unbacked`。任务数只说明大家怎么连，
+  不证明含义，也不证明一对几；没有依据的列对不进骨架。
 - **每个键几行**（`sides`）：每张表，骨架的关联列是否覆盖它记录的粒度——`one`（每个键一行）、`one_once_filtered`
   （没覆盖的粒度列是快照表的分区列或拉链有效期列，由下面的过滤钉住）、`several`（点名没覆盖的粒度列：对另一张表的列
   SUM / COUNT 会重复计数），目录没记录粒度时是 `unknown`，不猜。
@@ -1369,7 +1377,8 @@ scope-lineage catalog context out/ontology.json \
   `'<period_start>'` / `'<period_end>'`），所以能解析；每条提醒一行注释。`write_batch` 的表有一行注释说明分区是写入批次；
   正好有一个时段列时，在它上面写 `列 >= '<period_start>' AND 列 < '<period_end>'`（有几个时只在注释里点名、不写条件；
   一个也没有时注释指向表的「取数」）。用普通的 `JOIN`，并注明关联方式由写的人决定。有依据的列对常常是不同的路径（主键和
-  指向它的自引用、两个不同的当事方），所以不全部 AND 上：`ON` 取同时碰到两侧粒度列最多的一对，再加上用的是未用过的
+  指向它的自引用、两个不同的当事方），所以不全部 AND 上：`ON` 取过半数平台任务用的那一对（有 4 个任务以上在用就照用；
+  只有 2～3 个时，只有目录能看出它不比按粒度选的那一对更粗才用：不少碰粒度列，标识相同，或它标识的对象只属于一个对方，例如一笔借据只属于一份合同；看不出就不换，任务数照写），没有这样的一对时取同时碰到两侧粒度列最多的一对，再加上用的是未用过的
   列、并补上仍敞开的粒度列的列对（`in_skeleton`）；其余有依据的列对各写一行注释，按问题选用。
 - **没有有依据的列对**：明说，不给骨架，`bridges` 列出与两张表都有有依据列对的目录表（只找一跳，只给表名；不找更长的路径）。
 
@@ -1428,6 +1437,7 @@ echo "SELECT l.loan_no FROM demo_dwd.dwd_lending_loan_df l" | scope-lineage cata
 | `unknown_column` | error | 一列没有绑定，而这张表的列是全的：表卡计数 `evidence.representations[t].declared_columns`（`build --tables`）存在且等于绑定列数 | 列有绑定；不能确定这张表的列是全的（此时报 `column_unchecked`） |
 | `column_unchecked` | info | 一列没有绑定，而目录只绑定了这张表的部分列，或这张表没有表卡 | -- |
 | `join_not_recorded` | warning | 按两次读取之间的一个 JOIN 整体判断（JOIN ON，或 WHERE 里跨两个别名）：它的等值条件里没有一对绑定同一个标识（`identifier` / `foreign_identifier`），也没有一对在语料证据记录的 JOIN 里；一条发现列出所有被问到的列对和目录在这两张表之间记录的关联 | 至少一对有记录（其余的如日期、环境只是收窄关联）；某一对有一侧对不上唯一的物理列，或目录没有绑定它 |
+| `join_differs_from_platform` | info | 一个 JOIN 有目录依据，用的却不是过半数平台任务连接这两张表时用的那一对（就是取数包骨架选的那一对，只有 2～3 个任务时同样要不更粗）；消息写出两边的任务数 | 没有带过 `--table-profiles`；没有过半数的列对，或只有 2～3 个任务而目录看不出它不更粗；这个 JOIN 含有那一对，或含有任务数一样多的另一对 |
 | `missing_partition_filter` | warning | 读一张带 `time_role: partition` 列的 `snapshot` 表（每个分区一份全量），或拉链表的 `valid_from` / `valid_to` 列，而整条语句里没有任何能追到这次读取的 WHERE 或 JOIN ON 谓词用到这一组的任一列 | 这一组的任一列出现在能追到这次读取的谓词里（经过 CTE 也算）；表没有这类时间角色；`incremental` 表的分区（写入批次：读一段时间要跨分区）、拉链表的分区、`time` 为 `unknown` 的表的分区 |
 | `fan_out_unaggregated` | warning | 对直接读的表 A 的列做 SUM 或 COUNT（非 DISTINCT、非窗口），而同一个 SELECT 里直接读、与 A 关联的表 B 有记录的粒度，关联列加上 B 被谓词钉住的列覆盖不了它；只看 B，A 自己的粒度无关 | B 的粒度被关联列和钉住的列（拉链的有效期钉住开始日）或 GROUP BY 覆盖；B 先在子查询里聚合过；SEMI / ANTI JOIN；`COUNT(*)`；B 没有记录粒度 |
 | `report_view_not_fixed` | warning | 对登记为报表的表的列做 SUM、COUNT 或 AVG，而它有几种排法（`fix`），查询没有固定成其中一种 | 该列被固定成一个值，或按它分组 |
@@ -1801,7 +1811,7 @@ catalog 前缀）；某个码值集 `lookup` 所指的表算「码值来源」�
 `direct`（两侧绑到两端之一的同一标识、两端还没有关系）、`self`（同一概念经一列自引用相连、还没有自关联读它）、`via`
 （第三个概念的标识：是连接路径，不是关系）、`gap`（没有一对键绑到同一标识）、`unmapped`（有一端还没有表现）；平台数过两侧键的
 键对带 `key_check`（每侧 `unique`、`covers`、`partition`；`partition_only` 只是那个分区的观察）；本批与目录之外
-被连接的表（`missing_tables`）；两侧列名不同的键对及取值形态（`identifier_alignment`）；看到了全部取值、还没有码值集覆盖的列
+被连接的表（`missing_tables`；能按标识支持目录里某条关系的带 `identifier`、`relations`）；两侧列名不同的键对及取值形态（`identifier_alignment`）；看到了全部取值、还没有码值集覆盖的列
 （`codeable_columns`）；实测有、所绑码值集没有的值（`unlisted_values`）；可能一格多码的列（`multi_code_cells`）；属性族、
 口径定义原文与来源覆盖。页面列缺表候选与标识对齐的前 40 条，JSON 里是全部。不带这个选项什么都不变。
 

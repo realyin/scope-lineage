@@ -1,6 +1,29 @@
 # Changelog
 
 ## Unreleased
+- **Upgrading: run `table_detail_to_profile.py` and `semantic packet` again to get the long descriptions.** A document
+  whose packet gains one turns `packet_stale`; write it again where a description explains its codes, re-stamp it
+  otherwise. An older version refuses a profile with the new fields, so upgrade every reader first.
+- **New (`semantic packet`): a column's long description reaches the packet** (`columnDesc` in the metadata, else the
+  platform profile's) beside the comment, when it says more. It was never read. It often says what each code means or
+  which dimension table explains it, and `semantic validate` now accepts it as a source for both. Lineage is unchanged.
+- **New (`semantic validate`): a hint when the platform's primary key questions the written grain.** Only where the key
+  is measured unique, and is a part of the grain or the grain has measured duplicates. It never fails a document.
+- **Fixed (`semantic validate`): in a code list written without separators, the number of the next code is no longer
+  read as part of a meaning** (`0:no1:yes`).
+- **Upgrading for the platform's joins: run `catalog build --table-profiles` again.** An older version refuses the new
+  ontology, so upgrade every reader first. `catalog_check.py` belongs to the ontology skill: update the checkout too.
+- **New (`catalog build --table-profiles`): the platform's joins are sorted again by the finished catalog**, in
+  `profile-digest.json` beside `ontology.json`. The digest made before drafting calls every join unmapped, so the
+  completeness check had nothing to ask. It now reads the new file, reports a stale one (`profile_digest_stale`), and
+  also asks about a key joined to a column not bound as that key (`join_key_unbound`).
+- **New: a join to a table outside the catalog can support a relation** (`outside_joins`, basis `platform_outside`), when
+  the other column is recognisably the same identifier. It is filed apart from joins inside the catalog and ranks below
+  them. `catalog_check.py` lists the missing tables joined most, as suggestions.
+- **New (`catalog context`): how many platform tasks join on each column pair.** The skeleton takes the backed pair most
+  of them use. Two or three tasks are followed only to a pair the catalog shows to be no coarser, so that one report's
+  habit does not make sums count twice. Pairs the catalog does not back are named and never joined on.
+- **New (`check-sql`): `join_differs_from_platform` (info)** when a backed join is not on the pair most tasks use.
 - **Upgrading: run `catalog build --table-profiles` again to get the reader counts and the tables left out.** An older
   version refuses the new ontology, so upgrade every reader first.
 - **New (`catalog build --table-profiles`): how many downstream tasks read each table.** `catalog search` names the
@@ -18,6 +41,11 @@
 - **New (`catalog build`): a warning when the catalog maps no table.** The build still succeeds.
 - **Changed (ask guide, table-semantics-prompt@28): an unconfirmed unit, or a few negative rows, is no reason not to sum a
   column.** The answer says so beside the sum.
+- **New (`parse`): the SQL of a workflow's subtasks is read.** A workflow exported as one task JSON used to fail as an
+  input. Each subtask is now a task of its own, named `<workflow>__<subtask>`, ordered by the workflow's DAG.
+  `semantic packet` quotes the right subtask. An incremental batch of the ontology skill still stops on such a task.
+- **Changed (`parse`): a task with no SQL is reported apart, no longer as `input_failed`** (`no_sql=` in the summary,
+  `tasks_without_sql.json` in a batch). SQL that was lost is still a failure. Any other input gives the same output.
 
 ## 0.35.0
 - **Upgrading: upgrade first, then run `table_detail_to_profile.py`, `glossary` and `catalog build` again, in that

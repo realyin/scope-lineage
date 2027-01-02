@@ -83,7 +83,8 @@ def test_only_booleans_are_accepted_as_platform_marks(module, tmp_path) -> None:
         with_field("kind", platform_constraint={"isNull": "ENUM"}), with_field("bare", platform_constraint={})])
     profile = converted(module, tmp_path, doc)
     assert column(profile, "order_no")["declared"] == {
-        "is_primary_key": True, "is_unique": False, "is_null": False}
+        "is_unique": False, "is_null": False}
+    assert profile["platform"]["primary_key"] == ["order_no"]
     for name in ("status", "kind", "bare"):
         assert "declared" not in column(profile, name)
     assert dropped(profile, "platform mark isNull of kind, status") == ["holds 'ENUM', not true or false"]
@@ -235,7 +236,7 @@ def test_an_empty_probe_keeps_declarations_and_drops_what_rests_on_rows(module, 
     doc["overview"]["grain"]["chosen"] = {"cols": ["order_no"], "source": "平台PK"}
     profile = converted(module, tmp_path, doc)
     assert column(profile, "order_no")["description"] == "long words"
-    assert column(profile, "order_no")["declared"] == {"is_primary_key": True}
+    assert profile["platform"]["primary_key"] == ["order_no"]
     assert not {"candidates", "source_conflict", "snapshot_leads"} & set(profile)
     for what in ("pitfalls", "grain choice", "source conflict", "snapshot risks"):
         assert dropped(profile, what) == ["the probe read no rows"]
