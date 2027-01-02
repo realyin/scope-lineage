@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from scope_lineage.cli import _load_task_input, main
+from scope_lineage.cli import _load_task_inputs, main
 
 TEMPLATE = (
     "-- writes cat.${db}.out\n"
@@ -77,7 +77,7 @@ def test_the_template_and_its_parameters_are_read_from_meta(tmp_path) -> None:
         {"paramKey": "db", "paramValue": "demo_mart"},
     ]})
 
-    task = _load_task_input(path, tmp_path, None)
+    [task] = _load_task_inputs(path, tmp_path, None).tasks
 
     assert task.sql == INSTANCE
     assert task.template_sql == TEMPLATE
@@ -89,14 +89,14 @@ def test_an_object_of_parameters_is_read_too(tmp_path) -> None:
     path = _write(tmp_path, {"sql": INSTANCE, "task_sql": TEMPLATE,
                              "task_parameters": {"dt": "[yyyyMMdd-1D]", "db": "demo_mart"}})
 
-    assert _load_task_input(path, tmp_path, None).parameters == {
+    assert _load_task_inputs(path, tmp_path, None).tasks[0].parameters == {
         "dt": "[yyyyMMdd-1D]", "db": "demo_mart"}
 
 
 def test_without_a_template_nothing_new_is_read(tmp_path) -> None:
     path = _write(tmp_path, {"sql": INSTANCE, "task_parameters": "not even a list"})
 
-    task = _load_task_input(path, tmp_path, None)
+    [task] = _load_task_inputs(path, tmp_path, None).tasks
 
     assert (task.template_sql, task.parameters, task.parameter_descriptions) == (None, {}, {})
 
@@ -106,7 +106,7 @@ def test_a_task_json_without_meta_does_not_read_the_new_fields(tmp_path) -> None
     path.write_text(json.dumps({"task_name": "t", "sql": INSTANCE, "task_sql": TEMPLATE,
                                 "task_parameters": PARAMETERS}), encoding="utf-8")
 
-    task = _load_task_input(path, tmp_path, None)
+    [task] = _load_task_inputs(path, tmp_path, None).tasks
 
     assert task.template_sql is None and task.parameters == {}
 
@@ -125,14 +125,14 @@ def test_a_malformed_template_or_parameter_list_is_an_input_error(tmp_path, meta
     path = _write(tmp_path, {"sql": INSTANCE, **meta})
 
     with pytest.raises(ValueError, match=said):
-        _load_task_input(path, tmp_path, None)
+        _load_task_inputs(path, tmp_path, None)
 
 
 def test_the_same_parameter_twice_with_one_definition_is_accepted(tmp_path) -> None:
     path = _write(tmp_path, {"sql": INSTANCE, "task_sql": TEMPLATE, "task_parameters": [
         {"name": "dt", "value": "[a]"}, {"paramKey": "dt", "paramValue": "[a]"}]})
 
-    assert _load_task_input(path, tmp_path, None).parameters == {"dt": "[a]"}
+    assert _load_task_inputs(path, tmp_path, None).tasks[0].parameters == {"dt": "[a]"}
 
 
 # ------------------------------------------------------------------ binding

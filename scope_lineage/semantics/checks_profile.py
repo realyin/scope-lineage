@@ -15,6 +15,8 @@ day's fact, not a definition, and the writer settles it.
 - measured values a code column's ``code_values`` leave out (NULL and '' aside);
 - ``unique: yes`` against duplicates measured on the same columns, ``unique: no`` against
   a whole-table measurement that found none;
+- a primary key the platform declares and the measurement finds unique, where it is only part
+  of the written grain, or the written grain has measured duplicates (partition columns aside);
 - a ``unit`` on a column whose unit evidence is in conflict, or a money unit other than the
   one the comments and the SQL suggest; not where the column cites ``confirmed``.
 """
@@ -69,6 +71,7 @@ def check_profile(document: dict, packet: dict) -> list[dict]:
                 + "；按第 7 节补上含义（没有含义来源的不编，写进 watch 并提问）")))
     found += _worded(document, profile)
     found += _uniqueness(document, profile, whole)
+    found += _declared_key(document, profile, partition_columns)
     found += _units(document, side.get("unit_evidence") or [])
     # A document the measurement has nothing against says so once, as check 14 does.
     return found or [result("profile", "pass", "columns")]
@@ -133,3 +136,25 @@ def _uniqueness(document: dict, profile: dict, whole: bool) -> list[dict]:
             return [result("profile", "warn", "summary.row.unique", (
                 "实测这组列没有重复、且覆盖全表：核对 unique: no 的依据"))]
     return []
+
+
+def _declared_key(document: dict, profile: dict, partition_columns: set) -> list[dict]:
+    """The grain against the platform's primary key, where the key is measured unique."""
+    row = (document.get("summary") or {}).get("row") or {}
+    grain = {str(c).lower() for c in row.get("grain_columns") or []} - partition_columns
+    key = {c.lower() for c in profile["platform"].get("primary_key") or []} - partition_columns
+    if not grain or not key or key == grain:
+        return []
+
+    def measured_as(columns: set) -> list[dict]:
+        return [t for t in profile["grain_tests"] if {c.lower() for c in t["columns"]} - partition_columns == columns]
+
+    of_key = measured_as(key)
+    if not of_key or any(t["duplicate_groups"] or t.get("keys_have_null_or_empty") for t in of_key):
+        return []
+    repeated = any(t["duplicate_groups"] for t in measured_as(grain))
+    if not repeated and not key < grain:
+        return []
+    why = "写的粒度实测有重复" if repeated else "它只是所写粒度的一部分，粒度可能写多了列"
+    return [result("profile", "warn", "summary.row.grain_columns", (
+        f"平台登记的主键 {'、'.join(sorted(key))} 实测没有重复，{why}：核对一行是什么；确实不是它就保留"))]

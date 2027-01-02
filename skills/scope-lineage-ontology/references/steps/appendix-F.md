@@ -42,7 +42,7 @@
 | `no_inputs` | 运行没有能读的 `inputs.json`（现行步骤建的）：按输出建新运行、`carry_over.py` 搬、全部重写（附录 E.1） |
 | `no_identity` | `inputs.json` 没有运行身份：第一批照输出 `adopt --written-here`（owner 确认后）或重建；后一批放着，搬到下一次运行重写 |
 | `run_inputs` | 两次运行的输入不同（工具版本、元数据、`NO_TEMPLATES`）：用输出点名的运行自己的名字、自己 `inputs/` 里的拷贝原地重建，只换点名的那项。重建会删文档时见 F.2 |
-| `lineage_incomplete` | 看 `detail`：运行建好后被改过 → 重建；`parse.log` 没摘要行、`lineage.json` 个数对不上 → 那次运行没建完整，原地重建 |
+| `lineage_incomplete` | 看 `detail`：运行建好后被改过 → 重建；`parse.log` 没摘要行、`lineage.json` 个数对不上 → 那次运行没建完整，原地重建；对不上的是工作流任务或没有 SQL 的任务（`artifacts/tasks_without_sql.json`）→ 增量批次还不支持它们，重建没有用，停下交 owner |
 | `parse` / `parse_partial` | 改过的任务解析失败：看 `parse.log`，修任务或问 owner |
 | `packet` / `packet_missing` | 材料包没建全：看 `packet.log`，修好重建 |
 | `unqualified_writer` / `conflict` / `unmodeled_write` / `unmodeled_reference` | 工具没能确定任务写哪张表、读哪张表：把输出给 owner，不要绕过 |

@@ -34,6 +34,7 @@ from .metadata.target_table_metadata import load_target_table_metadata
 from .scope.expansion_budget import EXPANSION_MAX_SUBSTITUTIONS
 from .scope.task_lineage import parse_task_lineage
 from .scope.task_template import parse_task_template
+from .scope.task_workflow import has_subtasks, task_sql, workflow_subtasks
 
 
 def _package_version() -> str:
@@ -996,6 +997,17 @@ class _TaskInput:
     template_sql: str | None = None
     parameters: dict = field(default_factory=dict)
     parameter_descriptions: dict = field(default_factory=dict)
+    # How messages name the input: the file, and the subtask when the file is a workflow.
+    label: str = ""
+    workflow_name: str | None = None
+
+
+class _SourceTasks(NamedTuple):
+    """What one input file holds: tasks to parse, tasks with no SQL, subtasks that failed."""
+
+    tasks: list[_TaskInput]
+    without_sql: list[dict]
+    failures: list[tuple[str, Exception]]
 
 
 @contextmanager
@@ -1093,16 +1105,19 @@ def _parse_task_inputs_v2(
     binding_fallback_reasons: Counter = Counter()
     binding_not_applicable_count = 0
     recovered_syntax_count = 0
-    claimed_output_dirs: dict[Path, Path] = {}
+    claimed_output_dirs: dict[Path, str] = {}
+    without_sql: list[dict] = []
+    subtask_count = 0
     preflight_only = bool(getattr(args, "metadata_preflight", False))
     referenced_tables: set[str] = set()
     covered_tables: set[str] = set()
     missing_referencers: dict[str, set[str]] = {}
     unbound_referencers: dict[str, set[str]] = {}
 
-    for source_path, input_root in source_files:
+    for source_label, task in _read_source_tasks(source_files, args.task_name, without_sql):
         try:
-            task = _load_task_input(source_path, input_root, args.task_name)
+            if isinstance(task, Exception):
+                raise task
             options = dict(
                 task_name=task.task_name,
                 schema=schema,
@@ -1147,18 +1162,19 @@ def _parse_task_inputs_v2(
                 result.task_id,
             )
             claimed_by = claimed_output_dirs.get(task_out)
-            if claimed_by is not None and claimed_by != source_path:
+            if claimed_by is not None:
                 raise ValueError(
                     f"output directory collision: {task_out} is already used by "
                     f"{claimed_by}"
                 )
-            claimed_output_dirs[task_out] = source_path
+            claimed_output_dirs[task_out] = source_label
             write_task_lineage(
                 result,
                 task_out,
                 compact=args.compact_json,
             )
             task_count += 1
+            subtask_count += task.workflow_name is not None
             statement_count += len(result.statements)
             modeled_count += sum(
                 item.get("model_status") == "modeled"
@@ -1198,12 +1214,14 @@ def _parse_task_inputs_v2(
         except Exception as exc:  # noqa: BLE001 - batch boundary: one bad input must not kill the run; type+traceback go to stderr
             input_failed_count += 1
             print(
-                f"  FAILED {source_path}: {type(exc).__name__}: {exc}",
+                f"  FAILED {source_label}: {type(exc).__name__}: {exc}",
                 file=sys.stderr,
             )
             # The traceback is what separates a Core bug from a bad input file.
             print(traceback.format_exc().rstrip(), file=sys.stderr)
 
+    _print_tasks_without_sql(without_sql)
+    nothing_parsed = bool(without_sql) and not task_count
     manifest_path = out_root / "metadata_gaps.json"
     if preflight_only:
         _write_metadata_gap_manifest(
@@ -1223,11 +1241,13 @@ def _parse_task_inputs_v2(
         for table, tasks in sorted(
             missing_referencers.items(), key=lambda item: (-len(item[1]), item[0])
         ):
-            names = "、".join(sorted(tasks)[:5])
+            names = ", ".join(sorted(tasks)[:5])
             more = f" +{len(tasks) - 5}" if len(tasks) > 5 else ""
             print(f"  - {table} (referenced by: {names}{more})")
         _print_unbound_parameters(unbound_referencers)
-        return 1 if missing_referencers or unbound_referencers or input_failed_count else 0
+        return int(bool(
+            missing_referencers or unbound_referencers or input_failed_count or nothing_parsed
+        ))
 
     # The batch manifest lands next to the artifacts, and lists unbound parameter tables
     # exactly as the preflight one does -- also when they are the only gap. A single-file
@@ -1243,6 +1263,8 @@ def _parse_task_inputs_v2(
             input_count=len(source_files),
             input_failed_count=input_failed_count,
         )
+    if batch and without_sql:
+        _write_tasks_without_sql(out_root / "tasks_without_sql.json", without_sql)
     if missing_referencers:
         if batch:
             detail = f"list written to {manifest_path}"
@@ -1275,7 +1297,8 @@ def _parse_task_inputs_v2(
         f"recovered_syntax={recovered_syntax_count}"
         f"{_binding_not_applicable_report(binding_not_applicable_count)}"
         f"{_capacity_guard_report(capacity_guard_count)}"
-        f"{_partial_reasons_report(partial_reason_counts)})"
+        f"{_partial_reasons_report(partial_reason_counts)}"
+        f"{_task_source_report(len(without_sql), subtask_count)})"
     )
     quality_failed = _quality_gate_failed(
         args,
@@ -1284,11 +1307,39 @@ def _parse_task_inputs_v2(
         binding_fallback_count=binding_fallback_count,
         recovered_syntax_count=recovered_syntax_count,
     )
-    if not failed_count and not input_failed_count and not quality_failed:
+    if not (failed_count or input_failed_count or quality_failed or nothing_parsed):
         return 0
     if quality_failed:
         return 1
     return 0 if args.allow_partial else 1
+
+
+def _task_source_report(without_sql: int, subtasks: int) -> str:
+    """The tasks with no SQL and the ones read out of a workflow, each only when there are any."""
+    return (f", no_sql={without_sql}" if without_sql else "") + (
+        f", workflow_subtasks={subtasks}" if subtasks else ""
+    )
+
+
+def _print_tasks_without_sql(tasks: list[dict]) -> None:
+    if not tasks:
+        return
+    names = ", ".join(str(task["task_name"]) for task in tasks)
+    print(
+        f"No SQL: {len(tasks)} task(s) carry no SQL, so they have no lineage; {names} "
+        "(a data sync is the usual case; not counted as input_failed)"
+    )
+
+
+def _write_tasks_without_sql(path: Path, tasks: list[dict]) -> None:
+    """Write the batch report of tasks that were read and had nothing to parse."""
+    report = {
+        "artifact_kind": "tasks_without_sql_report",
+        "task_count": len(tasks),
+        "tasks": tasks,
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def _hit_the_expansion_guard(result) -> bool:
@@ -1531,11 +1582,29 @@ def _directory_source_files(
     return [_SourceFile(path, input_root) for path in paths]
 
 
-def _load_task_input(
+def _read_source_tasks(source_files, task_name_override, without_sql: list[dict]):
+    """``(label, task or the exception that stopped it)`` for every task of every file.
+
+    One file is one task, or a workflow's subtasks. A task that has no SQL is appended to
+    ``without_sql`` instead: nothing failed, there is nothing to parse.
+    """
+    for source_path, input_root in source_files:
+        try:
+            found = _load_task_inputs(source_path, input_root, task_name_override)
+        except Exception as exc:  # noqa: BLE001 - batch boundary: handed to the caller, which reports it with its traceback
+            yield str(source_path), exc
+            continue
+        without_sql.extend(found.without_sql)
+        yield from ((task.label, task) for task in found.tasks)
+        yield from found.failures
+
+
+def _load_task_inputs(
     source_path: Path,
     input_root: Path | None,
     task_name_override: str | None,
-) -> _TaskInput:
+) -> _SourceTasks:
+    """Every task one input file holds; an unusable file raises, an unusable subtask is listed."""
     relative_parent = (
         source_path.parent.relative_to(input_root)
         if input_root is not None
@@ -1547,44 +1616,95 @@ def _load_task_input(
         else source_path.name
     )
     if source_path.suffix.lower() == ".sql":
-        return _TaskInput(
+        return _SourceTasks([_TaskInput(
             source_path=source_path,
             relative_parent=relative_parent,
             task_name=task_name_override or source_path.stem,
             sql=source_path.read_text(encoding="utf-8"),
             task_dependencies=_empty_task_dependencies("sql_file"),
-        )
+            label=str(source_path),
+        )], [], [])
 
     document = json.loads(source_path.read_text(encoding="utf-8"))
     if not isinstance(document, dict):
         raise ValueError("task JSON top level must be an object")
     meta = document.get("meta")
-    payload = meta if isinstance(meta, dict) else document
-    sql = payload.get("sql")
-    if not isinstance(sql, str) or not sql.strip():
-        raise ValueError("task JSON must contain a non-empty string at meta.sql or sql")
-    task_name = (
-        task_name_override
-        or _clean_value(payload.get("task_name"))
-        or _clean_value(payload.get("task_id"))
-        or source_path.stem
-    )
-    template, parameters, descriptions = (
-        _task_template(meta) if isinstance(meta, dict) else (None, {}, {})
-    )
-    return _TaskInput(
-        source_path=source_path,
-        relative_parent=relative_parent,
-        task_name=task_name,
-        sql=sql,
-        task_dependencies=_task_dependencies(document, source_label),
-        # The file the metadata came from travels with it: a task document read out of a
-        # batch directory is otherwise unattributable to its input.
-        task_meta={**payload, "source_file": source_label},
-        template_sql=template,
-        parameters=parameters,
-        parameter_descriptions=descriptions,
-    )
+    wrapped = isinstance(meta, dict)
+    payload = meta if wrapped else document
+    declared_name = _clean_value(payload.get("task_name")) or _clean_value(payload.get("task_id"))
+    subtasks = has_subtasks(payload)
+    if declared_name is None and not subtasks and "sql" not in payload:
+        raise ValueError(
+            "not a task JSON: it has no task_name, no task_id and no sql, in meta or at the "
+            "top level (leave such files out with --exclude-glob)"
+        )
+    task_name = task_name_override or declared_name or source_path.stem
+    found = _SourceTasks([], [], [])
+
+    def add(payload: dict, name: str, dependencies: dict, label: str, workflow=None) -> None:
+        sql = task_sql(payload, "meta." if wrapped and workflow is None else "")
+        if sql is None:
+            if not has_subtasks(payload):
+                found.without_sql.append(_task_without_sql(payload, name, source_label, workflow))
+            return
+        template, parameters, descriptions = (
+            _task_template(payload) if wrapped else (None, {}, {})
+        )
+        found.tasks.append(_TaskInput(
+            source_path=source_path,
+            relative_parent=relative_parent,
+            task_name=name,
+            sql=sql,
+            task_dependencies=dependencies,
+            # The file the metadata came from travels with it: a task document read out of a
+            # batch directory is otherwise unattributable to its input.
+            task_meta={**payload, "source_file": source_label},
+            template_sql=template,
+            parameters=parameters,
+            parameter_descriptions=descriptions,
+            label=label,
+            workflow_name=workflow,
+        ))
+
+    try:
+        add(payload, task_name, _task_dependencies(document, source_label), str(source_path))
+    except ValueError as error:
+        if not subtasks:
+            raise
+        found.failures.append((str(source_path), error))
+    for subtask in workflow_subtasks(payload, task_name) if subtasks else ():
+        label = f"{source_path} (subtask {subtask.name})"
+        try:
+            if subtask.error:
+                raise ValueError(subtask.error)
+            add(subtask.meta, subtask.name, _subtask_dependencies(subtask, source_label), label,
+                subtask.meta["_workflow_name"])
+        except ValueError as error:
+            found.failures.append((label, error))
+    return found
+
+
+def _task_without_sql(payload: dict, name: str, source_label: str, workflow: str | None) -> dict:
+    tables = payload.get("output_tables")
+    return {
+        "task_name": name,
+        "task_id": _clean_value(payload.get("task_id")),
+        "task_type": _clean_value(payload.get("task_type")),
+        "workflow_name": workflow,
+        "source_file": source_label,
+        "output_tables": [str(table) for table in tables] if isinstance(tables, list) else [],
+    }
+
+
+def _subtask_dependencies(subtask, source_label: str) -> dict:
+    """A subtask's dependencies, each keeping the record it was read from and where that was."""
+    dependencies = _task_dependencies({"meta": subtask.meta}, source_label)
+    for side, registrations in subtask.registrations.items():
+        for item, registration in zip(dependencies[f"{side}_tasks"], registrations):
+            item["source"] = registration.source
+            item["raw_record"] = registration.raw
+    dependencies["source_summary"]["source_format"] = "task_info_workflow_subtask"
+    return dependencies
 
 
 # The keys a parameter-list item may name its parameter and its definition by; the
