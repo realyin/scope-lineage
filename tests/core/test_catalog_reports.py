@@ -180,7 +180,6 @@ def _sum(where: str, select: str = "SUM(r.q1_amt)", tail: str = "") -> str:
     _sum(" AND r.org_name <> 'North (shared)' AND r.org_name NOT LIKE '%Total%'"),
     _sum(" AND r.org_name IN ('East', 'North (own)')"),
     _sum(" AND r.org_name = 'Total'"),
-    _sum(" AND r.org_name = '${org}'"),
     _sum("", "r.org_name, SUM(r.q1_amt)", "GROUP BY r.org_name"),
     _sum("", "r.org_name, SUM(r.q1_amt)", "GROUP BY 1"),
     _sum("", "r.org_name, r.q1_amt"),
@@ -198,6 +197,10 @@ def _sum(where: str, select: str = "SUM(r.q1_amt)", tail: str = "") -> str:
 ])
 def test_rows_of_one_additive_group_are_not_reported(document: dict, sql: str) -> None:
     assert _rules(document, sql) == []
+
+
+def test_a_parameter_holds_the_rows_to_one_group_and_is_itself_reported(document: dict) -> None:
+    assert _rules(document, _sum(" AND r.org_name = '${org}'")) == ["unreplaced_parameter"]
 
 
 @pytest.mark.parametrize("sql", [

@@ -114,6 +114,29 @@ def test_a_placeholder_stops_the_sql_and_an_old_answer_has_no_steps_view(tools, 
     assert steps.build([], {"conditions": ["x — y"]}, "", sql, check, state) is None
 
 
+def _verdict_of(tools, state, condition: str) -> dict:
+    sql = f"SELECT COUNT(*) FROM {LOAN} l WHERE l.dt = '2024-01-31' AND {condition}"
+    return steps.build(_events(tools, [("plan", PLAN_INPUT)]), {}, "", sql, state.check_sql(sql).result, state)["verdict"]
+
+
+def test_a_placeholder_with_an_assumed_value_runs_and_asks_for_a_confirmation(tools, state) -> None:
+    verdict = _verdict_of(tools, state, "l.loan_status IN (/* 待确认：哪些状态算未结清 */ '1', '2')")
+
+    assert verdict["level"] == "confirm" and verdict["stop"] == []
+    assert verdict["confirm"][0] == {"text": "按假设写的：哪些状态算未结清", "effect": "不是这样的话，要改这一处，数会变"}
+
+
+@pytest.mark.parametrize("condition, said", [
+    ("l.loan_status IN (/* 待确认：哪些状态算未结清 */ '待确认')", "还没定：哪些状态算未结清"),
+    ("l.loan_no = '${loan_no}'", "还有没替换的参数：${loan_no}"),
+])
+def test_a_condition_with_no_value_in_it_stops_the_sql(tools, state, condition: str, said: str) -> None:
+    verdict = _verdict_of(tools, state, condition)
+
+    assert verdict["level"] == "stop" and [line["text"] for line in verdict["stop"]] == [said]
+    assert "取不到行" in verdict["stop"][0]["effect"]
+
+
 class Script:
     """A model that plays a fixed list of turns: a list of tool calls, or the answer text."""
 

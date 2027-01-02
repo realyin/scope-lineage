@@ -158,13 +158,63 @@ def test_the_walk_makes_every_catalog_claim_carry_its_source() -> None:
 
 def test_the_walk_keeps_placeholders_for_real_gaps_and_never_a_no_op() -> None:
     text = walk.walk_text("catalog-answers.md")
-    step4 = text.split("**4. 材料没给的定义：留占位。**", 1)[1].split("**5.", 1)[0]
+    step4 = text.split("**4. 材料没给的定义：按最有依据的写，留占位注释。**", 1)[1].split("**5.", 1)[0]
 
     assert "提问者自己能拍板的选择" in step4 and "不是缺口" in step4
     assert "在「假设」里写取了什么、换值改哪里" in step4 and "不写占位" in step4
     assert "不写 `1 = 1` 这类什么也不做的条件当占位" in step4
     # neither the example nor any rule uses 1 = 1 as a placeholder body
     assert "*/ 1 = 1" not in text and "AND /* 待确认：… */" not in text
+
+
+def test_a_missing_definition_still_gets_sql_that_runs() -> None:
+    text = walk.walk_text("catalog-answers.md")
+    step4 = text.split("**4. ", 1)[1].split("**5. ", 1)[0]
+    example = step4.split("```sql\n", 1)[1].split("```", 1)[0]
+
+    # the example is the main SQL: a comment that says what is open, then real values
+    assert "/* 待确认：" in example and "'待确认'" not in example
+    order = ("本表这一列的码值含义", "同一属性在别的表上", "列注释和加工 SQL", "数值条件")
+    assert [step4.index(each) for each in order] == sorted(step4.index(each) for each in order)
+    assert "答案第一句写按什么假设算的、不是这样结果会怎样" in step4
+    assert "各写出改哪一行" in step4 and "「备选」" in step4
+    # the filler only when nothing ranks the values, and never alone
+    filler = step4.split("才写 `'待确认'`", 1)
+    assert "含义全都未知" in filler[0].rsplit("\n- ", 1)[1] and "必须另给一段不加这个条件、能跑的" in filler[1]
+
+
+def test_one_word_for_several_measures_gets_a_main_sql_and_the_rest_listed() -> None:
+    step4 = walk.walk_text("catalog-answers.md").split("**4. ", 1)[1].split("**5. ", 1)[0]
+    rule = step4.split("- 同一个叫法对得上几张表的度量", 1)[1].split("\n- ", 1)[0]
+
+    assert "选最有依据的一个写主写法" in rule and "为什么是它" in rule and "其余" in rule
+
+
+def test_no_other_step_still_asks_for_a_condition_that_returns_nothing() -> None:
+    text = walk.walk_text("catalog-answers.md")
+    outside = text.replace(text.split("**4. ", 1)[1].split("**5. ", 1)[0], "")
+
+    assert "留占位" not in outside.replace("留占位注释", "") and "只留占位" not in text
+    assert "`'待确认'`" not in outside.split("**5. ", 1)[0]
+
+
+def test_every_parameter_is_written_with_a_value() -> None:
+    step3 = walk.walk_text("catalog-answers.md").split("**3. ", 1)[1].split("**4. ", 1)[0]
+
+    assert "不留 `${...}`" in step3 and "取最近分区的子查询" in step3
+
+
+def test_the_walk_says_what_to_do_with_the_new_findings() -> None:
+    step5 = walk.walk_text("catalog-answers.md").split("**5. ", 1)[1].split("**6. ", 1)[0]
+
+    for rule in ("unreplaced_parameter", "placeholder_value_compared", "measure_repeated", "measure_repeat_unchecked"):
+        assert f"`{rule}`" in step5
+    assert "提问者贴来的调度 SQL" in step5
+
+
+def test_the_walk_grows_no_longer() -> None:
+    """The whole walk is in every question's prompt: a new rule pays for itself by merging others."""
+    assert len(walk.walk_text("catalog-answers.md")) <= 17252
 
 
 def test_the_preamble_explains_the_unverified_basis_and_the_asker_values() -> None:
@@ -209,8 +259,8 @@ def test_an_askers_restriction_lands_in_the_main_sql() -> None:
     text = walk.walk_text("catalog-answers.md")
     rule = text.split("4. **提问者给的限定不落空。**", 1)[1].split("\n5. ", 1)[0]
 
-    # the order: catalog, then the nearest column with a placeholder, then a placeholder alone
-    assert rule.index("目录定了的照目录写") < rule.index("只有近似的") < rule.index("什么都对不上才留占位")
+    # the order: catalog, then the nearest column with a placeholder, then step 4's best founded one
+    assert rule.index("目录定了的照目录写") < rule.index("只有近似的") < rule.index("什么都对不上的按第 4 步写")
     assert "「不加这个条件」只能放在 SQL 角色为「备选」的那段里" in rule
     assert "主写法按提问者的限定" in rule and "另给一段按指标原样的「备选」" in rule
     # counting: distinct only when the counted thing is coarser than a row; unknown grain does not

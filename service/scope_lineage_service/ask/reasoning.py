@@ -1852,10 +1852,17 @@ def unconfirmed13(pieces, tabs):
     return U
 
 
+def _marked(sql):
+    """Whether a comment in the SQL says something is still to be confirmed."""
+    return any(PLACE.search(c) for c in re.findall(r"/\*.*?\*/", sql, flags=re.S))
+
+
 def tier13(pieces, U):
     x = pieces[0]
     sql = " ".join(p["sql"] for p in pieces)
-    if PLACE.search(" ".join(re.findall(r"'[^']*'|/\*.*?\*/", sql))) or x.get("open_question") or re.search(r"错误\s*[1-9]", x.get("check") or ""):
+    literals = " ".join(re.findall(r"'[^']*'", re.sub(r"/\*.*?\*/", " ", sql, flags=re.S)))
+    assumed = any(u["kind"] == "tentative" for u in U)  # a marked step with a value behind it is listed there
+    if PLACE.search(literals) or (_marked(sql) and not assumed) or x.get("open_question") or re.search(r"错误\s*[1-9]", x.get("check") or ""):
         return "stop"
     return "go" if U else "none"
 
@@ -1944,7 +1951,7 @@ def build(turns: list[dict], turn: int, catalog: Catalog, sources: dict[str, set
         U = unconfirmed13(ps, b["tabs"])
         for bl in b["blocks"]:
             for r in bl["rows"]:
-                if r["cat"] == "tent":
+                if r["cat"] == "tent" or (r["kind"] != "placeholder" and any(_marked(x["sql"]) for x in r["x"])):
                     nm = (re.findall(r"「([^」]+)」", r["s"]) or [r["s"][:16]])[0]
                     U.append(dict(name=nm, what="答案说这一步是暂定的", kind="tentative", text=r["s"], basis=r["basis"]))
         for n, u in enumerate(U, 1):

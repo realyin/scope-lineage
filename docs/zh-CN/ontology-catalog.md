@@ -1430,11 +1430,15 @@ echo "SELECT l.loan_no FROM demo_dwd.dwd_lending_loan_df l" | scope-lineage cata
 | `join_not_recorded` | warning | 按两次读取之间的一个 JOIN 整体判断（JOIN ON，或 WHERE 里跨两个别名）：它的等值条件里没有一对绑定同一个标识（`identifier` / `foreign_identifier`），也没有一对在语料证据记录的 JOIN 里；一条发现列出所有被问到的列对和目录在这两张表之间记录的关联 | 至少一对有记录（其余的如日期、环境只是收窄关联）；某一对有一侧对不上唯一的物理列，或目录没有绑定它 |
 | `missing_partition_filter` | warning | 读一张带 `time_role: partition` 列的 `snapshot` 表（每个分区一份全量），或拉链表的 `valid_from` / `valid_to` 列，而整条语句里没有任何能追到这次读取的 WHERE 或 JOIN ON 谓词用到这一组的任一列 | 这一组的任一列出现在能追到这次读取的谓词里（经过 CTE 也算）；表没有这类时间角色；`incremental` 表的分区（写入批次：读一段时间要跨分区）、拉链表的分区、`time` 为 `unknown` 的表的分区 |
 | `fan_out_unaggregated` | warning | 对直接读的表 A 的列做 SUM 或 COUNT（非 DISTINCT、非窗口），而同一个 SELECT 里直接读、与 A 关联的表 B 有记录的粒度，关联列加上 B 被谓词钉住的列覆盖不了它；只看 B，A 自己的粒度无关 | B 的粒度被关联列和钉住的列（拉链的有效期钉住开始日）或 GROUP BY 覆盖；B 先在子查询里聚合过；SEMI / ANTI JOIN；`COUNT(*)`；B 没有记录粒度 |
+| `measure_repeated` | warning | SUM 的列，绑定上的 `repeats_over` 列出了某些列（只在这些列上不同的几行存的是同一笔数），而其中有列既没限定成一个值、也没按它分组，加总前也没把行收成每笔一行 | 限定成一个值；按它分组；先在子查询里 GROUP BY 掉它；MAX / MIN、COUNT、SUM(DISTINCT)、窗口聚合不判 |
+| `measure_repeat_unchecked` | info | 两种情况。有 `repeats_over` 但定不了：这一列上有读不出取值的条件或分组，路上有窗口函数，或子查询没把这一列带出来（看不出是不是 SELECT DISTINCT）。没有 `repeats_over`（不知道会不会重复）：粒度里除了标识还有既不是时间也不是度量的属性列，而查询完全没提到它；写明表的一行是什么 | 同一列已报上一条；没有 `repeats_over` 时：`repeats_over` 为空数组（已知不重复）、已确认的 `additivity`（`additive` / `semi_additive`）或对它求和的已确认指标、粒度全是标识、那一列绑定为 `technical`、查询里有任何用到它的条件或分组、表登记为报表 |
 | `report_view_not_fixed` | warning | 对登记为报表的表的列做 SUM、COUNT 或 AVG，而它有几种排法（`fix`），查询没有固定成其中一种 | 该列被固定成一个值，或按它分组 |
 | `report_rows_overlap` | warning | 同样的聚合把不在同一个 `additive_rows` 组里的行加在一起；列出这些行和可用的条件 | 选中的行都在同一组里，或只有一行；按行所在的列分组；DISTINCT、窗口、MAX / MIN |
 | `report_rows_unchecked` | info | 本来会报上面两条之一，但该列上还有读不出取值的条件或分组（函数、子查询、与别的表关联） | -- |
 | `code_value_unknown` | warning | 绑定或属性列出了码值的列，用 `=` 或 `IN` 与不在其中的字面量比较；列出可用的值，并说读过的分区里有没有它 | 值在列表里（`1` 与 `'1'` 相等）；码值集的值在查找表里；列存的是含义或代理键（`holds`） |
 | `free_text_compared` | warning | 属性写了 `free_text` 的列用 `=` 或 `IN` 比较：别的写法会漏掉 | 用 `LIKE` 等别的条件；属性没写 `free_text` |
+| `unreplaced_parameter` | warning | WHERE、JOIN ON 或 CASE 的条件里，与列比较的带引号的值里还留着没替换的参数：`${…}`、`$[…]`、`{{ … }}`、`#{…}`、`@@{…}`、`%(…)s`，或整个值就是 `$name`、`{name}`；一条语句报一条，列出每一处。自己要跑的 SQL 换成具体值；审查贴来的调度 SQL 时这是正常写法 | 参数不在条件里；没加引号的参数（`dt = ${bizdate}`）和写在函数里的参数看不到。同一个值不再按码值判断 |
+| `placeholder_value_compared` | warning / info | 列用 `=` 或 `IN`（含 `NOT IN`）与占位值 `'待确认'` 比较：照写一行也取不到，或一行也没排除。这一列有含义已知的取值（码值、`code_map`，或字典、平台登记的维表解释过的实测值）时是 warning，并列出它们；没有时是 info | 占位注释后面跟的是真实取值 |
 | `value_not_seen` | info | 目录没有列出取值的列，与读过的范围里没有的值比较；写明读的是哪些分区 | 没有一次读取看到了全部取值；列有码值（报 `code_value_unknown`） |
 | `identifier_codes_unconfirmed` | warning | 按同一个标识关联的两列里，有一列的拼写写着 `codes_unconfirmed` | 两边是同一张表的同一列；拼写没有这个标记 |
 | `partition_value_format` | warning | 分区列（`time_role: partition`）与日期字面量比较，字面量的格式（`yyyyMMdd` 或 `yyyy-MM-dd`）和表语义里这一列的格式不同：先看表语义里和这一列比较过的字面量（都是同一种格式时取它），没有字面量时看这一列自己那一条写的日期模式（只出现一种时取它） | 没给 `--semantics`；读不出格式或读出几种；字面量不像日期 |
@@ -1444,6 +1448,8 @@ echo "SELECT l.loan_no FROM demo_dwd.dwd_lending_loan_df l" | scope-lineage cata
 
 完整的列清单在哪里：构建出的文档只以绑定的形式记录表的列，而目录可以只绑定一张表的部分列。说明一张表
 共有几列的只有 `build --tables` 附上的表卡计数，没有它，`unknown_column` 从不断言某列不存在。
+没有 `repeats_over` 时提示收得很窄：粒度有多列的表大多数求和是对的，逐条提示会让人不再看它。代价是按两个标识重复的数
+（订单金额写在每个商品行上）和绑定为 `technical` 的列上的重复不会提示；要报出来，在绑定上写 `repeats_over`。
 `missing_partition_filter` 只读 `time_role` 和表现的 `time`：绑定为 `technical`、没有时间角色的 `dt` 列，不论叫什么都不会被
 当作分区列。目录把时间形态记成 `unknown` 的表，分区不报任何提示（`info` 也不报）：代理会把读到的每一行都当成要做的事，
 一行说不清要不要分区条件的提示只会推它加上一个；这种情况由 `context` 说明照表的「取数」读。
@@ -1462,15 +1468,15 @@ echo "SELECT l.loan_no FROM demo_dwd.dwd_lending_loan_df l" | scope-lineage cata
 
 ### 待确认的占位
 
-目录没有定义的业务词（什么算「接通」、哪些码值算「未触达」、一个类别怎么定），agent 不猜：它在查询里留一个
-占位，说明缺什么定义，查询照样能解析。占位是一条以 `待确认` 加冒号（`:` 或 `：`）开头的注释，写在中性的谓词或值旁边：
+目录没有定义的业务词（什么算「接通」、哪些码值算「未触达」、一个类别怎么定），agent 按最有依据的理解写出能跑的条件，并在
+查询里留一个占位，说明缺什么定义。占位是一条以 `待确认` 加冒号（`:` 或 `：`）开头的注释，写在谓词或值旁边，后面跟真实取值：
 
 ```sql
 SELECT COUNT(*) AS cnt
 FROM demo_dwd.dwd_party_customer_info_df c
 WHERE c.dt = '2024-01-31'
   AND c.gender_cd IN (/* 待确认：性别码除 F、M、U 外还有哪些值 */ 'F', 'M')
-  AND /* 待确认：注销的客户算不算 */ 1 = 1
+  AND c.verify_status = /* 待确认：「有效客户」指已实名的客户吗；这里按已实名（1）算 */ '1'
 ```
 
 `check-sql` 在结果的 `placeholders` 里列出每个占位（`statement`、`text`、`written`、`table`、`column`），并各给一条
