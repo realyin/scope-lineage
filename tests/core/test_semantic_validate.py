@@ -210,7 +210,34 @@ def test_a_number_code_followed_by_letters_in_a_comment_is_found(
     assert _code_value_problems(document, case, "2") == []
 
 
-@pytest.mark.parametrize("value, comment", [("2", "编号 12 与 2026"), ("A", "类型 ABC")])
+@pytest.mark.parametrize("value, comment", [
+    ("W", "状态__W_处理中__S_回访"), ("S", "状态__W_处理中__S_回访"), ("W", "W_处理中_S_回访")])
+def test_a_code_set_off_by_underscores_in_a_comment_is_found(
+    document: dict, packet: dict, value: str, comment: str
+) -> None:
+    case = _code_value_case(packet, comment, "SELECT verify_flag FROM t")
+    assert _code_value_problems(document, case, value) == []
+
+
+@pytest.mark.parametrize("value, description, found", [
+    ("S", "还款类型（C 客户还款 S 回访）", True),
+    ("S", "S=回访，C=客户还款", True),
+    ("S", "S（ 回访 ）", True),
+    ("S", "本表存 S 级数据，含回访", False),  # the code and the meaning, not the pair
+    ("S", "VIPS 回访", False),
+    ("1", "1. 回访；2. 客户还款", False),  # a numbered list, not a code
+])
+def test_a_code_the_tables_own_description_spells_with_its_meaning_is_found(
+    document: dict, packet: dict, value: str, description: str, found: bool
+) -> None:
+    """The description is about the whole table, so a letter alone in it grounds nothing."""
+    case = _code_value_case(packet, "类型", "SELECT verify_flag FROM t")
+    case["target"]["description"] = description
+    assert (_code_value_problems(document, case, value) == []) is found
+
+
+@pytest.mark.parametrize("value, comment", [
+    ("2", "编号 12 与 2026"), ("A", "类型 ABC"), ("A", "字段 flag_A_说明"), ("A", "类型 A_TYPE")])
 def test_a_code_inside_a_longer_number_or_word_is_still_not_found(
     document: dict, packet: dict, value: str, comment: str
 ) -> None:

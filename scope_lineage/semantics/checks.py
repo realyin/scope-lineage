@@ -135,7 +135,9 @@ def check_code_values(document: dict, packet: dict, confirmed=None) -> list[dict
     confirmations files: :mod:`scope_lineage.semantics.confirmed`).
 
     In a comment a code ending in a digit may run straight into letters (「1普通2VIP回访」);
-    in the SQL it may not, where a hex string or a regex class would match any digit.
+    in the SQL it may not, where a hex string or a regex class would match any digit. A
+    comment may also set its codes off with underscores (「__W_处理中__S_已完成」). The target
+    table's own description grounds a code only together with the meaning written here.
 
     Two kinds of value are held to what the column itself writes (its producers'
     ``literal_outputs``), not to the text:
@@ -203,6 +205,7 @@ def check_code_values(document: dict, packet: dict, confirmed=None) -> list[dict
             elif value.strip() in confirmed_glossary or (
                 re.search(_code_pattern(value, in_comment=True), comments)
                 or re.search(_code_pattern(value, in_comment=False), sql)
+                or _described(packet, value, code.get("meaning"))
             ):
                 results.append(result("code_values", "pass", at))
             elif says_itself(packet, column, code):
@@ -292,7 +295,20 @@ def _code_pattern(value: str, in_comment: bool) -> str:
     ending in a digit may be followed by letters; a value ending in a letter may not, so
     「A」 still does not match 「ABC」."""
     right = r"(?![0-9_])" if in_comment and value[-1:].isdigit() else r"(?![A-Za-z0-9_])"
-    return rf"(?<![A-Za-z0-9_]){re.escape(value)}{right}"
+    alone = rf"(?<![A-Za-z0-9_]){re.escape(value)}{right}"
+    if not in_comment:
+        return alone
+    # 「状态__W_处理中__S_已完成」: the underscores set the code off from words, not inside a name
+    return rf"{alone}|(?:(?<![A-Za-z0-9_])|(?<=__)|(?<=[一-鿿]_)){re.escape(value)}_(?=[一-鿿])"
+
+
+def _described(packet: dict, value: str, meaning: object) -> bool:
+    """Whether the target table's own description spells the code with this meaning
+    (「C 客户还款」, 「S=已完成」). The description is about the whole table, so the code alone
+    in it says nothing of this column."""
+    text, meaning = folded_text(packet["target"].get("description")), folded_text(meaning)
+    return bool(meaning) and bool(re.search(
+        rf"(?<![A-Za-z0-9_]){re.escape(value)}[\s:=_(-]*{re.escape(meaning)}", text))
 
 
 def _column_comments(packet: dict, name: str) -> str:

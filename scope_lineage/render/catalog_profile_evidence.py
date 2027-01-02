@@ -88,11 +88,14 @@ def attach_profile_evidence(
         entry["basis"] = _basis(catalog, relation, entry, evidence["representations"])
     document = {**ontology, "evidence": _ordered_evidence(evidence)}
     for table, entry in evidence["representations"].items():
-        for key in ("key_uniqueness", "platform", "platform_downstream"):
+        for key in ("key_uniqueness", "platform", "platform_readers", "platform_downstream"):
             if key in entry:
                 document["evidence"]["representations"].setdefault(table, {})[key] = entry[key]
     if unassigned:
         document["evidence"]["relation_pairs_unassigned"] = unassigned
+    unmapped = _unmapped_tables(ontology, catalog, profiles)
+    if unmapped:
+        document["evidence"]["unmapped_tables"] = unmapped
     measured = _code_measurements(ontology, reps, profiles, dictionary_columns(glossary))
     if measured:
         bindings = document["evidence"].setdefault("bindings", {})
@@ -102,14 +105,33 @@ def attach_profile_evidence(
     return document
 
 
+def _unmapped_tables(ontology: Mapping, catalog, profiles: Mapping) -> list[dict]:
+    """The profiled tables the catalog holds neither as a representation nor as a report, most
+    read first: someone exported them to be modelled, so a reader is told they exist."""
+    known = {table.lower() for table in catalog.reps}
+    known |= {str(report["table"]).lower() for report in ontology.get("reports") or []}
+    found = []
+    for table, profile in profiles.items():
+        if table.lower() in known:
+            continue
+        comment = (profile.get("platform") or {}).get("table_alias")
+        readers = (profile.get("usage") or {}).get("consumer_tasks")
+        found.append({"table": table, **({"comment": comment} if comment else {}),
+                      **({"readers": readers} if readers is not None else {})})
+    return sorted(found, key=lambda entry: (-entry.get("readers", 0), entry["table"]))
+
+
 def _platform_facts(profile: Mapping) -> dict:
-    """What the platform states about the table: its levels, and the tables its
-    downstream SQL writes (names and task counts only)."""
+    """What the platform states about the table: its levels, how many downstream tasks read
+    it, and the tables its downstream SQL writes (names and task counts only)."""
     facts: dict = {}
     platform = profile.get("platform") or {}
     levels = {k: platform[k] for k in ("sensitive_level", "data_level") if platform.get(k)}
     if levels:
         facts["platform"] = levels
+    readers = (profile.get("usage") or {}).get("consumer_tasks")
+    if readers is not None:
+        facts["platform_readers"] = readers
     downstream = (profile.get("usage") or {}).get("downstream_tables") or []
     if downstream:
         facts["platform_downstream"] = [{"table": d["table"], "tasks": d["tasks"]} for d in downstream]

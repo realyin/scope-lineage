@@ -25,8 +25,9 @@ Two options shorten a table's pack for an agent that asks many questions. ``brie
 every item that decides how to query -- the catalog facts, what a row is, how to read it,
 scope, not-for, watch items, open questions, the text of the cited rules -- and shortens the
 parts that are long and do not: each column is named with its category but not described,
-a cited rule loses its SQL, a downstream reader is named by the table it writes (its
-task only when it writes none), and a join column's sample JOINs between two tables both
+a cited rule loses its SQL, the first downstream readers are named by the table
+they write (its task only when it writes none) and the rest counted, a column that joins
+many tables names them on one line, and a join column's sample JOINs between two tables both
 outside the catalog are counted rather than listed. ``focus`` narrows a table's watch items, open questions and
 cited rules to the requested columns of that table: an item names a column by a
 ``column:<name>`` reference (``refs`` of a watch item, ``about`` of a question), and one that
@@ -107,6 +108,7 @@ from .catalog_view import (
     variant_lines,
     variant_refs,
 )
+from .catalog_readers import readers_of, unmapped_table, unmapped_text
 from .date_shapes import semantic_date_shape
 from .report_context import (
     column_report_lines,
@@ -207,7 +209,9 @@ def context_pack(
         if rep is None:
             report = view.report(term)
             if report is None:
-                pack["missing"].append({"kind": "table", "term": term})
+                left_out = unmapped_table(document, term)
+                pack["missing"].append({"kind": "table", "term": term,
+                                        **({"unmapped": left_out} if left_out else {})})
                 continue
             pack["tables"].append(_report_table(
                 view, report, documents.get(report["table"]),
@@ -970,6 +974,9 @@ def _table(
     platform = view.rep_evidence(rep["table"]).get("platform")
     if platform:
         answer["platform"] = platform    # --table-profiles: the platform's levels, as stated
+    readers = readers_of(view, rep["table"])
+    if readers is not None:
+        answer["platform_readers"] = readers
     answer["upstream"] = _upstream(view, rep, document, brief=brief)
     if not view.lineage_checked():
         answer["lineage"] = False
@@ -1684,6 +1691,8 @@ def render_context_text(pack: Mapping) -> str:
 
 
 def _missing_why(item: Mapping) -> str:
+    if item.get("unmapped"):
+        return f"（{unmapped_text(item['unmapped'])}）"
     if item.get("metric"):
         return f"（指标 {item['metric']['name']} 没有挂在目录里的概念上）"
     near = f"；最像的列：{'、'.join(item['nearest'])}" if item.get("nearest") else ""
@@ -1872,8 +1881,10 @@ def _table_text(table: Mapping, brief: bool = False) -> list[str]:
     platform = table.get("platform") or {}
     if platform.get("sensitive_level"):
         lines.append(f"- 平台敏感级别：{platform['sensitive_level']}（取数与外发按这一级别处理）")
+    if "platform_readers" in table:
+        lines.append(f"- 平台上 {table['platform_readers']} 个下游任务读它（用得多不等于口径对）")
     for join in table["joins"]:
-        lines += _join_lines(table["table"], join, concept["name"])
+        lines += _join_lines(table["table"], join, concept["name"], brief=brief)
     lines += _table_constraint_lines(table)
     if table["metrics"]:
         lines.append(
@@ -2025,12 +2036,14 @@ def _link_text(link: Mapping) -> list[str]:
     return lines + [""]
 
 
-def _join_lines(table: str, join: Mapping, holder: Optional[str] = None) -> list[str]:
+def _join_lines(table: str, join: Mapping, holder: Optional[str] = None, *, brief: bool = False) -> list[str]:
     concept = join.get("concept")
     target = f"→ {concept['name']}" if concept else ""
     lines = [f"- 关联列 {join['column']}：{join['identifier']['name']} {target}".rstrip()]
-    for other in join["to"]:
-        lines.append(f"  - {table}.{join['column']} = {other['table']}.{other['column']}")
+    if brief:
+        lines += _joined_by_column(table, join)
+    else:
+        lines += [f"  - {table}.{join['column']} = {other['table']}.{other['column']}" for other in join["to"]]
     if not join["to"]:
         lines.append("  - 目录里没有以这个标识为主键的表")
     if join.get("derivation"):
@@ -2044,6 +2057,23 @@ def _join_lines(table: str, join: Mapping, holder: Optional[str] = None) -> list
             f"  - 另有 {join['seen_outside_catalog']} 条产出任务内部的连接证据两边的表都不在目录里，"
             "去掉 --brief 可看"
         )
+    return lines
+
+
+_PAIRS_LISTED = 3  # joins of one column to a key of one name, each on its own line
+
+
+def _joined_by_column(table: str, join: Mapping) -> list[str]:
+    """The same pairs, the tables that spell the key alike on one line."""
+    alike: dict[str, list[str]] = {}
+    for other in join["to"]:
+        alike.setdefault(other["column"], []).append(other["table"])
+    mine, lines = f"  - {table}.{join['column']} = ", []
+    for column, tables in alike.items():
+        if len(tables) > _PAIRS_LISTED:
+            lines.append(f"{mine}这 {len(tables)} 张表的 {column}：{'、'.join(tables)}")
+        else:
+            lines += [f"{mine}{other}.{column}" for other in tables]
     return lines
 
 
@@ -2161,10 +2191,14 @@ def _focus_line(focus: Mapping) -> str:
     )
 
 
+_READERS_LISTED = 10  # of a table's downstream readers, in a brief pack
+
+
 def _brief_tail(sem: Mapping) -> list[str]:
     """Downstream readers by name and columns by name, grouped by category."""
     readers = list(dict.fromkeys(item.get("table") or item.get("task") or "" for item in sem["downstream"]))
-    lines = [f"- 共 {len(sem['downstream'])} 个：{'、'.join(readers)}"] if readers else [
+    cut = f"，只列前 {_READERS_LISTED} 个（全部的名字去掉 --brief 看）" if len(readers) > _READERS_LISTED else ""
+    lines = [f"- 共 {len(readers)} 个{cut}：{'、'.join(readers[:_READERS_LISTED])}"] if readers else [
         "表语义没有列出读这张表的任务。"
     ]
     groups: dict[str, list[str]] = {}

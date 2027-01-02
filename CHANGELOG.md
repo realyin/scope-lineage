@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+- **Upgrading: run `catalog build --table-profiles` again to get the reader counts and the tables left out.** An older
+  version refuses the new ontology, so upgrade every reader first.
+- **New (`catalog build --table-profiles`): how many downstream tasks read each table.** `catalog search` names the
+  tables of a hit most read first, with the counts, and puts deprecated and intermediate tables last; `catalog context`
+  says the count. It is a hint for choosing between similar tables, not a proof. Without profiles nothing changes.
+- **New: a table that was profiled but is missing from the catalog is named as such** by `catalog search`,
+  `catalog context` and `check-sql`, instead of looking like a table nobody knows (`evidence.unmapped_tables`).
+- **Changed (`catalog context --brief`): shorter packs.** The first 10 downstream readers are named and the rest counted,
+  and a column that joins many tables names them on one line.
+- **Fixed (`check-sql`): the partition format measured in the data wins over the one a document describes.** A wrong
+  description used to produce a warning against a correct condition.
+- **Fixed (`semantic validate`): a code set off by underscores in a comment, or spelled with its meaning in the table's
+  description, is found.** Such documents were refused.
+- **Fixed (`semantic pack`): a column whose values the export left out is no longer described as having none.**
+- **New (`catalog build`): a warning when the catalog maps no table.** The build still succeeds.
+- **Changed (ask guide, table-semantics-prompt@28): an unconfirmed unit, or a few negative rows, is no reason not to sum a
+  column.** The answer says so beside the sum.
+
 ## 0.35.0
 - **Upgrading: upgrade first, then run `table_detail_to_profile.py`, `glossary` and `catalog build` again, in that
   order, to get the values below.** An older version refuses a profile that has the new dimension fields; it still reads

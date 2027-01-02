@@ -1627,6 +1627,29 @@
             }
           }
         },
+        "unmapped_tables": {
+          "description": "--table-profiles: the profiled tables the catalog holds neither as a representation nor as a report, most read first",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "table"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "table": {
+                "type": "string"
+              },
+              "comment": {
+                "type": "string"
+              },
+              "readers": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
         "relation_pairs_unassigned": {
           "description": "--table-profiles: platform joins between two concepts with several relations no binding tells apart",
           "type": "array",
@@ -1788,6 +1811,11 @@
               "type": "string"
             }
           }
+        },
+        "platform_readers": {
+          "description": "--table-profiles: how many downstream tasks of the platform read the table",
+          "type": "integer",
+          "minimum": 0
         },
         "platform_downstream": {
           "description": "--table-profiles: tables the platform's downstream SQL writes, with task counts",
