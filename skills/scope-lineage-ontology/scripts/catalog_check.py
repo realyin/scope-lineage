@@ -162,12 +162,6 @@ these kinds of omission:
                                      skip: …``) a dimension table the comments of several tables'
                                      columns name (``dimension_references``), none of whose columns
                                      is bound to an identifier: the object they name has no concept;
-  skip_reason_unfounded              (with ``--digest``; no skip: correct the reason) a
-                                     ``<db.table>#rN skip`` whose reason says the scope or a
-                                     derivation holds the rule, while no scope line of the table's
-                                     document cites it, or no column the rule names has a
-                                     derivation in the catalog or the document. One finding per
-                                     table and place.
 
 With ``--lineage`` (``$RUN/artifacts``, every ``lineage.json`` under it):
 

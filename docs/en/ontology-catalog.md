@@ -2169,13 +2169,13 @@ is skipped with a line on stderr) and writes `digest.md` and `digest.json`
 - what a row is, the grain columns (with their source and whether they are unique), the
   time semantics (`snapshot` / `incremental` / `zipper`) and how to read it, the scope;
 - identifier, foreign-identifier, state, time, measure and descriptive columns (each with
-  its meaning, and its codes when it has them; in `digest.json` also its `derivation`,
+  its meaning, and its codes when it has them; in `digest.json` also its `derivation`
+  -- or `branches`, `[{branch, text}]`, when write branches compute it differently --,
   `null_meaning` and `watch` when the document has them, and with `--tables` — a
   `tables.json` from `scope-lineage tables` — its physical `type`); technical columns by
   name only;
 - the table's `rules` (`[{id, kind, text}]`, `- Rule r1 (filter): ...` in `digest.md`); a
-  constraint that carries one names it `<db.table>#<id>` in its `rules`; a rule the
-  document's scope cites has `in_scope: true` in `digest.json`;
+  constraint that carries one names it `<db.table>#<id>` in its `rules`;
 - the tables it is built from (with their role) and the tables that read it; what to watch
   and the open questions;
 - the answered questions with their answers (`answered_questions`: `[{id, text, answer}]`,

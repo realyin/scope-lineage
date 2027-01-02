@@ -9,8 +9,8 @@
   no concept for it. `catalog_check.py` asks for a concept or a reason (`dimension_without_concept`).
 - **New (`catalog_check.py`): `measured_values_unlisted`**: values the platform read that the column's code set lacks. A
   few are named one by one; a set missing more than twenty only has to say which table lists them.
-- **New (`catalog_check.py`): `skip_reason_unfounded`**: a rule left out because "the scope" or "the derivation" holds
-  it, when neither does.
+- **Fixed (`catalog digest`): a column whose formula differs by write branch lost it.** `digest.json` copied `derivation`
+  but not `branches`, where the document puts such formulas, so a drafter saw no derivation at all.
 - **New (`catalog context`): a column found blank is said to be blank**, with the rows read and whether that was the whole
   table. A measure with no unit shows the unit the exporter guessed, as an unconfirmed candidate.
 - **Fixed (ontology skill): the drafting prompt said `digest.md` and `digest.json` hold the same.** Derivations, the

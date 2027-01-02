@@ -1,5 +1,5 @@
-"""``catalog_check.py`` on answers the drafter owes: values read in the data that a code set lacks,
-dimension tables with no concept, and skip reasons that point at nothing. Made-up lending data."""
+"""``catalog_check.py`` on answers the drafter owes: values read in the data that a code set lacks
+and dimension tables with no concept. Made-up lending data."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[2] / "skills" / "scope-lineage-ontology" / "scripts" / "catalog_check.py"
-KINDS = ("measured_values_unlisted", "dimension_without_concept", "skip_reason_unfounded")
+KINDS = ("measured_values_unlisted", "dimension_without_concept")
 LOAN = "demo_dwd.dwd_loan_df"
 
 
@@ -68,40 +68,3 @@ def test_a_dimension_several_tables_name_wants_a_concept_or_an_answer(tmp_path: 
     assert _findings(tmp_path, *_dimension("foreign_identifier")) == []
     for name in ("dim.dim_branch", "`dim.dim_brnach`"):
         assert _findings(tmp_path, ontology, digest, f"{name} concept skip: a shared code") == []
-
-
-def _rules(derivation: bool = False, mark: bool = True) -> dict:
-    return {"tables": [{
-        "table": LOAN, "scope": ["只含有效借据"],
-        "rules": [{"id": "r1", "kind": "filter", "text": "只含有效借据", **({"in_scope": True} if mark else {})},
-                  {"id": "r2", "kind": "filter", "text": "右侧只取当天分区"},
-                  {"id": "r3", "kind": "derive", "text": "status：空串写成 NULL"}],
-        "state_columns": [{"column": "status", "meaning": "状态", **({"derivation": "nullif(s, '')"} if derivation else {})}],
-        "descriptive_columns": [{"column": "note", "meaning": "备注", "derivation": "原样取"}]}]}
-
-
-def _skips(*lines: tuple[str, str]) -> str:
-    return "".join(f"`{LOAN}#{rule}` skip: {reason}\n" for rule, reason in lines)
-
-
-def _reasons(tmp_path: Path, digest: dict, *lines: tuple[str, str]) -> list[str]:
-    return [f for f in _findings(tmp_path, {}, digest, _skips(*lines)) if f.startswith("skip_reason")]
-
-
-def test_a_reason_naming_the_scope_is_held_against_the_scope(tmp_path: Path) -> None:
-    (line,) = _reasons(tmp_path, _rules(), ("r1", "已在 scope 中说明"), ("r2", "已在 scope 中说明"))
-    assert "r2 的 skip 理由" in line and "r1" not in line
-    assert _reasons(tmp_path, _rules(), ("r2", "只决定右侧读哪个分区")) == []
-    # a digest written before rules were marked: any scope will do
-    assert _reasons(tmp_path, _rules(mark=False), ("r2", "已在 scope 中说明")) == []
-
-
-def test_a_reason_naming_the_derivation_wants_one_on_the_rules_column(tmp_path: Path) -> None:
-    (line,) = _reasons(tmp_path, _rules(), ("r3", "在绑定 derivation 里写"))
-    assert "derivation" in line and "r3" in line
-    assert _reasons(tmp_path, _rules(derivation=True), ("r3", "在绑定 derivation 里写")) == []
-    # a load time has no definition anybody would look for
-    technical = _rules()
-    technical["tables"][0]["rules"][2]["text"] = "etl_time：取任务运行时间"
-    technical["tables"][0]["technical_columns"] = ["etl_time"]
-    assert _reasons(tmp_path, technical, ("r3", "在绑定 derivation 里写")) == []

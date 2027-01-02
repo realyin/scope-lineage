@@ -18,7 +18,8 @@ the documents count: one a browsing page still holds in its record file is not r
 
 What a drafter needs to write constraints and derivations rides along from the document
 itself: each table's ``rules`` (``{id, kind, text}``), and each listed column's
-``derivation``, ``null_meaning`` and ``watch`` when the document has them. A constraint
+``derivation`` (or ``branches``, ``{branch, text}`` per write branch), ``null_meaning`` and
+``watch`` when the document has them. A constraint
 names the rule it carries as ``<db.table>#<rule id>``. Given the physical column types of
 the corpus's table cards (``--tables``), a column also says its ``type``.
 
@@ -26,9 +27,7 @@ The documents are read as plain JSON (legal ``table-semantics/1`` documents, che
 the caller); this package imports nothing from the table-semantics package.
 
 ``dimension_references`` lists the dimension tables that columns of two tables or more name in
-their texts (:mod:`.dimension_references`); a digest with none has no such key. A rule the
-document's scope cites is ``in_scope`` in ``digest.json``, so that a reason "the scope says it"
-can be checked.
+their texts (:mod:`.dimension_references`); a digest with none has no such key.
 """
 
 from __future__ import annotations
@@ -186,10 +185,8 @@ def _table(document: dict, facts: dict, code_sets: list[dict], types: dict) -> d
     }
     if document.get("observed_inputs"):
         entry["observed_inputs"] = [dict(item) for item in document["observed_inputs"]]
-    cited = {ref for scope in summary["scope"] for ref in scope.get("rule_refs") or []}
     entry["rules"] = [
-        {"id": rule["id"], "kind": rule["kind"], "text": rule["text"],
-         **({"in_scope": True} if rule["id"] in cited else {})}
+        {"id": rule["id"], "kind": rule["kind"], "text": rule["text"]}
         for rule in document.get("rules") or []
     ]
     entry["watch"] = [{"kind": watch["kind"], "text": watch["text"]} for watch in summary["watch"]]
@@ -262,6 +259,8 @@ def _column(
     for key in ("derivation", "null_meaning", "watch"):
         if str(column.get(key) or "").strip():
             result[key] = column[key]
+    if column.get("branches"):
+        result["branches"] = [{"branch": b["branch"], "text": b["text"]} for b in column["branches"]]
     if column.get("observed_values"):
         result["observed_values"] = column["observed_values"]
     if facts:

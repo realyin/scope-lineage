@@ -1796,9 +1796,8 @@ stderr 说明），按表名排序写出 `digest.md` 与 `digest.json`（`catalo
 - 一句话说明、文档写的概念与表现类型；
 - 行含义、粒度列（及来源、是否唯一）、时间语义（`snapshot` / `incremental` / `zipper`）与取数方式、记录范围；
 - 标识列、外部标识列、状态列、时间列、度量列、描述列（各带含义，有码值时带码值；`digest.json` 里文档有时还带
-  `derivation`、`null_meaning`、`watch`，给 `--tables`（`scope-lineage tables` 写的 `tables.json`）时带物理类型 `type`），技术列只列名；
+  `derivation`（几个写入分支口径不同时是 `branches`：`[{branch, text}]`）、`null_meaning`、`watch`，给 `--tables`（`scope-lineage tables` 写的 `tables.json`）时带物理类型 `type`），技术列只列名；
 - 表的 `rules`（`[{id, kind, text}]`，`digest.md` 里是 `- Rule r1 (filter): ...`）；承接某条规则的约束在 `rules` 里写 `<库.表>#<id>`；
-  表语义的 scope 引用了的规则在 `digest.json` 里带 `in_scope: true`；
 - 由哪些表加工而来（带角色）、被哪些表读取；要注意的点（`watch`）与未回答的问题；
 - 已回答的问题连同答案（`answered_questions`：`[{id, text, answer}]`，有记录时带 `answered_by`、`answered_on`；
   `digest.md` 里是 `- Answered q1: <问题> -> <答案> (<谁>, <日期>)`）。没有已回答问题的表没有这个键，也没有这一行。
