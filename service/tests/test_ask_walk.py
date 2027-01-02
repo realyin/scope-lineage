@@ -283,6 +283,17 @@ def test_the_other_rules_agree_that_an_open_reading_comes_first() -> None:
     assert "读法没定写「定不了：…」" in text.split("```text\n话题：", 1)[1].split("```", 1)[0]
 
 
+def test_shortening_the_walk_keeps_the_words_that_prevent_a_mistake() -> None:
+    text = walk.walk_text("catalog-answers.md")
+
+    # the service compares a quote with the asker's message character by character
+    assert "标点照抄，不改写" in text
+    # an answer without SQL names every meaning; one with SQL says what to change for the others
+    assert "不悄悄只答一种" in text and "照「定不了」那条，其余写出改哪里" in text
+    # why the code sets are searched on their own
+    assert "按名字排的属性会把它挤出前列" in text
+
+
 def test_an_askers_restriction_lands_in_the_main_sql() -> None:
     text = walk.walk_text("catalog-answers.md")
     rule = text.split("4. **提问者给的限定不落空。**", 1)[1].split("\n5. ", 1)[0]
