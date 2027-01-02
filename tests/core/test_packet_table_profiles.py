@@ -237,6 +237,21 @@ def test_section_seven_keeps_what_was_counted_apart_from_what_was_guessed(tmp_pa
     assert "候选" not in page(packed(tmp_path, lineage, profile(), name="plain"))
 
 
+@pytest.mark.parametrize("values, distinct, said", [
+    ({"complete": False, "items": []}, 3, "（有 3 个不同取值，导出没有给出内容，不能当作没有值）"),
+    ({"complete": False, "items": []}, None, "（导出没有给出取值内容，不能当作没有值）"),
+    ({"complete": True, "items": []}, 0, "（没有非空值）"),
+])
+def test_values_the_export_did_not_give_are_not_called_empty(tmp_path, lineage, values, distinct, said) -> None:
+    """An empty list on a cut read is a reading that was lost, not an empty column."""
+    doc = profile()
+    column = next(c for c in doc["columns"] if c["column"] == "gender_cd")
+    column.update(values=values, distinct=distinct)
+    (line,) = [x for x in page(packed(tmp_path, lineage, doc)).splitlines()
+               if x.startswith("- `gender_cd`（") and "）：" in x]
+    assert line.endswith("）：" + said)
+
+
 def test_section_seven_shows_the_spread_and_the_frequent_values_of_a_measure(tmp_path, lineage) -> None:
     line = next(x for x in page(packed(tmp_path, lineage, richer())).splitlines() if x.startswith("- `credit_amt`"))
     assert "四分之一分位 0、中位数 12345678.5、95% 分位 0.00123、均值 10" in line

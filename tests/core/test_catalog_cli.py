@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -73,6 +74,20 @@ def test_build_refuses_an_invalid_catalog(tmp_path: Path, capsys) -> None:
 
     assert not (out / "ontology.json").exists()
     assert "term_refers_to" in capsys.readouterr().err
+
+
+def test_build_warns_when_no_table_is_mapped(tmp_path: Path, capsys) -> None:
+    """A catalog directory without its mapping builds, but answers nothing: the usual cause
+    is the wrong directory, and a silent success hides it."""
+    source, out = tmp_path / "catalog", tmp_path / "out"
+    shutil.copytree(DEMO, source)
+    shutil.rmtree(source / "mapping")
+    assert main(["catalog", "build", str(source), "--out", str(out)]) == 0
+    said = capsys.readouterr()
+    assert "0 representation(s)" in said.out
+    assert "warning [no_representation]" in said.err and str(source) in said.err
+    assert main(["catalog", "build", str(DEMO), "--out", str(out)]) == 0
+    assert "no_representation" not in capsys.readouterr().err
 
 
 def test_catalog_requires_an_action() -> None:

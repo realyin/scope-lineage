@@ -89,6 +89,7 @@ from .catalog_joins import (
 )
 from .catalog_values import column_values
 from .catalog_view import FREE_TEXT, CatalogView
+from .catalog_readers import unmapped_table, unmapped_text
 from .date_shapes import date_shape, semantic_date_shape
 from .inner_snapshot_rows import inner_snapshot_findings
 from .report_rows import report_findings
@@ -139,7 +140,7 @@ def check_sql(document: Mapping, statements: Iterable[Mapping],
             if number not in entry["statements"]:
                 entry["statements"].append(number)
         found: list[dict] = []
-        found += _missing_tables(view, statement)
+        found += _missing_tables(view, statement, document)
         found += _columns(view, statement)
         found += _joins(view, statement)
         found += _codes_unconfirmed(view, statement)
@@ -246,7 +247,7 @@ def _single_target(ref: Mapping) -> Optional[Mapping]:
 # ------------------------------------------------------- tables and columns
 
 
-def _missing_tables(view: CatalogView, statement: Mapping) -> list[dict]:
+def _missing_tables(view: CatalogView, statement: Mapping, document: Mapping) -> list[dict]:
     seen: dict[str, dict] = {}
     for read in statement["reads"]:
         if (view.representation(read["table"]) is None and view.report(read["table"]) is None
@@ -255,7 +256,8 @@ def _missing_tables(view: CatalogView, statement: Mapping) -> list[dict]:
                 "rule": "table_not_in_catalog",
                 "table": read["table"],
                 "alias": read["alias"],
-                "message": f"目录里没有表 {read['table']} 的表示，它的列、关联和码值都无法核对。",
+                "message": f"目录里没有表 {read['table']} 的表示，它的列、关联和码值都无法核对。"
+                + (f"{unmapped_text(left_out)}。" if (left_out := unmapped_table(document, read["table"])) else ""),
             }
     return list(seen.values())
 

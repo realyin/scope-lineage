@@ -297,7 +297,7 @@ def _values(profile: dict, rows) -> list[str]:
         shown = "、".join(f"{_code(i['value'] if i['value'] != '' else '(空串)')} {i['count']} 行（{_pct(i['count'], rows)}）"
                          for i in items[:MAX_VALUES])
         more = f"；另有 {len(items) - MAX_VALUES} 个值" if len(items) > MAX_VALUES else ""
-        lines.append(head + (shown or "（没有非空值）") + more)
+        lines.append(head + (shown or _no_values(column)) + more)
         extra = []
         if column.get("null_rows"):
             extra.append(f"NULL {column['null_rows']} 行")
@@ -316,6 +316,14 @@ def _values(profile: dict, rows) -> list[str]:
                          + "、".join(f"{_code(k or '(空串)')}={v}" for k, v in list(guess["values"].items())[:MAX_VALUES]))
         lines += [f"  - {item}" for item in extra]
     return lines + ([""] if found else ["没有取值实测。", ""])
+
+
+def _no_values(column: dict) -> str:
+    """What an empty value list says: a complete read found nothing, a cut one lost what it read."""
+    if column["values"]["complete"]:
+        return "（没有非空值）"
+    counted = f"有 {column['distinct']} 个不同取值，导出没有给出内容" if column.get("distinct") else "导出没有给出取值内容"
+    return f"（{counted}，不能当作没有值）"
 
 
 def _sources(profile: dict, rows) -> list[str]:

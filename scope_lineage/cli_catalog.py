@@ -374,7 +374,15 @@ def run_catalog(args: argparse.Namespace) -> int:
     evidence = _evidence_inputs(args)
     if isinstance(evidence, int):
         return evidence
-    return _write_ontology(catalog, Path(args.out), *evidence, profiles=profiles, glossary=glossary)
+    code = _write_ontology(catalog, Path(args.out), *evidence, profiles=profiles, glossary=glossary)
+    if code == 0 and not any(catalog.records("mapping")):
+        print(
+            f"  warning [no_representation] {args.directory}: no table is mapped to a concept, so "
+            "no question can be answered from this build; is it the merged catalog directory "
+            "(the one holding mapping/)?",
+            file=sys.stderr,
+        )
+    return code
 
 
 def _table_profiles(args: argparse.Namespace):

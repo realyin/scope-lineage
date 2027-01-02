@@ -1,4 +1,4 @@
-# 表语义提示词（table-semantics-prompt@27）
+# 表语义提示词（table-semantics-prompt@28）
 
 用法：Agent 为每张目标表把这份提示词连同它的材料包 `<packets>/<db.table>/packet.md` 交给模型，
 模型输出一份 `table-semantics/1` JSON（格式见 `docs/zh-CN/table-semantics.md`，Schema 见
@@ -325,10 +325,12 @@ SQL 显示取的是员工 id）时，按实际写，加一条 `conflict` 的 `wa
      `scope`、`rules`，不要当成本表的取值范围或码值说明。
    - `good_for` / `not_for`：典型用法和边界（例如「看申请过程请用另一张表」只在材料能支持时写；推荐的
      表必须出现在本材料包里，只在兄弟表材料包里见到的表只能作为注明出处的线索）。
-     做法不要以口径未定义的列为依据：一列的含义、口径或单位材料没说清（`questions` 里有问题问它，或它的 `meaning`
+     做法不要以口径未定义的列为依据：一列的含义或口径材料没说清（`questions` 里有问题问它，或它的 `meaning`
      写着材料未说明），`good_for` 就不要把「用这一列算」写成用法。上期值、差额、比率这类现成列口径未定时，写材料能
      支持的做法（例如比较两个时点：各取一个分区分别汇总后对齐相减），现成列写成「表里另有 <列>，口径未定义（qN），
-     只作核对」。
+     只作核对」。**只有单位没说清的列不算口径未定义**：单位决定数字后面写「元」还是「分」，不决定能不能相加。照常写用法，
+     注明「单位待确认（qN）」；不要因为单位没确认就写「不要汇总」「只作核对」。实测有少量负数也一样：写明行数，不当成不能相加的理由。另有不能相加的理由（重复、多种口径或币种混在一列）时，
+     单独写那条理由。
    - `watch`：注释与 SQL 矛盾、同一列多分支口径不一致、可能行数放大、已废弃、覆盖不全等；每条写
      `kind`，用 `refs` 指向相关的 `column:<列>` 或 `rule:<id>`。`kind` 只有五种：`conflict`（注释、SQL、
      列名、已确认事实之间说法不一）、`risk`（照常用会算错：行数放大、回填值、口径混用）、`deprecated`
@@ -378,7 +380,7 @@ SQL 显示取的是员工 id）时，按实际写，加一条 `conflict` 的 `wa
    依据）、`cycle`、
    `outputs`、`upstream_tasks`、`downstream_tasks`。多个任务写同一张表时改用 `tasks` 列表。
 6. **其余键**：`doc_format` 写 `table-semantics/1`；`table` 写 `库.表`；`packet_digest` 从材料包照抄；
-   `generator` 写 `{"prompt": "table-semantics-prompt@27"}`。调用方给了本体目录里这张表对应的概念与
+   `generator` 写 `{"prompt": "table-semantics-prompt@28"}`。调用方给了本体目录里这张表对应的概念与
    表现类型时，写 `concept`（`{"concept": "concept:<id>", "representation_kind": "<kind>"}`）。
 
 ## 容易写错的地方（来自验收）

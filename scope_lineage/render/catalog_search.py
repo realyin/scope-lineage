@@ -32,6 +32,7 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Optional
 
 from .catalog_number_codes import WrittenNumber, names_column, numbers_in
+from .catalog_readers import by_use, readers_shown, unmapped_text, use_key
 from .catalog_value_meanings import basis_text
 from .catalog_values import code_columns, column_values, is_worded, value_parts
 from .catalog_view import CatalogView, catalog_table_name
@@ -66,6 +67,8 @@ _SCAFFOLDING = set("每个各哪些多少几是否有没不要会能可以怎如
 _PARTICLES = set("的了吗呢吧么")
 _SCAFFOLDING_WORDS = {"统计", "写出", "列出", "给出", "说明", "请问", "一下", "一共"}
 _SUMMARY_LENGTH = 120
+# How many profiled tables outside the catalog a search names.
+_LEFT_OUT_SHOWN = 5
 # A stored value, a part or the meaning of one, written whole in the text and at least this
 # long, names its column as a name does: it is what the reader wants to compare with.
 _TELLING = 3
@@ -149,6 +152,7 @@ def search_catalog(
     # a word that names a concept says what is asked about, not which value
     asked = set().union(*(_tokens(c["name"]) for c in document.get("concepts") or []))
     hits, retired = [], []
+    uses: dict[str, tuple] = {}
     for item, fields in indexed:
         if item["kind"] not in wanted:
             continue
@@ -178,9 +182,16 @@ def search_catalog(
                 hit["values_read"] = {**item["read"], **({"near": near} if near else {})}
             if item.get("where"):
                 hit["where"] = item["where"]
+            if item["readers"]:
+                hit["readers"] = item["readers"]
+            uses[item["id"]] = item.get("use", ())
             hits.append((hit, _family(item), named))
-    hits.sort(key=lambda entry: (-entry[0]["score"], SEARCH_KINDS.index(entry[0]["kind"]), entry[0]["id"]))
+    hits.sort(key=lambda entry: (-entry[0]["score"], SEARCH_KINDS.index(entry[0]["kind"]),
+                                 uses[entry[0]["id"]], entry[0]["id"]))
     result["hits"] = _fold_families(hits, max(limit, 0))
+    left_out = _left_out(document, query, phrase) if scope is None and owners is None else []
+    if left_out:
+        result["unmapped"] = left_out
     if retired:
         retired.sort(key=lambda entry: (-entry[0], entry[1]["id"]))
         result["deprecated"] = [
@@ -188,6 +199,16 @@ def search_catalog(
             for _, item in retired[:_DEPRECATED_SHOWN]
         ]
     return result
+
+
+def _left_out(document: Mapping, query: set, phrase: str) -> list[dict]:
+    """The profiled tables outside the catalog a text may mean: those whose comment
+    shares a word with it or whose name it spells; with none, all of them when they are few
+    enough to read at a glance."""
+    entries = (document.get("evidence") or {}).get("unmapped_tables") or []
+    near = [e for e in entries
+            if query & _tokens(e.get("comment")) or e["table"].rpartition(".")[2].lower() in phrase]
+    return (near or (entries if len(entries) <= _LEFT_OUT_SHOWN else []))[:_LEFT_OUT_SHOWN]
 
 
 def named_objects(document: Mapping, texts: Iterable[str]) -> list[dict]:
@@ -442,7 +463,7 @@ def _items(view: CatalogView, semantics: Mapping, codes: Iterable[str] = ()) -> 
     owner_of = {attribute["id"]: concept["id"] for concept in view.concepts.values()
                 for attribute in concept.get("attributes") or []}
     for concept in view.concepts.values():
-        tables = [rep["table"] for rep in view.representations_of(concept["id"])]
+        tables = by_use(view, [rep["table"] for rep in view.representations_of(concept["id"])])
         concept_item = _item(
             "concept", concept, terms,
             synonym=concept.get("synonyms"),
@@ -453,10 +474,10 @@ def _items(view: CatalogView, semantics: Mapping, codes: Iterable[str] = ()) -> 
         concept_item["concepts"] = [concept["id"]]
         items.append(concept_item)
         for attribute in concept.get("attributes") or []:
-            columns = [
+            columns = by_use(view, [
                 f"{rep['table']}.{binding['column']}"
                 for rep, binding in view.bindings_of(attribute["id"])
-            ]
+            ])
             place = f"{concept['name']}（{concept['id']}）"
             # the code sets its columns hold, by meaning and by worded value, and the worded
             # values read in columns nobody listed values for: any of them finds the column
@@ -490,6 +511,7 @@ def _items(view: CatalogView, semantics: Mapping, codes: Iterable[str] = ()) -> 
         held = [e for e in metric.get("evidence") or [] if isinstance(e, str) and e.count(".") >= 2]
         if not held and metric.get("measure"):
             held = [f"{rep['table']}.{binding['column']}" for rep, binding in view.bindings_of(metric["measure"])]
+        held = by_use(view, held)
         place = [f"{view.name(on)}（{on}）"] if on else []
         metric_item = _item(
             "metric", metric, terms,
@@ -505,6 +527,7 @@ def _items(view: CatalogView, semantics: Mapping, codes: Iterable[str] = ()) -> 
         columns = _unique([f"{rep['table']}.{binding['column']}" for rep, binding in view.bindings_of(identifier["id"])]
                           + [f"{s['table']}.{s['column']}" for s in identifier.get("spellings") or []
                              if s.get("table") and s.get("column")])
+        columns = by_use(view, columns)
         place = [f"{view.name(owner)}（{owner}）"] if owner else []
         identifier_item = _item(
             "identifier", identifier, terms,
@@ -525,6 +548,7 @@ def _items(view: CatalogView, semantics: Mapping, codes: Iterable[str] = ()) -> 
         stored = _worded([v.get("value") for v in values], codes)
         columns = _unique([f"{rep['table']}.{binding['column']}" for rep, binding in code_columns(view, code_set["id"])] + [
             e for e in code_set.get("evidence") or [] if isinstance(e, str) and e.count(".") >= 2])
+        columns = by_use(view, columns)
         code_item = _item(
             "code_set", code_set, terms, values=_unique(meanings + stored), summary="、".join(pairs[:6]),
             where="、".join(columns) or None,
@@ -557,6 +581,9 @@ def _items(view: CatalogView, semantics: Mapping, codes: Iterable[str] = ()) -> 
         })
     _report_items(view, items, documents, codes)
     for item in items:
+        item["readers"] = readers_shown(view, item.get("tables") or ())
+        if item["kind"] == "table":
+            item["use"] = use_key(view, item["id"])
         retired = _retired(view, item)
         if retired is not None:
             item["retired"] = retired
@@ -679,7 +706,7 @@ def render_search_text(result: Mapping) -> str:
             "" if gone["replaced_by"]["name"] == gone["replaced_by"]["id"] else f" {gone['replaced_by']['id']}")
            if gone.get("replaced_by") else "；目录没有登记替代者") + "\n"
         for gone in result.get("deprecated") or []
-    )
+    ) + "".join(f"没进目录：{entry['table']} — {unmapped_text(entry)}\n" for entry in result.get("unmapped") or [])
 
 
 def _unclear_text(result: Mapping) -> str:
@@ -737,4 +764,6 @@ def _hits_text(result: Mapping) -> str:
                 lines.append("   没有直接对应的取值，字面相近的（是不是要问提问者）：" + "、".join(map(_value_text, read["near"])))
         if hit.get("where"):
             lines.append(f"   在：{hit['where']}")
+        if hit.get("readers"):
+            lines.append("   平台下游任务数：" + "、".join(f"{t} {n}" for t, n in hit["readers"].items()))
     return "\n".join(lines) + "\n"

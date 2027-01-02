@@ -649,6 +649,32 @@ def test_the_format_named_on_the_partition_column_is_used_when_no_literal_says_i
     assert _rule(right, "partition_value_format") == []
 
 
+def test_a_partition_value_read_in_the_data_settles_a_format_the_text_gets_wrong(
+    partitioned: dict,
+) -> None:
+    """A profile's reading is written unquoted (「分区 dt=20240105」): it shows a real value, so
+    it outranks the pattern a sentence names -- or the right query would be warned about and
+    the one that reads no partition would pass."""
+    semantics = _column_doc("分区列，格式 yyyy-MM-dd；实测（分区 dt=20240105）只有一个值")
+    right, wrong = (
+        check_sql(partitioned, query_facts(f"SELECT l.loan_no FROM {LOAN} l WHERE l.dt = '{value}'"),
+                  semantics=semantics)
+        for value in ("20240101", "2024-01-01")
+    )
+    assert _rule(right, "partition_value_format") == []
+    (finding,) = _rule(wrong, "partition_value_format")
+    assert "20240105" in finding["message"] and "文字说明" not in finding["message"]
+
+
+def test_a_reading_that_disagrees_with_a_literal_or_is_of_another_table_settles_nothing(
+    partitioned: dict,
+) -> None:
+    facts = query_facts(f"SELECT l.loan_no FROM {LOAN} l WHERE l.dt = '2024-01-01'")
+    for text in ("读 dt='2024-01-06'；实测 dt=20240105", "上游 src.dt=20240105", "dt=2024010512"):
+        assert _rule(check_sql(partitioned, facts, semantics=_semantics(text)),
+                     "partition_value_format") == [], text
+
+
 def test_a_column_entry_naming_two_formats_or_a_timestamp_says_nothing(partitioned: dict) -> None:
     facts = query_facts(f"SELECT l.loan_no FROM {LOAN} l WHERE l.dt = '2024-01-01'")
     for text in ("yyyyMMdd 或 yyyy-MM-dd", "格式 yyyyMMdd HH:mm:ss", "数据日期"):
