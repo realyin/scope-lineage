@@ -492,3 +492,81 @@ def test_the_note_on_another_row_key_says_only_what_the_catalog_lacks() -> None:
     sql = KEPT_ONE.format(rank="ROW_NUMBER", by="b.gender_cd", t=BORROWER, day=DAY)
     message = _note(_measured(), None, sql)["message"]
     assert "目录没有登记" in message and "没有实测过" not in message
+
+
+# One row ties two objects of one kind (a loan and the loan it was turned into): the figure may
+# belong to either, and the other key's rows repeat it.
+@pytest.fixture
+def linked() -> dict:
+    document = _document()
+    rep = _rep(document)
+    rep["bindings"][-1:] = [
+        {"column": "merged_into_id", "to": "foreign_identifier", "ref": "id:customer_id", "self_reference": True},
+        {"column": "src", "to": "technical"}]
+    rep["grain"]["extra"] = ["merged_into_id", "src"]
+    return document
+
+
+def test_a_row_that_ties_two_objects_of_one_kind_asks_whose_figure_it_is(linked: dict) -> None:
+    finding = _note(linked, None)
+    message = finding["message"]
+
+    assert finding["severity"] == "info"
+    assert finding["catalog"] == {"open": [], "linked": ["merged_into_id"], "keys": ["merged_into_id", "src"],
+                                  "grain": ["customer_id", "merged_into_id", "src"]}
+    assert "customer_id" in message and "没有记录" in message and "两段 SQL" in message
+    assert "GROUP BY merged_into_id、src" in message and "MIN 和 MAX" in message
+    assert "整个行键" in message  # where the answers looked, and found nothing
+
+
+@pytest.mark.parametrize("sql", [
+    f"SELECT b.merged_into_id, SUM(b.credit_limit) FROM {BORROWER} b WHERE {DAY} GROUP BY b.merged_into_id",
+    f"SELECT SUM(b.credit_limit) FROM {BORROWER} b WHERE {DAY} AND b.merged_into_id = '7'",
+    f"SELECT SUM(x.m) FROM (SELECT b.merged_into_id, MAX(b.credit_limit) AS m FROM {BORROWER} b WHERE {DAY}"
+    " GROUP BY b.merged_into_id) x",
+    f"SELECT SUM(DISTINCT b.credit_limit) FROM {BORROWER} b WHERE {DAY}",
+])
+def test_a_query_that_speaks_of_the_other_object_hears_nothing(linked: dict, sql: str) -> None:
+    assert _found(linked, sql) == []
+
+
+def test_a_reference_to_another_kind_of_object_is_left_alone(linked: dict) -> None:
+    """Whose figure it is then usually shows: a customer's or a contract's."""
+    del _binding(linked, "merged_into_id")["self_reference"]
+    assert _found(linked, SUM) == []
+
+
+def test_a_self_reference_outside_the_row_key_is_left_alone(linked: dict) -> None:
+    _rep(linked)["grain"]["extra"] = ["src"]
+    assert _found(linked, SUM) == []
+
+
+@pytest.mark.parametrize("measure", [{"repeats_over": []}, {"repeats_over": ["customer_id"]}])
+def test_what_the_catalog_says_of_the_figure_comes_first(linked: dict, measure: dict) -> None:
+    _binding(linked, "credit_limit").update(measure)
+    found = check_sql(linked, query_facts(SUM))["findings"]
+    assert not [f for f in found if "linked" in (f.get("catalog") or {})]
+
+
+def test_a_column_that_breaks_the_object_down_stays_in_the_grouping(linked: dict) -> None:
+    _rep(linked)["bindings"].append({"column": "quota_group", "to": "attribute", "ref": "attr:customer.gender"})
+    _rep(linked)["grain"]["extra"].append("quota_group")
+    finding = _note(linked, None)
+    assert finding["catalog"]["open"] == ["quota_group"]
+    assert "GROUP BY merged_into_id、src、quota_group" in finding["message"]
+
+
+@pytest.mark.parametrize(("by", "told"), [
+    ("b.customer_id, b.merged_into_id, b.src", True),  # one row a pair: the other object's rows all stay
+    ("b.merged_into_id", False),                       # one row of the other object
+    ("b.customer_id", False),                          # cannot tell how many of its rows stay
+])
+def test_one_row_kept_of_the_whole_key_still_repeats_the_other_objects_figure(linked: dict, by: str, told: bool) -> None:
+    sql = KEPT_ONE.format(rank="ROW_NUMBER", by=by, t=BORROWER, day=DAY)
+    assert _found(linked, sql) == ([UNCHECKED] if told else [])
+
+
+def test_a_later_dedup_by_the_other_object_counts(linked: dict) -> None:
+    pairs = KEPT_ONE.format(rank="ROW_NUMBER", by="b.customer_id, b.merged_into_id", t=BORROWER, day=DAY)
+    inner = pairs[pairs.index("FROM"):]
+    assert _found(linked, f"SELECT SUM(y.m) FROM (SELECT MAX(x.credit_limit) AS m {inner} GROUP BY x.src) y") == []

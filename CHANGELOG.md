@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **New (`check-sql`): a SUM over rows that tie two objects of one kind asks whose figure it is** (`catalog.linked`),
+  a loan and the loan it was turned into, say. The figure may belong to the other object and be stored on each row that
+  points to it. `measure_repeat_unchecked` was silent, and looking for repeats by the whole row key finds none.
 - **Changed (`catalog changes apply` / `preview`): a change on material may say that nothing repeats (`repeats_over: []`)
   only where something shows what makes a row** -- the key measured unique, or, unmeasured, a grain the SQL proves. Readers
   already gave such a list no credit elsewhere. Measurements come from the new `--table-profiles`, or `RUN/inputs/profiles`
