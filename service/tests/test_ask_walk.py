@@ -256,6 +256,44 @@ def test_a_state_the_question_names_is_a_condition() -> None:
     assert "换读同一概念里有这一列的表" in named and "说为什么不能换" in named
 
 
+def test_two_open_readings_are_undetermined_and_open_the_answer() -> None:
+    text = walk.walk_text("catalog-answers.md")
+    rule = text.split("- **两种读法没定，就写「定不了」。**", 1)[1].split("\n- ", 1)[0]
+
+    # when it holds: one word fits two things, the result differs, and neither asker nor material chose
+    for when in ("对得上两个以上的日期列、金额列或指标", "会改变结果", "提问者没说、材料也没定"):
+        assert when in rule
+    # the verdict and the readings come first; a remark further down does not do
+    assert "答案第一句写「定不了：" in rule and "紧接着列出每种读法" in rule and "写进 `未决问题`" in rule
+    assert "只在「假设」「待确认」里或 SQL 后面提不算" in rule
+    assert "自己觉得更合理，不算材料定了" in rule
+    # the SQL still runs, on a stated reading; a settled question and a mere missing definition stay as they were
+    assert "SQL 照第 4 步写，前面写明「下面按 <读法> 假设」" in rule
+    assert "指明了的照用，不写「定不了」" in rule and "只缺定义（哪些码算 X）的照第 4 步" in rule
+
+
+def test_the_other_rules_agree_that_an_open_reading_comes_first() -> None:
+    text = walk.walk_text("catalog-answers.md")
+    step4 = text.split("**4. ", 1)[1].split("**5. ", 1)[0]
+    step7 = text.split("**7. 答案按这个顺序写。**", 1)[1].split("## 多轮问数", 1)[0]
+
+    assert "用哪个日期列" not in step4.split("提问者自己能拍板的选择", 1)[1].split("\n- ", 1)[0]
+    assert "读法没定时「定不了」和各种读法写在最前" in step7.split("1. **找到了什么**", 1)[0]
+    assert "读法没定" in step7.split("先确认 N 处：", 1)[1].split("不能给：", 1)[0]
+    assert "读法没定写「定不了：…」" in text.split("```text\n话题：", 1)[1].split("```", 1)[0]
+
+
+def test_shortening_the_walk_keeps_the_words_that_prevent_a_mistake() -> None:
+    text = walk.walk_text("catalog-answers.md")
+
+    # the service compares a quote with the asker's message character by character
+    assert "标点照抄，不改写" in text
+    # an answer without SQL names every meaning; one with SQL says what to change for the others
+    assert "不悄悄只答一种" in text and "照「定不了」那条，其余写出改哪里" in text
+    # why the code sets are searched on their own
+    assert "按名字排的属性会把它挤出前列" in text
+
+
 def test_an_askers_restriction_lands_in_the_main_sql() -> None:
     text = walk.walk_text("catalog-answers.md")
     rule = text.split("4. **提问者给的限定不落空。**", 1)[1].split("\n5. ", 1)[0]

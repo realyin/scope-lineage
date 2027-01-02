@@ -88,6 +88,10 @@
   description, is found.** Such documents were refused.
 - **Fixed (`semantic pack`): a column whose values the export left out is no longer described as having none.**
 - **New (`catalog build`): a warning when the catalog maps no table.** The build still succeeds.
+- **Changed (ask guide): a question that can be read in two ways is answered "cannot be settled" first.** When one
+  wording fits two date columns, amount columns or metrics, the result differs, and neither the asker nor the material
+  says which, the answer opens with that and the readings, asks for one, and then gives SQL that runs on a stated reading.
+  Until now it could pick one and name the others further down. A reading the material settles is used as before.
 - **Changed (ask guide, table-semantics-prompt@28): an unconfirmed unit, or a few negative rows, is no reason not to sum a
   column.** The answer says so beside the sum.
 - **Changed (ask guide): an answer runs even when a definition is missing.** The query takes the best founded reading, kept
