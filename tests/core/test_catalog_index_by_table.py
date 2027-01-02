@@ -352,9 +352,9 @@ def test_the_context_pack_is_unchanged_by_sharing_the_unit_rule(document: dict) 
 
 
 # updated for the drafted-additivity mark, the partition value format, shared-attribute notes
-# and the lineage readers of a table with no semantics document
-PACK_DIGEST = "917de177ab894483c9468f5c18a28ee7485e6e9f448d4e67013d6166f88994fb"
-PARTIAL_PACK_DIGEST = "23c1f35cdcfbd22ac84d4940e639b1abbc7b26feb7b0b29148c0d39ecdd7ff63"
+# the lineage readers of a table with no semantics document, and a grain on another object's identifier
+PACK_DIGEST = "14d56e1e5cdfecd3ae1cdf098d29060052ded2f0d3cc0eb01a63c224b5867789"
+PARTIAL_PACK_DIGEST = "4275380491f1616bf53597dcde9717c27ac52cc232635090aedc77e34613e79b"
 
 
 # ------------------------------------------------------------- the command
