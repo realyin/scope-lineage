@@ -44,7 +44,9 @@ from .catalog import (
     validate_catalog,
     write_documents,
 )
-from .catalog.answering_leads import answering_leads, column_comments_of, render_leads_markdown
+from .catalog.answering_leads import (
+    answering_leads, column_comments_of, columns_without_a_number, render_leads_markdown,
+)
 from .catalog.digest import column_types_of
 from .catalog.merge import KINDS
 from .cli_only import add_directory, add_only, take_back_directory
@@ -220,7 +222,9 @@ def run_digest(args: argparse.Namespace) -> int:
         ontology = build_ontology(catalog) if catalog is not None else None
         write_profile_digest(out, [entry["table"] for entry in digest["tables"]], ontology, *extra)
     if args.leads:
-        _write_leads(out, answering_leads(digest, documents, catalog, column_comments_of(cards or {})))
+        measured = measured_keys(catalog, extra[0]) if extra is not None else None
+        _write_leads(out, answering_leads(digest, documents, catalog, column_comments_of(cards or {}), measured,
+                                          columns_without_a_number(extra[0]) if extra is not None else None))
     warn_unfit(documents, packets, confirmations=confirmations)
     if lookups is not None:
         written = lookups["tables"]
@@ -299,6 +303,15 @@ def _profile_inputs(args: argparse.Namespace):
             print(f"--dictionary: not {CODE_DICTIONARY_FORMAT}: {errors[0]}", file=sys.stderr)
             return 2
     return profiles, loaded[0], loaded[1]
+
+
+def measured_keys(catalog, profiles) -> dict:
+    """``{db.table: key_uniqueness}``: what the platform measured of each grain of ``catalog``."""
+    from .render.catalog_profile_evidence import attach_profile_evidence
+
+    evidence = attach_profile_evidence(build_ontology(catalog), profiles).get("evidence") or {}
+    return {bare_table(table): entry["key_uniqueness"] for table, entry in (evidence.get("representations") or {}).items()
+            if entry.get("key_uniqueness")}
 
 
 def write_profile_digest(out: Path, tables, ontology, profiles, glossary, dictionary) -> None:

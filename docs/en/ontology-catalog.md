@@ -486,9 +486,9 @@ per group of the other grain columns, then add.
 - absent: nobody looked, so it is not known;
 - an empty list `[]`: somebody looked, and no two rows store one number. One nobody confirmed counts only where the
   table's grain can be relied on: measured unique, or, with no measurement, proven by the SQL (`grain.source: proven`).
-  Elsewhere the pack says that nothing proves what makes a row, and `check-sql` reads it as absent;
-  Where the grain is known not to be unique (the platform counted duplicates, or, uncounted, the table semantics says
-  `unique: no`) it is not written at all: `catalog_check.py` reports `empty_repeats_on_shared_grain`;
+  Elsewhere the pack says that nothing proves what makes a row, and `check-sql` reads it as absent, so it is not written
+  there at all: `catalog changes apply` refuses it in a change whose basis is `material`, and `catalog_check.py` reports
+  one a fragment brought as `empty_repeats_on_shared_grain`;
 - written only on a column bound to a measure attribute (`attribute` / `foreign_attribute`); each column must be bound in
   the same table and be in its grain. Where the grain is not all written as columns only the first can be checked, and
   `validate` warns `repeats_over_grain_unknown`.
@@ -832,6 +832,7 @@ Semantic completeness — places where the catalog says less than its own shape 
 | --- | --- |
 | `state_attribute_without_states` | a concept has a `state` attribute with a code set (by the rule under Attribute) and no `states` |
 | `measure_without_unit` | a `measure` attribute has no `unit`, and its `notes` do not carry 「待 owner 确认：单位」 (the sentence a drafter writes when the material gives no unit; such a measure is not warned) |
+| `contrast_told_twice` | two measures each say in `contrasts` how they differ from the other: readers show one sentence on both, and two written apart can disagree; the message prints both |
 | `repeats_over_grain_unknown` | whether the columns `repeats_over` names are in the grain cannot be checked: the table's grain is not all written as columns |
 | `zipper_without_validity` | a `zipper` representation has no binding with `time_role: valid_from`, or none with `valid_to` |
 | `participation_without_event` | a declared `participation` relation has no event at either end |
@@ -2219,12 +2220,18 @@ attributes and bindings have to be in the catalog already, so it is usually run 
   punctuation, a 的 or a bracketed remark is left out; one that is already another attribute's name or synonym says whose
   (`names_also`, those of the same concept first);
 - `alike`: measures of one name that no `contrasts` tells apart, with the concept, definition, derivation, unit and columns
-  of each, and what one row of those tables is (`rows`);
+  of each, and what one row of those tables is (`rows`); with `--table-profiles`, also the columns
+  that hold only 0 or nothing in the partition measured (`without_number`);
 - `repeats`: for a table whose grain has several columns (technical and partition columns aside), the facts on its measure
   columns that bear on repetition: the JOIN and keys the value is brought in through (with `--lineage`), a source table of a
   coarser grain, and the table semantics' own words on repetition or expansion; measures with none are named only
   (`nothing_said_of`), those the semantics names no source column for (often a constant, `no_source_column`) and those never
-  added up (`not_added_up`) apart; `grain_unique` says whether the grain is unique.
+  added up (`not_added_up`) apart. `grain_unique` is what the table semantics says of the grain, `measured` what the
+  platform counted (with `--table-profiles`), and `rows_proven` whether anything shows what makes a row: where nothing
+  does, it says why, and no empty list belongs there. `coarser_tables` names the tables of a coarser grain the same
+  measures stand on. A table of one grain column is listed when the platform counted rows sharing it: its grain misses a
+  column. `catalog_grain` is given when the semantics' grain has a column the catalog's lacks: `repeats_over` may name
+  only the catalog's.
 
 Every lead names its source and concludes nothing: a comment may be wrong, two measures of one name may be one, and a
 coarser source may already have been split over the rows. What is filled in is not listed again.
@@ -2278,7 +2285,7 @@ binding's `holds` are written from, so the drafter need not go back to the SQL f
   cannot be named, do the measure attribute's `notes` say
   「在 <库.表> 里同 <键> 的多行带同一个值，按 <键> 每组取一行后再加」. Its `additivity` is not changed
   for this -- the value is still additive at its own grain, what is wrong is summing it over this
-  table's rows. One the SQL shows does not repeat, on a grain that is not `unique: no`, gets `repeats_over: []` on the binding, or
+  table's rows. One the SQL shows does not repeat, on a grain measured unique or proven by the SQL, gets `repeats_over: []` on the binding, or
   `<attribute id> repeats skip: <reason>` in `catalog_changes.md`. `catalog_check.py --digest`
   reports, as `measure_repeats_within_grain`, an `additive` measure attribute with none of these.
 

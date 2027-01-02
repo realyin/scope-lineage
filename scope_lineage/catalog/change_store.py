@@ -348,8 +348,9 @@ def _load(run: Path) -> tuple[Catalog, str]:
 # --- the commands ------------------------------------------------------------------------
 
 
-def run_change(run: Path, draft: dict, *, preview: bool = False) -> Outcome:
-    """Apply a drafted change (or, for a preview, say what that would do)."""
+def run_change(run: Path, draft: dict, *, preview: bool = False, measure=None) -> Outcome:
+    """Apply a drafted change (or, for a preview, say what that would do). ``measure``: what
+    the platform measured of each table's key (``changes.apply_ops``)."""
     findings = check_draft(draft)
     if findings:
         return Outcome(Report(problems=[finding.render() for finding in findings]))
@@ -359,7 +360,7 @@ def run_change(run: Path, draft: dict, *, preview: bool = False) -> Outcome:
         refusal = _not_current(run, records)
         if refusal:
             return Outcome(Report(), refusal=refusal, notes=notes)
-        tree, report = apply_ops(catalog, draft)
+        tree, report = apply_ops(catalog, draft, measure)
         outcome = Outcome(report, notes=notes)
         if report.ok and not preview:
             more = {"redirects": report.redirects} if report.redirects else {}

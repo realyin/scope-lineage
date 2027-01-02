@@ -1,6 +1,20 @@
 # Changelog
 
 ## Unreleased
+- **Changed (`catalog changes apply` / `preview`): a change on material may say that nothing repeats (`repeats_over: []`)
+  only where something shows what makes a row** -- the key measured unique, or, unmeasured, a grain the SQL proves. Readers
+  already gave such a list no credit elsewhere. Measurements come from the new `--table-profiles`, or `RUN/inputs/profiles`
+  when it is there. The owner may still say it, and naming the repeated columns needs no proof.
+- **Changed (`catalog_check.py`): `empty_repeats_on_shared_grain` also reports a grain nothing shows** (declared or inferred
+  and not measured, or measured with empty keys), not only one known to repeat.
+- **Changed (`catalog digest --leads`): what the platform measured of each row key is read with `--table-profiles`.** Each
+  table says whether anything proves its rows; one whose single grain column the data repeats is now listed; a measure that
+  also stands on a table of a coarser grain is named; a grain column the catalog lacks is told. Beside two measures of
+  one name, the columns that hold only 0 or nothing in the partition it read are named.
+- **Changed (ontology skill)**: a `contrasts` sentence names both measures (readers show it on both, so "here" points at
+  the wrong one on the other side) and says which columns hold no number; a synonym only the table semantics uses is none.
+- **New (`catalog validate`): `contrast_told_twice` (warning)** when two measures each describe how they differ from the
+  other; the message prints both sentences, which may disagree.
 - **Upgrading for the new catalog checks: run `catalog digest` and `catalog build --table-profiles` again.** An older
   version refuses the new ontology, so upgrade every reader first. An existing catalog may show new findings; correct
   them or answer each with its skip line. `catalog_check.py` belongs to the ontology skill: update the checkout too.

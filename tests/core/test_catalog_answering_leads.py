@@ -11,7 +11,9 @@ from pathlib import Path
 import pytest
 
 from scope_lineage.catalog import digest_tables, load_catalog
-from scope_lineage.catalog.answering_leads import answering_leads, column_comments_of, render_leads_markdown
+from scope_lineage.catalog.answering_leads import (
+    answering_leads, column_comments_of, columns_without_a_number, render_leads_markdown,
+)
 from scope_lineage.cli import main
 
 from .catalog_demo import DEMO, copy_demo, item, mutate
@@ -219,3 +221,113 @@ def test_the_flag_writes_two_files_beside_an_unchanged_digest(tmp_path, capsys) 
     capsys.readouterr()
     assert main(["catalog", "digest", str(docs), "--leads", "--out", str(tmp_path / "x")]) == 2
     assert "--leads needs --catalog" in capsys.readouterr().err
+
+
+# ---- what the platform measured of the row key ----------------------------------------------
+
+
+def _measured(root: Path, document: dict, status: str, groups: int = 0) -> tuple[dict, str]:
+    catalog = load_catalog(root)
+    key = {LOAN: {"columns": ["loan_no"], "status": status, "duplicate_groups": groups}}
+    leads = answering_leads(digest_tables([document], catalog), [document], catalog, measured=key)
+    return leads, render_leads_markdown(leads)
+
+
+def test_a_key_the_data_repeats_is_told_beside_what_the_semantics_says(tmp_path) -> None:
+    document = _terms()
+    document["summary"]["row"]["unique"] = "yes"
+    leads, text = _measured(_catalog(tmp_path), document, "duplicates", 7)
+    assert _loan_rows(leads)["measured"] == {"columns": ["loan_no"], "status": "duplicates", "duplicate_groups": 7}
+    assert "7 group(s)" in text and "write no empty list" in text
+
+
+def test_a_key_measured_unique_allows_the_empty_list_whatever_the_semantics_says(tmp_path) -> None:
+    document = _terms()
+    document["summary"]["row"]["unique"] = "no"
+    leads, text = _measured(_catalog(tmp_path), document, "unique")
+    assert "write no empty list" not in text and _loan_rows(leads)["rows_proven"] is True
+
+
+@pytest.mark.parametrize("source,proven", [("proven", True), ("declared", False), ("inferred", False)])
+def test_without_a_measurement_only_a_grain_the_sql_proves_allows_it(tmp_path, source: str, proven: bool) -> None:
+    root = _catalog(tmp_path)
+    mutate(root, "mapping/lending.yaml", lambda data: item(
+        data["representations"], "table", LOAN)["grain"].update(source=source))
+    leads = _leads(root, _terms())
+    assert _loan_rows(leads)["rows_proven"] is proven
+    assert ("write no empty list" in render_leads_markdown(leads)) is not proven
+
+
+def test_one_grain_column_the_data_repeats_is_listed_and_is_nothing_to_write(tmp_path) -> None:
+    document = _document(LOAN, ["loan_no"])
+    (tmp_path / "a").mkdir()
+    leads, text = _measured(_catalog(tmp_path / "a"), document, "duplicates", 3)
+    assert _loan_rows(leads)["grain"] == ["loan_no"]
+    assert "the grain misses a column" in text
+    (tmp_path / "b").mkdir()
+    assert _measured(_catalog(tmp_path / "b"), document, "unique")[0]["repeats"] == []
+
+
+def test_a_catalog_grain_that_differs_from_the_semantics_is_told(tmp_path) -> None:
+    """``repeats_over`` is checked against the catalog's grain: a column outside it is refused."""
+    leads = _leads(_catalog(tmp_path), _terms())
+    assert _loan_rows(leads)["catalog_grain"] == ["loan_no", "orig_loan_no"]  # both are bound to the loan's identifier
+    assert "the catalog's grain: loan_no, orig_loan_no" in render_leads_markdown(leads)
+    (tmp_path / "same").mkdir()
+    root = _catalog(tmp_path / "same")
+    mutate(root, "mapping/lending.yaml", lambda data: item(
+        data["representations"], "table", LOAN)["grain"].update(extra=["term_no"]))
+    assert "catalog_grain" not in _loan_rows(_leads(root, _terms()))
+
+
+def test_the_same_measure_on_a_table_of_a_coarser_grain_is_told_by_table(tmp_path) -> None:
+    root = _catalog(tmp_path)
+    coarse = "demo_dwd.loan_once_df"
+
+    def mapping(data):
+        rep = copy.deepcopy(item(data["representations"], "table", LOAN))
+        data["representations"].append({**rep, "table": coarse})
+
+    mutate(root, "mapping/lending.yaml", mapping)
+    leads = _leads(root, _terms(), _document(coarse, ["loan_no"]))
+    assert _loan_rows(leads)["coarser_tables"] == [{"table": coarse, "grain": ["loan_no"], "columns": ["principal_amt", "penalty_amt"]}]
+    assert f"also on {coarse}" in render_leads_markdown(leads)
+
+
+# ---- a measure that holds no number ---------------------------------------------------------
+
+
+def _profile(rows: int, **column) -> dict:
+    return {"probe": {"rows": rows, "partitions": {"dt": "20260101"}},
+            "columns": [{"column": "principal_amt", "null_rows": 0, "min": "0.00", "max": "0.00", **column}]}
+
+
+@pytest.mark.parametrize("profile,held", [
+    (_profile(9), "only 0"),
+    (_profile(9, null_rows=4), "only 0 or empty"),
+    (_profile(9, null_rows=9, min=None, max=None), "always empty"),
+    (_profile(9, null_rows=5, empty_rows=4, min=None, max=None), "always empty"),
+    (_profile(9, max="3.10"), None),
+    (_profile(9, min="-1", max="0"), None),
+    (_profile(9, min=None, max=None), None),  # not measured: nothing known
+    (_profile(0, min=None, max=None), None),  # an empty partition says nothing of the column
+    (_profile(9, min="a", max="a"), None),
+])
+def test_what_a_profile_shows_of_a_column_without_a_number(profile, held) -> None:
+    found = columns_without_a_number({LOAN: profile})
+    assert found == ({LOAN: {"principal_amt": {"held": held, "partition": "dt=20260101"}}} if held else {})
+
+
+def test_a_look_alike_without_a_number_is_told_with_the_partition_it_was_measured_in(tmp_path) -> None:
+    """Two measures of one name, one of them 0 on every table: who picks that column gets 0."""
+    catalog, document = load_catalog(_catalog(tmp_path)), _terms()
+    digest = digest_tables([document], catalog)
+    held = {LOAN: {"principal_amt": {"held": "only 0", "partition": "dt=20260101"}}}
+    leads = answering_leads(digest, [document], catalog, without_number=held)
+    one, other = leads["alike"][0]["attributes"]
+    where = {"column": f"{LOAN}.principal_amt", "held": "only 0", "partition": "dt=20260101"}
+    assert one["without_number"] == [where] and "without_number" not in other
+    assert f"no number on 1 of {len(one['columns'])} column(s): {LOAN}.principal_amt (only 0, dt=20260101)" in (
+        render_leads_markdown(leads))
+    plain = answering_leads(digest, [document], catalog)
+    assert "without_number" not in json.dumps(plain)

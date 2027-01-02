@@ -66,6 +66,8 @@ RUN/
 
 `basis` 是 `owner`（负责人说的：对象变成 `status: confirmed`、`source: owner`）或 `material`（`evidence` 写明是哪些文档或表；对象仍是草稿，负责人确认过的对象碰不了）。
 
+依据是 `material` 时，给绑定写 `repeats_over: []`（「查过，没有哪个数站在几行上」）要有东西证明这张表的一行是什么，否则整份改动被拒：平台实测粒度列唯一，或没有实测而 SQL 证明了粒度（`grain.source: proven`）。实测从 `--table-profiles <目录>` 读，不写时有 `RUN/inputs/profiles` 就读它；`preview` 和 `apply` 都可以加。写出重复的列（`repeats_over: [term_no]`）不受此限。
+
 | 操作 | 字段 |
 |---|---|
 | `add` | `item`：整个对象，写法和目录文件里一样 |

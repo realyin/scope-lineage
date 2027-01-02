@@ -58,6 +58,7 @@ def soft_checks(catalog: Catalog) -> list[Finding]:
         *unbound_columns(catalog),
         *_grain_identifiers_unbound(catalog),
         *_repeats_over_an_unknown_grain(catalog),
+        *_contrasts_told_twice(catalog),
         *_self_references_without_relation_named(catalog),
         *_relation_cardinalities_reversed(catalog),
         *_foreign_identifiers_without_relation(catalog),
@@ -101,6 +102,25 @@ def _repeats_over_an_unknown_grain(catalog: Catalog) -> list[Finding]:
                     f"repeats_over names {', '.join(unknown)}, and the grain of this table is not written "
                     "as columns; write it, so the two can be compared",
                 ))
+    return findings
+
+
+def _contrasts_told_twice(catalog: Catalog) -> list[Finding]:
+    """Two measures that each say how they differ from the other. Readers show the sentence on
+    both, so one is enough, and two written apart can disagree."""
+    said: dict[tuple[str, str], str] = {}
+    findings = []
+    for file, concept in catalog.records("concepts"):
+        for attribute in concept.get("attributes") or []:
+            for contrast in attribute.get("contrasts") or []:
+                here, other = attribute["id"], contrast["with"]
+                said[here, other] = contrast["how"]
+                if (other, here) in said:
+                    findings.append(Finding(
+                        "contrast_told_twice", file, here,
+                        f"says of {other!r} {contrast['how']!r}, and {other!r} says of it {said[other, here]!r}; "
+                        "keep one sentence, and see that they agree",
+                    ))
     return findings
 
 

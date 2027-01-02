@@ -66,6 +66,8 @@ A change is prepared beside the ledger and put in place by renames. If the proce
 
 `basis` is `owner` (the person responsible said so: the objects become `status: confirmed`, `source: owner`) or `material` (`evidence` names the documents or tables; the objects stay drafts, and what the owner confirmed cannot be touched).
 
+With `material`, a binding may be given `repeats_over: []` ("looked, and no number stands on several rows") only where something shows what makes one row of the table, or the whole change is refused: the platform measured the grain columns unique, or, with no measurement, the SQL proves the grain (`grain.source: proven`). Measurements are read from `--table-profiles DIR`, by default from `RUN/inputs/profiles` when it is there; `preview` and `apply` both take it. Naming the columns a number repeats over (`repeats_over: [term_no]`) needs no such proof.
+
 | Operation | Fields |
 |---|---|
 | `add` | `item`: the whole object, as its catalog file holds it |
