@@ -486,8 +486,28 @@ schema ships as `scope_lineage/schemas/table-profile.schema.json`). A table it n
   counted reads its cardinality with the partition of each side. The exporter's guesses are
   marked 「候选」, apart from the rest.
 
+**Declarations and leads in section 7.** A profile may also hold what the platform declares
+and what the exporter suspects. Each part appears only when the profile has it:
+
+- 7.1 says who proposed each tested key set, puts a declared primary or unique key beside the
+  grain measured for the same columns (partition columns aside) -- it agrees, it conflicts,
+  or it was never tested -- and names the exporter's choice of grain as an unconfirmed
+  candidate. Where the two conflict the measurement holds.
+- 7.3 sets the sources the platform's quality task expects against those measured: declared
+  and not read, read and not declared.
+- 7.4 gives the share of rows that hold a time column's latest value, where it is half of them or
+  more (the others stay in `profile.json`): a count, and only a lead
+  that the column records a load time.
+- 7.8 lists the platform's quality checks (what they check, not that they passed) and the
+  partition values they expect; then, as candidates and leads, the exporter's column category,
+  additivity, business dates and sensitive columns, its pitfalls and its risks. Join advice is
+  counted there and kept in `profile.json`.
+
+Nothing in 7.8 is confirmed: a document states it only when a comment, the SQL or a
+measurement supports it, and cites that. An empty probe shows the declarations only.
+
 **Unit evidence (7.7 and `unit_evidence[]`).** For each numeric column, whatever speaks of its
-unit is compared: the column's comment; the table's comment (for amounts only); the source
+unit is compared: the column's comment and its long description; the table's comment (for amounts only); the source
 columns' comments carried along the SQL and converted by the constants it multiplies or
 divides by (a source in 万元 times 10000 is in 元); the exporter's guess; and the size of the
 values. `status` is `suggested` (comments or SQL name a unit and agree; `confidence: high` when
@@ -498,7 +518,7 @@ and never name a unit, and nothing here is confirmed. Its limits: sources are fo
 the table's own producing tasks, a source's unit must be in its comments, and a product or
 quotient of two columns, a count or an unknown function ends the trail.
 
-Quantiles, frequent values, counted joins, candidates and unit evidence are not in
+Quantiles, frequent values, counted joins, declared keys, expected sources, quality checks, candidates, leads and unit evidence are not in
 packet.json, and so not in `packet_digest`.
 
 A profile whose probe read no rows concludes nothing but its status. A table no profile

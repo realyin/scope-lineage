@@ -53,7 +53,7 @@ def target_section(table: str, statements: list, corpus) -> dict:
         "table": table,
         "comment": comment,
         **corpus.confirmed.table_source(table, comment),
-        "description": _comment(meta.get("description")),
+        "description": _table_description(table, comment, meta, corpus),
         "layer": meta.get("layer") or card.get("layer"),
         "domain": meta.get("domain") or card.get("domain"),
         "metadata_source": source,
@@ -64,6 +64,14 @@ def target_section(table: str, statements: list, corpus) -> dict:
             for column in columns
         ],
     }
+
+
+def _table_description(table: str, comment: str | None, meta: dict, corpus) -> str | None:
+    """The metadata's long description, or where it has none the platform profile's."""
+    if meta.get("description"):
+        return _comment(meta["description"])
+    told = _comment(corpus.platform_description(table))
+    return told if _says_more(told, comment) else None
 
 
 def _description(table: str, head: dict, described, corpus) -> dict:

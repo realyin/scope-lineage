@@ -598,6 +598,16 @@ profiles written before them stay valid:
 | `join_checks.not_verified[]` | a join that got no answer and why (`status`, `reason`); it says neither many nor one |
 | `columns[].candidates.unit` | the unit the exporter **guessed**: `value`, `source`, `model`, `confidence`, `evidence` |
 | `columns[].candidates.meanings` | the code meanings the exporter **guessed**: `values` (value to meaning) and the same source fields; a guess that only repeats the value, or names a value the data does not hold, is dropped |
+| `platform.description` | the table's long description, masked as the columns' are; a template nobody filled in is listed in `dropped` |
+| `columns[].declared` | the platform's other marks, `is_unique`, `is_null` and `is_enum`. Declared, not measured; only true and false are taken, anything else is listed in `dropped`. The exporter does not say whether `is_null` means may be NULL or was seen NULL |
+| `grain_tests[].source` | who proposed testing the key set, such as `platform_key`, `downstream_join_key` or `exporter_inference` |
+| `quality_checks[]` | the platform's quality tasks: what each checks (`description`) and the partition values it expects (`expected_partitions`). It does not say the check passed |
+| `source_conflict` | the sources the quality task expects against those measured: `expected`, `measured`, `missing`, `unexpected` |
+| `snapshot_leads[]` | how many rows hold a time column's latest value (`latest`, `rows_at_latest`, `rows`, `distinct`). A count; that the column records a load time is only a lead |
+| `risks[]` | the risks the exporter's rules name, without those repeating `snapshot_leads` |
+| `columns[].candidates.category`, `.additivity` | the column's kind and whether it may be summed, as the exporter **guessed**, with the same source fields; `source: exporter_rule` is a rule, not a model |
+| `columns[].candidates.business_date`, `.sensitive` | the exporter suspects a business date or a sensitive column, and who does (`sources`) |
+| `candidates` | the exporter's guesses about the table: `grain`, `pitfalls[]`, `join_advice[]`; a text that may quote a sensitive column is listed in `dropped` |
 
 Everything under `candidates` is a candidate, not a fact: whatever reads it marks it 「候选」,
 and no unit or meaning counts as confirmed because of it.
