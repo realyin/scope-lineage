@@ -750,7 +750,7 @@ catalog 前缀）；某个码值集 `lookup` 所指的表算「码值来源」�
 `direct`（两侧绑到两端之一的同一标识、两端还没有关系）、`self`（同一概念经一列自引用相连、还没有自关联读它）、`via`
 （第三个概念的标识：是连接路径，不是关系）、`gap`（没有一对键绑到同一标识）、`unmapped`（有一端还没有表现）；平台数过两侧键的
 键对带 `key_check`（每侧 `unique`、`covers`、`partition`；`partition_only` 只是那个分区的观察）；本批与目录之外
-被连接的表（`missing_tables`）；两侧列名不同的键对及取值形态（`identifier_alignment`）；看到了全部取值、还没有码值集覆盖的列
+被连接的表（`missing_tables`；能按标识支持目录里某条关系的带 `identifier`、`relations`）；两侧列名不同的键对及取值形态（`identifier_alignment`）；看到了全部取值、还没有码值集覆盖的列
 （`codeable_columns`）；实测有、所绑码值集没有的值（`unlisted_values`）；可能一格多码的列（`multi_code_cells`）；属性族、
 口径定义原文与来源覆盖。页面列缺表候选与标识对齐的前 40 条，JSON 里是全部。不带这个选项什么都不变。
 

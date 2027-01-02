@@ -356,6 +356,8 @@ class CatalogView:
         self._rep_evidence = evidence.get("representations") or {}
         self._binding_evidence = evidence.get("bindings") or {}
         self._relation_evidence = evidence.get("relations") or {}
+        self._table_joins = {frozenset(t.lower() for t in entry["tables"]): entry
+                             for entry in evidence.get("table_joins") or []}
         # code set id -> what names it, built on first use (see ``_reverse_code_sets``)
         self._translated_by: Optional[dict[str, list]] = None
         self._coded_by: Optional[dict[str, list]] = None
@@ -690,6 +692,22 @@ class CatalogView:
         """The platform's joins behind the relation (``--table-profiles``), else None."""
         found = (self._relation_evidence.get(relation_id) or {}).get("platform_joins")
         return dict(found) if found else None
+
+    def relation_outside_joins(self, relation_id: str) -> Optional[dict]:
+        """The platform's joins from one end to tables outside the catalog, else None."""
+        found = (self._relation_evidence.get(relation_id) or {}).get("outside_joins")
+        return dict(found) if found else None
+
+    def table_joins(self, left: str, right: str) -> Optional[dict]:
+        """How many platform tasks join the two tables, and on which column pairs, with
+        ``left`` the first table's column; None when no export says."""
+        found = self._table_joins.get(frozenset((left.lower(), right.lower())))
+        if found is None:
+            return None
+        turned = found["tables"][0].lower() != left.lower()
+        return {"tasks": found["tasks"], "by_pair": [
+            {"left": p["right"], "right": p["left"], "tasks": p["tasks"]} if turned else dict(p)
+            for p in found["by_pair"]]}
 
     def semantic_page(self, table: str) -> Optional[str]:
         """The link to the table's ``semantic render`` page, when ``--semantics`` gave one."""

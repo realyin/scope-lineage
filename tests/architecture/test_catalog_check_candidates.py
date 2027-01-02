@@ -74,3 +74,60 @@ def test_a_relation_between_the_concepts_or_a_skip_line_answers_it(tmp_path):
 
 def test_without_the_profile_digest_nothing_is_checked(tmp_path):
     assert _run(tmp_path, _ontology(), digest=None) == []
+
+
+
+def _gap(left, right, tasks=3) -> dict:
+    return {"doc_format": "profile-digest/1", "relation_candidates": [
+        {"class": "gap", "tables": [ACCT, BILL], "tasks": tasks, "pairs": [
+            {"columns": [f"{ACCT}.{left}", f"{BILL}.{right}"], "tasks": tasks, "join_types": ["INNER"]}]}]}
+
+
+def _findings(tmp_path, ontology, changes="", digest=None, kind="join_key_unbound"):
+    (tmp_path / "o.json").write_text(json.dumps(ontology), encoding="utf-8")
+    (tmp_path / "d.json").write_text(json.dumps(digest), encoding="utf-8")
+    (tmp_path / "c.md").write_text(changes, encoding="utf-8")
+    out = subprocess.run([sys.executable, str(SCRIPT), str(tmp_path / "o.json"), "--changes", str(tmp_path / "c.md"),
+                          "--profile-digest", str(tmp_path / "d.json")],
+                         capture_output=True, text=True, encoding="utf-8")
+    assert out.returncode in (0, 1), out.stderr
+    return [line for line in out.stdout.splitlines() if line.startswith(kind + " ")], out.stdout
+
+
+def _with_bindings() -> dict:
+    ontology = _ontology()
+    for rep, (column, to, ref) in zip(ontology["representations"], (
+            ("acct_no", "identifier", "id:acct_no"), ("apply_no", "identifier", "id:apply_no"),
+            ("src_no", "attribute", "attr:loan.src_no"))):
+        rep["bindings"] = [{"column": column, "to": to, "ref": ref}]
+    return ontology
+
+
+def test_a_key_joined_to_a_column_not_bound_as_one_needs_an_answer(tmp_path):
+    lines, _ = _findings(tmp_path, _with_bindings(), digest=_gap("acct_no", "src_no"))
+    assert len(lines) == 1 and f"{ACCT}.acct_no" in lines[0] and f"{BILL}.src_no" in lines[0]
+    skip = f"{BILL} {ACCT} candidate skip: 只是同名流水\n"
+    assert _findings(tmp_path, _with_bindings(), skip, _gap("acct_no", "src_no"))[0] == []
+
+
+def test_a_join_of_two_plain_columns_or_of_no_resolved_task_needs_none(tmp_path):
+    assert _findings(tmp_path, _with_bindings(), digest=_gap("open_date", "src_no"))[0] == []
+    assert _findings(tmp_path, _with_bindings(), digest=_gap("acct_no", "src_no", tasks=0))[0] == []
+
+
+def test_a_digest_made_before_the_tables_were_mapped_is_reported(tmp_path):
+    digest = _gap("acct_no", "src_no")
+    digest["relation_candidates"][0]["class"] = "unmapped"
+    lines, _ = _findings(tmp_path, _with_bindings(), digest=digest, kind="profile_digest_stale")
+    assert len(lines) == 1 and "onto/profile-digest.json" in lines[0]
+
+
+def test_tables_often_joined_but_not_held_are_suggested_and_not_counted(tmp_path):
+    digest = {"doc_format": "profile-digest/1", "relation_candidates": [], "missing_tables": [
+        {"table": "dwd.cust_info", "tasks": 12, "from_tables": [ACCT], "columns": ["cust_id"],
+         "identifier": "id:cust_id", "relations": ["rel:a"]},
+        {"table": "tmp.one_off", "tasks": 1, "from_tables": [ACCT], "columns": ["x"]}]}
+    _, out = _findings(tmp_path, _with_bindings(), digest=digest)
+    _, without = _findings(tmp_path, _with_bindings(), digest={**digest, "missing_tables": []})
+    assert "dwd.cust_info" in out and "rel:a" in out and "tmp.one_off" not in out
+    assert out.splitlines()[-1] == without.splitlines()[-1]          # the count is the same

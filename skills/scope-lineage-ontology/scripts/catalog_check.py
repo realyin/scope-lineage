@@ -162,14 +162,20 @@ With ``--lineage`` (``$RUN/artifacts``, every ``lineage.json`` under it):
                                      not listed: a copy kept on another object is ordinary.
                                      Without ``--lineage`` the output says it was not checked.
 
-With ``--profile-digest`` (``digest/profile-digest.json``, written by ``catalog digest
---table-profiles``):
+With ``--profile-digest`` (``onto/profile-digest.json``, written by ``catalog build
+--table-profiles`` beside the document it was sorted against):
 
   relation_candidate_unanswered      (cleared by ``<db.table> <db.table> candidate skip: …``,
                                      the two tables in either order) a ``direct`` or ``self``
                                      relation candidate -- the platform joins two concepts on
                                      one's identifier, or one concept to itself -- while no
                                      relation links the concepts the two tables represent now.
+  join_key_unbound                   (cleared by the same line) the platform joins a column
+                                     bound to an identifier with one bound to none, or to
+                                     another one.
+  profile_digest_stale               (no skip: build again) the digest calls tables unmapped
+                                     that the catalog maps: it was written before the catalog,
+                                     by ``catalog digest``, and its candidates were never sorted.
 
 With ``--ledger`` (``$RUN/changes``, written by ``catalog changes``):
 
@@ -188,7 +194,8 @@ Listed after the findings for a person, not counted: measures with no unit whose
 carry that sentence, and (with ``--digest``) measures with a unit that no column bound to
 them has in the digest -- a unit with nothing in the material behind it. The orchestrator
 copies both lists into ``RESULT.md``'s pending-confirmation summary for the owner. A measure
-none of whose bound columns the digest lists is not compared with it.
+none of whose bound columns the digest lists is not compared with it. With
+``--profile-digest``, also the tables outside the catalog the platform joins most.
 
   catalog_check.py ONTOLOGY_JSON [--digest DIGEST_JSON] [--changes CATALOG_CHANGES_MD]
                    [--profile-digest PROFILE_DIGEST_JSON] [--ledger CHANGES_DIR]
@@ -275,19 +282,29 @@ def check(
 
 def _candidate_findings(ontology: dict, profile_digest: dict, changes: str) -> list[str]:
     """``relation_candidate_unanswered``: a direct or self candidate of the profile digest
-    with no relation between the concepts its tables represent and no skip line."""
+    with no relation between the concepts its tables represent and no skip line;
+    ``join_key_unbound``: a ``gap`` candidate with an identifier on one side only, or two
+    different ones; ``profile_digest_stale``: a digest sorted before the tables were mapped."""
     concept_of = {r["table"].lower(): r["concept"] for r in ontology.get("representations") or []}
     linked = {frozenset((r["from"], r["to"])) for r in ontology.get("relations") or []}
     skipped = {
         frozenset((a.lower(), b.lower()))
         for a, b in re.findall(r"`?([\w.]+)`?\s+`?([\w.]+)`?\s+candidate\s+skip", changes)
     }
-    findings = []
+    keys = {f"{r['table']}.{b['column']}".lower(): b.get("ref")
+            for r in ontology.get("representations") or [] for b in r.get("bindings") or []
+            if b["to"] in ("identifier", "foreign_identifier")}
+    findings: list[str] = []
+    stale: list[list[str]] = []
     for candidate in profile_digest.get("relation_candidates") or []:
-        if candidate.get("class") not in ("direct", "self"):
-            continue
         tables = [t.lower() for t in candidate["tables"]]
         concepts = [concept_of.get(t) for t in tables]
+        if candidate.get("class") == "unmapped" and None not in concepts:
+            stale.append(tables)
+        if candidate.get("class") == "gap" and frozenset(tables) not in skipped:
+            findings += _unbound_key(candidate, tables, keys)
+        if candidate.get("class") not in ("direct", "self"):
+            continue
         if None not in concepts and frozenset(concepts) in linked:
             continue
         if frozenset(tables) in skipped:
@@ -298,7 +315,38 @@ def _candidate_findings(ontology: dict, profile_digest: dict, changes: str) -> l
             f"（如 {pair['columns'][0]} = {pair['columns'][1]}），两端概念之间没有关系——建关系，或在 catalog_changes.md"
             f" 写一行 `{tables[0]} {tables[1]} candidate skip: <理由>`"
         )
+    if stale:
+        findings.append(
+            f"profile_digest_stale  {len(stale)} 条连接记成「未入目录」，两端的表却都有表现（如 {stale[0][0]} ↔ {stale[0][1]}）："
+            "这份摘要是建目录之前生成的，关系候选没有真正核对——改传 catalog build --table-profiles 写出的 onto/profile-digest.json"
+        )
     return findings
+
+
+def _unbound_key(candidate: dict, tables: list[str], keys: dict) -> list[str]:
+    """``join_key_unbound``: tasks join a column bound to an identifier with one bound to
+    something else. Two plain columns (a date, an organisation) are no key and need no answer."""
+    for pair in candidate["pairs"]:
+        bound = [keys.get(column.lower()) for column in pair["columns"]]
+        if pair["tasks"] and any(bound):
+            said = "，".join(f"{column} {'绑的是 ' + ref if ref else '没绑成标识'}"
+                            for column, ref in zip(pair["columns"], bound))
+            return [f"join_key_unbound  {tables[0]} ↔ {tables[1]}：平台 {pair['tasks']} 个任务按 {pair['columns'][0]} = "
+                    f"{pair['columns'][1]} 连接，{said}——是同一个标识就改绑（外键绑 foreign_identifier），不是就在 "
+                    f"catalog_changes.md 写一行 `{tables[0]} {tables[1]} candidate skip: <理由>`"]
+    return []
+
+
+SUGGESTED_TABLES = 10
+
+
+def _suggested_tables(profile_digest: dict) -> list[str]:
+    """The tables the catalog does not hold that the platform joins most, for a person."""
+    found = [e for e in profile_digest.get("missing_tables") or [] if e["tasks"] > 1]
+    found.sort(key=lambda e: (-e["tasks"], e["table"]))
+    return [f"{e['table']}：{e['tasks']} 个任务连到它" + (
+        f"，按 {e['identifier']} 连接，能支持关系 {'、'.join(e['relations'])}" if e.get("relations") else "")
+        for e in found[:SUGGESTED_TABLES]]
 
 
 def _empty_concept_findings(ontology: dict, concepts: dict, changes: str) -> list[str]:
@@ -976,7 +1024,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("ontology")
     parser.add_argument("--digest", help="digest/digest.json (catalog-digest/1)")
     parser.add_argument("--changes", help="catalog_changes.md, where a rule left out is named with its reason")
-    parser.add_argument("--profile-digest", help="digest/profile-digest.json (profile-digest/1)")
+    parser.add_argument("--profile-digest", help="onto/profile-digest.json, written by catalog build --table-profiles")
     parser.add_argument("--ledger", help="changes/, the run's record of catalog changes")
     parser.add_argument("--lineage", help="artifacts/, holding the tasks' lineage.json")
     args = parser.parse_args(argv[1:])
@@ -996,12 +1044,14 @@ def main(argv: list[str]) -> int:
         changes = Path(args.changes).read_text(encoding="utf-8")
     look: list[str] = []
     units: dict[str, list[str]] = {}
+    suggested: list[str] = []
     findings = check(ontology, digest, changes, look, units)
     if args.profile_digest:
         profile_digest = _load(Path(args.profile_digest), "profile-digest")
         if profile_digest is None:
             return 2
         findings += _candidate_findings(ontology, profile_digest, changes)
+        suggested = _suggested_tables(profile_digest)
     if args.ledger:
         if not Path(args.ledger).is_dir():
             print(f"目录不存在：{args.ledger}", file=sys.stderr)
@@ -1030,6 +1080,11 @@ def main(argv: list[str]) -> int:
         print(f"供人看（不计入）：{len(same_source)} 组列原样取自同一个上游列，却绑到同一概念的不同属性，或一边是标识符一边是属性——"
               "说的是同一件事就合成一个，否则不用处理")
         for item in same_source:
+            print(f"  {item}")
+    if suggested:
+        print(f"供人看（不计入）：平台任务常连、目录里没有的表，前 {len(suggested)} 张，建议补进目录——"
+              "编排者抄进 RESULT.md 的「待确认汇总」，由 owner 决定加哪些")
+        for item in suggested:
             print(f"  {item}")
     if units["left"]:
         print(f"供人看（不计入）：{len(units['left'])} 个度量属性没有单位（材料没给，notes 写着「{UNIT_LEFT_TO_OWNER}」）——"

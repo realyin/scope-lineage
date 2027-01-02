@@ -67,6 +67,7 @@ scope-lineage --version
 | `catalog query` 认不带前缀的 id 和列名、`context` 显示列的同源用法 | >= 0.20.0 |
 | `catalog search --table`、`--concept`（限定检索）、检索结果的「登记为它的叫法」、`pending add --gap-type` | >= 0.27.0（更早的版本：限定检索改为只搜全目录，不带 `--gap-type`） |
 | 检索按取值的含义和旁边的词找到存值、`numbers_unclear`、`context` 显示没有码值集的列实测到的取值 | >= 0.35.0（更早的版本没有这些输出：码值的含义查码值集，查不到就按缺口处理） |
+| 关联一节的「平台 N 个任务这样连」、`check-sql` 的 `join_differs_from_platform` | >= 0.36.0（更早的版本没有这些输出） |
 
 没装：`pipx install 'scope-lineage[catalog]'`。
 

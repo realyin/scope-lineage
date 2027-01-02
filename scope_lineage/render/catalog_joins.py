@@ -1,12 +1,16 @@
 """What the catalog says about joining two tables: one place for ``context`` and ``check-sql``.
 
 ``catalog context`` tells an agent how to join two tables before it writes SQL, and
-``catalog check-sql`` judges the joins it wrote. Both read the same four facts from the
+``catalog check-sql`` judges the joins it wrote. Both read the same facts from the
 built document, here, so the advice and the check can never disagree:
 
 - ``backed_pairs``: the column pairs the catalog backs between two tables -- both columns
   bind the same identifier (``identifier`` / ``foreign_identifier``), or the corpus evidence
   recorded a JOIN on exactly that pair.
+- ``usual_pair``: the one backed pair most of the platform's tasks that join the two tables
+  use (``evidence.table_joins``), or None; a few tasks are followed only to a pair the catalog
+  shows to be no coarser. It orders the backed pairs and never adds one: a
+  count says how people join, not what the columns mean.
 - ``grain_columns``: the columns of a table's recorded grain, or None when it records none.
 - ``uncovered``: the grain columns a set of columns leaves open (one row per key when none).
 - ``inner_snapshot``: the column that tells apart several copies inside one partition. It is
@@ -39,8 +43,10 @@ __all__ = [
     "WINDOW_ROLES",
     "backed_pairs",
     "grain_columns",
+    "grain_met",
     "inner_snapshot",
     "pair_backed",
+    "pair_tasks",
     "partition_columns",
     "partition_reading",
     "period_columns",
@@ -48,6 +54,7 @@ __all__ = [
     "shares_identifier",
     "time_groups",
     "uncovered",
+    "usual_pair",
     "window_columns",
 ]
 
@@ -57,6 +64,8 @@ PARTITION_FULL = "full_copy"  # snapshot: each partition is a full copy, read on
 PARTITION_BATCH = "write_batch"  # incremental: the batch that wrote the row, not the event day
 PARTITION_UNSTATED = "unstated"  # zipper, unknown or missing: the catalog does not say
 _PARTITION_BY_TIME = {"snapshot": PARTITION_FULL, "incremental": PARTITION_BATCH}
+# this many tasks joining two tables one way are a practice, not one report's habit
+MANY_TASKS = 4
 # the roles a period is filtered on, in order of preference
 _PERIOD_ROLES = ("event_time", "business_date")
 
@@ -97,6 +106,80 @@ def backed_pairs(view: CatalogView, rep_a: Mapping, rep_b: Mapping) -> list[dict
             if not any({p["left"], p["right"]} == {left, right} for p in found):
                 found.append({"left": left, "right": right, "relation": relation_id})
     return found
+
+
+def pair_tasks(view: CatalogView, left: str, right: str) -> Optional[int]:
+    """How many platform tasks join on the two ``db.table.column``; None when no export
+    says how the two tables are joined."""
+    joins = view.table_joins(left.rpartition(".")[0], right.rpartition(".")[0])
+    if joins is None:
+        return None
+    asked = (left.casefold(), right.casefold())
+    return next((p["tasks"] for p in joins["by_pair"]
+                 if (p["left"].casefold(), p["right"].casefold()) == asked), 0)
+
+
+def grain_met(rep_a: Mapping, rep_b: Mapping, pair: Mapping) -> int:
+    """How many of the pair's two columns are in their own table's recorded grain."""
+    return sum(
+        pair[side].rpartition(".")[2].casefold() in {g.casefold() for g in grain_columns(rep) or []}
+        for rep, side in ((rep_a, "left"), (rep_b, "right")))
+
+
+def usual_pair(view: CatalogView, rep_a: Mapping, rep_b: Mapping, pairs: list[dict]) -> Optional[dict]:
+    """The pair of ``pairs`` (from ``backed_pairs``) the platform's tasks are followed on, with
+    its ``tasks`` and ``of``: the one more than half of the tasks joining the two tables use.
+
+    ``MANY_TASKS`` of them are followed as they are. Fewer, two at least, may be the habit of
+    one report, so they are followed only to a pair that is no coarser than the one the grain
+    gives (``_no_coarser``): on a coarser key each row meets more rows, and sums count twice."""
+    joins = view.table_joins(rep_a["table"], rep_b["table"]) if pairs else None
+    if joins is None:
+        return None
+    by_grain = sorted(pairs, key=lambda p: -grain_met(rep_a, rep_b, p))     # stable: first on ties
+    counted = [(pair_tasks(view, p["left"], p["right"]) or 0, p) for p in by_grain]
+    tasks = max(n for n, _ in counted)
+    if tasks < 2 or tasks * 2 <= joins["tasks"]:
+        return None
+    for n, pair in counted:
+        if n == tasks and (tasks >= MANY_TASKS or _no_coarser(view, rep_a, rep_b, pair, by_grain[0])):
+            return {**pair, "tasks": tasks, "of": joins["tasks"]}
+    return None
+
+
+def _no_coarser(view: CatalogView, rep_a: Mapping, rep_b: Mapping, pair: Mapping, than: Mapping) -> bool:
+    """Whether the catalog shows that joining on ``pair`` meets no more rows a key than on
+    ``than``: it gives up no grain column, and its identifier is the same or names something
+    that belongs to one instance of the other's (a loan to one contract). False when the
+    catalog cannot tell."""
+    if pair is than:
+        return True
+    if grain_met(rep_a, rep_b, pair) < grain_met(rep_a, rep_b, than):
+        return False
+    ours, theirs = pair.get("identifier"), than.get("identifier")
+    if not ours or not theirs:
+        return False
+    return ours == theirs or _belongs_to_one(
+        view, view.identifiers[ours]["identifies"], view.identifiers[theirs]["identifies"])
+
+
+def _belongs_to_one(view: CatalogView, concept: str, other: str) -> bool:
+    """Whether an instance of ``concept`` has at most one ``other``, by following relations
+    only towards an end that has at most one, and a role to its player."""
+    seen, todo = {concept}, [concept]
+    while todo:
+        here = todo.pop()
+        if here == other:
+            return True
+        ahead = [(view.concepts.get(here) or {}).get("player")]
+        for relation in view.relations.values():
+            cardinality = relation.get("cardinality") or {}
+            ahead += [relation[far] for near, far in (("from", "to"), ("to", "from"))
+                      if relation[near] == here and cardinality.get(far) in ("1", "0..1")]
+        fresh = {c for c in ahead if c} - seen
+        seen |= fresh
+        todo += sorted(fresh)
+    return False
 
 
 def pair_backed(view: CatalogView, rep_a: Mapping, bind_a: Mapping, rep_b: Mapping,

@@ -1617,6 +1617,7 @@
                       "owner",
                       "platform_sql",
                       "corpus_sql",
+                      "platform_outside",
                       "carried",
                       "inferred"
                     ]
@@ -1634,6 +1635,57 @@
                       "owner",
                       "inferred"
                     ]
+                  }
+                }
+              },
+              "outside_joins": {
+                "description": "--table-profiles: the platform's joins from one end's foreign identifier to a table the catalog does not hold, on a column spelled as that identifier; a table joined on another identifier too, by one catalog table only, or counted with several rows a key is left out",
+                "type": "object",
+                "required": [
+                  "tasks",
+                  "by_pair"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "tasks": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "by_pair": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "column",
+                        "outside_column",
+                        "identifier",
+                        "tasks",
+                        "join_types"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "column": {
+                          "type": "string"
+                        },
+                        "outside_column": {
+                          "type": "string"
+                        },
+                        "identifier": {
+                          "type": "string"
+                        },
+                        "tasks": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "join_types": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
                   }
                 }
               }
@@ -1698,6 +1750,58 @@
               "concepts",
               "tasks"
             ]
+          }
+        },
+        "table_joins": {
+          "description": "--table-profiles: how many platform tasks join two different catalog tables, and on which column pairs; partition and technical columns left out",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "tables",
+              "tasks",
+              "by_pair"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "tables": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "tasks": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "by_pair": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "left",
+                    "right",
+                    "tasks"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "left": {
+                      "type": "string"
+                    },
+                    "right": {
+                      "type": "string"
+                    },
+                    "tasks": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
