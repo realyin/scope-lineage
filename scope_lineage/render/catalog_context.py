@@ -1678,7 +1678,7 @@ def _binding(
     if evidence.get("expression"):
         answer["expression"] = evidence["expression"]
     # --table-profiles: what a platform measured in the column, as facts
-    for key in ("measured", "nulls"):
+    for key in ("measured", "nulls", "unit_guess"):
         if evidence.get(key):
             answer[key] = evidence[key]
     if evidence.get("seen_values"):
@@ -2342,13 +2342,25 @@ def _same_source_lines(usage: list, source: bool = False) -> list[str]:
     return lines
 
 
+def _nulls_line(nulls: Mapping) -> str:
+    """The blank rows of a column and, when they are all there is, that it says nothing."""
+    rows, blank = nulls.get("rows"), nulls["null_rows"] + nulls["empty_rows"]
+    text = f"NULL {nulls['null_rows']} 行、空串 {nulls['empty_rows']} 行"
+    if rows is None:
+        return f"  - 实测空值：{text}"
+    if not rows or blank < rows:
+        return f"  - 实测空值：{text}，共 {rows} 行"
+    where = ("覆盖全表" + ("，按目录声明为快照" if nulls.get("premise") else "")
+             if nulls.get("covers") == "whole_table" else "只是读到的分区，别的分区没看")
+    return f"  - 实测全空（{nulls.get('as_of')}，{where}）：共 {rows} 行，{text}；用它筛选或汇总得不到东西"
+
+
 def _measured_lines(catalog: Mapping) -> list[str]:
     """A platform's measurement of the column (``--table-profiles``): facts, no advice."""
     measured = catalog.get("measured")
     if not measured:
         nulls = catalog.get("nulls")
-        return seen_lines(catalog.get("seen_values")) + (
-            [f"  - 实测空值：NULL {nulls['null_rows']} 行、空串 {nulls['empty_rows']} 行"] if nulls else [])
+        return seen_lines(catalog.get("seen_values")) + ([_nulls_line(nulls)] if nulls else [])
     scope = ("覆盖全表" + ("，按目录声明为快照" if measured.get("premise") else "")
              if measured["covers"] == "whole_table" else "只是读到的分区")
     values = "、".join(
@@ -2400,6 +2412,8 @@ def _column_text(column: Mapping, shown_in: Optional[str] = None) -> list[str]:
         ):
             if key == "unit":
                 lines += [f"  - {line}" for line in _unit_line(catalog)]
+                if catalog.get("unit_guess") and not (catalog.get("material_unit") or {}).get("given"):
+                    lines.append(f"  - 单位候选：{catalog['unit_guess']}（导出方按列名、注释推测，没有确认）")
             elif key == "notes" and catalog.get(key) and catalog.get("notes_shared"):
                 lines.append(f"  - 备注（共享属性，绑定在 {catalog['notes_shared']} 张表上；写的可能是其中另一张表，"
                              f"是否适用于本表目录没说）：{catalog[key]}")

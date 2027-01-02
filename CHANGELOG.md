@@ -1,6 +1,20 @@
 # Changelog
 
 ## Unreleased
+- **Upgrading for the new catalog checks: run `catalog digest` and `catalog build --table-profiles` again.** An older
+  version refuses the new ontology, so upgrade every reader first. An existing catalog may show new findings; correct
+  them or answer each with its skip line. `catalog_check.py` belongs to the ontology skill: update the checkout too.
+- **New (`catalog digest`): the dimension tables that column comments name** (`dimension_references`). When several tables
+  point at one dimension, their columns hold the key of one object, product or channel say, and the draft often had
+  no concept for it. `catalog_check.py` asks for a concept or a reason (`dimension_without_concept`).
+- **New (`catalog_check.py`): `measured_values_unlisted`**: values the platform read that the column's code set lacks. A
+  few are named one by one; a set missing more than twenty only has to say which table lists them.
+- **New (`catalog_check.py`): `skip_reason_unfounded`**: a rule left out because "the scope" or "the derivation" holds
+  it, when neither does.
+- **New (`catalog context`): a column found blank is said to be blank**, with the rows read and whether that was the whole
+  table. A measure with no unit shows the unit the exporter guessed, as an unconfirmed candidate.
+- **Fixed (ontology skill): the drafting prompt said `digest.md` and `digest.json` hold the same.** Derivations, the
+  meaning of NULL and a column's cautions are only in `digest.json`; it now says when to look there.
 - **Upgrading: run `table_detail_to_profile.py` and `semantic packet` again to get the long descriptions.** A document
   whose packet gains one turns `packet_stale`; write it again where a description explains its codes, re-stamp it
   otherwise. An older version refuses a profile with the new fields, so upgrade every reader first.

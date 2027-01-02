@@ -952,7 +952,8 @@ scope-lineage catalog build examples/catalog-demo --out out/ \
 | `representations["db.table"]` | `platform_readers` | 平台上有多少个下游任务读这张表（0 也写；没有画像就没有这个键）。`catalog search` 按它把一条命中的几张表从多到少排并写出数字，废弃表和中间表排在后面；`catalog context` 写在表的目录一节。只是挑同类表的线索，不证明口径对 |
 | `unmapped_tables` | -- | 有画像、目录里却既没有表示也没有报表的表：`table`、`comment`、`readers`。`catalog search`、`catalog context`、`check-sql` 点到它时说「平台上有这张表，但它没进目录」，不据它写 SQL |
 | `relation_pairs_unassigned` | -- | 两个概念之间有多条关系、又没有绑定的 `relation` 能分开时的平台连接；不归给任何一条 |
-| `bindings["db.table.column"]` | `nulls` | 平台实测的 NULL 行与空串行，任何绑定列都记 |
+| `bindings["db.table.column"]` | `nulls` | 平台实测的 NULL 行与空串行，任何绑定列都记；带读到的总行数 `rows`、`covers`、`as_of`。两者之和等于 `rows` 时，`catalog context` 写「实测全空」 |
+| `bindings["db.table.column"]` | `unit_guess` | 目录没有单位的度量列：导出方推测的单位。只是候选，`catalog context` 照这么写，不进 `unit` |
 | `bindings["db.table.column"]` | `measured` | 有码值的列（码值集或 `code_map`）：每个实测值的 `rows`、`share` 与是否在码值集里（`listed`）；`unlisted_values`；`complete`（看到了全部取值）以及与 `key_uniqueness` 相同的 `covers` / `premise`；`not_seen`——码值集有、没有一行取到的值，只在全部取值且覆盖全表时 `scope: none`，否则 `none_in_partition`；取值按一个非字母数字的字符拆开、片段是码时记 `multi_code`（其余片段在 `unknown_pieces`） |
 | `bindings["db.table.column"]` | `seen_values` | 没有码值的属性列：各值的 `rows`，以及同样含义的 `covers` / `as_of`；`free_text` 的属性也记，供检索，仍不宜用等号比较。平台列全了的 `complete: true`；没列全的，列出的值占非空行八成以上才记，`complete: false`，并写 `coverage`（占非空行的比例）、`distinct`、`distinct_exact`。没列全的键、摘要、密文清单和平台遮盖过的列不记 |
 | `bindings["db.table.column"]` | `value_meanings` | 读到的值、目录又没说明含义的：每个值一条最强的说法和它的出处 `basis`——`dictionary`（码值字典，要给 `--glossary`；列里存的是说明文字时 `codes` 写对应的码，一格存多个码时 `piece_of` 写分隔符）> `dimension`（平台登记的维表）> `dimension_inferred`（导出方推断的维表）> `dimension_same_name`（导出方为别处同名列读的维表，`from` 是那一列，`fit` 是这一列的取值有几个在里面）> `exporter_inference`（导出方推断的含义）。同名列的维表只在这一列没有自己的维表、至少 90% 的取值在里面、且其中至少 2 个不是单字符时才用；对不上的列不补。后三种没有人确认，不能单凭它定条件 |
@@ -1797,6 +1798,7 @@ stderr 说明），按表名排序写出 `digest.md` 与 `digest.json`（`catalo
 - 标识列、外部标识列、状态列、时间列、度量列、描述列（各带含义，有码值时带码值；`digest.json` 里文档有时还带
   `derivation`、`null_meaning`、`watch`，给 `--tables`（`scope-lineage tables` 写的 `tables.json`）时带物理类型 `type`），技术列只列名；
 - 表的 `rules`（`[{id, kind, text}]`，`digest.md` 里是 `- Rule r1 (filter): ...`）；承接某条规则的约束在 `rules` 里写 `<库.表>#<id>`；
+  表语义的 scope 引用了的规则在 `digest.json` 里带 `in_scope: true`；
 - 由哪些表加工而来（带角色）、被哪些表读取；要注意的点（`watch`）与未回答的问题；
 - 已回答的问题连同答案（`answered_questions`：`[{id, text, answer}]`，有记录时带 `answered_by`、`answered_on`；
   `digest.md` 里是 `- Answered q1: <问题> -> <答案> (<谁>, <日期>)`）。没有已回答问题的表没有这个键，也没有这一行。
@@ -1804,7 +1806,12 @@ stderr 说明），按表名排序写出 `digest.md` 与 `digest.json`（`catalo
 
 给 `--catalog` 时，开头多一段「目录覆盖」：没有表现的表，以及已有表现的表里没有绑定的列（表名忽略大小写与
 catalog 前缀）；某个码值集 `lookup` 所指的表算「码值来源」（`code_set_sources`：表 → 码值集 id），不算没有表现的表；
-每张表的段落末尾也标出它在目录里的情况。输出是确定的：同样的输入，逐字节相同。
+每张表的段落末尾也标出它在目录里的情况。
+
+两张以上的表在列的文字里点名同一张维表（`dim.dim_x[key]`、`dim.dim_x.key`）时，多一段「Dimension tables the columns name」，
+`digest.json` 里是 `dimension_references`（`[{table, key, spellings, columns, tables}]`）：这些列存的是同一类对象的键，是概念的线索。
+读的是文档的 `meaning`，以及材料包和 `--table-profiles` 里的列注释与长说明。日期维表、带条件的通用码表（`[type=…]`）、多列组合的维表
+不列；键相同、名字只差几个字母的算一张，`spellings` 列出各种写法。没有就没有这个键。输出是确定的：同样的输入，逐字节相同。
 
 `packet_stale`（按另一版材料包写成）、`invalid`（`semantic validate` 有检查失败）或没有材料包的文档照常进摘要，
 但与 `semantic render` 一样在 stderr 按标记各打一行点名：对照 `--packets`（不给时用文档目录旁边的 `packets/`，

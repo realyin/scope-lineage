@@ -2001,6 +2001,11 @@
         "declared_only": {
           "const": true
         },
+        "unit_guess": {
+          "description": "--table-profiles: the unit the exporter guessed for a measure the catalog gives none; a candidate, never a fact",
+          "type": "string",
+          "minLength": 1
+        },
         "nulls": {
           "description": "--table-profiles: NULL and empty-string rows a platform measured",
           "type": "object",
@@ -2017,6 +2022,26 @@
             "empty_rows": {
               "type": "integer",
               "minimum": 0
+            },
+            "rows": {
+              "description": "every row read; with null_rows + empty_rows equal to it, the column is blank",
+              "type": "integer",
+              "minimum": 0
+            },
+            "covers": {
+              "enum": [
+                "whole_table",
+                "partition_only"
+              ]
+            },
+            "premise": {
+              "const": "snapshot"
+            },
+            "as_of": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           }
         },

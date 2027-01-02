@@ -246,11 +246,13 @@ def test_each_table_carries_its_rules(tmp_path: Path) -> None:
     assert _digest(_docs(tmp_path), "--out", out) == 0
 
     [table] = read_json(out / "digest.json")["tables"]
-    assert table["rules"] == [
+    assert [{k: rule[k] for k in ("id", "kind", "text")} for rule in table["rules"]] == [
         {"id": "r1", "kind": "filter", "text": "只取注册表当天分区"},
         {"id": "r2", "kind": "dedup", "text": "每个客户号按更新时间倒序编号"},
         {"id": "r3", "kind": "filter", "text": "只保留编号为 1 的最新一条"},
     ]
+    cited = {ref for scope in read_json(EXAMPLE)["summary"]["scope"] for ref in scope.get("rule_refs") or []}
+    assert cited and {rule["id"] for rule in table["rules"] if rule.get("in_scope")} == cited
     text = (out / "digest.md").read_text(encoding="utf-8")
     assert "- Rule r2 (dedup): 每个客户号按更新时间倒序编号" in text
 
