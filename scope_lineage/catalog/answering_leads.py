@@ -9,15 +9,20 @@ taken from a catalog that already has its attributes and bindings:
   wording with where it is written (a column comment, else the opening words of the meaning in
   the table's semantics) and the other attributes already called that (``names_also``); one that
   says no more than the name (blanks, punctuation, 的, a bracketed remark) is left out;
-- ``alike``: measures of one name that no ``contrasts`` tells apart, with what each says and
-  what one row of its tables is;
+- ``alike``: measures of one name that no ``contrasts`` tells apart, with what each says, what
+  one row of its tables is, and the columns the platform found no number in (``without_number``:
+  0 or empty on every row it read, with the partition it read);
 - ``repeats``: measures of a table whose rows are told apart by several columns (technical and
   partition columns aside: those tell snapshots apart, not rows within one), with the facts
   that bear on whether one number stands on several rows: the JOINs the value is brought in
   through (``joined_in``), a source table of a coarser grain the value is taken from, and what
-  the table's semantics says of repetition. Whether the grain is unique is told beside it, and
-  columns the semantics names no source for (often a constant) and values nobody adds up
-  (``non_additive``) are listed apart.
+  the table's semantics says of repetition. Columns the semantics names no source for (often a
+  constant) and values nobody adds up (``non_additive``) are listed apart. Beside them: whether
+  anything shows what makes a row (``rows_proven``, with the platform's measurement of the key,
+  ``measured``), the catalog's grain where it lacks a column of the semantics'
+  (``repeats_over`` may name only the catalog's), and the tables of a coarser grain the
+  same measures stand on (``coarser_tables``). A table of one grain column is listed only when
+  the platform counted rows sharing it: its grain misses a column.
 
 Every lead names its source and none draws a conclusion: a different comment may be a mistake,
 two measures of one name may be one measure, and a coarser source may have been split over the
@@ -33,8 +38,9 @@ from typing import Optional
 from .digest import bare_table
 from .index import folded_name, grain_of
 from .model import Catalog
+from .row_evidence import key_repeats, rows_proven, why_unproven
 
-__all__ = ["LEADS_FORMAT", "answering_leads", "column_comments_of", "render_leads_markdown"]
+__all__ = ["LEADS_FORMAT", "answering_leads", "column_comments_of", "columns_without_a_number", "render_leads_markdown"]
 
 LEADS_FORMAT = "catalog-leads/1"
 # What a document's text has to mention to be quoted as saying a number repeats.
@@ -47,10 +53,13 @@ _TEXT, _PLACES, _ALSO = 160, 6, 3
 
 
 def answering_leads(
-    digest: Mapping, documents: Iterable[Mapping], catalog: Catalog, comments: Optional[Mapping] = None
+    digest: Mapping, documents: Iterable[Mapping], catalog: Catalog, comments: Optional[Mapping] = None,
+    measured: Optional[Mapping] = None, without_number: Optional[Mapping] = None,
 ) -> dict:
     """The leads of the digest's tables. ``documents`` are the table semantics it was made
-    from, ``comments`` is ``{db.table: {column: comment}}`` (``column_comments_of``)."""
+    from, ``comments`` is ``{db.table: {column: comment}}`` (``column_comments_of``), ``measured``
+    what the platform measured of each table's key (``{db.table: key_uniqueness}``),
+    ``without_number`` the columns it found no number in (``columns_without_a_number``)."""
     tables = {entry["table"]: entry for entry in digest["tables"]}
     by_table = {bare_table(document.get("table")): document for document in documents}
     bound = _bound(catalog)
@@ -59,8 +68,8 @@ def answering_leads(
     return {
         "doc_format": LEADS_FORMAT,
         "names": _names(attributes, bound, tables, by_table, comments or {}),
-        "alike": _alike(attributes, bound, tables),
-        "repeats": _repeats(catalog, attributes, tables, by_table),
+        "alike": _alike(attributes, bound, tables, without_number or {}),
+        "repeats": _repeats(catalog, attributes, tables, by_table, measured or {}, bound),
     }
 
 
@@ -73,6 +82,34 @@ def column_comments_of(tables: Mapping) -> dict:
         if said:
             found.setdefault(bare_table(card.get("table")), {}).update(said)
     return found
+
+
+def columns_without_a_number(profiles: Mapping) -> dict:
+    """``{db.table: {column: {held, partition}}}``: the columns that hold 0 or nothing on every
+    row the platform read. A column it did not measure, or an empty partition, is not in it."""
+    found: dict = {}
+    for name, profile in profiles.items():
+        probe = profile.get("probe") or {}
+        rows = probe.get("rows") or 0
+        partition = ", ".join(f"{k}={v}" for k, v in (probe.get("partitions") or {}).items())
+        for column in profile.get("columns") or []:
+            empty = (column.get("null_rows") or 0) + (column.get("empty_rows") or 0)
+            if rows and empty >= rows:
+                held = "always empty"
+            elif rows and _zero(column.get("min")) and _zero(column.get("max")):
+                held = "only 0 or empty" if empty else "only 0"
+            else:
+                continue
+            found.setdefault(bare_table(name), {})[str(column["column"]).lower()] = {
+                "held": held, **({"partition": partition} if partition else {})}
+    return found
+
+
+def _zero(value: object) -> bool:
+    try:
+        return float(str(value)) == 0
+    except ValueError:
+        return False
 
 
 def _bound(catalog: Catalog) -> dict[str, list[tuple[str, str]]]:
@@ -139,7 +176,7 @@ def _semantics_of(document: Mapping, column: str) -> Mapping:
 # ------------------------------------------------------------------- alike
 
 
-def _alike(attributes, bound, tables) -> list[dict]:
+def _alike(attributes, bound, tables, without_number) -> list[dict]:
     groups: dict[str, list[str]] = {}
     for attribute_id, (_concept, attribute) in attributes.items():
         if attribute.get("category") == "measure":
@@ -154,42 +191,50 @@ def _alike(attributes, bound, tables) -> list[dict]:
             continue
         found.append({
             "name": attributes[ids[0]][1]["name"],
-            "attributes": [_told(one, *attributes[one], bound.get(one, []), tables) for one in ids],
+            "attributes": [_told(one, *attributes[one], bound.get(one, []), tables, without_number) for one in ids],
             **({"not_told_apart": [list(pair) for pair in open_pairs]} if len(ids) > 2 else {}),
         })
     return found
 
 
-def _told(attribute_id: str, concept: Mapping, attribute: Mapping, places: list, tables: Mapping) -> dict:
+def _told(attribute_id: str, concept: Mapping, attribute: Mapping, places: list, tables: Mapping,
+          without_number: Mapping) -> dict:
     grains = {table: list((tables[table].get("grain") or {}).get("columns") or [])
               for table, _column in places if table in tables}
     rows = [{"table": table, "one_row_per": grain} for table, grain in grains.items() if grain]
+    bare = [{"column": f"{table}.{column}", **without_number[table][column.lower()]} for table, column in places
+            if column.lower() in without_number.get(table, {})]
     return {"id": attribute_id, "concept": concept["name"],
             **{key: attribute[key] for key in ("definition", "derivation", "unit", "additivity") if attribute.get(key)},
-            "columns": [f"{table}.{column}" for table, column in places], **({"rows": rows} if rows else {})}
+            "columns": [f"{table}.{column}" for table, column in places], **({"rows": rows} if rows else {}),
+            **({"without_number": bare} if bare else {})}
 
 
 # ----------------------------------------------------------------- repeats
 
 
-def _repeats(catalog: Catalog, attributes, tables, by_table) -> list[dict]:
+def _repeats(catalog: Catalog, attributes, tables, by_table, measured, bound) -> list[dict]:
     aside = {bare_table(rep["table"]): {b["column"].lower() for b in rep.get("bindings") or []
                                         if b.get("to") == "technical" or b.get("time_role") == "partition"}
              for _file, rep in catalog.records("mapping")}
     grains = {name: [c for c in map(str.lower, map(str, (entry.get("grain") or {}).get("columns") or []))
                      if c not in aside.get(name, ())]
               for name, entry in tables.items()}
+    meant = {bare_table(rep["table"]): {b["column"].lower(): b.get("ref") or b["column"].lower()
+                                         for b in rep.get("bindings") or []} for _file, rep in catalog.records("mapping")}
+    rows = {name: frozenset(meant.get(name, {}).get(c, c) for c in grain) for name, grain in grains.items()}
     found = []
     for _file, representation in catalog.records("mapping"):
         table = bare_table(representation["table"])
-        entry = tables.get(table)
+        entry, key = tables.get(table), measured.get(table)
         if entry is None:
             continue
         grain, source = grains[table], "table semantics"
+        columns, whole = grain_of(representation)
+        written = sorted(columns - aside[table]) if whole else []
         if not grain:
-            columns, whole = grain_of(representation)
-            grain, source = (sorted(columns - aside[table]) if whole else []), "catalog"
-        if len(grain) < 2:
+            grain, source = written, "catalog"
+        if not grain or (len(grain) < 2 and not key_repeats(key)):
             continue
         measures = [b for b in representation.get("bindings") or [] if "repeats_over" not in b
                     and b.get("to") in ("attribute", "foreign_attribute") and b.get("ref") in attributes
@@ -198,8 +243,16 @@ def _repeats(catalog: Catalog, attributes, tables, by_table) -> list[dict]:
             continue
         listed = {c["column"].lower(): c for c in entry.get("measure_columns") or []}
         document = by_table.get(table) or {}
+        said_unique = str((entry.get("grain") or {}).get("unique") or "unknown")
+        doubt = "" if rows_proven(representation, key) else why_unproven(representation, key)
+        if not doubt and said_unique == "no" and (key or {}).get("status") != "unique":
+            doubt = "the table semantics says rows share the whole grain"
         item: dict = {"table": table, "grain": grain, "grain_from": source,
-                      "grain_unique": str((entry.get("grain") or {}).get("unique") or "unknown"),
+                      **({"catalog_grain": written} if written and not set(grain) <= set(written) else {}),
+                      "grain_unique": said_unique,
+                      **({"measured": {k: key[k] for k in ("columns", "status", "duplicate_groups") if k in key}}
+                         if key else {}),
+                      "rows_proven": not doubt, **({"why_unproven": doubt} if doubt else {}),
                       "columns": [], "no_source_column": [], "not_added_up": [], "nothing_said_of": []}
         for binding in measures:
             facts = _facts(binding["column"], listed.get(binding["column"].lower()) or {}, document, grain, grains)
@@ -215,7 +268,13 @@ def _repeats(catalog: Catalog, attributes, tables, by_table) -> list[dict]:
                 if rule.get("kind") != "join" and _REPEATS.search(rule.get("text") or "")]
         said += [{"from": "watch", "text": w["text"]} for w in entry.get("watch") or []
                  if _REPEATS.search(w.get("text") or "")]
-        found.append({**item, **({"table_says": said} if said else {})})
+        coarser: dict[str, list[str]] = {}
+        for binding in measures:
+            for other in dict.fromkeys(place for place, _column in bound.get(binding["ref"], [])):
+                if rows.get(other) and rows[other] < rows[table]:
+                    coarser.setdefault(other, []).append(binding["column"])
+        beside = [{"table": other, "grain": grains[other], "columns": held} for other, held in coarser.items()]
+        found.append({**item, **({"coarser_tables": beside} if beside else {}), **({"table_says": said} if said else {})})
     return found
 
 
@@ -260,6 +319,11 @@ def render_leads_markdown(leads: Mapping) -> str:
             rows = [f"{row['table']} has one row per {', '.join(row['one_row_per'])}" for row in one.get("rows") or []]
             lines += [f"    {'; '.join(rows[:_ALSO])}" + (f"; and {len(rows) - _ALSO} more" if len(rows) > _ALSO else "")
                       ] if rows else []
+            if one.get("without_number"):
+                bare = [f"{b['column']} ({', '.join(filter(None, (b['held'], b.get('partition'))))})"
+                        for b in one["without_number"]]
+                lines.append(f"    the platform found no number on {len(bare)} of {len(one['columns'])} column(s): "
+                             + ", ".join(bare))
         if group.get("not_told_apart"):
             lines.append("  - not told apart: " + "; ".join(" / ".join(f"`{i}`" for i in pair)
                                                            for pair in group["not_told_apart"]))
@@ -267,8 +331,15 @@ def render_leads_markdown(leads: Mapping) -> str:
     for item in leads["repeats"]:
         lines.append(f"### {item['table']}")
         lines.append(f"- grain: {', '.join(item['grain'])} [{item['grain_from']}], unique: {item['grain_unique']}")
-        if item["grain_unique"] == "no":
-            lines.append("- rows share the whole grain: write no empty list here, it reads as leave to add them up")
+        if item.get("catalog_grain"):
+            lines.append(f"- the catalog's grain: {', '.join(item['catalog_grain'])}; repeats_over may only name these")
+        if not item["rows_proven"]:
+            lines.append(f"- {item['why_unproven']}: write no empty list here, it reads as leave to add the rows up")
+        elif item.get("measured", {}).get("status") == "unique":
+            lines.append("- the platform measured the grain unique")
+        if len(item["grain"]) == 1:
+            lines.append("- the grain misses a column: nothing to write here until the catalog's grain names what tells "
+                         "these rows apart; the contrasts of these measures still can be")
         for column in item["columns"]:
             lines.append(f"- {column['column']} (`{column['attribute']}`)")
             lines += [f"  - joined in through {hop.get('rule')} on {', '.join(hop.get('keys') or []) or 'unknown keys'} "
@@ -278,6 +349,8 @@ def render_leads_markdown(leads: Mapping) -> str:
                 lines.append(f"  - read from {source['column']}, whose table has one row per "
                              f"{', '.join(source['grain'])} [table semantics]")
             lines += [f"  - {_cut(said['text'])} [table semantics, {said['from']}]" for said in column.get("says") or []]
+        lines += [f"- also on {one['table']}, one row per {', '.join(one['grain'])} (does this table repeat that number, or "
+                  f"split it?): {', '.join(one['columns'])}" for one in item.get("coarser_tables") or []]
         lines += [f"- the table: {_cut(said['text'])} [table semantics, {said['from']}]"
                   for said in item.get("table_says") or []]
         if item["no_source_column"]:

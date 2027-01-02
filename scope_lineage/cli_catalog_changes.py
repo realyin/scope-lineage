@@ -38,6 +38,11 @@ def add_changes_parser(actions) -> None:
         step = steps.add_parser(name, help=text)
         _add_run(step)
         step.add_argument("change", help="A catalog-changes/1 file (by, reason, basis, ops), or - for stdin")
+        step.add_argument(
+            "--table-profiles", metavar="DIR",
+            help="table-profile/1 files (default: RUN/inputs/profiles when there): a change on material may say that "
+                 "nothing repeats (repeats_over: []) only where the key was measured unique or the SQL proves the grain",
+        )
         _add_json(step)
     undo = steps.add_parser(
         "undo", help="Take one change back by a further change; refused when a later change touched the same thing",
@@ -130,16 +135,35 @@ def _draft(path: str):
         raise OSError(f"{path}: not readable as JSON ({error})") from None
 
 
+def _measure(args: argparse.Namespace):
+    """Reads the platform's key measurements when asked; None when there are no profiles."""
+    directory = Path(args.table_profiles) if args.table_profiles else Path(args.run) / "inputs" / "profiles"
+    if not args.table_profiles and not directory.is_dir():
+        return None
+
+    def measure(catalog):
+        from .cli_catalog_draft import measured_keys
+        from .semantics.packet_profile import ProfileError, load_table_profiles
+
+        try:
+            return measured_keys(catalog, load_table_profiles(directory))
+        except ProfileError as error:
+            raise OSError(str(error)) from None
+
+    return measure
+
+
 def _preview(args: argparse.Namespace) -> int:
     from .catalog.change_store import run_change
 
-    return _tell(args, run_change(Path(args.run), _draft(args.change), preview=True), "Would change")
+    outcome = run_change(Path(args.run), _draft(args.change), preview=True, measure=_measure(args))
+    return _tell(args, outcome, "Would change")
 
 
 def _apply(args: argparse.Namespace) -> int:
     from .catalog.change_store import run_change
 
-    return _tell(args, run_change(Path(args.run), _draft(args.change)), "Applied")
+    return _tell(args, run_change(Path(args.run), _draft(args.change), measure=_measure(args)), "Applied")
 
 
 def _undo(args: argparse.Namespace) -> int:

@@ -1163,8 +1163,27 @@ def _empties(tmp_path, ontology, digest=None, changes: str = "") -> list[str]:
 def test_an_empty_list_on_a_grain_the_semantics_says_repeats_is_reported(tmp_path):
     (line,) = _empties(tmp_path, _checked_empty(), _unique(_repeat_digest(), "no"))
     assert "demo_dwd.task_det" in line and "amount" in line and "去掉" in line
+    proven = _checked_empty()
+    _grain(proven)["source"] = "proven"
     for answer in ("yes", "unknown"):
-        assert _empties(tmp_path, _checked_empty(), _unique(_repeat_digest(), answer)) == []
+        assert _empties(tmp_path, proven, _unique(_repeat_digest(), answer)) == []
+
+
+@pytest.mark.parametrize("source", ["declared", "inferred"])
+def test_an_empty_list_on_a_grain_nothing_shows_is_reported(tmp_path, source):
+    """The reader gives it no credit (``nothing_repeats_doubted``), so the drafter must hear of it."""
+    ontology = _checked_empty()
+    _grain(ontology)["source"] = source
+    for answer in ("yes", "unknown"):
+        (line,) = _empties(tmp_path, ontology, _unique(_repeat_digest(), answer))
+        assert "没有证明" in line
+    key = {"columns": ["task_id"], "status": "keys_null", "duplicate_groups": 0}
+    ontology.setdefault("evidence", {}).setdefault("representations", {})["demo_dwd.task_det"] = {"key_uniqueness": key}
+    assert "空值" in _empties(tmp_path, ontology)[0]
+
+
+def _grain(ontology: dict) -> dict:
+    return next(r for r in ontology["representations"] if r["table"] == "demo_dwd.task_det").setdefault("grain", {})
 
 
 def test_a_measured_duplicate_is_enough_and_a_measured_unique_outweighs_the_semantics(tmp_path):

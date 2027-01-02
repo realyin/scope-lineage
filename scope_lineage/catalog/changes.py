@@ -20,7 +20,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import json
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 
 from .change_redirects import carry_out, differences, mentions, plan, renamed, rewritten
@@ -39,7 +39,9 @@ from .change_targets import (
     parent_target,
     shown_target,
 )
+from .digest import bare_table
 from .model import Catalog, Finding
+from .row_evidence import rows_proven, why_unproven
 from .structure import schema_findings
 from .validate import validate_catalog
 
@@ -265,8 +267,12 @@ def lookalikes(tree: Tree, target: dict, obj: dict) -> list[Found]:
 # --- applying ----------------------------------------------------------------------------
 
 
-def apply_ops(catalog: Catalog, document: dict) -> tuple[Tree, Report]:
-    """Do a drafted change to ``catalog`` in memory. The report says whether it may stand."""
+def apply_ops(
+    catalog: Catalog, document: dict, measure: Callable[[Catalog], Mapping[str, Mapping]] | None = None,
+) -> tuple[Tree, Report]:
+    """Do a drafted change to ``catalog`` in memory. The report says whether it may stand.
+    ``measure`` gives what the platform measured of each table's key (``row_evidence``); it is
+    asked only when the change says of a column that nothing repeats."""
     tree = Tree(catalog)
     editor = Editor(tree)
     for number, op in enumerate(document["ops"]):
@@ -277,6 +283,8 @@ def apply_ops(catalog: Catalog, document: dict) -> tuple[Tree, Report]:
     if not editor.problems:
         _mark(editor, document["basis"])
         editor.problems += _loops(editor)
+        if document["basis"] != OWNER:
+            editor.problems += _nothing_repeats_unproven(editor, measure)
     report = finish(editor, document["ops"])
     report.redirects = editor.redirects
     if report.ok and editor.redirects:
@@ -374,6 +382,29 @@ def _loops(editor: Editor) -> list[str]:
         if found is not None and found.obj.get("from") == found.obj.get("to") and not said & {"from", "to"}:
             out.append(f"relation {label(target)} would now run from {found.obj['from']} to itself; "
                        "remove it in the same change, or say with an update of from or to that it does")
+    return out
+
+
+def _nothing_repeats_unproven(editor: Editor, measure) -> list[str]:
+    """Columns the change says hold no number twice (``repeats_over: []``), on tables where
+    nothing shows what makes a row. A reader takes the empty list as leave to add the rows up,
+    so material may not write it there; the key left out says that nobody knows."""
+    said = []
+    for target, before, _file, _at in editor._before.values():
+        found = editor.tree.find(target) if target["kind"] == "binding" else None
+        if found is not None and found.obj.get("repeats_over") == [] != (before or {}).get("repeats_over"):
+            said.append(found)
+    if not said:
+        return []
+    measured = measure(editor.tree.catalog) if measure else {}
+    out = []
+    for found in said:
+        holder = editor.tree.find(parent_target(found.target))
+        key = measured.get(bare_table(holder.obj["table"]))
+        if not rows_proven(holder.obj, key):
+            out.append(f"binding {label(found.target)}: repeats_over: [] says every row holds a number of its own, but "
+                       f"{why_unproven(holder.obj, key)}; leave repeats_over out"
+                       + ("" if measure else ", or give --table-profiles when the platform measured the key"))
     return out
 
 

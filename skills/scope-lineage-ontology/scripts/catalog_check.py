@@ -86,11 +86,13 @@ these kinds of omission:
                                      by ``<attribute id> repeats skip: <reason>``;
   empty_repeats_on_shared_grain      (cleared by ``<db.table> repeats skip: …``) an unconfirmed binding says
                                      ``repeats_over: []`` (looked at, does not repeat) on a table
-                                     whose rows are known to share the whole grain: the platform
-                                     counted duplicates of the grain key (``key_uniqueness`` in
-                                     ``ontology.json``), or, where it counted none of it, the
-                                     digest's grain is ``unique: no`` (with ``--digest``). One
-                                     finding per table, listing the columns;
+                                     where nothing shows what makes a row: the platform found
+                                     duplicates of the grain key or empty values in it
+                                     (``key_uniqueness`` in ``ontology.json``), or measured
+                                     nothing of it and the digest's grain is ``unique: no``
+                                     (with ``--digest``) or the catalog's grain is not
+                                     ``proven``. Readers give such a list no credit. One finding
+                                     per table, listing the columns;
   binding_kind_mismatch              (cleared by ``<db.table.column> kind skip: …``) a code
                                      column bound to a name attribute, a name column bound to a
                                      code attribute, or a name column bound as an identifier or
@@ -985,10 +987,15 @@ def _empty_repeat_findings(ontology: dict, digest: dict | None, changes: str) ->
         key = measured.get(name) or {}
         if not columns or name in skipped or key.get("status") == "unique":
             continue
+        source = (rep.get("grain") or {}).get("source")
         if key.get("duplicate_groups"):
             why = f"实测粒度列有 {key['duplicate_groups']} 组重复"
+        elif key.get("status") == "keys_null":
+            why = "实测粒度列有空值"
         elif (grains.get(name) or {}).get("unique") == "no":
             why = "digest 写着粒度不唯一（unique: no）"
+        elif source != "proven":
+            why = f"粒度{GRAIN_SOURCE_TEXT.get(source, source or '来源未说明')}，SQL 没有证明，也没有实测说明它唯一"
         else:
             continue
         findings.append(

@@ -19,7 +19,8 @@ from scope_lineage.catalog.merge import merge_fragments
 from scope_lineage.render.catalog_context import context_pack, render_context_text
 
 from .catalog_demo import copy_demo, item, mutate
-from .changes_demo import apply, make_run, merge_ops, remove, undo, update
+from .test_catalog_profile_evidence import _profile, _write_profiles
+from .changes_demo import add, apply, change, changes, make_run, merge_ops, remove, undo, update, write_change
 
 LOAN = "demo_dwd.dwd_lending_loan_df"
 PRINCIPAL, PENALTY = "attr:loan.principal", "attr:loan.overdue_penalty"
@@ -384,3 +385,102 @@ def test_material_fills_an_attribute_that_is_itself_a_draft(tmp_path) -> None:
     change = update({"kind": "attribute", "id": PRINCIPAL}, "synonyms", add=["借款金额"])
     assert apply(run, change, basis="material", evidence=["demo"]) == 0
     assert _attribute(build_ontology(load_catalog(run / "merged")), PRINCIPAL)["status"] == "drafted"
+
+
+# ---- "does not repeat" needs a row that is proven to be one ------------------------------------
+
+
+def _drafted_run(tmp_path: Path, source: str) -> Path:
+    """A run whose loan table and its bindings are drafts, its grain known from ``source``."""
+    run = make_run(tmp_path)
+
+    def mapping(data):
+        rep = item(data["representations"], "table", LOAN)
+        rep["status"], rep["grain"]["source"] = "drafted", source
+        item(rep["bindings"], "column", "principal_amt")["status"] = "drafted"
+
+    mutate(run / "merged", "mapping/lending.yaml", mapping)
+    return run
+
+
+def _profiles(directory: Path, groups: int) -> Path:
+    """One platform profile of the loan table, its key tested."""
+    return _write_profiles(directory, {LOAN: _profile(LOAN, grain=[(["loan_no"], groups, False)])})
+
+
+COLUMN = {"kind": "binding", "table": LOAN, "column": "principal_amt"}
+NOTHING_REPEATS = update(COLUMN, "repeats_over", value=[])
+
+
+@pytest.mark.parametrize("source,code", [("proven", 0), ("declared", 1), ("inferred", 1)])
+def test_material_says_nothing_repeats_only_where_the_row_is_proven(tmp_path, capsys, source: str, code: int) -> None:
+    run = _drafted_run(tmp_path, source)
+    assert apply(run, NOTHING_REPEATS, basis="material", evidence=["demo"]) == code
+    if code:
+        said = capsys.readouterr().err
+        assert "leave repeats_over out" in said and "--table-profiles" in said
+        assert apply(run, NOTHING_REPEATS) == 0  # the owner may say it
+
+
+@pytest.mark.parametrize("source,groups,code", [("inferred", 0, 0), ("proven", 5, 1)])
+def test_what_was_measured_of_the_key_decides(tmp_path, capsys, source: str, groups: int, code: int) -> None:
+    run = _drafted_run(tmp_path, source)
+    document = write_change(run, change(NOTHING_REPEATS, basis="material", evidence=["demo"]))
+    profiles = _profiles(tmp_path / "profiles", groups)
+    assert changes("apply", run, document, "--table-profiles", profiles) == code
+    assert ("5 group(s)" in capsys.readouterr().err) is bool(code)
+
+
+def test_the_profiles_of_the_run_are_found_without_the_option(tmp_path) -> None:
+    run = _drafted_run(tmp_path, "inferred")
+    _profiles(run / "inputs" / "profiles", 0)
+    assert apply(run, NOTHING_REPEATS, basis="material", evidence=["demo"]) == 0
+
+
+def test_naming_the_columns_it_repeats_over_needs_no_proof(tmp_path) -> None:
+    run = _drafted_run(tmp_path, "inferred")
+    mutate(run / "merged", "mapping/lending.yaml", lambda data: item(
+        data["representations"], "table", LOAN)["grain"].update(extra=["dt"]))
+    assert apply(run, update(COLUMN, "repeats_over", value=["dt"]), basis="material", evidence=["demo"]) == 0
+
+
+def test_a_binding_added_with_the_empty_list_is_held_to_the_same(tmp_path, capsys) -> None:
+    run = _drafted_run(tmp_path, "inferred")
+    added = {"kind": "binding", "table": LOAN, "column": "principal_again"}
+    entry = {"column": "principal_again", "to": "attribute", "ref": PRINCIPAL, "status": "drafted", "repeats_over": []}
+    assert apply(run, add(added, entry), basis="material", evidence=["demo"]) == 1
+    assert "leave repeats_over out" in capsys.readouterr().err
+
+
+def test_the_gate_and_the_reader_judge_a_row_alike() -> None:
+    """Were they to differ, a list could be accepted that no reader believes."""
+    from types import SimpleNamespace
+
+    from scope_lineage.catalog.row_evidence import rows_proven
+    from scope_lineage.render.catalog_answering import nothing_repeats_doubted
+
+    for source in ("proven", "declared", "inferred"):
+        for status in (None, "unique", "duplicates", "keys_null", "untested"):
+            measured = {"status": status} if status else {}
+            view = SimpleNamespace(rep_evidence=lambda _table, m=measured: {"key_uniqueness": m})
+            rep = {"table": LOAN, "grain": {"source": source}}
+            assert rows_proven(rep, measured) is not nothing_repeats_doubted(view, rep, {"repeats_over": []})
+
+
+def test_a_difference_told_on_both_sides_is_a_warning(tmp_path: Path) -> None:
+    """Two sentences about one pair can disagree, and the reader is shown both."""
+    def both(data):
+        attributes = item(data["concepts"], "concept:loan")["attributes"]
+        item(attributes, PRINCIPAL)["contrasts"] = [dict(CONTRAST)]
+        item(attributes, PENALTY)["contrasts"] = [{"with": PRINCIPAL, "how": "罚息已含在本金里"}]
+
+    root = copy_demo(tmp_path)
+    mutate(root, "concepts/lending.yaml", both)
+    (finding,) = [w for w in validate_catalog(load_catalog(root)).warnings if w.rule == "contrast_told_twice"]
+    assert CONTRAST["how"] in finding.message and "罚息已含在本金里" in finding.message
+    assert "contrast_told_twice" not in _warnings(_one_sided(tmp_path / "one"))
+
+
+def _one_sided(directory: Path) -> Path:
+    directory.mkdir()
+    return _with_fields(directory, lambda a: a.update(contrasts=[dict(CONTRAST)]))
