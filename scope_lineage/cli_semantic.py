@@ -35,6 +35,7 @@ from .metadata.metadata_patch import (
     load_metadata_patch,
 )
 from .metadata.schema_metadata import (
+    column_descriptions_for_table,
     column_details_for_table,
     load_schema_sources,
     partition_columns_for_table,
@@ -535,8 +536,7 @@ def _task_records(directory: str, templates: dict[str, dict[str, int]] | None = 
     bound -- the text the lineage came from -- and the record carries
     ``scheduling_parameters``; every other task gets its run instance, as before.
     """
-    from .cli import _load_task_input
-    from .scope.task_template import substitute_parameters
+    from .cli import _load_task_inputs
 
     root = Path(directory)
     if not root.is_dir():
@@ -545,32 +545,46 @@ def _task_records(directory: str, templates: dict[str, dict[str, int]] | None = 
     records = []
     for path in sorted(root.rglob("*.json")):
         try:
-            item = _load_task_input(path, root, None)
+            found = _load_task_inputs(path, root, None)
         except (OSError, ValueError) as error:
             print(f"{path}: not a task JSON, skipped ({error})", file=sys.stderr)
             continue
-        source_file = path.relative_to(root).as_posix()
-        bound = (templates or {}).get(item.task_name)
-        if bound is None:
-            bound = (templates or {}).get(f"file:{source_file}")
-        record = {"name": item.task_name, "source_file": source_file}
-        if bound is None or item.template_sql is None:
-            records.append({**record, "sql": redact_comments_in_sql(item.sql),
-                            "code": blank_comments(item.sql)})
-            continue
-        values = {name: item.parameters[name] for name in bound if name in item.parameters}
-        sql, _ = substitute_parameters(item.template_sql, values)
-        records.append({
-            **record,
-            "sql": redact_comments_in_sql(sql),
-            "code": blank_comments(sql),
-            "scheduling_parameters": {
-                "definitions": dict(item.parameters),
-                "descriptions": dict(item.parameter_descriptions),
-                "bound": dict(bound),
-            },
-        })
+        for label, error in found.failures:
+            print(f"{label}: skipped ({error})", file=sys.stderr)
+        for task in found.without_sql:
+            print(f"{path}: {task['task_name']}: no SQL, skipped", file=sys.stderr)
+        records.extend(
+            _task_record(item, path.relative_to(root).as_posix(), templates or {})
+            for item in found.tasks
+        )
     return records
+
+
+def _task_record(item, source_file: str, templates: dict[str, dict[str, int]]) -> dict:
+    """One task's record. A workflow's subtasks share one file, so its path names none of
+    them: theirs carries the task's name too, and only the name finds it."""
+    from .scope.task_template import substitute_parameters
+
+    if item.workflow_name is not None:
+        source_file = f"{source_file}#{item.task_name}"
+    bound = templates.get(item.task_name)
+    if bound is None:
+        bound = templates.get(f"file:{source_file}")
+    record = {"name": item.task_name, "source_file": source_file}
+    if bound is None or item.template_sql is None:
+        return {**record, "sql": redact_comments_in_sql(item.sql), "code": blank_comments(item.sql)}
+    values = {name: item.parameters[name] for name in bound if name in item.parameters}
+    sql, _ = substitute_parameters(item.template_sql, values)
+    return {
+        **record,
+        "sql": redact_comments_in_sql(sql),
+        "code": blank_comments(sql),
+        "scheduling_parameters": {
+            "definitions": dict(item.parameters),
+            "descriptions": dict(item.parameter_descriptions),
+            "bound": dict(bound),
+        },
+    }
 
 
 def _tables_described(documents: list, only) -> set[str] | None:
@@ -630,6 +644,9 @@ def metadata_lookup(
             return None
         if patch:
             columns, details = _patched_schema(patch, table, columns, details)
+        described = column_descriptions_for_table(found, table)
+        columns = [{**column, "description": described[column["name"]]} if column["name"] in described
+                   else column for column in columns]
         name, description = details.get("table_name_cn"), details.get("table_desc")
         return {
             "comment": name or description,

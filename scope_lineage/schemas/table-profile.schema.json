@@ -30,6 +30,7 @@
         "data_level": {"type": ["string", "null"]},
         "sensitive_level": {"type": ["string", "null"]},
         "partition_columns": {"type": "array", "items": {"type": "string"}},
+        "primary_key": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": "The columns the platform marks as the primary key: declared, not measured"},
         "write_mode": {"type": ["string", "null"]},
         "ddl": {"type": ["string", "null"]}
       }
@@ -127,6 +128,7 @@
         "properties": {
           "column": {"type": "string"},
           "type": {"type": ["string", "null"]},
+          "description": {"type": "string", "description": "The column's long description as the platform words it, contact details masked: declared, not measured"},
           "null_rows": {"type": ["integer", "null"], "minimum": 0},
           "empty_rows": {"type": ["integer", "null"], "minimum": 0},
           "distinct": {"type": ["integer", "null"], "minimum": 0},

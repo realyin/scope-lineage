@@ -14,6 +14,7 @@ from sqlglot import ErrorLevel, exp
 from .schema_metadata import (
     MetadataFileError,
     _normalize_table_detail,
+    column_description,
     check_metadata_file,
     normalize_table_name,
     schema_table_key,
@@ -32,6 +33,7 @@ class TargetColumnMetadata:
     ordinal: int = 0
     is_partition: bool = False
     comment: str = ""
+    description: str = ""
 
 
 @dataclass
@@ -358,8 +360,8 @@ def _columns_reconciled_to_ddl(
     These are two descriptions of one table, not two claims to be checked against each
     other. The DDL is the table's own definition, so it settles the column set — including
     a partition column declared only in ``PARTITIONED BY``, which is an ordinary export
-    shape rather than a contradiction. The array supplies type and comment for the names it
-    covers and is otherwise ignored; a column it names that the DDL does not have is a
+    shape rather than a contradiction. The array supplies type, comment and description for the
+    names it covers and is otherwise ignored; a column it names that the DDL does not have is a
     stale export, and publishing it would assert a column the table says is not there.
 
     Deliberately not a union of the two: with both sources partially winning, neither is
@@ -376,6 +378,7 @@ def _columns_reconciled_to_ddl(
                 ordinal=ordinal,
                 is_partition=name in set(partition_names),
                 comment=schema_by_name[name].comment if name in schema_by_name else "",
+                description=schema_by_name[name].description if name in schema_by_name else "",
             )
             for ordinal, name in enumerate(all_names)
         ],
@@ -454,6 +457,7 @@ def _columns_from_schema(
                 comment=str(
                     raw.get("columnComment") or raw.get("comment") or ""
                 ).strip(),
+                description=column_description(raw) or "",
             )
         )
     ordinals = [column.ordinal for column in columns]

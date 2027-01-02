@@ -85,6 +85,10 @@ class SchemaMap(dict):
         # rather than inside them, so the details the contract publishes do not change;
         # a table the metadata said nothing about has no entry at all.
         self.partition_columns: dict[str, list[str]] = {}
+        # A column's long description (``columnDesc``), per table and column, beside the
+        # details for the same reason: the contract publishes those, and does not know it.
+        # A column the metadata describes no further has no entry.
+        self.column_descriptions: dict[str, dict[str, str]] = {}
         self.table_detail_provider = None
         self.metadata_conflicts: list[dict] = []
         self.metadata_source_count = 1
@@ -197,6 +201,7 @@ def normalize_schema_map(schema: Mapping[str, Iterable[str]]) -> SchemaMap:
         details = _column_details_from_columns(columns)
         normalized[key] = _dedupe_columns(detail["name"] for detail in details)
         _merge_column_details(normalized, key, details)
+        _record_column_descriptions(normalized, key, columns)
     return normalized
 
 
@@ -440,6 +445,9 @@ def load_schema_sources(
         None,
     )
     result.partition_columns = dict(getattr(loaded[0], "partition_columns", {}))
+    result.column_descriptions = {
+        table: dict(found) for table, found in getattr(loaded[0], "column_descriptions", {}).items()
+    }
     # Rejected tables are carried across every source: a table whose metadata was supplied
     # and refused is a different problem from one nobody supplied, and only this list can
     # tell the two apart downstream.
@@ -469,6 +477,7 @@ def load_schema_sources(
                     "resolution": "kept_authoritative",
                 })
     _merge_fallback_table_details(result, loaded[1:])
+    _merge_fallback_descriptions(result, loaded[1:])
     result.metadata_source_count = len(loaded)
     return _raise_if_nothing_loaded(result)
 
@@ -489,6 +498,19 @@ def _merge_fallback_table_details(result: SchemaMap, fallbacks: Iterable[SchemaM
                 **dict(detail),
                 **result.table_details.get(table, {}),
             }
+
+
+def _merge_fallback_descriptions(result: SchemaMap, fallbacks: Iterable[SchemaMap]) -> None:
+    """A description a later source has of a column the table has and nobody described yet.
+
+    Like a table's facts and unlike its column list, one column's description stands on its
+    own; one of a column the authoritative list lacks describes nothing here."""
+    for fallback in fallbacks:
+        for table, found in getattr(fallback, "column_descriptions", {}).items():
+            known = set(result.get(table, ()))
+            for name, text in found.items():
+                if name in known:
+                    result.column_descriptions.setdefault(table, {}).setdefault(name, text)
 
 
 def _raise_if_nothing_loaded(schema: SchemaMap) -> SchemaMap:
@@ -531,7 +553,7 @@ def load_schema_csv(
                 "name": column,
                 "type": row.get("type") or row.get("data_type") or row.get("column_type"),
                 "comment": row.get("comment") or row.get("column_comment"),
-                **{key: row[key] for key in _COLUMN_PARTITION_KEYS if row.get(key)},
+                **{key: row[key] for key in (*_COLUMN_PARTITION_KEYS, *_COLUMN_DESCRIPTION_KEYS) if row.get(key)},
             }
             _append_schema_column(schema, table, detail)
     return schema
@@ -576,6 +598,7 @@ def materialize_schema(provider: SchemaProvider, tables: Iterable[str]) -> Schem
             details = _column_details_from_columns(columns)
             schema[key] = _dedupe_columns(detail["name"] for detail in details)
             _merge_column_details(schema, key, details)
+            _record_column_descriptions(schema, key, columns)
     return schema
 
 
@@ -603,6 +626,7 @@ def _schema_from_json_value(
                 "name": item.get("column_name") or item.get("column") or item.get("name") or "",
                 "type": item.get("type") or item.get("data_type") or item.get("column_type"),
                 "comment": item.get("comment") or item.get("column_comment"),
+                **{key: item[key] for key in _COLUMN_DESCRIPTION_KEYS if item.get(key)},
             }
             _append_schema_column(schema, table, column)
         return schema
@@ -629,6 +653,7 @@ def _append_table_list(schema: SchemaMap, items: list, source_path: Path) -> Non
         _append_table_detail(schema, table, item)
         for column in _iter_column_details(columns):
             _append_schema_column(schema, table, column)
+        _record_column_descriptions(schema, table, columns)
 
 
 def _append_table_keyed_map(schema: SchemaMap, data: dict) -> None:
@@ -641,6 +666,7 @@ def _append_table_keyed_map(schema: SchemaMap, data: dict) -> None:
             columns = columns.get("column_details") or columns.get("columns") or columns.get("fields") or []
         for column in _iter_column_details(columns):
             _append_schema_column(schema, table, column)
+        _record_column_descriptions(schema, table, columns)
 
 
 def _load_schema_metadata_directory(
@@ -717,6 +743,10 @@ def _append_loaded_table_schema(schema: SchemaMap, item, source_path: Path) -> N
             for column in item.columns
         ],
     )
+    _record_column_descriptions(
+        schema, table,
+        [{"name": column.name, "description": column.description} for column in item.columns],
+    )
 
 
 def _iter_column_details(columns) -> Iterable[dict]:
@@ -757,6 +787,7 @@ def _append_schema_column(schema: SchemaMap, table: str, column: str | dict) -> 
         return
     if isinstance(column, Mapping) and _column_partition_flag(column):
         _record_partition_columns(schema, table_key, [column_name])
+    _record_column_descriptions(schema, table_key, [column])
     cols = schema.setdefault(table_key, [])
     if column_name not in cols:
         cols.append(column_name)
@@ -796,6 +827,36 @@ def partition_columns_for_table(schema: Mapping, table_name: str) -> list[str] |
     """
     known = getattr(schema, "partition_columns", {}).get(schema_table_key(schema, table_name))
     return list(known) if known else None
+
+
+# The spellings a column entry carries its long description under.
+_COLUMN_DESCRIPTION_KEYS = ("columnDesc", "column_desc", "description")
+
+
+def column_description(column: Mapping) -> str | None:
+    """A column entry's long description, whichever spelling carries one."""
+    return next((text for key in _COLUMN_DESCRIPTION_KEYS
+                 if (text := _blank_to_none(column.get(key))) is not None), None)
+
+
+def _record_column_descriptions(schema: SchemaMap, table: str, columns) -> None:
+    """Keep the descriptions of ``columns``, entries as the document spells them; the first
+    one of a column stands."""
+    table_key = normalize_table_name(table)
+    if isinstance(columns, Mapping):
+        columns = columns.get("column_details") or columns.get("columns") or columns.get("fields") or []
+    for column in columns if table_key and isinstance(columns, list) else ():
+        text = column_description(column) if isinstance(column, Mapping) else None
+        name = _normalize_column_detail(column)["name"] if text else ""
+        if name:
+            schema.column_descriptions.setdefault(table_key, {}).setdefault(name, text)
+
+
+def column_descriptions_for_table(schema: Mapping, table_name: str) -> dict[str, str]:
+    """``column -> long description`` as the metadata words it, unmasked: a caller masks it
+    (:func:`scope_lineage.redaction.redact`) as it masks the comments before publishing."""
+    known = getattr(schema, "column_descriptions", {}).get(schema_table_key(schema, table_name))
+    return dict(known or {})
 
 
 def _column_details_from_columns(columns) -> list[dict]:
