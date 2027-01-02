@@ -165,15 +165,17 @@ def test_an_input_column_is_described_too(tmp_path) -> None:
 
 def test_the_profiles_description_fills_in_where_the_metadata_has_none(tmp_path) -> None:
     doc = profile()
+    doc["platform"]["description"] = "一行一个客户，问 a@b.com"
     for column in doc["columns"]:
         if column["column"] in ("gender_cd", "verify_status"):
-            column["description"] = f"profile says {column['column']}，问 a@b.com"
+            column["description"] = f"profile says {column['column']}"
     write_json(tmp_path / "profiles" / "p.json", doc)
     packets = packed(tmp_path, "both", "--table-profiles", tmp_path / "profiles", target={"gender_cd": "metadata says"})
     packet = packet_of(packets)
     assert target_column(packet, "gender_cd")["description"] == "metadata says"
-    assert target_column(packet, "verify_status")["description"] == "profile says verify_status，问 <email>"
+    assert target_column(packet, "verify_status")["description"] == "profile says verify_status"
     assert "a@b.com" not in json.dumps(packet, ensure_ascii=False)
+    assert packet["target"]["description"] == "一行一个客户，问 <email>"
 
 
 def test_a_code_the_description_spells_out_has_its_ground(tmp_path) -> None:

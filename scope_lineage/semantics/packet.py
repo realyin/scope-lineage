@@ -90,8 +90,8 @@ def build_packets(
     conclusions under ``profile`` (:mod:`.packet_profile`); a table it does not name keeps
     the packet it always had. ``unit_evidence``, a dict the caller gives, is filled with each
     profiled table's candidate units (:mod:`.unit_evidence`): they go into the side file, never
-    into the packet or its digest. A profile's long description of a column stands in where
-    the metadata has none.
+    into the packet or its digest. A profile's long descriptions of a table or its columns
+    stand in where the metadata has none.
     """
     documents = list(documents)
     tasks = list(tasks)  # read twice: the task index, then the unparsed-writer search
@@ -472,7 +472,7 @@ class _Corpus:
         self._metadata = metadata
         self._looked_up: dict[str, Optional[dict]] = {}
         self._cards: dict[str, dict] = {}
-        self._described: dict[str, dict[str, Optional[str]]] = {}
+        self._described: dict[str, dict[Optional[str], Optional[str]]] = {}
         self._written: dict[str, set] = {}
         tables: set[str] = set()
         for card in (cards or {}).get("tables") or []:
@@ -492,12 +492,14 @@ class _Corpus:
             self._looked_up[table] = self._metadata(table)
         return self._looked_up[table]
 
-    def platform_description(self, table: str, column: str) -> Optional[str]:
-        """The long description the table's profile gives one of its columns."""
+    def platform_description(self, table: str, column: str | None = None) -> Optional[str]:
+        """The long description the table's profile gives the table, or one of its columns."""
         if table not in self._described:
             profile = self.table_profiles.get(table) or {}
-            self._described[table] = {str(c["column"]).lower(): c.get("description") for c in profile.get("columns") or []}
-        return self._described[table].get(str(column).lower())
+            self._described[table] = {
+                None: (profile.get("platform") or {}).get("description"),
+                **{str(c["column"]).lower(): c.get("description") for c in profile.get("columns") or []}}
+        return self._described[table].get(column and str(column).lower())
 
     def card(self, table: str) -> dict:
         return self._cards.get(table, {})

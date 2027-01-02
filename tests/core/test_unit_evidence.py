@@ -229,6 +229,13 @@ PLAIN = f"SELECT order_type, plan_amt FROM {SOURCE}"
 TINY = {"p25": 0.004, "p50": 0.03, "p95": 40.0, "mean": 5.0}
 
 
+def test_a_unit_guessed_by_rule_is_not_called_an_inference(tmp_path) -> None:
+    measured = _measured("plan_amt", unit="元")
+    measured["candidates"]["unit"].update(source="exporter_rule", model=None, confidence=None, evidence=None)
+    text = _units(tmp_path, SUM_TIMES, _profile(TARGET, measured))["plan_amt"]["evidence"][-1]["text"]
+    assert text == "导出方按规则猜为 元"
+
+
 def test_values_below_the_smallest_coin_speak_against_a_guess(tmp_path) -> None:
     entry = _units(tmp_path, PLAIN, _profile(TARGET, _measured("plan_amt", unit="元", high="900.00", spread=TINY)))
     assert entry["plan_amt"]["status"] == "conflict" and entry["plan_amt"]["unit"] is None
