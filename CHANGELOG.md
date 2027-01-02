@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- **Fixed (`check-sql`): a SUM over a table the catalog spells with capitals no longer crashes the check.**
+- **Changed (`check-sql`): `unreplaced_parameter` also sees a parameter without quotes (`dt = ${bizdate}`) or inside a
+  function (`DATE_SUB('${bizdate}', 1)`)**, in any condition. Such a query now makes `check-sql` exit with 1.
+- **Changed (`check-sql`): `measure_repeated` knows a DISTINCT.** A subquery that deduplicates the repeated figure is
+  silent; one that only leaves the column out keeps every row, and is a warning instead of a note.
 - **Upgrading: run `table_detail_to_profile.py` and `semantic packet` again to get the long descriptions.** A document
   whose packet gains one turns `packet_stale`; write it again where a description explains its codes, re-stamp it
   otherwise. An older version refuses a profile with the new fields, so upgrade every reader first.
