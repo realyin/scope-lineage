@@ -1640,10 +1640,13 @@ scope-lineage catalog context out/ontology.json \
   column, `col >= '<period_start>' AND col < '<period_end>'` on it (with several, the comment names them and no
   predicate is written; with none, the comment points at the table's 「取数」). It uses plain `JOIN` and says the join type is
   the writer's choice. Backed pairs are often different paths (a key and a self reference to it, two different
-  parties), so they are not all AND-ed: `ON` takes the pair more than half of the platform's tasks use (two tasks at
-  least), or without one the pair meeting the most grain columns of the two sides, then
+  parties), so they are not all AND-ed: `ON` takes the pair more than half of the platform's tasks use, or
+  without one the pair meeting the most grain columns of the two sides, then
   any pair on unused columns that closes a grain column still open (`in_skeleton`); every other backed pair is a
-  comment line, an alternative to choose by the question.
+  comment line, an alternative to choose by the question. Four tasks or more are followed as they are.
+  Two or three are followed only when the catalog shows their pair is no coarser than the one the grain gives: it
+  meets as many grain columns, and its identifier is the same or names something that belongs to one instance of the
+  other's (a loan to one contract). When the catalog cannot tell, the join stays and the counts are still said.
 - **No backed pair**: the entry says so, gives no skeleton, and lists in `bridges` the catalog tables that have
   backed pairs with both (one hop, names only; no longer paths are searched).
 
@@ -1707,7 +1710,7 @@ nothing or says `info`:
 | `unknown_column` | error | a column is not bound on a table whose column list is complete: the table card count `evidence.representations[t].declared_columns` (`build --tables`) is present and equals the bound columns | the column is bound; the table's list is not known to be complete (then `column_unchecked`) |
 | `column_unchecked` | info | a column is not bound on a table the catalog binds only partly, or that has no table card | -- |
 | `join_not_recorded` | warning | judged once per JOIN between two reads (JOIN ON, or WHERE across two aliases): none of its equality pairs binds the same identifier (`identifier` / `foreign_identifier`) or appears in a JOIN the corpus evidence recorded; one finding lists every pair asked and the pairs the catalog records between the two tables | at least one pair is recorded (the others, such as a date or an environment, only narrow the join); a pair has a side that reaches no single physical column, or that the catalog does not bind |
-| `join_differs_from_platform` | info | a JOIN the catalog backs, on other columns than the pair more than half of the platform's tasks joining the two tables use (the pair the context pack's skeleton takes); the message gives both counts | the build had no `--table-profiles`; no pair has a majority; the JOIN holds that pair, or another used as often |
+| `join_differs_from_platform` | info | a JOIN the catalog backs, on other columns than the pair more than half of the platform's tasks joining the two tables use (the pair the context pack's skeleton takes, two or three tasks counting only for a pair no coarser); the message gives both counts | the build had no `--table-profiles`; no pair has a majority, or only two or three tasks use it and the catalog does not show it to be no coarser; the JOIN holds that pair, or another used as often |
 | `missing_partition_filter` | warning | a read of a `snapshot` table with a `time_role: partition` column (each partition a full copy), or a zipper's `valid_from` / `valid_to` columns, has no WHERE or JOIN ON predicate on any column of that group anywhere in the statement that reaches this read | any column of the group is used in a predicate that reaches the read (through a CTE too); the table has no such time role; the partition of an `incremental` table (the write batch: a period is read across partitions), of a zipper, or of a table whose `time` is `unknown` |
 | `fan_out_unaggregated` | warning | a SUM or COUNT (not DISTINCT, not windowed) over columns of one directly read table A, while a table B read directly in the same SELECT and joined to A has a recorded grain that the join columns plus B's predicate-pinned columns do not cover; only B decides, A's own grain does not matter | B's grain is covered by the join columns and pinned columns (a zipper's window pins its start) or by the GROUP BY; B is reduced in a subquery first; a SEMI / ANTI join; `COUNT(*)`; B has no recorded grain |
 | `report_view_not_fixed` | warning | a SUM, COUNT or AVG over a column of a table registered as a report that has several layouts (`fix`), and the query pins none | the column is pinned to one value, or grouped by |

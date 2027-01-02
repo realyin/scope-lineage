@@ -85,6 +85,7 @@ from .catalog_joins import (
     PARTITION_FULL,
     backed_pairs,
     grain_columns,
+    grain_met,
     partition_columns,
     inner_snapshot,
     pair_tasks,
@@ -646,9 +647,9 @@ def _link(view: CatalogView, rep_a: Mapping, rep_b: Mapping) -> dict:
         for rep in (rep_a, rep_b)
         for group, columns in [*time_groups(rep), *_copy_group(rep)]
     ]
-    usual = usual_pair(view, pairs)
+    usual = usual_pair(view, rep_a, rep_b, pairs)
     tasks = [pair_tasks(view, pair["left"], pair["right"]) for pair in pairs]
-    on = _on_pairs(rep_a, rep_b, pairs, [n == usual["tasks"] for n in tasks] if usual else None)
+    on = _on_pairs(rep_a, rep_b, pairs, usual)
     sides = [
         _link_side(rep, [_column_of(pairs[i][key]) for i in on])
         for rep, key in ((rep_a, "left"), (rep_b, "right"))
@@ -711,12 +712,12 @@ def _column_of(qualified: str) -> str:
 
 
 def _on_pairs(
-    rep_a: Mapping, rep_b: Mapping, pairs: list[dict], usual: Optional[list[bool]] = None
+    rep_a: Mapping, rep_b: Mapping, pairs: list[dict], usual: Optional[Mapping] = None
 ) -> list[int]:
     """The pairs the skeleton puts in ON, by index. Backed pairs are often different paths
     -- a key and a self reference to it, the borrower and the payer -- so they are not all
-    AND-ed: ON takes the pair most of the platform's tasks use (``usual`` marks it, when
-    there is one), else the pair that meets the most grain columns of the two sides (the
+    AND-ed: ON takes the pair the platform's tasks are followed on (``usual``, when there
+    is one), else the pair that meets the most grain columns of the two sides (the
     first on a tie), then each pair on columns not used yet that closes a grain column still open.
     The others stay alternatives for the writer to choose."""
     if not pairs:
@@ -728,10 +729,11 @@ def _on_pairs(
     def columns(pair: Mapping) -> tuple[str, str]:
         return _column_of(pair["left"]).casefold(), _column_of(pair["right"]).casefold()
 
-    def meets(pair: Mapping) -> int:
-        return sum(column in grain for column, grain in zip(columns(pair), grains))
+    def preferred(i: int) -> tuple:
+        followed = usual is not None and all(pairs[i][side] == usual[side] for side in ("left", "right"))
+        return followed, grain_met(rep_a, rep_b, pairs[i]), -i
 
-    first = max(range(len(pairs)), key=lambda i: (bool(usual and usual[i]), meets(pairs[i]), -i))
+    first = max(range(len(pairs)), key=preferred)
     chosen = [first]
     used = [{c} for c in columns(pairs[first])]
     for i, pair in enumerate(pairs):

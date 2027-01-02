@@ -11,7 +11,8 @@
   the other column is recognisably the same identifier. It is filed apart from joins inside the catalog and ranks below
   them. `catalog_check.py` lists the missing tables joined most, as suggestions.
 - **New (`catalog context`): how many platform tasks join on each column pair.** The skeleton takes the backed pair most
-  of them use. Pairs the catalog does not back are named and never joined on.
+  of them use. Two or three tasks are followed only to a pair the catalog shows to be no coarser, so that one report's
+  habit does not make sums count twice. Pairs the catalog does not back are named and never joined on.
 - **New (`check-sql`): `join_differs_from_platform` (info)** when a backed join is not on the pair most tasks use.
 - **Upgrading: run `catalog build --table-profiles` again to get the reader counts and the tables left out.** An older
   version refuses the new ontology, so upgrade every reader first.

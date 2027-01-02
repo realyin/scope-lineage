@@ -1377,7 +1377,8 @@ scope-lineage catalog context out/ontology.json \
   `'<period_start>'` / `'<period_end>'`），所以能解析；每条提醒一行注释。`write_batch` 的表有一行注释说明分区是写入批次；
   正好有一个时段列时，在它上面写 `列 >= '<period_start>' AND 列 < '<period_end>'`（有几个时只在注释里点名、不写条件；
   一个也没有时注释指向表的「取数」）。用普通的 `JOIN`，并注明关联方式由写的人决定。有依据的列对常常是不同的路径（主键和
-  指向它的自引用、两个不同的当事方），所以不全部 AND 上：`ON` 取过半数平台任务用的那一对（至少 2 个任务），没有这样的一对时取同时碰到两侧粒度列最多的一对，再加上用的是未用过的
+  指向它的自引用、两个不同的当事方），所以不全部 AND 上：`ON` 取过半数平台任务用的那一对（有 4 个任务以上在用就照用；
+  只有 2～3 个时，只有目录能看出它不比按粒度选的那一对更粗才用：不少碰粒度列，标识相同，或它标识的对象只属于一个对方，例如一笔借据只属于一份合同；看不出就不换，任务数照写），没有这样的一对时取同时碰到两侧粒度列最多的一对，再加上用的是未用过的
   列、并补上仍敞开的粒度列的列对（`in_skeleton`）；其余有依据的列对各写一行注释，按问题选用。
 - **没有有依据的列对**：明说，不给骨架，`bridges` 列出与两张表都有有依据列对的目录表（只找一跳，只给表名；不找更长的路径）。
 
@@ -1436,7 +1437,7 @@ echo "SELECT l.loan_no FROM demo_dwd.dwd_lending_loan_df l" | scope-lineage cata
 | `unknown_column` | error | 一列没有绑定，而这张表的列是全的：表卡计数 `evidence.representations[t].declared_columns`（`build --tables`）存在且等于绑定列数 | 列有绑定；不能确定这张表的列是全的（此时报 `column_unchecked`） |
 | `column_unchecked` | info | 一列没有绑定，而目录只绑定了这张表的部分列，或这张表没有表卡 | -- |
 | `join_not_recorded` | warning | 按两次读取之间的一个 JOIN 整体判断（JOIN ON，或 WHERE 里跨两个别名）：它的等值条件里没有一对绑定同一个标识（`identifier` / `foreign_identifier`），也没有一对在语料证据记录的 JOIN 里；一条发现列出所有被问到的列对和目录在这两张表之间记录的关联 | 至少一对有记录（其余的如日期、环境只是收窄关联）；某一对有一侧对不上唯一的物理列，或目录没有绑定它 |
-| `join_differs_from_platform` | info | 一个 JOIN 有目录依据，用的却不是过半数平台任务连接这两张表时用的那一对（就是取数包骨架选的那一对）；消息写出两边的任务数 | 没有带过 `--table-profiles`；没有过半数的列对；这个 JOIN 含有那一对，或含有任务数一样多的另一对 |
+| `join_differs_from_platform` | info | 一个 JOIN 有目录依据，用的却不是过半数平台任务连接这两张表时用的那一对（就是取数包骨架选的那一对，只有 2～3 个任务时同样要不更粗）；消息写出两边的任务数 | 没有带过 `--table-profiles`；没有过半数的列对，或只有 2～3 个任务而目录看不出它不更粗；这个 JOIN 含有那一对，或含有任务数一样多的另一对 |
 | `missing_partition_filter` | warning | 读一张带 `time_role: partition` 列的 `snapshot` 表（每个分区一份全量），或拉链表的 `valid_from` / `valid_to` 列，而整条语句里没有任何能追到这次读取的 WHERE 或 JOIN ON 谓词用到这一组的任一列 | 这一组的任一列出现在能追到这次读取的谓词里（经过 CTE 也算）；表没有这类时间角色；`incremental` 表的分区（写入批次：读一段时间要跨分区）、拉链表的分区、`time` 为 `unknown` 的表的分区 |
 | `fan_out_unaggregated` | warning | 对直接读的表 A 的列做 SUM 或 COUNT（非 DISTINCT、非窗口），而同一个 SELECT 里直接读、与 A 关联的表 B 有记录的粒度，关联列加上 B 被谓词钉住的列覆盖不了它；只看 B，A 自己的粒度无关 | B 的粒度被关联列和钉住的列（拉链的有效期钉住开始日）或 GROUP BY 覆盖；B 先在子查询里聚合过；SEMI / ANTI JOIN；`COUNT(*)`；B 没有记录粒度 |
 | `report_view_not_fixed` | warning | 对登记为报表的表的列做 SUM、COUNT 或 AVG，而它有几种排法（`fix`），查询没有固定成其中一种 | 该列被固定成一个值，或按它分组 |

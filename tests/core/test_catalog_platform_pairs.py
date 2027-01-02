@@ -37,7 +37,7 @@ def _built(*profiles) -> dict:
         build_ontology(load_catalog(DEMO)), {p["table"]: p for p in profiles})
 
 
-def _used(customer=(1, 2, 3), loan=(4,), extra=()) -> dict:
+def _used(customer=(1, 2, 3, 4), loan=(5,), extra=()) -> dict:
     """The demo catalog where most tasks join loan and repayment on the customer."""
     return _built(
         _profile(LOAN, joins=[
@@ -64,8 +64,8 @@ def _differs(document: dict, on: str) -> list[dict]:
 def test_each_table_pair_lists_its_column_pairs_once_a_task() -> None:
     document = _used()
     assert document["evidence"]["table_joins"] == [{
-        "tables": [LOAN, REPAYMENT], "tasks": 4, "by_pair": [
-            {"left": f"{LOAN}.customer_id", "right": f"{REPAYMENT}.customer_id", "tasks": 3},
+        "tables": [LOAN, REPAYMENT], "tasks": 5, "by_pair": [
+            {"left": f"{LOAN}.customer_id", "right": f"{REPAYMENT}.customer_id", "tasks": 4},
             {"left": f"{LOAN}.loan_no", "right": f"{REPAYMENT}.loan_no", "tasks": 1}]}]
     assert ontology_findings(document, "ontology.json") == []
 
@@ -82,17 +82,64 @@ def test_the_skeleton_takes_the_pair_most_tasks_use_and_says_the_counts() -> Non
     document = _used()
     link = _link(document)
     counts = {p["left"]: (p["platform_tasks"], p["in_skeleton"]) for p in link["pairs"]}
-    assert counts[f"{LOAN}.customer_id"] == (3, True)
+    assert counts[f"{LOAN}.customer_id"] == (4, True)
     assert counts[f"{LOAN}.loan_no"][0] == 1
     assert "a.customer_id = b.customer_id" in link["skeleton"]
     text = render_context_text(context_pack(document, None, tables=[LOAN, REPAYMENT]))
-    assert "平台 3 个任务这样连" in text and "不说明" in text
+    assert "平台 4 个任务这样连" in text and "不说明" in text
 
 
 def test_without_a_majority_the_grain_decides() -> None:
     link = _link(_used(customer=(1, 2), loan=(3, 4)))
     (first,) = [p for p in link["pairs"] if p["left"] == f"{LOAN}.loan_no"]
     assert first["in_skeleton"]
+
+
+def _ungrained(document: dict, *, keep_relations: bool = True) -> dict:
+    """The document with no recorded grain on the two tables, so the identifiers alone say
+    which pair is the coarser; the customer pair comes first and is the one taken by default."""
+    changed = copy.deepcopy(document)
+    for rep in changed["representations"]:
+        if rep["table"] in (LOAN, REPAYMENT):
+            rep.pop("grain", None)
+            rep["bindings"].sort(key=lambda b: b["column"] != "customer_id")
+    if not keep_relations:
+        changed["relations"] = []
+    return changed
+
+
+def _on(document: dict) -> set:
+    return {p["left"].rpartition(".")[2] for p in _link(document)["pairs"] if p["in_skeleton"]}
+
+
+def test_a_few_tasks_do_not_move_the_join_to_a_coarser_identifier() -> None:
+    # one customer holds many loans: three tasks are too few to join on the customer instead
+    document = _used(customer=(1, 2, 3), loan=(4,))
+    assert _on(document) == {"loan_no"}
+    assert _differs(document, "l.loan_no = r.loan_no") == []        # the check agrees
+    text = render_context_text(context_pack(document, None, tables=[LOAN, REPAYMENT]))
+    assert "平台 3 个任务这样连" in text                             # still told
+
+
+def test_a_few_tasks_may_move_the_join_to_a_finer_identifier() -> None:
+    assert _on(_ungrained(_used(customer=(), loan=()))) == {"customer_id"}
+    document = _ungrained(_used(customer=(), loan=(1, 2)))
+    assert _on(document) == {"loan_no"}
+    assert len(_differs(document, "l.customer_id = r.customer_id")) == 1
+
+
+def test_a_few_tasks_change_nothing_when_the_catalog_cannot_tell_which_is_coarser() -> None:
+    document = _ungrained(_used(customer=(), loan=(1, 2)), keep_relations=False)
+    assert _on(document) == {"customer_id"}
+    assert _differs(document, "l.customer_id = r.customer_id") == []
+
+
+def test_a_few_tasks_do_not_move_the_join_off_a_grain_column() -> None:
+    # the same identifier on both pairs, but orig_loan_no is no key of the loan table
+    document = _built(_profile(LOAN, joins=[_join(REPAYMENT, [("orig_loan_no", "loan_no")], [1, 2])]))
+    assert _on(document) == {"loan_no"}
+    many = _built(_profile(LOAN, joins=[_join(REPAYMENT, [("orig_loan_no", "loan_no")], [1, 2, 3, 4])]))
+    assert "orig_loan_no" in _on(many)
 
 
 def test_one_task_is_no_majority() -> None:
@@ -126,8 +173,8 @@ def test_a_join_off_the_usual_pair_is_a_hint_naming_it() -> None:
     (finding,) = _differs(_used(), "l.loan_no = r.loan_no")
     assert finding["severity"] == "info"
     assert f"{LOAN}.customer_id = {REPAYMENT}.customer_id" in finding["message"]
-    assert "3" in finding["message"] and "1" in finding["message"]
-    assert finding["catalog"]["usual"]["tasks"] == 3
+    assert "有 1 个任务" in finding["message"] and "有 4 个用" in finding["message"]
+    assert finding["catalog"]["usual"]["tasks"] == 4
 
 
 @pytest.mark.parametrize("on", [
@@ -144,14 +191,14 @@ def test_no_majority_or_no_platform_joins_gives_no_hint() -> None:
 
 
 def test_a_skeleton_never_earns_the_hint() -> None:
-    for document in (_used(), _used(customer=(1,), loan=(2, 3, 4))):
+    for document in (_used(), _used(customer=(1,), loan=(2, 3, 4)), _used(customer=(1, 2, 3), loan=(4,))):
         findings = check_sql(document, query_facts(_link(document)["skeleton"]))["findings"]
         assert {"join_differs_from_platform", "join_not_recorded"}.isdisjoint(
             f["rule"] for f in findings)
 
 
 def test_an_unrecorded_join_the_platform_runs_stays_a_warning_and_says_how_many() -> None:
-    document = _used(extra=[_join(REPAYMENT, [("customer_id", "loan_no")], [5, 6])])
+    document = _used(extra=[_join(REPAYMENT, [("customer_id", "loan_no")], [6, 7])])
     sql = f"SELECT l.loan_no FROM {LOAN} l JOIN {REPAYMENT} r ON l.customer_id = r.loan_no"
     (finding,) = [f for f in check_sql(document, query_facts(sql))["findings"]
                   if f["rule"] == "join_not_recorded"]

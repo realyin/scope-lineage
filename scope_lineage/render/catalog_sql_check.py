@@ -22,7 +22,7 @@ what the two together settle; where they cannot tell, it says nothing or says ``
   column, or a column the catalog does not bind, is not judged.
 - ``join_differs_from_platform`` (info): a JOIN the catalog backs, on other columns than the
   pair more than half of the platform's tasks joining the two tables use (``usual_pair``, the
-  pair ``context`` puts in its skeleton). Another path may be just what the question needs,
+  pair ``context`` puts in its skeleton; a few tasks count only for a pair no coarser). Another path may be just what the question needs,
   so it only asks for a second look.
 - ``missing_partition_filter`` (warning): a read of a ``snapshot`` table whose bindings carry
   ``time_role: partition`` (each partition a full copy), or the validity window of a zipper
@@ -394,7 +394,7 @@ def _join_finding(view: CatalogView, pairs: list[Mapping]) -> Optional[dict]:
         for p in asked
     )
     if any(_pair_recorded(view, sides) for sides in placed):
-        usual = usual_pair(view, recorded)
+        usual = usual_pair(view, rep_a, rep_b, recorded)
         if usual is None or used >= usual["tasks"]:
             return None
         return {
