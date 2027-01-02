@@ -18,7 +18,8 @@ tell", not as "no table". A bare column in a scope with more than one source is 
 attributed to any of them (``ambiguous``): without a schema, picking one would be a guess.
 Each reference says the clause it sits in (``clause``); one in the condition of a CASE WHEN
 or IF also carries ``condition: True`` -- a filter written inside an aggregate; one inside a
-window carries ``window: True``. A scope that selects ``*`` says so (``star``): what it hands
+window carries ``window: True``, and one in the PARTITION BY of a ROW_NUMBER also
+``numbered_by: True``: what one row may be kept of. A scope that selects ``*`` says so (``star``): what it hands
 on is more than its references. A SELECT DISTINCT carries ``distinct: True``.
 
 Which rows an aggregate adds up is told by ``filters``: the scope's own, one condition tree
@@ -252,8 +253,12 @@ def _ref(scope: Scope, column: exp.Column, ids: dict) -> Optional[dict]:
     # only on a reference in the condition of a CASE WHEN / IF: a filter written inside the
     # aggregate, which reads like a WHERE to whoever asks what the rows are limited by
     condition = {"condition": True} if _in_case_condition(column, scope.expression) else {}
-    if isinstance(column.find_ancestor(exp.Window, exp.Select), exp.Window):
+    window = column.find_ancestor(exp.Window, exp.Select)
+    if isinstance(window, exp.Window):
         condition["window"] = True  # numbered or ranked by it: a dedup may go by this column
+        if isinstance(window.this, exp.RowNumber) and any(
+                column is each for key in window.args.get("partition_by") or [] for each in key.find_all(exp.Column)):
+            condition["numbered_by"] = True
     if owner == _AMBIGUOUS:
         return {"alias": None, "column": column.name, "clause": clause, "targets": [],
                 "ambiguous": True, **condition}

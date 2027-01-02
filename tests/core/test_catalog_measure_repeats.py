@@ -293,8 +293,6 @@ def test_a_repeated_row_key_is_told_wherever_the_rows_arrive_as_they_are(sql: st
     "SELECT SUM(x.hi) FROM (SELECT b.customer_id, MAX(b.credit_limit) AS hi FROM {t} b WHERE {day}"
     " GROUP BY b.customer_id) x",
     "SELECT SUM(x.credit_limit) FROM (SELECT DISTINCT b.customer_id, b.credit_limit FROM {t} b WHERE {day}) x",
-    "SELECT SUM(x.credit_limit) FROM (SELECT b.credit_limit, ROW_NUMBER() OVER (PARTITION BY b.customer_id"
-    " ORDER BY b.customer_id) AS rn FROM {t} b WHERE {day}) x WHERE x.rn = 1",
     "SELECT MAX(b.credit_limit), COUNT(*) FROM {t} b WHERE {day}",
 ])
 def test_a_query_that_reduced_the_rows_hears_nothing_of_the_key(sql: str) -> None:
@@ -319,3 +317,44 @@ def test_a_breakdown_and_a_repeated_key_make_one_note() -> None:
 
     assert finding["catalog"]["open"] == ["quota_group"] and finding["catalog"]["duplicate_groups"] == 1200
     assert "把不同 quota_group 的行加在一起" in finding["message"] and "1200 组" in finding["message"]
+
+
+# One row a key was kept: right when a figure is stored twice, too low when the grain lacks a column.
+KEPT_ONE = ("SELECT SUM(x.credit_limit) FROM (SELECT b.credit_limit, {rank}() OVER (PARTITION BY {by}"
+            " ORDER BY b.gender_cd) AS rn FROM {t} b WHERE {day}) x WHERE x.rn = 1")
+
+
+@pytest.mark.parametrize("by", ["b.customer_id", "b.dt, b.customer_id"])
+def test_one_row_kept_of_a_key_the_data_repeats_is_told(by: str) -> None:
+    sql = KEPT_ONE.format(rank="ROW_NUMBER", by=by, t=BORROWER, day=DAY)
+    document = _measured()
+    _binding(document, "dt")["time_role"] = "partition"  # one partition is read: it tells no rows apart
+    (finding,) = [f for f in check_sql(document, query_facts(sql))["findings"] if f["rule"] == UNCHECKED]
+
+    assert finding["severity"] == "info"
+    assert finding["catalog"] == {"open": [], "keys": ["customer_id"], "duplicate_groups": 1200,
+                                  "kept_one_row": True, "grain": ["customer_id"]}
+    assert "每键只取了一行" in finding["message"] and "会少算" in finding["message"]
+    assert "两段 SQL" in finding["message"] and "MIN 和 MAX 不相等" in finding["message"]
+
+
+@pytest.mark.parametrize(("rank", "by"), [
+    ("ROW_NUMBER", "b.customer_id, b.quota_group"),  # a column that may tell the rows apart
+    ("ROW_NUMBER", "b.gender_cd"),                   # not a dedup by the key
+    ("COUNT", "b.customer_id"),                      # counts, keeps every row
+])
+def test_a_window_that_does_not_go_by_the_key_alone_is_left_alone(rank: str, by: str) -> None:
+    sql = KEPT_ONE.format(rank=rank, by=by, t=BORROWER, day=DAY)
+    assert _found(_measured(), sql.replace("COUNT()", "COUNT(*)")) == []
+
+
+def test_one_row_kept_of_a_key_nobody_saw_repeat_is_left_alone() -> None:
+    sql = KEPT_ONE.format(rank="ROW_NUMBER", by="b.customer_id", t=BORROWER, day=DAY)
+    assert _found(_measured("unique", 0), sql) == []
+
+
+def test_the_note_warns_against_merging_what_a_breakdown_keeps_apart() -> None:
+    (finding,) = [f for f in check_sql(_document(), query_facts(SUM))["findings"] if f["rule"] == UNCHECKED]
+
+    assert "哪些本来就把数分开" in finding["message"]
+    assert "直接相加就对" in finding["message"] and "漏写分开数的列" in finding["message"]
