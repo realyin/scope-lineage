@@ -353,7 +353,8 @@ terms:
 例如一行是一笔借据的一期、每期都带着整笔本金的表，本金那一列写 `repeats_over: [term_no]`：先按粒度里其余的列每组取一行，再加。
 
 - 不写：没人看过，不知道；
-- 写空列表 `[]`：看过了，不同的行存的不是同一笔数；
+- 写空列表 `[]`：看过了，不同的行存的不是同一笔数。它是按粒度列看的，所以粒度列不唯一（表语义写 `unique: no`，或平台实测有重复）的表上不写：
+  粒度相同的几行是不是同一笔没有证明，`catalog_check.py` 报 `empty_repeats_on_shared_grain`；
 - 只写在绑到度量属性的列上（`attribute` / `foreign_attribute`），列必须是本表绑定过的、并且在粒度里；粒度没有全写成列时只能核对前一半，
   `validate` 提醒 `repeats_over_grain_unknown`。
 
@@ -654,9 +655,11 @@ catalog 前缀）；某个码值集 `lookup` 所指的表算「码值来源」�
 `repeats_over` 时读的材料；`digest.md`、`digest.json` 不变。目录里要已经有这些属性和绑定，所以一般在合并之后对着合并结果跑：
 
 - `names`：同一个属性，各列的说法与它的名称不同的，逐个列出说法和出处（给了 `--tables` 取列注释，否则取表语义含义的开头）；
-- `alike`：名称相同、又没有 `contrasts` 说明区别的几个度量，各自的概念、定义、口径、单位和所在的列；
+  只多出空格、标点、「的」或括号里的说明的不列；说法已经是别的属性的名称或别名的，写出是哪个（`names_also`，同一概念的排在前面）；
+- `alike`：名称相同、又没有 `contrasts` 说明区别的几个度量，各自的概念、定义、口径、单位、所在的列和那些表的一行是什么（`rows`）；
 - `repeats`：粒度由几列组成的表（技术列和分区列不算），它的度量列有哪些与重复有关的事实：经哪个 JOIN 按哪些键带进来（给了 `--lineage`）、
-  取自哪张粒度更粗的表、表语义里提到重复或展开的原文；没有找到事实的度量只列名字（`nothing_said_of`）。
+  取自哪张粒度更粗的表、表语义里提到重复或展开的原文；没有找到事实的度量只列名字（`nothing_said_of`），
+  表语义没写来源列的（多半是常量，`no_source_column`）和不可加的（`not_added_up`）分开列；粒度是否唯一写在 `grain_unique`。
 
 每条都写出处，不下结论：注释可能写错，同名的可能本来就是一个，粒度更粗的来源也可能已经按行拆开。已经填了的不再列。
 
@@ -689,7 +692,7 @@ catalog 前缀）；某个码值集 `lookup` 所指的表算「码值来源」�
   `catalog_check.py` 做。md 写 `joined in through <rule> on <键> (fan-out: <状态>)`。起草时，键没盖住粒度、确实重复的，
   在这一列的绑定上写 `repeats_over`（粒度里不在键里的那些列）；粒度没有全写成列、说不出是哪些列时，才在度量属性的 `notes` 写
   「在 <库.表> 里同 <键> 的多行带同一个值，按 <键> 每组取一行后再加」。`additivity` 不为此改——这个值在它自己的粒度上仍然可加，
-  错在按本表的行相加。读 SQL 判断不重复的，绑定写 `repeats_over: []`，或在 `catalog_changes.md` 写 `<属性 id> repeats skip: <理由>`。
+  错在按本表的行相加。读 SQL 判断不重复、粒度又不是 `unique: no` 的，绑定写 `repeats_over: []`，或在 `catalog_changes.md` 写 `<属性 id> repeats skip: <理由>`。
   `catalog_check.py --digest` 的 `measure_repeats_within_grain` 报这几样都没写的 `additive` 度量属性；
 
 什么算：只有经 JOIN 进入（或途经被关联的子查询 / CTE）的值才有条件；条件是与字符串字面量的单个等值比较，

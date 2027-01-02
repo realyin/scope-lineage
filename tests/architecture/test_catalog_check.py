@@ -1134,3 +1134,50 @@ def test_copies_carried_or_never_said_are_not_reported(tmp_path, said, held):
 def test_a_snapshot_skip_line_clears_copies_left_out(tmp_path):
     changes = "- `demo_dwd.task_det` snapshot skip: owner 说只有一份\n"
     assert _copies_run(tmp_path, {"column": "week_date", "copies": "many"}, None, changes) == []
+
+
+# ---- empty_repeats_on_shared_grain: "does not repeat" said where rows share the grain ----
+
+EMPTY = "empty_repeats_on_shared_grain"
+
+
+def _checked_empty(over=()) -> dict:
+    ontology = _repeat_catalog()
+    column = next(b for b in _bindings(ontology, "demo_dwd.task_det") if b.get("ref") == "attr:task.amount")
+    column["repeats_over"] = list(over)
+    return ontology
+
+
+def _unique(digest: dict, answer: str) -> dict:
+    digest["tables"][0]["grain"]["unique"] = answer
+    return digest
+
+
+def _empties(tmp_path, ontology, digest=None, changes: str = "") -> list[str]:
+    path = tmp_path / "catalog_changes.md"
+    path.write_text(changes, encoding="utf-8")
+    extra = ["--digest", str(_save_digest(tmp_path, digest))] if digest else []
+    return _lines(_check_with(_save(tmp_path, ontology), "--changes", str(path), *extra), EMPTY)
+
+
+def test_an_empty_list_on_a_grain_the_semantics_says_repeats_is_reported(tmp_path):
+    (line,) = _empties(tmp_path, _checked_empty(), _unique(_repeat_digest(), "no"))
+    assert "demo_dwd.task_det" in line and "amount" in line and "去掉" in line
+    for answer in ("yes", "unknown"):
+        assert _empties(tmp_path, _checked_empty(), _unique(_repeat_digest(), answer)) == []
+
+
+def test_a_measured_duplicate_is_enough_and_a_measured_unique_outweighs_the_semantics(tmp_path):
+    ontology = _checked_empty()
+    key = {"columns": ["task_id"], "status": "duplicates", "duplicate_groups": 3}
+    ontology.setdefault("evidence", {}).setdefault("representations", {})["demo_dwd.task_det"] = {"key_uniqueness": key}
+    (line,) = _empties(tmp_path, ontology)
+    assert "3" in line
+    key.update(status="unique", duplicate_groups=0)
+    assert _empties(tmp_path, ontology, _unique(_repeat_digest(), "no")) == []
+
+
+def test_named_columns_or_a_skip_line_are_not_reported(tmp_path):
+    digest = _unique(_repeat_digest(), "no")
+    assert _empties(tmp_path, _checked_empty(["line_no"]), digest) == []
+    assert _empties(tmp_path, _checked_empty(), digest, "- `demo_dwd.task_det` repeats skip: 重复的行各是一笔\n") == []

@@ -279,6 +279,64 @@ def test_checked_columns_are_said_to_be_checked(document: dict) -> None:
     assert "principal_amt 已核对：不同的行存的不是同一笔数" in text
 
 
+MEASURED = {"columns": ["loan_no", "term_no"], "status": "duplicates", "duplicate_groups": 7, "covers": "whole_table"}
+
+
+def _with_key(document: dict, over: list, **measured) -> dict:
+    """The built demo with ``over`` on the principal and the platform's count of the grain key."""
+    found = copy.deepcopy(document)
+    _binding(found, LOAN, "principal_amt")["repeats_over"] = over
+    found.setdefault("evidence", {}).setdefault("representations", {}).setdefault(LOAN, {})["key_uniqueness"] = {
+        **MEASURED, **measured}
+    return found
+
+
+def _said_unique(answer: str) -> dict:
+    return {"table": LOAN, "summary": {"row": {"text": "一行一期", "unique": answer}}, "columns": []}
+
+
+@pytest.mark.parametrize("status", ["duplicates", "keys_null"])
+def test_an_empty_list_promises_nothing_where_the_grain_was_measured_to_repeat(document: dict, status: str) -> None:
+    found = _with_key(document, [], status=status)
+    catalog, text = _column(found, "principal_amt")
+    assert catalog["grain_not_unique"] == {"from": "measured", "duplicate_groups": 7}
+    for said in (text, render_context_text(context_pack(found, None, tables=[LOAN], brief=True))):
+        assert "粒度列不唯一（实测有 7 组重复）" in said and "没有证明" in said
+        assert "已核对：不同的行存的不是同一笔数" not in said
+
+
+def test_the_documents_no_counts_when_nothing_was_measured(document: dict) -> None:
+    found = copy.deepcopy(document)
+    _binding(found, LOAN, "principal_amt")["repeats_over"] = []
+    for answer, told in (("no", True), ("unknown", False), ("yes", False)):
+        pack = context_pack(found, {LOAN: _said_unique(answer)}, tables=[LOAN], columns=[f"{LOAN}.principal_amt"])
+        text = render_context_text(pack)
+        assert ("粒度列不唯一（表语义写明）" in text) is told, answer
+        assert ("grain_not_unique" in pack["columns"][0]["catalog"]) is told, answer
+
+
+def test_a_grain_measured_unique_outweighs_the_documents_no(document: dict) -> None:
+    found = _with_key(document, [], status="unique", duplicate_groups=0)
+    text = render_context_text(context_pack(found, {LOAN: _said_unique("no")}, tables=[LOAN]))
+    assert "已核对：不同的行存的不是同一笔数" in text and "粒度列不唯一" not in text
+
+
+def test_a_list_that_names_columns_is_not_hedged(document: dict) -> None:
+    catalog, text = _column(_with_key(document, ["term_no"]), "principal_amt")
+    assert "grain_not_unique" not in catalog and "直接相加会重复" in text
+
+
+def test_a_value_nobody_adds_up_is_told_to_be_read_once_not_added(document: dict) -> None:
+    found = copy.deepcopy(document)
+    _attribute(found, PRINCIPAL)["additivity"] = "non_additive"
+    pack = context_pack(found, None, tables=[LOAN], columns=[f"{LOAN}.principal_amt"])
+    assert pack["tables"][0]["repeats"][0]["additivity"] == "non_additive"
+    assert pack["columns"][0]["catalog"]["repeats_additivity"] == "non_additive"
+    text = render_context_text(pack)
+    assert text.count("只在 term_no 上不同的几行存的是同一个值：取其中一行，这个值本来就不能相加") == 2
+    assert "取一行再加" not in text
+
+
 def test_a_brief_pack_shows_the_first_few_and_counts_the_rest(document: dict) -> None:
     found = copy.deepcopy(document)
     principal = _attribute(found, PRINCIPAL)

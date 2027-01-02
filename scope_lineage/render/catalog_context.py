@@ -88,6 +88,7 @@ from ..observation_words import observed_input_text, observed_row_text, observed
 from .catalog_answering import (
     answering_fields,
     answering_lines,
+    grain_not_unique,
     measure_repeat_lines,
     measure_repeats,
     table_repeat_lines,
@@ -970,7 +971,7 @@ def _table(
         ],
         **({"partition": _partition(rep, document)} if partition_reading(rep) else {}),
         **({"inner_snapshot": found} if (found := inner_snapshot(rep)) else {}),
-        **({"repeats": repeats} if (repeats := table_repeats(rep)) else {}),
+        **({"repeats": repeats} if (repeats := table_repeats(view, rep, grain_not_unique(view, rep["table"], document))) else {}),
         "joins": _joins(view, rep, brief=brief),
         **report_entry(view, rep["table"]),
     }
@@ -1511,7 +1512,7 @@ def _column(
     answer = {
         "table": table,
         "column": name,
-        "catalog": _binding(view, table, binding, material, brief) if binding else None,
+        "catalog": _binding(view, table, binding, material, brief, document) if binding else None,
         **({"report": reported} if reported else {}),
         "semantics": _mark_column(_described(described), own, described.get("column"))
         if described else None,
@@ -1619,7 +1620,8 @@ def _described(column: Mapping) -> dict:
 
 
 def _binding(
-    view: CatalogView, table: str, binding: Mapping, material: Optional[Mapping] = None, brief: bool = False
+    view: CatalogView, table: str, binding: Mapping, material: Optional[Mapping] = None, brief: bool = False,
+    document: Optional[Mapping] = None,
 ) -> dict:
     answer: dict = {"to": binding["to"]}
     ref = binding.get("ref")
@@ -1656,7 +1658,7 @@ def _binding(
     for key in _BINDING_KEYS:
         if binding.get(key) not in (None, "", [], False):
             answer[key] = binding[key]
-    answer.update(answering_fields(view, binding, brief))
+    answer.update(answering_fields(view, binding, brief, grain_not_unique(view, table, document)))
     evidence = view.binding_evidence(table, binding["column"])
     if evidence.get("expression"):
         answer["expression"] = evidence["expression"]
