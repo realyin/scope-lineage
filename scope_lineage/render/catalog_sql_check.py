@@ -54,7 +54,7 @@ what the two together settle; where they cannot tell, it says nothing or says ``
   take the best founded of them and still say what is open. An info when it has none, where the
   filler is all there is to write. The filler is not judged again as a code value.
 - ``unreplaced_parameter`` (warning): a scheduler's parameter (``'${bizdate}'``) left in a
-  condition (``unreplaced_parameters``); it is not judged as a code value either.
+  condition, with or without quotes, in a function or not (``unreplaced_parameters``); it is not judged as a code value either.
 - ``measure_repeated`` (warning) and ``measure_repeat_unchecked`` (info): a SUM over rows that
   store one and the same figure, by the binding's ``repeats_over`` -- or, when the catalog does
   not say, that may (``measure_repeats``).

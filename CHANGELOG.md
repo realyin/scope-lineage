@@ -15,6 +15,11 @@
   table. A measure with no unit shows the unit the exporter guessed, as an unconfirmed candidate.
 - **Fixed (ontology skill): the drafting prompt said `digest.md` and `digest.json` hold the same.** Derivations, the
   meaning of NULL and a column's cautions are only in `digest.json`; it now says when to look there.
+- **Fixed (`check-sql`): a SUM over a table the catalog spells with capitals no longer crashes the check.**
+- **Changed (`check-sql`): `unreplaced_parameter` also sees a parameter without quotes (`dt = ${bizdate}`) or inside a
+  function (`DATE_SUB('${bizdate}', 1)`)**, in any condition. Such a query now makes `check-sql` exit with 1.
+- **Changed (`check-sql`): `measure_repeated` knows a DISTINCT.** A subquery that deduplicates the repeated figure is
+  silent; one that only leaves the column out keeps every row, and is a warning instead of a note.
 - **New (`table_detail_to_profile.py`, `semantic packet`): what the platform declares and its exporter suspects is kept.**
   The profile now holds the table's long description, the unique / nullable / enum marks, the quality checks with the
   sources they expect, sources expected but not read, and, as candidates with their source, each column's category and

@@ -405,7 +405,7 @@ def _stops(owner: str, check: dict) -> list[dict]:
         if finding.get("rule") == "unreplaced_parameter":
             values = list(dict.fromkeys(p["value"] for p in finding.get("parameters") or []))
             stop.append({"text": f"{owner}还有没替换的参数：" + _short("、".join(values), 60),
-                         "effect": "换成具体值之前取不到行"})
+                         "effect": "换成具体值之前取不到行，或直接报错"})
     for finding in check.get("findings") or []:
         if finding.get("severity") == "error" and not any(
                 finding.get("column") == h.get("column") for h in check.get("placeholders") or []):
