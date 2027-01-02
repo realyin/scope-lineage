@@ -25,7 +25,8 @@ unique in the probed data. This module files both beside the catalog, in the sam
   partition is ``partition_only`` whatever the catalog declares, and no basis rests on it.
 - ``evidence.relations[rel].basis``: three facets, each with its strongest support.
   ``link``: ``owner`` (the relation is confirmed) > ``platform_sql`` > ``corpus_sql``
-  (the corpus ``joins`` / ``source_joins``, when ``--lineage`` was given) > ``carried``
+  (the corpus ``joins`` / ``source_joins``, when ``--lineage`` was given) >
+  ``platform_outside`` (``outside_joins``, see :mod:`.catalog_platform_pairs`) > ``carried``
   (one end binds the other's identifier) > ``inferred``. ``cardinality``: ``owner`` >
   ``measured`` (a platform join's key on one end is that end's grain key, measured unique
   over the whole table, or a join check read that end whole and found it unique) > ``carried`` > ``inferred``. ``meaning``: ``owner`` or
@@ -44,6 +45,7 @@ from collections.abc import Iterable, Mapping
 
 from ..catalog.model import Finding
 from ..catalog.digest import bare_table
+from .catalog_platform_pairs import outside_joins, table_joins
 from .catalog_read_values import seen_values
 from .catalog_shared_dimensions import shared_dimensions
 from .catalog_value_meanings import dictionary_columns, value_meanings
@@ -81,10 +83,13 @@ def attach_profile_evidence(
         evidence["representations"].setdefault(table, {}).update(_platform_facts(profiles[table]))
     joins, unassigned = _platform_joins(catalog, profiles)
     checks = pair_checks(profiles)
+    outside = outside_joins(catalog, profiles, checks)
     for relation in catalog.relations:
         entry = evidence["relations"].setdefault(relation["id"], {})
         if relation["id"] in joins:
             entry["platform_joins"] = _with_checks(joins[relation["id"]], checks)
+        if relation["id"] in outside:
+            entry["outside_joins"] = outside[relation["id"]]
         entry["basis"] = _basis(catalog, relation, entry, evidence["representations"])
     document = {**ontology, "evidence": _ordered_evidence(evidence)}
     for table, entry in evidence["representations"].items():
@@ -93,6 +98,9 @@ def attach_profile_evidence(
                 document["evidence"]["representations"].setdefault(table, {})[key] = entry[key]
     if unassigned:
         document["evidence"]["relation_pairs_unassigned"] = unassigned
+    between = table_joins(catalog, profiles)
+    if between:
+        document["evidence"]["table_joins"] = between
     unmapped = _unmapped_tables(ontology, catalog, profiles)
     if unmapped:
         document["evidence"]["unmapped_tables"] = unmapped
@@ -442,6 +450,8 @@ def _basis(catalog: _Catalog, relation: Mapping, entry: Mapping, reps: Mapping) 
         link = "platform_sql"
     elif (entry.get("joins") or {}).get("count") or (entry.get("source_joins") or {}).get("count"):
         link = "corpus_sql"
+    elif entry.get("outside_joins"):
+        link = "platform_outside"
     else:
         link = "carried" if carried else "inferred"
     if owner:

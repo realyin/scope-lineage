@@ -606,6 +606,13 @@ def _write_ontology(catalog, out: Path, lineage=None, tables=None, profiles=None
     )
     if "evidence" in document:
         print(f"  evidence: {_evidence_summary(document)}")
+    if profiles:
+        from .cli_catalog_draft import write_profile_digest
+
+        # the joins sorted again now that the tables are mapped: what is left is open work
+        held = [rep["table"] for rep in document["representations"]]
+        held += [report["table"] for report in document.get("reports") or []]
+        write_profile_digest(out, held, document, profiles, glossary, None)
     for code_set_id, gap in (document.get("evidence") or {}).get("code_sets", {}).items():
         print(
             f"  warning [lookup_column_missing] {code_set_id}: the table card of {gap['table']} "
@@ -634,11 +641,12 @@ def _evidence_summary(document: dict) -> str:
         bases = [entry.get("basis") or {} for entry in document["evidence"]["relations"].values()]
         platform = sum(1 for basis in bases if basis.get("link") == "platform_sql")
         measured = sum(1 for basis in bases if basis.get("cardinality") == "measured")
+        outside = sum(1 for basis in bases if basis.get("link") == "platform_outside")
         unlinked = sum(1 for basis in bases if basis.get("link") in ("carried", "inferred"))
         parts.append(
             f"table profiles {inputs['table_profiles']['profiles']}, "
             f"{inputs['table_profiles']['representations_matched']} representation(s) matched; "
-            f"relations linked by platform SQL {platform}, cardinality measured {measured}, "
+            f"relations linked by platform SQL {platform}, by platform SQL to tables outside the catalog {outside}, cardinality measured {measured}, "
             f"no link evidence {unlinked}"
         )
     if "tables" in inputs:

@@ -199,7 +199,8 @@ def run_digest(args: argparse.Namespace) -> int:
     (out / DIGEST_MD).write_text(render_digest_markdown(digest), encoding="utf-8")
     print(f"Digested {len(digest['tables'])} table(s) (skipped={skipped}) -> {out}")
     if extra is not None:
-        _write_profile_digest(out, [entry["table"] for entry in digest["tables"]], catalog, *extra)
+        ontology = build_ontology(catalog) if catalog is not None else None
+        write_profile_digest(out, [entry["table"] for entry in digest["tables"]], ontology, *extra)
     warn_unfit(documents, packets, confirmations=confirmations)
     if lookups is not None:
         written = lookups["tables"]
@@ -264,10 +265,10 @@ def _profile_inputs(args: argparse.Namespace):
     return profiles, loaded[0], loaded[1]
 
 
-def _write_profile_digest(out: Path, tables, catalog, profiles, glossary, dictionary) -> None:
+def write_profile_digest(out: Path, tables, ontology, profiles, glossary, dictionary) -> None:
+    """``profile-digest.json`` / ``.md`` of ``tables`` against the built ``ontology`` (or None)."""
     from .render.profile_digest import profile_digest, render_profile_digest
 
-    ontology = build_ontology(catalog) if catalog is not None else None
     found = profile_digest(tables, profiles, ontology=ontology, glossary=glossary, dictionary=dictionary)
     (out / PROFILE_DIGEST_JSON).write_text(json.dumps(found, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (out / PROFILE_DIGEST_MD).write_text(render_profile_digest(found), encoding="utf-8")
