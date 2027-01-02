@@ -110,6 +110,14 @@ def test_what_no_template_takes_falls_back_on_its_own_row(catalog) -> None:
     assert [row["s"] for row in _rows(view)] == [FALLBACK] and view["counts"]["fallback"] == 1
 
 
+def test_a_placeholder_with_an_assumed_value_may_be_used_once_confirmed(catalog) -> None:
+    sql = f"SELECT COUNT(*) AS n FROM {LOAN} l WHERE l.loan_status = /* 待确认：哪个状态算逾期 */ '2'"
+    view = reasoning.build([_turn(sql)], 1, catalog)
+    assert view["tier"] == "go"
+    (item,) = [u for u in view["unconfirmed"] if u["kind"] == "tentative"]
+    assert item["name"] == "借据状态" and "overdue" in item["text"]
+
+
 def test_a_placeholder_stops_the_number_and_no_sql_has_no_view(catalog) -> None:
     view = reasoning.build([_turn(f"SELECT COUNT(*) FROM {INFO} t WHERE t.customer_id IN ('待确认')")], 1, catalog)
     assert view["tier"] == "stop"

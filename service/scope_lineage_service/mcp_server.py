@@ -49,9 +49,9 @@ table-semantics documents beside it. A usual walk: search_catalog to turn the as
 into the catalog's own names; catalog_context for the tables, columns and concepts the
 question needs (keys, time columns, joins, constraints, metrics, how to read each table,
 what to watch); write the SQL yourself; check_sql to hold it to the catalog before showing
-it. query_catalog answers one exact lookup. Where the catalog gives no definition, write a
-/* 待确认：… */ placeholder instead of guessing, list the gaps for the asker and ask whether
-to record them; call add_pending (when that tool is offered) only after the asker agrees.
+it. query_catalog answers one exact lookup. Where the catalog gives no definition, still write
+SQL that runs: take the best founded value, put a /* 待确认：… */ comment before it, open the
+answer with that assumption, list the gaps for the asker and ask whether to record them; call add_pending (when that tool is offered) only after the asker agrees.
 Nothing here runs SQL against any database."""
 
 

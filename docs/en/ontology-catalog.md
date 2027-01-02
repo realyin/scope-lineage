@@ -1698,11 +1698,15 @@ nothing or says `info`:
 | `join_not_recorded` | warning | judged once per JOIN between two reads (JOIN ON, or WHERE across two aliases): none of its equality pairs binds the same identifier (`identifier` / `foreign_identifier`) or appears in a JOIN the corpus evidence recorded; one finding lists every pair asked and the pairs the catalog records between the two tables | at least one pair is recorded (the others, such as a date or an environment, only narrow the join); a pair has a side that reaches no single physical column, or that the catalog does not bind |
 | `missing_partition_filter` | warning | a read of a `snapshot` table with a `time_role: partition` column (each partition a full copy), or a zipper's `valid_from` / `valid_to` columns, has no WHERE or JOIN ON predicate on any column of that group anywhere in the statement that reaches this read | any column of the group is used in a predicate that reaches the read (through a CTE too); the table has no such time role; the partition of an `incremental` table (the write batch: a period is read across partitions), of a zipper, or of a table whose `time` is `unknown` |
 | `fan_out_unaggregated` | warning | a SUM or COUNT (not DISTINCT, not windowed) over columns of one directly read table A, while a table B read directly in the same SELECT and joined to A has a recorded grain that the join columns plus B's predicate-pinned columns do not cover; only B decides, A's own grain does not matter | B's grain is covered by the join columns and pinned columns (a zipper's window pins its start) or by the GROUP BY; B is reduced in a subquery first; a SEMI / ANTI join; `COUNT(*)`; B has no recorded grain |
+| `measure_repeated` | warning | the binding of a column a SUM adds up lists columns in `repeats_over` (rows that differ only there store one and the same figure), and one of them is neither held to one value nor grouped by, nor were the rows reduced to one a figure first | held to one value; grouped by it; grouped away in a subquery first; MAX / MIN, COUNT, SUM(DISTINCT) and window aggregates are not judged |
+| `measure_repeat_unchecked` | info | two cases. `repeats_over` is there but it cannot be settled: the column has a condition or grouping that cannot be read, a window is on the way, or a subquery does not hand the column on (whether it is a SELECT DISTINCT cannot be seen). There is no `repeats_over` (nobody knows whether the figure repeats): beside an identifier, the grain has an attribute column that is neither a time nor a measure, and the query never mentions it; says what a row of the table is | the finding above on the same column; with no `repeats_over`: an empty `repeats_over` (known not to repeat), a confirmed `additivity` (`additive` / `semi_additive`) or a confirmed metric that sums the measure, a grain of identifiers alone, a column bound as `technical`, any condition or grouping that uses the column, a table registered as a report |
 | `report_view_not_fixed` | warning | a SUM, COUNT or AVG over a column of a table registered as a report that has several layouts (`fix`), and the query pins none | the column is pinned to one value, or grouped by |
 | `report_rows_overlap` | warning | the same aggregates add up rows that are not all in one `additive_rows` group; lists those rows and a condition that works | the rows selected are in one group, or a single row; grouped by the row column; DISTINCT, windows, MAX / MIN |
 | `report_rows_unchecked` | info | one of the two above would be reported, but the column also has a condition or grouping that cannot be read (a function, a subquery, a join to another table) | -- |
 | `code_value_unknown` | warning | a column whose binding or attribute lists code values is compared with `=` or `IN` to a literal not among them; lists the values, and says whether the partitions read hold it | the value is listed (`1` matches `'1'`); the code set's values live in a lookup table; the column stores meanings or keys (`holds`) |
 | `free_text_compared` | warning | a column whose attribute is `free_text` compared with `=` or `IN`: its other spellings are missed | another condition such as `LIKE`; the attribute is not `free_text` |
+| `unreplaced_parameter` | warning | a quoted value compared with a column in a WHERE, JOIN ON or CASE condition still holds a parameter nobody replaced: `${…}`, `$[…]`, `{{ … }}`, `#{…}`, `@@{…}`, `%(…)s`, or the whole value is `$name` or `{name}`; one finding a statement, listing each place. Fill it in to run the query; in a scheduled query handed over for review it is normal | the parameter is outside a condition; an unquoted parameter (`dt = ${bizdate}`) and one inside a function are not seen. The value is not judged as a code value either |
+| `placeholder_value_compared` | warning / info | a column is compared with `=` or `IN` (`NOT IN` too) to the filler `'待确认'`: as written it matches no row, or excludes none. A warning that lists them when the column has values whose meaning is known (code values, a `code_map`, or values read in the data that the dictionary or a platform-registered dimension table explains); an info when it has none | a real value follows the placeholder comment |
 | `value_not_seen` | info | a column whose values the catalog does not list, compared with a value absent from what was read; names the partitions read | no read saw every value; the column has codes (then `code_value_unknown`) |
 | `identifier_codes_unconfirmed` | warning | two columns joined as one identifier, one of them spelt with `codes_unconfirmed` | both sides are one column of one table; no such mark on the spelling |
 | `partition_value_format` | warning | a partition column (`time_role: partition`) compared with a date literal whose shape (`yyyyMMdd` or `yyyy-MM-dd`) differs from the column's shape in the table semantics: the one shape every literal compared with that column there shares, or, with no such literal, the one date pattern the column's own entry writes | no `--semantics`; no shape or several shapes found; the literal is not a date |
@@ -1713,7 +1717,10 @@ nothing or says `info`:
 Where the full column list lives: the built document records a table's columns only as its bindings, and a
 catalog may bind some of a table's columns and not others. The only statement of how many columns a table
 has is the table card count that `build --tables` attaches, so without it `unknown_column` never claims a
-column is absent. `missing_partition_filter` reads `time_role` and the representation's `time` only: a `dt` column
+column is absent. With no `repeats_over` the note is kept narrow: most sums over a table with several grain
+columns are right, and a note on each would teach the reader to skip it. The price is that a figure repeated
+over two identifiers (an order's amount on every item line), or over a column bound as `technical`, goes
+unmentioned; write `repeats_over` on the binding to have it reported. `missing_partition_filter` reads `time_role` and the representation's `time` only: a `dt` column
 bound as `technical` without a time role is not taken for a partition, however it is named. A partition whose form
 the catalog leaves `unknown` gets no finding at all, not even an `info`: an agent acts on every line it reads, and a
 line that cannot say whether a partition predicate is needed pushes it to add one; `context` says in that case to
@@ -1736,16 +1743,16 @@ column and the text around where parsing broke), or it holds no query.
 ### Placeholders for a missing definition
 
 For a business word the catalog does not define (what counts as "reached", which code values mean "not
-contacted", how a category is decided) the agent does not guess: it leaves a placeholder in the query saying
-which definition is missing, and the query still parses. A placeholder is a comment starting with `待确认`
-and a colon (`:` or `：`), written beside a neutral predicate or value:
+contacted", how a category is decided) the agent writes the best founded reading as a condition that runs, and
+leaves a placeholder in the query saying which definition is missing. A placeholder is a comment starting with
+`待确认` and a colon (`:` or `：`), written beside a predicate or value, with real values after it:
 
 ```sql
 SELECT COUNT(*) AS cnt
 FROM demo_dwd.dwd_party_customer_info_df c
 WHERE c.dt = '2024-01-31'
   AND c.gender_cd IN (/* 待确认：性别码除 F、M、U 外还有哪些值 */ 'F', 'M')
-  AND /* 待确认：注销的客户算不算 */ 1 = 1
+  AND c.verify_status = /* 待确认：「有效客户」指已实名的客户吗；这里按已实名（1）算 */ '1'
 ```
 
 `check-sql` lists each one under `placeholders` in its result (`statement`, `text`, `written`, `table`,

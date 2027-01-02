@@ -43,12 +43,17 @@ what the two together settle; where they cannot tell, it says nothing or says ``
   compared with ``=`` or ``IN`` to a literal that is not one of them. Code sets whose values
   live in a lookup table, and columns that store meanings or keys (``holds``), are not judged.
 
-- ``placeholder_value_compared`` (info): a column compared with ``=`` or ``IN`` (including
-  ``NOT IN``) to the placeholder filler ``'待确认'``. The placeholder itself is legitimate (a
-  definition the catalog does not give), but the filler is not a value of any column: as
-  written ``=`` / ``IN`` match no row and ``NOT IN`` excludes none (and drops NULL rows), so the
-  answer has to say what the query does until the value is filled. It never blocks, and the
-  filler is not judged again as a code value.
+- ``placeholder_value_compared`` (warning or info): a column compared with ``=`` or ``IN``
+  (including ``NOT IN``) to the placeholder filler ``'待确认'``, which is no value of any column:
+  as written ``=`` / ``IN`` match no row and ``NOT IN`` excludes none (and drops NULL rows). A
+  warning, with the values, when the column has values whose meaning is known: the query could
+  take the best founded of them and still say what is open. An info when it has none, where the
+  filler is all there is to write. The filler is not judged again as a code value.
+- ``unreplaced_parameter`` (warning): a scheduler's parameter (``'${bizdate}'``) left in a
+  condition (``unreplaced_parameters``); it is not judged as a code value either.
+- ``measure_repeated`` (warning) and ``measure_repeat_unchecked`` (info): a SUM over rows that
+  store one and the same figure, by the binding's ``repeats_over`` -- or, when the catalog does
+  not say, that may (``measure_repeats``).
 - ``partition_value_format`` (warning): a partition column (``time_role: partition``) compared
   to a date literal whose shape (``yyyyMMdd`` or ``yyyy-MM-dd``) differs
   from the column's shape in the table's semantics document: the shape every literal compared
@@ -87,17 +92,20 @@ from .catalog_joins import (
     time_groups,
     uncovered,
 )
+from .catalog_value_meanings import basis_text
 from .catalog_values import column_values
-from .catalog_view import FREE_TEXT, CatalogView
+from .catalog_view import FREE_TEXT, CatalogView, is_unconfirmed
 from .catalog_readers import unmapped_table, unmapped_text
 from .date_shapes import date_shape, semantic_date_shape
 from .inner_snapshot_rows import inner_snapshot_findings
+from .measure_repeats import measure_repeat_findings
 from .report_rows import report_findings
+from .unreplaced_parameters import is_parameter, parameter_findings
 
 __all__ = ["CHECK_FORMAT", "RULES", "check_sql", "placeholders_of", "render_check_sql_text"]
 
 CHECK_FORMAT = "catalog-sql-check/1"
-# rule id -> severity, in the order findings are listed
+# rule id -> severity (a finding may carry its own), in the order findings are listed
 RULES = {
     "unknown_column": "error",
     "join_not_recorded": "warning",
@@ -105,10 +113,12 @@ RULES = {
     "missing_partition_filter": "warning",
     "inner_snapshot_added_up": "warning",
     "fan_out_unaggregated": "warning",
+    "measure_repeated": "warning",
     "report_view_not_fixed": "warning",
     "report_rows_overlap": "warning",
     "code_value_unknown": "warning",
     "free_text_compared": "warning",
+    "unreplaced_parameter": "warning",
     "value_not_seen": "info",
     "placeholder_value_compared": "info",
     "partition_value_format": "warning",
@@ -116,6 +126,7 @@ RULES = {
     "column_unchecked": "info",
     "report_rows_unchecked": "info",
     "inner_snapshot_unchecked": "info",
+    "measure_repeat_unchecked": "info",
     "pending_definition": "info",
 }
 SEVERITY_TEXT = {"error": "错误", "warning": "警告", "info": "提示"}
@@ -147,11 +158,13 @@ def check_sql(document: Mapping, statements: Iterable[Mapping],
         found += _partition_filters(view, statement)
         found += inner_snapshot_findings(view.representation, partition_columns, statement)
         found += _fan_out(view, statement)
+        found += measure_repeat_findings(view, statement)
         found += report_findings(view.report, statement)
         found += _code_values(view, statement)
         found += _free_text(view, statement)
         found += _not_seen(view, statement)
         found += _fillers(view, statement)
+        found += parameter_findings(statement)
         found += _partition_formats(view, statement, semantics, formats)
         found += _pending(statement)
         order = list(RULES)
@@ -648,7 +661,8 @@ def _code_values(view: CatalogView, statement: Mapping) -> list[dict]:
                 if not values:
                     continue
                 for literal in comparison["values"]:
-                    if literal == PLACEHOLDER_FILLER or any(_same_value(literal, v["value"]) for v in values):
+                    if literal == PLACEHOLDER_FILLER or is_parameter(literal) \
+                            or any(_same_value(literal, v["value"]) for v in values):
                         continue
                     key = (rep["table"], binding["column"], literal)
                     shown = "、".join(f"{v['value']}={v['meaning']}" if v["meaning"] else v["value"] for v in values)
@@ -713,7 +727,7 @@ def _not_seen(view: CatalogView, statement: Mapping) -> list[dict]:
         if not any(read["complete"] for read in reads):
             continue
         for literal in literals:
-            if any(_same_value(literal, v) for read in reads for v in read["values"]):
+            if is_parameter(literal) or any(_same_value(literal, v) for read in reads for v in read["values"]):
                 continue
             found.setdefault((rep["table"], binding["column"], literal), {
                 "rule": "value_not_seen", "table": rep["table"], "column": binding["column"], "alias": alias,
@@ -737,18 +751,46 @@ def _fillers(view: CatalogView, statement: Mapping) -> list[dict]:
             target = _single_target(ref)
             table, column = (target["table"], target["column"]) if target else (None, ref["column"])
             key = (table, column.casefold())
+            values = _meant_values(view, target) if target else []
+            shown = "、".join(
+                (f"{v['value']}={v['meaning']}" if v["meaning"] else v["value"])
+                + (f"（{v['basis']}）" if v.get("basis") else "") for v in values)
             found.setdefault(key, {
                 "rule": "placeholder_value_compared",
+                **({"severity": "warning"} if values else {}),
                 "table": table,
                 "column": column,
                 "alias": ref["alias"],
                 "message": (
                     f"{(table + '.') if table else ''}{column} 与占位值 '{PLACEHOLDER_FILLER}' 比较：它不是任何取值。"
                     "照现在的写法，= / IN 一行也取不到，NOT IN 一行也排除不掉（还会丢掉该列为空的行）。"
-                    "答案里要说清：填上取值之前这条 SQL 的结果是什么（为空，或没有剔除）。"
+                    + (f"这一列有含义已知的取值：{shown}。选最有依据的写进条件，前面保留 /* 待确认：… */ 注释，"
+                       "答案里说明按什么假设取的、不是这样该换哪个值。" if values else
+                       "没有含义已知的取值可选：答案里说清填上取值之前这条 SQL 的结果（为空，或没有剔除），"
+                       "并另给一段不加这个条件、能跑的 SQL。")
                 ),
+                **({"catalog": {"values": values}} if values else {}),
             })
     return list(found.values())
+
+
+def _meant_values(view: CatalogView, target: Mapping) -> list[dict]:
+    """The values of a column whose meaning is known, to write in place of the filler: those the
+    catalog lists, then those read in the data that the owner's dictionary or a dimension table
+    the platform registers explains (``basis`` says which). A guessed meaning is no ground."""
+    rep = view.representation(target["table"])
+    binding = _bound(rep).get(target["column"].casefold()) if rep else None
+    unsure = {(code_set["id"], str(value["value"])) for code_set in view.code_sets.values()
+              for value in code_set.get("values") or [] if is_unconfirmed(value)}
+    if binding is None:
+        return []
+    listed = [v for v in _listed_values(view, binding) or []
+              if (v["code_set"], v["value"]) not in unsure and (v["code_set"] or not is_unconfirmed(v))]
+    read = view.binding_evidence(rep["table"], binding["column"]).get("value_meanings") or []
+    return listed + [
+        {"value": m["value"], "meaning": m["meaning"], "code_set": None, "basis": basis_text(m)}
+        for m in read if m["basis"] in ("dictionary", "dimension") and not m.get("piece_of")
+    ]
 
 
 # ------------------------------------------------- partition value format
