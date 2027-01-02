@@ -335,6 +335,10 @@ latest version per table is selected by version time:
 }
 ```
 
+A column may also carry `columnDesc` (or `column_desc`, `description`): a longer text than its comment, such as
+what each code means. `semantic packet` shows it beside the comment when it says more; no lineage output
+carries it. Where several sources describe a column, `--schema` wins over `--schema-fallback`.
+
 Source-table order is decided by this hierarchy:
 
 1. when `ddl` parses successfully, the DDL field order wins;
@@ -567,6 +571,8 @@ profiles written before them stay valid:
 
 | Key | What it says |
 | --- | --- |
+| `columns[].description` | the column's long description as the platform words it, with e-mail addresses, phone and ID numbers and the owners' names masked. Declared text, not a measurement |
+| `platform.primary_key` | the columns the platform marks as the primary key. Declared, not measured; a mark that holds neither true nor false is listed in `dropped` |
 | `columns[].dimension` | the dimension table the exporter read for the column: `meanings` explains the codes the column holds; `other_meanings` holds the rest of the selection and `filter` what selected it, both used only to explain same-named columns elsewhere |
 | `columns[].distribution` | a numeric column's approximate `p25`, `p50`, `p95` and `mean` |
 | `columns[].top_values` | a low-cardinality column's values seen at least twice, with rows; not every value (`values` with `complete: true` is) |
@@ -579,7 +585,7 @@ Everything under `candidates` is a candidate, not a fact: whatever reads it mark
 and no unit or meaning counts as confirmed because of it.
 
 With `--schema-out <dir>` the script also writes each exported table's columns (name, type,
-comment, partition columns) as rich table metadata, one `{"table_name", "schema": [...]}` file a
+comment, long description, partition columns) as rich table metadata, one `{"table_name", "schema": [...]}` file a
 table. Pass that directory as `--schema-fallback` (to `parse`, `tables`, `domain-profile
 evidence` or `semantic packet`): it supplies only the tables `--schema` lacks, and `--schema` wins
 for every table it has.

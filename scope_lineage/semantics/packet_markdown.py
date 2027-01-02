@@ -47,6 +47,7 @@ def render_packet_markdown(packet: dict, profile: dict | None = None) -> str:
         "`packet_digest`；材料变了它就变，校验据此判断文档是否过期）",
         *_confirmed_note(packet),
         *_marker_note(packet),
+        *_description_note(packet),
         "",
     ]
     if packet.get("kind") == "source":
@@ -215,11 +216,34 @@ def _marker_note(packet: dict) -> list[str]:
     ]
 
 
+def _description_note(packet: dict) -> list[str]:
+    """How to use the long descriptions, in a packet that has any."""
+    if not any(column.get("description") for item in [packet["target"], *packet["inputs"]]
+               for column in item["columns"]):
+        return []
+    return ["- 平台长说明：「平台长说明」一列是平台登记的字段说明，和注释一样是人写的、没有核对过；它写明的码值含义、"
+            "业务规则、维表可以照写，`sources` 写 `comment`；与注释、SQL 或实测不同时两边都写进 `watch`"]
+
+
 _REF_STATUS = {
     "in_run": "本运行有任务读写这张表",
     "metadata_only": "只有元数据，本运行没有任务读写",
     "unknown": "本运行无此表",
 }
+
+
+def _refs(refs: list[dict]) -> str:
+    """What the run knows of each table a comment or a description refers to."""
+    said = [
+        f"引用 {_code(ref['ref'])}：{_REF_STATUS.get(ref['status'], ref['status'])}"
+        + (f"；名字相近：{_names(ref['near'])}（未证实同一张表）" if ref.get("near") else "")
+        for ref in refs
+    ]
+    return "".join(f"（{cell(item)}）" for item in said)
+
+
+def _description(column: dict) -> str:
+    return _text(column.get("description")) + _refs(column.get("description_refs") or [])
 
 
 def _comment(entry: dict) -> str:
@@ -229,12 +253,7 @@ def _comment(entry: dict) -> str:
     """
     text = _text(entry["comment"])
     text = text + PATCHED if entry.get("comment_source") == "patch" else text
-    refs = [
-        f"引用 {_code(ref['ref'])}：{_REF_STATUS.get(ref['status'], ref['status'])}"
-        + (f"；名字相近：{_names(ref['near'])}（未证实同一张表）" if ref.get("near") else "")
-        for ref in entry.get("comment_refs") or []
-    ]
-    return text + "".join(f"（{cell(item)}）" for item in refs)
+    return text + _refs(entry.get("comment_refs") or [])
 
 
 def _confirmed_values(column: dict) -> str:
@@ -248,7 +267,11 @@ def _dictionary_values(column: dict) -> str:
 
 
 def _column_table(header: list[str], rows: list[list[str]], columns: list[dict]) -> list[str]:
-    """A markdown table of columns, with 已确认码值 and 字典码值 last when any column has one."""
+    """A markdown table of columns, with 平台长说明, 已确认码值 and 字典码值 last when any
+    column has one."""
+    if any(column.get("description") for column in columns):
+        header = [*header, "平台长说明"]
+        rows = [[*row, _description(column)] for row, column in zip(rows, columns)]
     if any(column.get("confirmed_values") for column in columns):
         header = [*header, "已确认码值"]
         rows = [[*row, _confirmed_values(column)] for row, column in zip(rows, columns)]

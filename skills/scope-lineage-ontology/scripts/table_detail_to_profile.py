@@ -2,8 +2,8 @@
 
     python3 table_detail_to_profile.py <export dir> <out dir> [--schema-out <dir>]
 
-``--schema-out`` also writes each table's column list (name, type, comment, partition
-columns) as rich table metadata, ``{"table_name", "schema": [...]}``, which ``--schema`` /
+``--schema-out`` also writes each table's column list (name, type, comment, description,
+partition columns) as rich table metadata, ``{"table_name", "schema": [...]}``, which ``--schema`` /
 ``--schema-fallback`` read: the structure of a table the schema file lacks.
 
 The export dir holds one folder per table, each with ``表语义_<db.table>.json`` and, when
@@ -13,6 +13,9 @@ exporter's guesses apart from it:
 
 - people (owners, task owners; any e-mail address left in a text is masked) never reach the
   profile;
+- a column's long description is kept as the platform words it, and the columns it marks as the
+  primary key under ``platform.primary_key``: declared, not measured. A mark that holds
+  neither true nor false is listed in ``dropped``;
 - the unit and the value meanings the exporter guessed go under ``columns[].candidates``
   with their source, confidence and evidence, never among the facts. A guess that names no
   unit, a meaning that only repeats its value, and a meaning of a value nobody saw are left
@@ -58,6 +61,8 @@ EQ = re.compile(r"`(\w+)`\.`(\w+)`\s*=\s*`(\w+)`\.`(\w+)`")
 REF = re.compile(r"`(\w+)`\.`(\w+)`")
 DATE = re.compile(r"'\d{8}'|'\d{4}-\d{2}-\d{2}'")
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+PHONE = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
+ID_NUMBER = re.compile(r"(?<!\d)\d{17}[\dXx](?!\d)")
 NUMERIC = re.compile(r"^(decimal|numeric|double|float|real|tinyint|smallint|int|integer|bigint)\b", re.IGNORECASE)
 NO_UNIT = {"", "unknown", "none", "null", "n/a", "无", "未知", "日期", "时间", "date", "time"}  # a guess that names no unit
 RESTATED = re.compile(r"取值为\s*[“\"'「『]?(.*?)[”\"'」』]")  # "the rows whose value is X": no meaning
@@ -89,6 +94,41 @@ def scrub(value):
     if isinstance(value, dict):
         return {scrub(k): scrub(v) for k, v in value.items()}
     return value
+
+
+def people_of(doc: dict) -> list[str]:
+    """The names the export gives its owners by, longest first."""
+    people = {(doc.get("platform") or {}).get("owner_name")}
+    for task in doc.get("quality_tasks") or []:
+        people |= {task.get(key) for key in ("taskOwner", "ownerName", "owner_name")}
+    return sorted((p for p in people if isinstance(p, str) and len(p) > 1 and "@" not in p),
+                  key=lambda p: (-len(p), p))
+
+
+def without_people(text: str, people: list) -> str:
+    text = EMAIL.sub("<email>", clean(text))
+    for person in people:
+        text = text.replace(person, "<person>")
+    return text
+
+
+def description_of(field: dict, people: list) -> dict:
+    """``{"description": text}`` of a column the platform describes, else nothing."""
+    text = without_people(str(field.get("description") or ""), people).strip()
+    return {"description": PHONE.sub("<phone>", ID_NUMBER.sub("<id>", text))} if text else {}
+
+
+def primary_key_of(fields: list, dropped: list) -> list[str]:
+    """The columns the platform marks as the primary key. An export may hold a type or a code
+    where the mark belongs: that says nothing."""
+    key = []
+    for field in fields:
+        mark = str((field.get("platform_constraint") or {}).get("isPk") or "").strip().lower()
+        if mark == "true":
+            key.append(field["name"])
+        elif mark not in ("", "false", "none"):
+            dropped.append({"what": f"primary key mark of {field['name']}", "reason": "it holds neither true nor false"})
+    return key
 
 
 def text_or_none(value):
@@ -175,16 +215,10 @@ class Guesses:
         llm = doc.get("llm") or {}
         self.model = llm.get("model")
         self.meanings = (llm.get("inferences") or {}).get("enum_meanings") or {}
-        people = {(doc.get("platform") or {}).get("owner_name")}
-        for task in doc.get("quality_tasks") or []:
-            people |= {task.get(key) for key in ("taskOwner", "ownerName", "owner_name")}
-        self.people = sorted((p for p in people if isinstance(p, str) and len(p) > 1 and "@" not in p),
-                             key=lambda p: (-len(p), p))
+        self.people = people_of(doc)
 
     def _signed(self, confidence, evidence) -> dict:
-        text = None if evidence is None else EMAIL.sub("<email>", clean(str(evidence)))
-        for person in self.people if text else ():
-            text = text.replace(person, "<person>")
+        text = None if evidence is None else without_people(str(evidence), self.people)
         if text and len(text) > MAX_EVIDENCE:
             text = text[:MAX_EVIDENCE] + "…"
         return {"source": INFERRED, "model": text_or_none(self.model), "confidence": text_or_none(confidence),
@@ -210,7 +244,7 @@ class Guesses:
 
 
 def column_of(field: dict, measured: bool, dropped: list, guesses: Guesses) -> dict:
-    col = facts_of(field, measured, dropped)
+    col = {**facts_of(field, measured, dropped), **description_of(field, guesses.people)}
     seen = {item["value"] for item in (col.get("values") or {}).get("items") or []}
     candidates = guesses.of(field, seen)
     if candidates:
@@ -416,6 +450,7 @@ def profile_of(path: Path) -> dict:
     fields = doc.get("fields") or []
     guesses = Guesses(doc)
     checks = join_checks_of(doc, table, measured)
+    key = primary_key_of(fields, dropped)
     return {
         "doc_format": "table-profile/1",
         "table": table,
@@ -425,6 +460,7 @@ def profile_of(path: Path) -> dict:
                      "data_level": text_or_none(plat.get("data_level")),
                      "sensitive_level": text_or_none(plat.get("sensitive_level")),
                      "partition_columns": list(tab.get("partition_cols") or over.get("partition_cols") or []),
+                     **({"primary_key": key} if key else {}),
                      "write_mode": over.get("write_mode"), "ddl": plat.get("ddl")},
         "probe": {"status": status, "mode": over.get("stats_mode"), "rows": over.get("row_count"),
                   "data_date": data_date,
@@ -444,10 +480,11 @@ def structure_of(path: Path) -> dict:
     doc = json.loads(path.read_bytes().decode("utf-8"))
     tab = doc["table"]
     partitions = [str(c).lower() for c in tab.get("partition_cols") or (doc.get("overview") or {}).get("partition_cols") or []]
-    schema = []
+    schema, people = [], people_of(doc)
     for field in doc.get("fields") or []:
         name = str(field["name"]).lower()
         schema.append({"name": name, "type": field.get("type") or "", "comment": clean(field.get("comment") or ""),
+                       **description_of(field, people),
                        "ordinal": len(schema), "partition": name in partitions})
     for name in partitions:
         if name not in {c["name"] for c in schema}:

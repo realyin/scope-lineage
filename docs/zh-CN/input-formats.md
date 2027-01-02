@@ -298,6 +298,9 @@ export SCOPE_LINEAGE_CATALOG_PREFIXES="warehouse_catalog,spark_catalog"
 }
 ```
 
+列还可以带 `columnDesc`（或 `column_desc`、`description`）：比注释更长的说明，比如每个码的含义。它比注释说得多时，
+`semantic packet` 把它放在注释旁边；血缘输出不带它。几个来源都有时，`--schema` 优先于 `--schema-fallback`。
+
 源表顺序按以下层级确定：
 
 1. `ddl` 能成功解析时，DDL 字段顺序优先；
@@ -511,6 +514,8 @@ mart.customer_daily,country_code,JP,20
 
 | 键 | 说什么 |
 | --- | --- |
+| `columns[].description` | 平台登记的字段长说明，邮箱、电话、证件号和负责人姓名已遮盖。是登记的文字，不是实测 |
+| `platform.primary_key` | 平台标为主键的列。是登记的，不是实测；标记既不是 true 也不是 false 的列进 `dropped` |
 | `columns[].dimension` | 导出方为这一列读的维表：`meanings` 是这一列出现过的码的含义；`other_meanings` 是同一批码里这一列没出现的，`filter` 是取这批码的条件，两者只用来给别处的同名列补含义 |
 | `columns[].distribution` | 数值列的近似 `p25`、`p50`、`p95`、`mean` |
 | `columns[].top_values` | 低基数列里至少出现两次的值与行数；不是全部取值（全部取值在 `values`，`complete: true`） |
@@ -521,7 +526,7 @@ mart.customer_daily,country_code,JP,20
 
 `candidates` 里的一律是候选，不是事实：读它的地方都标「候选」，也从不据此把单位或含义当作已确认。
 
-加 `--schema-out <目录>` 时，脚本还会把每张表的列（列名、类型、注释、分区列）写成富表元数据，每表一份
+加 `--schema-out <目录>` 时，脚本还会把每张表的列（列名、类型、注释、长说明、分区列）写成富表元数据，每表一份
 `{"table_name", "schema": [...]}`。把这个目录作 `--schema-fallback` 传给 `parse`、`tables`、`domain-profile evidence`
 或 `semantic packet`：它只补 `--schema` 里没有的表，`--schema` 有的表一律以 `--schema` 为准。
 

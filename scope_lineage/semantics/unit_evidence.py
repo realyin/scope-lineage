@@ -2,7 +2,8 @@
 
 Nothing here confirms a unit. Per numeric column the evidence is gathered and compared:
 
-- ``column_comment``: the column's own comment states a unit (``单位：万元``);
+- ``column_comment``: the column's own comment, or its long description, states a unit
+  (``单位：万元``);
 - ``table_comment``: the table's comment does, for its amount columns;
 - ``sql``: the value's sources state one and the SQL passes it on, converted by the
   constants it is multiplied or divided by (a 万元 value times 10000 is in 元);
@@ -108,13 +109,16 @@ class _Reader:
         guess = unit_of_word((self._guess(table, column) or {}).get("value"))
         return guess is not None and is_money(guess) and not is_ratio(column, comment)
 
-    def _stated(self, table: str, column: str, comment, table_texts) -> list[tuple[Unit, str, str]]:
+    def _stated(self, table: str, column: str, details: Mapping, table_texts) -> list[tuple[Unit, str, str]]:
         """``(unit, kind, words)`` the comments state for one column, its own first: the
-        table's comment only speaks where the column's says nothing."""
+        table's comment only speaks where the column's, and its long description, say nothing."""
+        comment, described = details.get("comment"), details.get("description")
         amount = self._amount(table, column, comment)
-        own = stated_units(comment, amount)
+        own = [(unit, "column_comment", f"列注释「{comment}」") for unit in stated_units(comment, amount)]
+        own += [(unit, "column_comment", f"列长说明「{described}」") for unit in stated_units(described, amount)
+                if unit not in [seen for seen, _, _ in own]]
         if own:
-            return [(unit, "column_comment", f"列注释「{comment}」") for unit in own]
+            return own
         if not amount:
             return []
         found = []
@@ -131,7 +135,7 @@ class _Reader:
         amount = self._amount(self.table, name, comment)
         evidence: list[dict] = []
         notes: list[str] = []
-        for unit, kind, words in self._stated(self.table, name, comment, self.comments):
+        for unit, kind, words in self._stated(self.table, name, column, self.comments):
             _add(evidence, kind, unit, f"{words}写明 {unit_name(unit) or '数量'}")
         followed = self._from_sql(name, amount, comment, evidence, notes)
         guess = self._guess(self.table, name)
@@ -159,7 +163,7 @@ class _Reader:
             how = _how(source)
             if source.others:
                 notes.append(f"SQL 还乘除了 {'、'.join(dict.fromkeys(source.others))}，不像单位换算，按不改变单位算")
-            stated = self._stated(source.table, source.column, details.get("comment"),
+            stated = self._stated(source.table, source.column, details,
                                   self._table_texts(source.table, entry))
             for unit, _, words in stated:
                 after = converted(unit, source.factor)

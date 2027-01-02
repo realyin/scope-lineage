@@ -35,6 +35,7 @@ from .metadata.metadata_patch import (
     load_metadata_patch,
 )
 from .metadata.schema_metadata import (
+    column_descriptions_for_table,
     column_details_for_table,
     load_schema_sources,
     partition_columns_for_table,
@@ -630,6 +631,9 @@ def metadata_lookup(
             return None
         if patch:
             columns, details = _patched_schema(patch, table, columns, details)
+        described = column_descriptions_for_table(found, table)
+        columns = [{**column, "description": described[column["name"]]} if column["name"] in described
+                   else column for column in columns]
         name, description = details.get("table_name_cn"), details.get("table_desc")
         return {
             "comment": name or description,

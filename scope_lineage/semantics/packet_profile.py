@@ -273,15 +273,16 @@ def _reading_note(side: dict) -> str:
 
 
 def _keys(profile: dict) -> list[str]:
-    tests = profile["grain_tests"]
+    tests, key = profile["grain_tests"], profile["platform"].get("primary_key")
+    declared = [f"平台登记的主键：{'、'.join(_code(c) for c in key)}（登记的，不是实测；和实测不一致时以实测为准）。", ""] if key else []
     if not tests:
-        return ["### 7.1 行与键", "", "没有键的实测。", ""]
+        return ["### 7.1 行与键", "", "没有键的实测。", "", *declared]
     lines = ["### 7.1 行与键", "", "| 列组 | 重复组 | 重复行 | 键含空值 |", "| --- | --- | --- | --- |"]
     for test in tests:
         lines.append(f"| {', '.join(_code(c) for c in test['columns'])} | {test['duplicate_groups']} | "
                      f"{test.get('duplicate_rows') if test.get('duplicate_rows') is not None else '-'} | "
                      f"{'是' if test.get('keys_have_null_or_empty') else '否'} |")
-    return lines + ["", "重复组为 0 才说明该列组唯一；键含空值时不判。", ""]
+    return lines + ["", "重复组为 0 才说明该列组唯一；键含空值时不判。", "", *declared]
 
 
 def _values(profile: dict, rows) -> list[str]:

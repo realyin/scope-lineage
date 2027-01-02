@@ -1,6 +1,16 @@
 # Changelog
 
 ## Unreleased
+- **Upgrading: run `table_detail_to_profile.py` and `semantic packet` again to get the long descriptions.** A document
+  whose packet gains one turns `packet_stale`; write it again where a description explains its codes, re-stamp it
+  otherwise. An older version refuses a profile with the new fields, so upgrade every reader first.
+- **New (`semantic packet`): a column's long description reaches the packet** (`columnDesc` in the metadata, else the
+  platform profile's) beside the comment, when it says more. It was never read. It often says what each code means or
+  which dimension table explains it, and `semantic validate` now accepts it as a source for both. Lineage is unchanged.
+- **New (`semantic validate`): a hint when the platform's primary key questions the written grain.** Only where the key
+  is measured unique, and is a part of the grain or the grain has measured duplicates. It never fails a document.
+- **Fixed (`semantic validate`): in a code list written without separators, the number of the next code is no longer
+  read as part of a meaning** (`0:no1:yes`).
 - **Upgrading: run `catalog build --table-profiles` again to get the reader counts and the tables left out.** An older
   version refuses the new ontology, so upgrade every reader first.
 - **New (`catalog build --table-profiles`): how many downstream tasks read each table.** `catalog search` names the
