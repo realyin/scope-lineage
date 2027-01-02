@@ -345,3 +345,18 @@ def test_several_asks_write_one_brief_and_each_later_ask_names_its_topic() -> No
     assert "有几段时只写当前版那段；下面的 表、关联、取、算、条件、没加、假设 也只写它的" in text
     parsed = parse_roles("段1=当前版（第①问）；段2=另一问（新：借据数；第②问，粒度不同）", problems := [])
     assert [role["role"] for role in parsed] == ["当前版", "另一问"] and problems == []
+
+
+def test_a_condition_nobody_asked_for_never_empties_the_main_sql() -> None:
+    """A state column whose codes nobody explained made the main SQL return nothing, for a
+    restriction the asker had not given."""
+    step3 = walk.walk_text("catalog-answers.md").split("**3. ", 1)[1].split("**4. ", 1)[0]
+    assert "含义全都未知时不加这个条件" in step3
+
+
+def test_a_source_the_asker_did_not_name_is_not_a_choice_of_one() -> None:
+    assert "哪个来源或分支（没说就全取）" in walk.walk_text("catalog-answers.md")
+
+
+def test_a_measure_that_mixes_meanings_is_shown_apart_and_summed() -> None:
+    assert "口径混用的，按它点名的列分列，再给合计" in walk.walk_text("catalog-answers.md")

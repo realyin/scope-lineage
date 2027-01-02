@@ -15,6 +15,15 @@
   table. A measure with no unit shows the unit the exporter guessed, as an unconfirmed candidate.
 - **Fixed (ontology skill): the drafting prompt said `digest.md` and `digest.json` hold the same.** Derivations, the
   meaning of NULL and a column's cautions are only in `digest.json`; it now says when to look there.
+- **Changed (`check-sql --semantics`): an open question on what tells rows apart keeps a column's name from settling a sum.**
+  When the table's own semantics document still asks it about the object and one of several open columns,
+  `measure_repeat_unchecked` names the question (`catalog.questions`), asks for both forms and writes the groupings out.
+  Without such a question the message is what it was.
+- **Changed (`check-sql`): keeping one row by another column than the recorded key is told too** (`catalog.kept_by`),
+  when the platform counted several rows of that key. It was silent.
+- **Changed (question walk): three instructions that led to a wrong main SQL.** A state nobody asked about, whose codes
+  nobody explained, no longer empties it; a source the asker did not name means all of them; a measure that mixes
+  meanings is shown apart by the column its note names, then summed.
 - **Fixed (`check-sql`): a SUM over a table the catalog spells with capitals no longer crashes the check.**
 - **Changed (`check-sql`): `unreplaced_parameter` also sees a parameter without quotes (`dt = ${bizdate}`) or inside a
   function (`DATE_SUB('${bizdate}', 1)`)**, in any condition. Such a query now makes `check-sql` exit with 1.
