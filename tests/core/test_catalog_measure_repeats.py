@@ -270,3 +270,128 @@ def test_the_demo_without_the_key_reports_nothing_new() -> None:
     assert _found(document, SUM) == []
     assert _found(document, f"SELECT r.customer_id, SUM(r.repay_amt) FROM {REPAYMENT} r GROUP BY r.customer_id") == []
     assert document == before
+
+
+# ------------------------------------------------- the data shows the row key repeats
+
+
+def _measured(status: str = "duplicates", groups: int = 1200, **measure) -> dict:
+    """One row a borrower, says the catalog, and the platform counted ``groups`` borrowers
+    with more than one."""
+    document = _document(**measure)
+    _rep(document)["grain"]["extra"] = []
+    document.setdefault("evidence", {}).setdefault("representations", {}).setdefault(BORROWER, {})[
+        "key_uniqueness"] = {"columns": ["customer_id"], "status": status, "duplicate_groups": groups,
+                             "covers": "whole_table", "premise": "snapshot", "as_of": "20240131", "partitions": {}}
+    return document
+
+
+def test_a_row_key_the_data_repeats_is_told_with_both_readings() -> None:
+    (finding,) = [f for f in check_sql(_measured(), query_facts(SUM))["findings"] if f["rule"] == UNCHECKED]
+    message = finding["message"]
+
+    assert finding["severity"] == "info"
+    assert finding["catalog"] == {"open": [], "keys": ["customer_id"], "duplicate_groups": 1200,
+                                  "grain": ["customer_id"]}
+    assert "customer_id" in message and "1200 组" in message and "20240131" in message
+    # a grain that lacks a column makes the plain SUM right, and one row a key too low
+    assert "粒度漏了一列" in message and "每键取一行会少算" in message
+    assert "两段 SQL" in message and "GROUP BY customer_id" in message and "MIN 和 MAX 不相等" in message
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT b.gender_cd, SUM(b.credit_limit) FROM {t} b WHERE {day} GROUP BY b.gender_cd",
+    "WITH x AS (SELECT b.credit_limit FROM {t} b WHERE {day}) SELECT SUM(x.credit_limit) FROM x",
+    "WITH x AS (SELECT * FROM {t} b WHERE {day}) SELECT SUM(x.credit_limit) FROM x",
+])
+def test_a_repeated_row_key_is_told_wherever_the_rows_arrive_as_they_are(sql: str) -> None:
+    assert _found(_measured(), sql.format(t=BORROWER, day=DAY)) == [UNCHECKED]
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT SUM(x.hi) FROM (SELECT b.customer_id, MAX(b.credit_limit) AS hi FROM {t} b WHERE {day}"
+    " GROUP BY b.customer_id) x",
+    "SELECT SUM(x.credit_limit) FROM (SELECT DISTINCT b.customer_id, b.credit_limit FROM {t} b WHERE {day}) x",
+    "SELECT MAX(b.credit_limit), COUNT(*) FROM {t} b WHERE {day}",
+])
+def test_a_query_that_reduced_the_rows_hears_nothing_of_the_key(sql: str) -> None:
+    assert _found(_measured(), sql.format(t=BORROWER, day=DAY)) == []
+
+
+@pytest.mark.parametrize("document", [
+    _measured("unique", 0),
+    _measured("untested", 0),
+    _measured("keys_null", 900),  # rows without a key fall into one group: no proof of a repeat
+    _measured(repeats_over=[], status="confirmed"),
+])
+def test_only_a_measured_repeat_nobody_settled_is_told(document: dict) -> None:
+    assert _found(document, SUM) == []
+
+
+def test_a_breakdown_and_a_repeated_key_make_one_note() -> None:
+    document = _measured()
+    _rep(document)["grain"]["extra"] = ["quota_group"]
+    document["evidence"]["representations"][BORROWER]["key_uniqueness"]["columns"] = ["customer_id", "quota_group"]
+    (finding,) = [f for f in check_sql(document, query_facts(SUM))["findings"] if f["rule"] == UNCHECKED]
+
+    assert finding["catalog"]["open"] == ["quota_group"] and finding["catalog"]["duplicate_groups"] == 1200
+    assert "把不同 quota_group 的行加在一起" in finding["message"] and "1200 组" in finding["message"]
+
+
+# One row a key was kept: right when a figure is stored twice, too low when the grain lacks a column.
+KEPT_ONE = ("SELECT SUM(x.credit_limit) FROM (SELECT b.credit_limit, {rank}() OVER (PARTITION BY {by}"
+            " ORDER BY b.gender_cd) AS rn FROM {t} b WHERE {day}) x WHERE x.rn = 1")
+
+
+@pytest.mark.parametrize("by", ["b.customer_id", "b.dt, b.customer_id"])
+def test_one_row_kept_of_a_key_the_data_repeats_is_told(by: str) -> None:
+    sql = KEPT_ONE.format(rank="ROW_NUMBER", by=by, t=BORROWER, day=DAY)
+    document = _measured()
+    _binding(document, "dt")["time_role"] = "partition"  # one partition is read: it tells no rows apart
+    (finding,) = [f for f in check_sql(document, query_facts(sql))["findings"] if f["rule"] == UNCHECKED]
+
+    assert finding["severity"] == "info"
+    assert finding["catalog"] == {"open": [], "keys": ["customer_id"], "duplicate_groups": 1200,
+                                  "kept_one_row": True, "grain": ["customer_id"]}
+    assert "每键只取了一行" in finding["message"] and "会少算" in finding["message"]
+    assert "两段 SQL" in finding["message"] and "MIN 和 MAX 不相等" in finding["message"]
+
+
+@pytest.mark.parametrize(("rank", "by"), [
+    ("ROW_NUMBER", "b.customer_id, b.quota_group"),  # a column that may tell the rows apart
+    ("ROW_NUMBER", "b.gender_cd"),                   # not a dedup by the key
+    ("COUNT", "b.customer_id"),                      # counts, keeps every row
+])
+def test_a_window_that_does_not_go_by_the_key_alone_is_left_alone(rank: str, by: str) -> None:
+    sql = KEPT_ONE.format(rank=rank, by=by, t=BORROWER, day=DAY)
+    assert _found(_measured(), sql.replace("COUNT()", "COUNT(*)")) == []
+
+
+def test_one_row_kept_of_a_key_nobody_saw_repeat_is_left_alone() -> None:
+    sql = KEPT_ONE.format(rank="ROW_NUMBER", by="b.customer_id", t=BORROWER, day=DAY)
+    assert _found(_measured("unique", 0), sql) == []
+
+
+def test_the_note_warns_against_merging_what_a_breakdown_keeps_apart() -> None:
+    (finding,) = [f for f in check_sql(_document(), query_facts(SUM))["findings"] if f["rule"] == UNCHECKED]
+
+    assert "哪些本来就把数分开" in finding["message"]
+    assert "直接相加就对" in finding["message"] and "漏写分开数的列" in finding["message"]
+
+
+def test_one_row_kept_is_seen_on_a_table_the_catalog_spells_in_capitals() -> None:
+    document = _measured()
+    _rep(document)["table"] = BORROWER.upper()
+    evidence = document["evidence"]["representations"]
+    evidence[BORROWER.upper()] = evidence.pop(BORROWER)
+    sql = KEPT_ONE.format(rank="ROW_NUMBER", by="b.customer_id", t=BORROWER, day=DAY)
+
+    assert _found(document, SUM) == [UNCHECKED]
+    assert _found(document, sql) == [UNCHECKED]
+
+
+def test_rows_a_union_deduplicated_hear_nothing_of_the_key() -> None:
+    branch = f"SELECT b.customer_id, b.credit_limit FROM {BORROWER} b WHERE {DAY}"
+    sql = "SELECT SUM(x.credit_limit) FROM ({0} {1} {0}) x"
+    assert _found(_measured(), sql.format(branch, "UNION")) == []
+    assert _found(_measured(), sql.format(branch, "UNION ALL")) == [UNCHECKED]
