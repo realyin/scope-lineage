@@ -27,15 +27,16 @@ from __future__ import annotations
 
 import math
 import re
-import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from typing import Optional
 
+from .catalog_like_measures import like_measures, like_measures_text, unconfirmed_mark
 from .catalog_number_codes import WrittenNumber, names_column, numbers_in
 from .catalog_readers import by_use, readers_shown, unmapped_text, use_key
 from .catalog_value_meanings import basis_text
 from .catalog_values import code_columns, column_values, is_worded, value_parts
 from .catalog_view import CatalogView, catalog_table_name
+from .catalog_words import CJK as _CJK, folded as _fold, query_tokens as _query_tokens, tokens as _tokens
 from .glossary_dictionary import fold
 from .report_context import report_columns
 
@@ -59,16 +60,11 @@ _NAMING = ("name", "synonym", "term", "id")
 _MEMBER_KINDS = ("attribute", "identifier", "table")
 # How many places a concept's members take before each concept the text names is listed.
 _MEMBER_PLACES = 2
-# Question scaffolding, set aside from the text only (never from the catalog): a two-character
-# token made only of these characters (每个, 多少, 是否, 哪些, 有没 ...), a token holding a
-# structural particle (月的, 的还, 什么 ...), and a few question verbs. A token with any other
-# character stays: 还款, 个人, 一通.
-_SCAFFOLDING = set("每个各哪些多少几是否有没不要会能可以怎如何和与或及并且这那都也就谁什")
-_PARTICLES = set("的了吗呢吧么")
-_SCAFFOLDING_WORDS = {"统计", "写出", "列出", "给出", "说明", "请问", "一下", "一共"}
 _SUMMARY_LENGTH = 120
 # How many profiled tables outside the catalog a search names.
 _LEFT_OUT_SHOWN = 5
+# The fields that say what an object of the catalog is called.
+_CALLED = ("name", "synonym", "term", "comment", "concept")
 # A stored value, a part or the meaning of one, written whole in the text and at least this
 # long, names its column as a name does: it is what the reader wants to compare with.
 _TELLING = 3
@@ -81,8 +77,6 @@ _MEANING_LENGTH = 40
 # How many columns are listed for a number that may be a code of theirs.
 _UNCLEAR_SHOWN = 5
 _DEPRECATED_SHOWN = 3
-_CJK = re.compile(r"[㐀-䶿一-鿿]+")
-_WORD = re.compile(r"[a-z0-9]+")
 _SERIAL = re.compile(r"[^\W\d_]+[\W_]+[0-9]+")
 
 
@@ -125,7 +119,8 @@ def search_catalog(
     if not query:
         return result
     written = numbers_in(text)
-    items = _items(CatalogView(document), semantics or {}, {n.number for n in written})
+    view = CatalogView(document)
+    items = _items(view, semantics or {}, {n.number for n in written})
     if scope is not None:
         items = [item for item in items if scope & {_table_key(t) for t in item.get("tables") or ()}]
     if owners is not None:
@@ -160,38 +155,19 @@ def search_catalog(
         if score > 0 and "retired" in item:
             retired.append((score, item))
         elif score > 0:
-            hit = {
-                "kind": item["kind"],
-                "id": item["id"],
-                "name": item["name"],
-                "summary": _one_line(item["summary"]),
-                "score": round(score, 3),
-                "matched_in": matched,
-            }
-            named_as = _registered_names_in(item, phrase)
-            if named_as:
-                hit["named_as"] = named_as
-            values_named = _values_in(item, phrase)
-            if values_named:
-                hit["values_named"] = values_named[:_VALUES_SHOWN]
-            values_meant = _meant_in(item, phrase, values_named)
-            if values_meant:
-                hit["values_meant"] = values_meant[:_VALUES_SHOWN]
-            if item.get("read") and not (values_named or values_meant):
-                near = _near_in(item, query - asked)
-                hit["values_read"] = {**item["read"], **({"near": near} if near else {})}
-            if item.get("where"):
-                hit["where"] = item["where"]
-            if item["readers"]:
-                hit["readers"] = item["readers"]
+            hit = _hit(item, score, matched, phrase, query - asked)
             uses[item["id"]] = item.get("use", ())
             hits.append((hit, _family(item), named))
     hits.sort(key=lambda entry: (-entry[0]["score"], SEARCH_KINDS.index(entry[0]["kind"]),
                                  uses[entry[0]["id"]], entry[0]["id"]))
     result["hits"] = _fold_families(hits, max(limit, 0))
-    left_out = _left_out(document, query, phrase) if scope is None and owners is None else []
+    left_out = _left_out(document, query, phrase, items) if scope is None and owners is None else []
     if left_out:
         result["unmapped"] = left_out
+    if {"attribute", "metric"} & set(wanted):
+        close = like_measures(view, items, text, hits[0][0] if hits else None, semantics or {}, scope)
+        if close:
+            result["like_measures"] = close
     if retired:
         retired.sort(key=lambda entry: (-entry[0], entry[1]["id"]))
         result["deprecated"] = [
@@ -201,14 +177,55 @@ def search_catalog(
     return result
 
 
-def _left_out(document: Mapping, query: set, phrase: str) -> list[dict]:
-    """The profiled tables outside the catalog a text may mean: those whose comment
-    shares a word with it or whose name it spells; with none, all of them when they are few
-    enough to read at a glance."""
+def _hit(item: Mapping, score: float, matched: list[str], phrase: str, query: set) -> dict:
+    """What the result says of one item that matched; ``query``: the words that may mean a value."""
+    hit = {
+        "kind": item["kind"],
+        "id": item["id"],
+        "name": item["name"],
+        "summary": _one_line(item["summary"]),
+        "score": round(score, 3),
+        "matched_in": matched,
+    }
+    named_as = _registered_names_in(item, phrase)
+    if named_as:
+        hit["named_as"] = named_as
+        if set(named_as) & set(item.get("unconfirmed_names") or ()):
+            hit["named_as_status"] = item["unconfirmed_as"]
+    values_named = _values_in(item, phrase)
+    if values_named:
+        hit["values_named"] = values_named[:_VALUES_SHOWN]
+    values_meant = _meant_in(item, phrase, values_named)
+    if values_meant:
+        hit["values_meant"] = values_meant[:_VALUES_SHOWN]
+    if item.get("read") and not (values_named or values_meant):
+        near = _near_in(item, query)
+        hit["values_read"] = {**item["read"], **({"near": near} if near else {})}
+    if item.get("where"):
+        hit["where"] = item["where"]
+    if item["readers"]:
+        hit["readers"] = item["readers"]
+    return hit
+
+
+def _left_out(document: Mapping, query: set, phrase: str, items: Iterable[Mapping]) -> list[dict]:
+    """The profiled tables outside the catalog a text means: those whose name it spells, and
+    those whose comment it is about -- it holds most of the comment's words, or one that
+    nothing in the catalog is called by. A word the catalog uses itself leads to what the
+    catalog holds, so sharing that alone says nothing of a table left out of it."""
     entries = (document.get("evidence") or {}).get("unmapped_tables") or []
-    near = [e for e in entries
-            if query & _tokens(e.get("comment")) or e["table"].rpartition(".")[2].lower() in phrase]
-    return (near or (entries if len(entries) <= _LEFT_OUT_SHOWN else []))[:_LEFT_OUT_SHOWN]
+    if not entries:
+        return []
+    called = set().union(*(_tokens(value) for item in items for label in _CALLED
+                           for value in item["fields"].get(label) or ()))
+    near = []
+    for entry in entries:
+        words = _tokens(entry.get("comment"))
+        shared = query & words
+        if (entry["table"].rpartition(".")[2].lower() in phrase
+                or shared - called or len(shared) * 2 >= max(len(words), 1)):
+            near.append(entry)
+    return near[:_LEFT_OUT_SHOWN]
 
 
 def named_objects(document: Mapping, texts: Iterable[str]) -> list[dict]:
@@ -420,30 +437,6 @@ def _written(value, phrase: str) -> bool:
     return any(len(word) >= _TELLING and is_worded(word) and word in phrase for word in words)
 
 
-def _fold(text) -> str:
-    return unicodedata.normalize("NFKC", str(text or "")).casefold().strip()
-
-
-def _tokens(text) -> set[str]:
-    folded = _fold(text)
-    tokens = set(_WORD.findall(folded))
-    for run in _CJK.findall(folded):
-        if len(run) == 1:
-            tokens.add(run)
-        tokens.update(run[i : i + 2] for i in range(len(run) - 1))
-    return tokens
-
-
-def _query_tokens(text) -> set[str]:
-    """The text's tokens without the scaffolding of a question (see ``_SCAFFOLDING``)."""
-    return {
-        token for token in _tokens(text)
-        if token not in _SCAFFOLDING_WORDS
-        and not set(token) & _PARTICLES
-        and not set(token) <= _SCAFFOLDING
-    }
-
-
 def _one_line(text) -> str:
     line = next((part.strip() for part in str(text or "").splitlines() if part.strip()), "")
     return line if len(line) <= _SUMMARY_LENGTH else line[: _SUMMARY_LENGTH - 1] + "…"
@@ -489,12 +482,16 @@ def _items(view: CatalogView, semantics: Mapping, codes: Iterable[str] = ()) -> 
                 *column.rsplit(".", 1)).get("value_meanings") or []])
             attribute_item = _item(
                 "attribute", attribute, terms,
+                synonym=attribute.get("synonyms"),
                 definition=[attribute.get("definition")],
                 column=[column.rsplit(".", 1)[-1] for column in columns],
                 values=_unique(meanings + stored + [m["meaning"] for m in meant]),
                 where="；".join([place] + (["、".join(columns)] if columns else [])),
                 family=concept["id"],
             )
+            if attribute.get("synonyms") and attribute.get("status") != "confirmed":
+                attribute_item["unconfirmed_names"] = attribute["synonyms"]
+                attribute_item["unconfirmed_as"] = attribute.get("status")
             attribute_item["tables"] = [column.rsplit(".", 1)[0] for column in columns]
             attribute_item["concepts"] = [concept["id"]]
             attribute_item["stored"] = stored
@@ -699,7 +696,8 @@ def render_search_text(result: Mapping) -> str:
     """One line a hit (kind, name, id, summary), and one line saying where it lives; then the
     deprecated objects that match, each with what to use instead. A number that may be a code
     or not comes first: it changes what was asked."""
-    return _unclear_text(result) + _hits_text(result) + "".join(
+    return _unclear_text(result) + _hits_text(result) + like_measures_text(
+        result.get("like_measures")) + "".join(
         f"已废弃，不要用：[{KIND_TEXT[gone['kind']]}] {gone['name']}"
         + ("" if gone["name"] == gone["id"] else f" {gone['id']}")
         + (f"；改用 {gone['replaced_by']['name']}" + (
@@ -747,7 +745,7 @@ def _hits_text(result: Mapping) -> str:
         lines.append(f"{number}. [{KIND_TEXT[hit['kind']]}] {name}{hit['id']}{summary}")
         if hit.get("named_as"):
             said = "、".join(f"「{word}」" for word in hit["named_as"])
-            lines.append(f"   目录把{said}登记为它的叫法")
+            lines.append(f"   目录把{said}登记为它的叫法{unconfirmed_mark(hit.get('named_as_status'))}")
         if hit.get("values_named"):
             said = "、".join(f"「{value}」" for value in hit["values_named"])
             lines.append(f"   {said}是它的取值（在哪些列、读没读到过：catalog query value）")
