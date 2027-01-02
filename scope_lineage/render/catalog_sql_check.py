@@ -20,6 +20,10 @@ what the two together settle; where they cannot tell, it says nothing or says ``
   narrow it. When none does, one finding lists every pair asked and the pairs the catalog
   records between the two tables. A JOIN with a pair whose side reaches no single physical
   column, or a column the catalog does not bind, is not judged.
+- ``join_differs_from_platform`` (info): a JOIN the catalog backs, on other columns than the
+  pair more than half of the platform's tasks joining the two tables use (``usual_pair``, the
+  pair ``context`` puts in its skeleton). Another path may be just what the question needs,
+  so it only asks for a second look.
 - ``missing_partition_filter`` (warning): a read of a ``snapshot`` table whose bindings carry
   ``time_role: partition`` (each partition a full copy), or the validity window of a zipper
   (``valid_from`` / ``valid_to``), with no WHERE or JOIN ON predicate on any column of that
@@ -82,10 +86,12 @@ from .catalog_joins import (
     backed_pairs,
     grain_columns,
     pair_backed,
+    pair_tasks,
     partition_columns,
     pin_window,
     time_groups,
     uncovered,
+    usual_pair,
 )
 from .catalog_values import column_values
 from .catalog_view import FREE_TEXT, CatalogView
@@ -101,6 +107,7 @@ CHECK_FORMAT = "catalog-sql-check/1"
 RULES = {
     "unknown_column": "error",
     "join_not_recorded": "warning",
+    "join_differs_from_platform": "info",
     "identifier_codes_unconfirmed": "warning",
     "missing_partition_filter": "warning",
     "inner_snapshot_added_up": "warning",
@@ -349,7 +356,8 @@ def _pair_recorded(view: CatalogView, sides: list[tuple]) -> bool:
 
 
 def _join_finding(view: CatalogView, pairs: list[Mapping]) -> Optional[dict]:
-    """A finding when no equality of one JOIN is backed by the catalog.
+    """A finding when no equality of one JOIN is backed by the catalog, or when the backed
+    ones are not those the platform's tasks mostly use.
 
     One backed pair carries the join; the others only narrow it (a date, an environment).
     A pair whose side is not one bound catalog column might be the real key, so the JOIN
@@ -362,8 +370,6 @@ def _join_finding(view: CatalogView, pairs: list[Mapping]) -> Optional[dict]:
         if sides is None:
             return None
         placed.append(sides)
-    if any(_pair_recorded(view, sides) for sides in placed):
-        return None
     (rep_a, bind_a, ref_a), (rep_b, _bind_b, ref_b) = placed[0]
     asked = [
         {
@@ -373,23 +379,43 @@ def _join_finding(view: CatalogView, pairs: list[Mapping]) -> Optional[dict]:
         for (ra, ba, fa), (rb, bb, fb) in placed
     ]
     recorded = backed_pairs(view, rep_a, rep_b)
-    asked_text = "；".join(
-        f"{p['left']['table']}.{p['left']['column']} = {p['right']['table']}.{p['right']['column']}"
-        for p in asked
-    )
-    shown = "；".join(f"{p['left']} = {p['right']}" for p in recorded) or "无"
-    return {
-        "rule": "join_not_recorded",
+    used = max(pair_tasks(view, *(f"{p[side]['table']}.{p[side]['column']}" for side in ("left", "right"))) or 0
+               for p in asked)
+    where = {
         "table": rep_a["table"],
         "column": bind_a["column"],
         "alias": ref_a["alias"],
         "left": {"table": rep_a["table"], "alias": ref_a["alias"]},
         "right": {"table": rep_b["table"], "alias": ref_b["alias"]},
         "pairs": asked,
+    }
+    asked_text = "；".join(
+        f"{p['left']['table']}.{p['left']['column']} = {p['right']['table']}.{p['right']['column']}"
+        for p in asked
+    )
+    if any(_pair_recorded(view, sides) for sides in placed):
+        usual = usual_pair(view, recorded)
+        if usual is None or used >= usual["tasks"]:
+            return None
+        return {
+            "rule": "join_differs_from_platform",
+            **where,
+            "message": (
+                f"{rep_a['table']} 与 {rep_b['table']} 按 {asked_text} 关联，平台上这样连的有 {used} 个任务；"
+                f"连接这两张表的 {usual['of']} 个任务里有 {usual['tasks']} 个用 {usual['left']} = {usual['right']}。"
+                "两种写法可能是两条不同的路径：确认问题要的是哪一条，不必为了一致而改。"
+            ),
+            "catalog": {"usual": usual},
+        }
+    shown = "；".join(f"{p['left']} = {p['right']}" for p in recorded) or "无"
+    seen = f"平台上有 {used} 个任务这样连，可以据此去确认两列是不是同一个东西。" if used else ""
+    return {
+        "rule": "join_not_recorded",
+        **where,
         "message": (
             f"{rep_a['table']}（别名 {ref_a['alias']}）与 {rep_b['table']}（别名 "
             f"{ref_b['alias']}）的关联在目录里没有依据：关联条件 {asked_text} 中没有一对是同一个"
-            f"标识，语料中也没有见过。目录记录的关联：{shown}。"
+            f"标识，语料中也没有见过。目录记录的关联：{shown}。{seen}"
         ),
         "catalog": {"recorded": recorded},
     }

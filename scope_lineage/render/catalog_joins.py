@@ -1,12 +1,15 @@
 """What the catalog says about joining two tables: one place for ``context`` and ``check-sql``.
 
 ``catalog context`` tells an agent how to join two tables before it writes SQL, and
-``catalog check-sql`` judges the joins it wrote. Both read the same four facts from the
+``catalog check-sql`` judges the joins it wrote. Both read the same facts from the
 built document, here, so the advice and the check can never disagree:
 
 - ``backed_pairs``: the column pairs the catalog backs between two tables -- both columns
   bind the same identifier (``identifier`` / ``foreign_identifier``), or the corpus evidence
   recorded a JOIN on exactly that pair.
+- ``usual_pair``: the one backed pair most of the platform's tasks that join the two tables
+  use (``evidence.table_joins``), or None. It orders the backed pairs and never adds one: a
+  count says how people join, not what the columns mean.
 - ``grain_columns``: the columns of a table's recorded grain, or None when it records none.
 - ``uncovered``: the grain columns a set of columns leaves open (one row per key when none).
 - ``inner_snapshot``: the column that tells apart several copies inside one partition. It is
@@ -41,6 +44,7 @@ __all__ = [
     "grain_columns",
     "inner_snapshot",
     "pair_backed",
+    "pair_tasks",
     "partition_columns",
     "partition_reading",
     "period_columns",
@@ -48,6 +52,7 @@ __all__ = [
     "shares_identifier",
     "time_groups",
     "uncovered",
+    "usual_pair",
     "window_columns",
 ]
 
@@ -97,6 +102,32 @@ def backed_pairs(view: CatalogView, rep_a: Mapping, rep_b: Mapping) -> list[dict
             if not any({p["left"], p["right"]} == {left, right} for p in found):
                 found.append({"left": left, "right": right, "relation": relation_id})
     return found
+
+
+def pair_tasks(view: CatalogView, left: str, right: str) -> Optional[int]:
+    """How many platform tasks join on the two ``db.table.column``; None when no export
+    says how the two tables are joined."""
+    joins = view.table_joins(left.rpartition(".")[0], right.rpartition(".")[0])
+    if joins is None:
+        return None
+    asked = (left.casefold(), right.casefold())
+    return next((p["tasks"] for p in joins["by_pair"]
+                 if (p["left"].casefold(), p["right"].casefold()) == asked), 0)
+
+
+def usual_pair(view: CatalogView, pairs: list[dict]) -> Optional[dict]:
+    """The pair of ``pairs`` (from ``backed_pairs``) more than half of the tasks joining the
+    two tables use, with its ``tasks`` and ``of``. One task is no habit."""
+    if not pairs:
+        return None
+    joins = view.table_joins(*(pairs[0][side].rpartition(".")[0] for side in ("left", "right")))
+    if joins is None:
+        return None
+    counted = [(pair_tasks(view, p["left"], p["right"]) or 0, p) for p in pairs]
+    tasks, pair = max(counted, key=lambda item: item[0])
+    if tasks < 2 or tasks * 2 <= joins["tasks"]:
+        return None
+    return {**pair, "tasks": tasks, "of": joins["tasks"]}
 
 
 def pair_backed(view: CatalogView, rep_a: Mapping, bind_a: Mapping, rep_b: Mapping,

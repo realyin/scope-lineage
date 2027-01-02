@@ -87,11 +87,13 @@ from .catalog_joins import (
     grain_columns,
     partition_columns,
     inner_snapshot,
+    pair_tasks,
     partition_reading,
     period_columns,
     pin_window,
     time_groups,
     uncovered,
+    usual_pair,
 )
 from .catalog_query import find_concepts, find_metrics, reader_index
 from .catalog_scopes import constraint_tables
@@ -644,7 +646,9 @@ def _link(view: CatalogView, rep_a: Mapping, rep_b: Mapping) -> dict:
         for rep in (rep_a, rep_b)
         for group, columns in [*time_groups(rep), *_copy_group(rep)]
     ]
-    on = _on_pairs(rep_a, rep_b, pairs)
+    usual = usual_pair(view, pairs)
+    tasks = [pair_tasks(view, pair["left"], pair["right"]) for pair in pairs]
+    on = _on_pairs(rep_a, rep_b, pairs, [n == usual["tasks"] for n in tasks] if usual else None)
     sides = [
         _link_side(rep, [_column_of(pairs[i][key]) for i in on])
         for rep, key in ((rep_a, "left"), (rep_b, "right"))
@@ -665,6 +669,14 @@ def _link(view: CatalogView, rep_a: Mapping, rep_b: Mapping) -> dict:
             if partition_reading(rep) not in (None, PARTITION_FULL)
         ],
     }
+    platform = view.table_joins(rep_a["table"], rep_b["table"])
+    if platform:
+        backed = {(p["left"].casefold(), p["right"].casefold()) for p in pairs}
+        for shown, n in zip(link["pairs"], tasks):
+            shown["platform_tasks"] = n
+        link["platform"] = {"tasks": platform["tasks"], "unbacked": [
+            p for p in platform["by_pair"]
+            if (p["left"].casefold(), p["right"].casefold()) not in backed]}
     upstream_b = _upstream_tables(view, rep_b["table"])
     shared = [
         name for key, name in _upstream_tables(view, rep_a["table"]).items() if key in upstream_b
@@ -698,11 +710,14 @@ def _column_of(qualified: str) -> str:
     return qualified.rpartition(".")[2]
 
 
-def _on_pairs(rep_a: Mapping, rep_b: Mapping, pairs: list[dict]) -> list[int]:
+def _on_pairs(
+    rep_a: Mapping, rep_b: Mapping, pairs: list[dict], usual: Optional[list[bool]] = None
+) -> list[int]:
     """The pairs the skeleton puts in ON, by index. Backed pairs are often different paths
     -- a key and a self reference to it, the borrower and the payer -- so they are not all
-    AND-ed: ON takes the pair that meets the most grain columns of the two sides (the first
-    on a tie), then each pair on columns not used yet that closes a grain column still open.
+    AND-ed: ON takes the pair most of the platform's tasks use (``usual`` marks it, when
+    there is one), else the pair that meets the most grain columns of the two sides (the
+    first on a tie), then each pair on columns not used yet that closes a grain column still open.
     The others stay alternatives for the writer to choose."""
     if not pairs:
         return []
@@ -716,7 +731,7 @@ def _on_pairs(rep_a: Mapping, rep_b: Mapping, pairs: list[dict]) -> list[int]:
     def meets(pair: Mapping) -> int:
         return sum(column in grain for column, grain in zip(columns(pair), grains))
 
-    first = max(range(len(pairs)), key=lambda i: (meets(pairs[i]), -i))
+    first = max(range(len(pairs)), key=lambda i: (bool(usual and usual[i]), meets(pairs[i]), -i))
     chosen = [first]
     used = [{c} for c in columns(pairs[first])]
     for i, pair in enumerate(pairs):
@@ -1984,6 +1999,24 @@ _ROWS_TEXT = {
 }
 
 
+_UNBACKED_SHOWN = 3
+
+
+def _platform_lines(link: Mapping) -> list[str]:
+    """How the platform's tasks join the two tables, and the pairs they use that the
+    catalog does not back: told, so the reader can check them, and never put in the ON."""
+    platform = link.get("platform")
+    if not platform:
+        return []
+    lines = [f"- 平台上有 {platform['tasks']} 个任务连接这两张表；任务数只说明大家怎么连，不说明列的含义，也不说明一对几"]
+    unbacked = platform["unbacked"]
+    if unbacked:
+        shown = "；".join(f"{p['left']} = {p['right']}（{p['tasks']} 个任务）" for p in unbacked[:_UNBACKED_SHOWN])
+        more = f" 等 {len(unbacked)} 对" if len(unbacked) > _UNBACKED_SHOWN else ""
+        lines.append(f"- 平台用过、目录没有依据的列对：{shown}{more}；用之前先确认两列是同一个东西")
+    return lines
+
+
 def _link_text(link: Mapping) -> list[str]:
     a, b = link["tables"]
     lines = [f"# 关联 {a} ↔ {b}", ""]
@@ -1995,7 +2028,8 @@ def _link_text(link: Mapping) -> list[str]:
             else:
                 why = f"语料中见过这样关联（{pair['relation']}）"
             mark = "（骨架的 ON 用这一对）" if pair["in_skeleton"] else ""
-            lines.append(f"  - {pair['left']} = {pair['right']}：{why}{mark}")
+            used = f"；平台 {pair['platform_tasks']} 个任务这样连" if pair.get("platform_tasks") else ""
+            lines.append(f"  - {pair['left']} = {pair['right']}：{why}{used}{mark}")
     else:
         lines.append("- 目录没有支持这两张表直接关联的列对：没有共同的标识，语料中也没见过它们之间的 JOIN")
         if link["bridges"]:
@@ -2005,6 +2039,7 @@ def _link_text(link: Mapping) -> list[str]:
             )
         else:
             lines.append("- 目录里也没有一张表同时与这两张表有目录支持的关联列对")
+    lines += _platform_lines(link)
     for side in link["sides"]:
         if side["grain"] is None:
             tail = "，每个关联键对上几行不知道" if link["pairs"] else ""

@@ -554,6 +554,11 @@ def basis_text(view: CatalogView, relation: Mapping) -> str:
     if basis["link"] == "platform_sql":
         joins = view.relation_platform_joins(relation["id"]) or {}
         link = f"平台 SQL {joins.get('tasks', 0)} 个任务"
+    elif basis["link"] == "platform_outside":
+        outside = view.relation_outside_joins(relation["id"]) or {"tasks": 0, "by_pair": []}
+        tables = list(dict.fromkeys(p["outside_column"].rpartition(".")[0] for p in outside["by_pair"]))
+        link = (f"平台 SQL {outside['tasks']} 个任务连到目录外的表（" + "、".join(map(expr_span, tables[:3]))
+                + (f" 等 {len(tables)} 张" if len(tables) > 3 else "") + "，对端按列名认出）")
     else:
         link = _LINK_TEXT[basis["link"]]
     if basis["cardinality"] == "measured":
