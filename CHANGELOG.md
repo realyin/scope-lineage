@@ -73,6 +73,9 @@
 - **New (`check-sql`): `unreplaced_parameter`, `measure_repeated`, `measure_repeat_unchecked`.** A scheduler parameter left in a
   condition, and a SUM over rows that store the same figure. Where nobody knows whether they do, the note gives
   the form that counts each figure once, and the ask guide has the answer carry both statements.
+  Where the platform counted several rows of a table's recorded row key, the note says so, with both readings (the grain
+  lacks a column, or a figure is stored twice) and the query that tells them apart; also when the query kept one row of
+  that key. The ask guide no longer deduplicates a sum when nothing says by what: it gives both statements.
   `placeholder_value_compared` is now a warning that lists the values when the column has some whose meaning is known;
   such a query makes `check-sql` exit with 1.
 - **New (`catalog search`): measures close in meaning side by side (`like_measures`).** When a text asks for a measure, up to
