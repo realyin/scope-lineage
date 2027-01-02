@@ -196,16 +196,23 @@ def grain_columns(rep: Mapping) -> Optional[list[str]]:
     grain = rep.get("grain") or {}
     columns = []
     for identifier in grain.get("identifiers") or []:
-        column = next(
-            (b["column"] for b in rep["bindings"]
-             if b["to"] == "identifier" and b.get("ref") == identifier),
-            None,
-        )
+        column = _identifier_column(rep, identifier)
         if column is None:
             return None
         columns.append(column)
     columns += list(grain.get("extra") or [])
     return columns or None
+
+
+def _identifier_column(rep: Mapping, identifier: str) -> Optional[str]:
+    """The column a grain identifier stands for: the table's own, else the only reference to
+    another object's -- with several (a payer and a borrower) the catalog does not say which."""
+    bound = [b for b in rep["bindings"] if b.get("ref") == identifier]
+    own = [b["column"] for b in bound if b["to"] == "identifier"]
+    if own:
+        return own[0]
+    references = [b["column"] for b in bound if b["to"] == "foreign_identifier"]
+    return references[0] if len(references) == 1 else None
 
 
 def uncovered(grain: Iterable[str], columns: Iterable[str]) -> list[str]:

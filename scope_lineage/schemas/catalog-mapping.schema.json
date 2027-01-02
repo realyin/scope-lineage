@@ -222,6 +222,15 @@
           "type": "string",
           "minLength": 1
         },
+        "repeats_over": {
+          "description": "Of a measure's column: columns of this table's grain. Rows that differ only in them store one and the same number, so adding them up counts it again: take one row a group first. Absent: not known. Empty: checked, no two rows store the same number. additivity says how the quantity adds up, wherever it is stored; this says how one table stores it",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "time_role": {
           "description": "What time this column carries: valid_from / valid_to (the validity window of a zipper row), partition (the load partition), event_time (when the event happened), record_time (when the row was written), business_date (the business day it counts for)",
           "enum": [

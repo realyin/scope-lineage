@@ -74,13 +74,14 @@ LISTED: dict[str, str] = {
     **_fields("representations", "scope", "范围"),
     **_fields("representations", "table_status replaced_by", "停用"),
     **_fields("representations", "notes", "表说明"),
-    **_fields("representations.bindings", "derivation notes", "加工口径"),
+    **_fields("representations.bindings", "derivation repeats_over notes", "加工口径"),
     **_fields("representations.bindings", "code_map", "表内码值"),
     **_fields("representations.bindings", "column to ref via relation time_role code_sets code_sets_by holds lang", "列绑定"),
     **_fields("concepts", "kind name definition synonyms identifiers primary_identifier occurred_at player context condition replaced_by notes", "概念"),
     **_fields("concepts.participants", "role_name concept cardinality", "参与方"),
     **_fields("concepts.states", "attribute values.value values.name transitions.event transitions.from transitions.to", "状态"),
-    **_fields("concepts.attributes", "name definition category type code_set free_text derivation additivity replaced_by notes", "属性定义"),
+    **_fields("concepts.attributes", "name definition category type code_set free_text derivation additivity synonyms contrasts.with "
+              "contrasts.how replaced_by notes", "属性定义"),
     **_fields("concepts.attributes", "unit", "单位"),
     **_fields("identifiers", "name identifies format scope.per scope.by.column scope.by.table arises_when.condition "
               "arises_when.state spellings.column spellings.table spellings.codes_unconfirmed notes", "标识符"),
@@ -223,7 +224,9 @@ class _Lister:
             ("列", columns), ("属性", self.ref(ref)), ("定义", attribute.get("definition")), ("类别", attribute.get("category")),
             ("类型", attribute.get("type")), ("可加性", attribute.get("additivity")), ("码值集", self.ref(attribute.get("code_set"))),
             ("取值", "人随手填写的文字" if attribute.get("free_text") else None),
-            ("口径", attribute.get("derivation")), ("已停用，改用", self.ref(attribute.get("replaced_by"))), ("说明", notes)), attribute)
+            ("口径", attribute.get("derivation")), ("也叫", attribute.get("synonyms")),
+            ("和这个度量的区别", [f"{self.ref(c.get('with'))}：{c.get('how')}" for c in attribute.get("contrasts") or []]),
+            ("已停用，改用", self.ref(attribute.get("replaced_by"))), ("说明", notes)), attribute)
         self.unit(table, attribute, ref, "、".join(columns) or self.ref(ref), left)
 
     def representation(self, item: dict) -> None:
@@ -244,8 +247,10 @@ class _Lister:
         bound: dict[str, list[str]] = {}
         for binding in bindings:
             at = f"{table}.{binding['column']}"
-            if binding.get("derivation") or binding.get("notes"):
+            if binding.get("derivation") or binding.get("notes") or "repeats_over" in binding:
                 self.add("加工口径", table, at, _say(("列", binding["column"]), ("口径", binding.get("derivation")),
+                                                 ("只在这些列上不同的几行存的是同一笔数", binding.get("repeats_over")),
+                                                 ("同一笔数会不会存在几行上", "不会" if binding.get("repeats_over") == [] else None),
                                                  ("说明", binding.get("notes"))), binding)
             if binding.get("code_map"):
                 self.add("表内码值", table, at, _say(("列", binding["column"]), ("码值", binding["code_map"])), binding)

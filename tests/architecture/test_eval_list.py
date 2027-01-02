@@ -114,6 +114,13 @@ def test_a_listed_field_really_reaches_the_reviewer(field):
     assert _everything(data) != before
 
 
+def test_a_column_checked_for_repeats_says_so_to_the_reviewer():
+    data = copy.deepcopy(ontology())
+    holder = _nodes(data, ["representations", "bindings", "repeats_over"])[0][0]
+    holder["repeats_over"] = []
+    assert "同一笔数会不会存在几行上：不会" in _everything(data)
+
+
 def _kinds(listing: dict, table=None) -> list[str]:
     return [s["kind"] for s in listing["statements"] if table is None or s["table"] == table]
 

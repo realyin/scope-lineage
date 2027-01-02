@@ -1,0 +1,253 @@
+"""``check-sql``: a SUM over a table whose rows repeat one figure.
+
+The demo's borrower table gets a second grain column here, ``quota_group``: one borrower has a
+row per group. ``repeats_over`` on the credit limit says the rows that differ only in the group
+store one and the same limit, so adding them counts it once a group. Without the key nobody
+knows, and the check may at most say so.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+
+import pytest
+
+from scope_lineage.render.catalog_sql_check import check_sql, render_check_sql_text
+from scope_lineage.scope.query_facts import query_facts
+
+ONTOLOGY = Path(__file__).parent / "fixtures" / "catalog" / "ontology.json"
+BORROWER = "demo_dwd.dwd_lending_borrower_df"
+REPAYMENT = "demo_dwd.dwd_lending_repayment_di"
+DAY = "b.dt = '2024-01-31'"
+REPEATED, UNCHECKED = "measure_repeated", "measure_repeat_unchecked"
+
+
+def _document(**measure) -> dict:
+    """The demo with the borrower table one row a borrower and group; ``measure`` is added to
+    the binding of the credit limit."""
+    document = json.loads(ONTOLOGY.read_text(encoding="utf-8"))
+    rep = _rep(document)
+    rep["bindings"].append({"column": "quota_group", "to": "attribute", "ref": "attr:customer.gender"})
+    rep["grain"]["extra"] = ["quota_group"]
+    _binding(document, "credit_limit").update(measure)
+    return document
+
+
+def _rep(document: dict) -> dict:
+    return next(r for r in document["representations"] if r["table"] == BORROWER)
+
+
+def _binding(document: dict, column: str) -> dict:
+    return next(b for b in _rep(document)["bindings"] if b["column"] == column)
+
+
+@pytest.fixture(scope="module")
+def known() -> dict:
+    return _document(repeats_over=["QUOTA_GROUP"])
+
+
+@pytest.fixture(scope="module")
+def unknown() -> dict:
+    return _document()
+
+
+def _found(document: dict, sql: str) -> list[str]:
+    result = check_sql(document, query_facts(sql))
+    return [f["rule"] for f in result["findings"] if f["rule"] in (REPEATED, UNCHECKED)]
+
+
+# ------------------------------------------------- the catalog says the rows repeat
+
+
+def test_adding_up_the_repeats_is_a_warning_that_names_the_column(known: dict) -> None:
+    result = check_sql(known, query_facts(f"SELECT SUM(b.credit_limit) FROM {BORROWER} b WHERE {DAY}"))
+    (finding,) = [f for f in result["findings"] if f["rule"] == REPEATED]
+    assert finding["severity"] == "warning"
+    assert (finding["table"], finding["column"]) == (BORROWER, "credit_limit")
+    assert finding["catalog"] == {"repeats_over": ["quota_group"], "grain": ["customer_id", "quota_group"]}
+    assert "quota_group" in finding["message"] and "同一笔数" in finding["message"]
+    assert "SUM(b.credit_limit)" in finding["message"]
+    assert "警告 [measure_repeated]" in render_check_sql_text(result)
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT b.customer_id, SUM(b.credit_limit) FROM {t} b WHERE {day} GROUP BY b.customer_id",
+    "SELECT SUM(b.credit_limit) FROM {t} b WHERE {day} AND b.quota_group IN ('A', 'B')",
+    "WITH x AS (SELECT * FROM {t} b WHERE {day}) SELECT SUM(x.credit_limit) FROM x",
+    "SELECT SUM(x.credit_limit) FROM (SELECT b.quota_group, b.credit_limit FROM {t} b WHERE {day}) x",
+    "SELECT SUM(x.credit_limit) FROM (SELECT DISTINCT b.customer_id, b.quota_group, b.credit_limit"
+    " FROM {t} b WHERE {day}) x",
+    "SELECT SUM(x.credit_limit) FROM (SELECT b.customer_id, b.quota_group, b.credit_limit FROM {t} b"
+    " WHERE {day} GROUP BY b.customer_id, b.quota_group, b.credit_limit) x",
+])
+def test_the_repeats_are_still_added_up(known: dict, sql: str) -> None:
+    assert _found(known, sql.format(t=BORROWER, day=DAY)) == [REPEATED]
+
+
+@pytest.mark.parametrize("sql", [
+    # held to one group, or kept apart by it
+    "SELECT SUM(b.credit_limit) FROM {t} b WHERE {day} AND b.quota_group = 'A'",
+    "SELECT SUM(b.credit_limit) FROM {t} b WHERE {day} AND b.quota_group IN ('A')",
+    "SELECT SUM(b.credit_limit) FROM {t} b WHERE {day} AND b.quota_group = (SELECT MIN(g.code) FROM demo_dim.g g)",
+    "SELECT SUM(CASE WHEN b.quota_group = 'A' THEN b.credit_limit END) FROM {t} b WHERE {day}",
+    "SELECT b.quota_group, SUM(b.credit_limit) FROM {t} b WHERE {day} GROUP BY b.quota_group",
+    "WITH x AS (SELECT * FROM {t} b WHERE {day} AND b.quota_group = 'A') SELECT SUM(x.credit_limit) FROM x",
+    # reduced to one row a borrower first
+    "SELECT SUM(x.lim) FROM (SELECT b.customer_id, MAX(b.credit_limit) AS lim FROM {t} b WHERE {day}"
+    " GROUP BY b.customer_id) x",
+    "SELECT SUM(x.credit_limit) FROM (SELECT b.customer_id, b.credit_limit FROM {t} b WHERE {day}"
+    " GROUP BY b.customer_id, b.credit_limit) x",
+    # nothing is added up
+    "SELECT MAX(b.credit_limit) FROM {t} b WHERE {day}",
+    "SELECT b.customer_id, b.credit_limit FROM {t} b WHERE {day}",
+    "SELECT SUM(DISTINCT b.credit_limit) FROM {t} b WHERE {day}",
+    "SELECT COUNT(DISTINCT b.customer_id) FROM {t} b WHERE {day}",
+])
+def test_a_query_that_counts_the_figure_once_is_silent(known: dict, sql: str) -> None:
+    assert _found(known, sql.format(t=BORROWER, day=DAY)) == []
+
+
+@pytest.mark.parametrize("sql", [
+    # the facts of a query do not say DISTINCT: this one may already be one row a borrower
+    "SELECT SUM(x.credit_limit) FROM (SELECT DISTINCT b.customer_id, b.credit_limit FROM {t} b WHERE {day}) x",
+    "SELECT SUM(x.credit_limit) FROM (SELECT b.customer_id, b.credit_limit, ROW_NUMBER() OVER"
+    " (PARTITION BY b.customer_id ORDER BY b.quota_group) AS rn FROM {t} b WHERE {day}) x WHERE x.rn = 1",
+    "SELECT SUM(b.credit_limit) FROM {t} b JOIN demo_dim.g g ON g.code = b.quota_group WHERE {day}",
+    "SELECT SUBSTR(b.quota_group, 1, 1), SUM(b.credit_limit) FROM {t} b WHERE {day}"
+    " GROUP BY SUBSTR(b.quota_group, 1, 1)",
+])
+def test_what_cannot_be_settled_is_a_note_not_a_warning(known: dict, sql: str) -> None:
+    assert _found(known, sql.format(t=BORROWER, day=DAY)) == [UNCHECKED]
+
+
+def test_every_listed_column_has_to_be_settled() -> None:
+    document = _document(repeats_over=["quota_group", "gender_cd"])
+    one = f"SELECT SUM(b.credit_limit) FROM {BORROWER} b WHERE {DAY} AND b.quota_group = 'A'"
+    (finding,) = [f for f in check_sql(document, query_facts(one))["findings"] if f["rule"] == REPEATED]
+    assert "gender_cd" in finding["message"] and "把 quota_group" not in finding["message"]
+    assert _found(document, one + " AND b.gender_cd = 'F'") == []
+
+
+# ------------------------------------------------------- the catalog says nothing
+
+
+def test_an_unstated_measure_is_one_note_that_says_what_a_row_is(unknown: dict) -> None:
+    sql = f"SELECT SUM(b.credit_limit), SUM(b.credit_limit) / 2 FROM {BORROWER} b WHERE {DAY}"
+    (finding,) = [f for f in check_sql(unknown, query_facts(sql))["findings"]
+                  if f["rule"] in (REPEATED, UNCHECKED)]
+    assert (finding["rule"], finding["severity"]) == (UNCHECKED, "info")
+    assert "一行是 customer_id、quota_group" in finding["message"]
+    assert "材料没有确认过" in finding["message"]
+
+
+def test_the_note_gives_the_other_way_to_add_up(unknown: dict) -> None:
+    """Saying "it may repeat" leaves the asker with one number that may be wrong: the note hands
+    over the statement that counts each figure once, to stand beside the plain SUM."""
+    (finding,) = [f for f in check_sql(unknown, query_facts(SUM))["findings"] if f["rule"] == UNCHECKED]
+
+    assert "两段 SQL" in finding["message"]
+    assert "GROUP BY customer_id" in finding["message"] and "MAX(credit_limit)" in finding["message"]
+    assert "MIN 和 MAX 不相等" in finding["message"]  # how the data settles it
+    assert finding["catalog"]["keys"] == ["customer_id"]
+
+
+def test_the_other_way_to_add_up_is_itself_silent(unknown: dict) -> None:
+    other = (f"SELECT SUM(x.hi), SUM(CASE WHEN x.lo <> x.hi THEN 1 ELSE 0 END) FROM (SELECT b.customer_id,"
+             f" MAX(b.credit_limit) AS hi, MIN(b.credit_limit) AS lo FROM {BORROWER} b WHERE {DAY}"
+             " GROUP BY b.customer_id) x")
+    assert _found(unknown, other) == []
+
+
+def test_a_long_grain_is_cut_in_the_message_and_whole_in_the_finding() -> None:
+    document = _document()
+    names = [f"kind_{n}" for n in range(9)]
+    for name in names:
+        _rep(document)["bindings"].append({"column": name, "to": "attribute", "ref": "attr:customer.gender"})
+    _rep(document)["grain"]["extra"] = names
+    (finding,) = [f for f in check_sql(document, query_facts(SUM))["findings"] if f["rule"] == UNCHECKED]
+
+    assert finding["catalog"]["open"] == names
+    assert "kind_5 等 9 列" in finding["message"] and "kind_8" not in finding["message"]
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT SUM(b.credit_limit) FROM {t} b WHERE {day} AND b.quota_group = 'A'",
+    # the writer has dealt with the column: nothing to remind of
+    "SELECT SUM(b.credit_limit) FROM {t} b WHERE {day} AND b.quota_group IN ('A', 'B')",
+    "SELECT b.quota_group, SUM(b.credit_limit) FROM {t} b WHERE {day} GROUP BY b.quota_group",
+    "SELECT SUM(x.credit_limit) FROM (SELECT DISTINCT b.customer_id, b.credit_limit FROM {t} b WHERE {day}) x",
+    "SELECT COUNT(b.credit_limit) FROM {t} b WHERE {day}",
+])
+def test_the_note_is_left_out_when_the_column_is_dealt_with(unknown: dict, sql: str) -> None:
+    assert _found(unknown, sql.format(t=BORROWER, day=DAY)) == []
+
+
+SUM = f"SELECT SUM(b.credit_limit) FROM {BORROWER} b WHERE {DAY}"
+
+
+def _without(change) -> dict:
+    document = _document()
+    change(document)
+    return document
+
+
+@pytest.mark.parametrize("change", [
+    lambda d: _rep(d)["grain"].update(extra=[]),  # one row a borrower
+    lambda d: _rep(d)["grain"].update(identifiers=[]),  # a row is no finer than an object
+    lambda d: _binding(d, "quota_group").update(to="technical"),
+    lambda d: _binding(d, "quota_group").update(time_role="event_time"),
+    lambda d: _binding(d, "quota_group").update(ref="attr:customer.registered_at"),  # a time
+    lambda d: _binding(d, "quota_group").update(ref="attr:loan.principal"),  # an amount: no breakdown
+    lambda d: (_binding(d, "credit_limit").update(repeats_over=[]),  # known: repeats over nothing
+               _rep(d)["grain"].update(source="proven")),
+    lambda d: _attribute(d, "attr:borrower.credit_limit").update(additivity="additive"),
+    lambda d: _attribute(d, "attr:borrower.credit_limit").update(additivity="semi_additive"),
+    lambda d: d["metrics"].append({"id": "metric:limit", "name": "授信总额", "on": "role:borrower",
+                                   "measure": "attr:borrower.credit_limit", "aggregation": "sum",
+                                   "status": "confirmed"}),
+])
+def test_the_note_is_left_out_when_the_catalog_settles_it(change) -> None:
+    assert _found(_without(change), SUM) == []
+
+
+@pytest.mark.parametrize("source, uniqueness, doubted", [
+    ("inferred", None, True),
+    ("declared", "untested", True),
+    ("proven", "duplicates", True),  # what was measured outweighs what was read off the SQL
+    ("proven", "keys_null", True),
+    ("inferred", "unique", False),
+    ("proven", "untested", False),
+])
+def test_repeats_over_nothing_is_only_as_good_as_the_grain(source, uniqueness, doubted) -> None:
+    document = _document(repeats_over=[], status="drafted")
+    _rep(document)["grain"]["source"] = source
+    if uniqueness:
+        document.setdefault("evidence", {}).setdefault("representations", {}).setdefault(BORROWER, {})[
+            "key_uniqueness"] = {"columns": ["customer_id", "quota_group"], "status": uniqueness}
+    assert _found(document, SUM) == ([UNCHECKED] if doubted else [])
+
+
+def test_repeats_over_nothing_that_somebody_confirmed_is_taken_as_said() -> None:
+    document = _document(repeats_over=[], status="confirmed")
+    _rep(document)["grain"]["source"] = "inferred"
+    assert _found(document, SUM) == []
+
+
+def test_a_drafted_additivity_is_a_guess_and_settles_nothing() -> None:
+    document = _without(lambda d: _attribute(d, "attr:borrower.credit_limit").update(
+        additivity="additive", status="drafted"))
+    assert _found(document, SUM) == [UNCHECKED]
+
+
+def _attribute(document: dict, attribute_id: str) -> dict:
+    return next(a for c in document["concepts"] for a in c["attributes"] if a["id"] == attribute_id)
+
+
+def test_the_demo_without_the_key_reports_nothing_new() -> None:
+    document = json.loads(ONTOLOGY.read_text(encoding="utf-8"))
+    before = copy.deepcopy(document)
+    assert _found(document, SUM) == []
+    assert _found(document, f"SELECT r.customer_id, SUM(r.repay_amt) FROM {REPAYMENT} r GROUP BY r.customer_id") == []
+    assert document == before

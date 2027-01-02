@@ -39,6 +39,13 @@ open question stays. A rule carries no column reference of its own, so it stays 
 scope line or a kept item cites it. The pack says how many items ``focus`` left out, and the
 text says it in one line whenever any were, so absence is never implied.
 
+What the catalog drafted so that an answer can be given while the definitions are still open is
+shown with whether somebody confirmed it (:mod:`.catalog_answering`): a column's other names,
+how its measure differs from another, and the columns over which the table repeats one number.
+A column nobody read values of lists what other tables' columns of the same attribute hold, as
+a lead that is not this table's (``values_elsewhere``, :mod:`.catalog_borrowed_values`).
+``brief`` shows the first few of each and counts the rest.
+
 Both inputs are plain dicts: the built ``ontology-json/3`` document and
 ``{db.table: table-semantics document}``. Nothing is read from disk here. A table with no
 semantics document says so (``{"present": false}``) rather than carrying empty fields, so
@@ -78,6 +85,15 @@ from typing import Optional
 from ..catalog.soft_checks import UNIT_LEFT_TO_OWNER
 from ..observation_words import observed_input_text, observed_row_text, observed_values_text
 
+from .catalog_answering import (
+    answering_fields,
+    answering_lines,
+    measure_repeat_lines,
+    measure_repeats,
+    table_repeat_lines,
+    table_repeats,
+)
+from .catalog_borrowed_values import borrowed_lines, values_elsewhere
 from .catalog_gaps import conflict_text
 from .catalog_observed import context_grain_lines, context_join_lines, link_side_note
 from .catalog_joins import (
@@ -180,7 +196,8 @@ def context_pack(
     ``query.columns`` lists them as ``db.table.column`` after ``columns``. A concept term
     may name a metric: its concept is packed (``_concept_term``). ``brief`` shortens each
     table's semantics as the module says; ``focus`` narrows each table that has requested
-    columns to them. Neither changes a concept or a column. ``page_states`` marks the
+    columns to them. Neither changes a concept; ``brief`` only cuts a column's other names,
+    contrasts and borrowed values short. ``page_states`` marks the
     questions a browsing page answered or noted (``page_index``, ``mark_question``).
     """
     states = page_index(page_states)
@@ -233,7 +250,7 @@ def context_pack(
             _link(view, a, b) for i, a in enumerate(reps) for b in reps[i + 1:]
         ]
     for term in pack["query"]["columns"]:
-        answer = _column(view, term, documents, material, states)
+        answer = _column(view, term, documents, material, states, brief)
         if answer is None:
             entry: dict = {"kind": "column", "term": term}
             nearest = _nearest_columns(view, documents, term)
@@ -591,6 +608,9 @@ def _metric(view: CatalogView, metric: Mapping, material: Optional[Mapping] = No
                 f"{rep['table']}.{binding['column']}" for rep, binding in view.bindings_of(measure)
             ],
         }
+        repeats = measure_repeats(view, measure)
+        if repeats:
+            answer["measure"]["repeats"] = repeats
         if measure in view.attributes:
             mark = unit_mark(view, view.attributes[measure][0], metric.get("unit"), material)
             if mark is not None:
@@ -967,6 +987,7 @@ def _table(
         ],
         **({"partition": _partition(rep, document)} if partition_reading(rep) else {}),
         **({"inner_snapshot": found} if (found := inner_snapshot(rep)) else {}),
+        **({"repeats": repeats} if (repeats := table_repeats(view, rep)) else {}),
         "joins": _joins(view, rep, brief=brief),
         **report_entry(view, rep["table"]),
     }
@@ -1479,6 +1500,7 @@ def _column(
     documents: Mapping,
     material: Optional[Mapping] = None,
     states: Optional[Mapping] = None,
+    brief: bool = False,
 ) -> Optional[dict]:
     address = _address(view, term)
     if address is None:
@@ -1506,7 +1528,7 @@ def _column(
     answer = {
         "table": table,
         "column": name,
-        "catalog": _binding(view, table, binding, material) if binding else None,
+        "catalog": _binding(view, table, binding, material, brief) if binding else None,
         **({"report": reported} if reported else {}),
         "semantics": _mark_column(_described(described), own, described.get("column"))
         if described else None,
@@ -1522,6 +1544,10 @@ def _column(
         ],
     }
     catalog = answer["catalog"] or {}
+    if binding and not (described or {}).get("observed_values"):
+        elsewhere = values_elsewhere(view, table, binding, brief)
+        if elsewhere:
+            answer["values_elsewhere"] = elsewhere
     if not (catalog.get("code_map") or catalog.get("code_sets") or (described or {}).get("code_values")):
         source = (document or {}).get("kind") == SOURCE_KIND
         # a source table's column: the tables reading this very table, the upstream itself
@@ -1610,7 +1636,7 @@ def _described(column: Mapping) -> dict:
 
 
 def _binding(
-    view: CatalogView, table: str, binding: Mapping, material: Optional[Mapping] = None
+    view: CatalogView, table: str, binding: Mapping, material: Optional[Mapping] = None, brief: bool = False
 ) -> dict:
     answer: dict = {"to": binding["to"]}
     ref = binding.get("ref")
@@ -1647,6 +1673,7 @@ def _binding(
     for key in _BINDING_KEYS:
         if binding.get(key) not in (None, "", [], False):
             answer[key] = binding[key]
+    answer.update(answering_fields(view, view.representation(table), binding, brief))
     evidence = view.binding_evidence(table, binding["column"])
     if evidence.get("expression"):
         answer["expression"] = evidence["expression"]
@@ -1760,6 +1787,7 @@ def _metric_lines(metric: Mapping, asked: bool = False) -> list[str]:
     if measure:
         columns = "、".join(measure["columns"]) or "没有绑定的列"
         lines.append(f"  - 度量：{measure['name']}（{columns}）")
+        lines += measure_repeat_lines(measure)
     for key, label in (
         ("aggregation", "聚合"), ("filter", "过滤"), ("time_window", "时间窗"),
         ("additivity", "可加性"), ("unit", "单位"), ("status", "状态"),
@@ -1883,6 +1911,7 @@ def _table_text(table: Mapping, brief: bool = False) -> list[str]:
     if grain["columns"]:
         lines.append(f"- 粒度：{'、'.join(grain['columns'])}（{grain.get('source') or '未说明'}）")
     lines += context_grain_lines(table)
+    lines += table_repeat_lines(table.get("repeats") or [], brief)
     for conflict in table.get("conflicts") or []:
         lines.append(f"- 证据与目录矛盾：{conflict['text']}")
     lines += _refresh_line(table)
@@ -2376,6 +2405,7 @@ def _column_text(column: Mapping, shown_in: Optional[str] = None) -> list[str]:
                              f"是否适用于本表目录没说）：{catalog[key]}")
             elif catalog.get(key):
                 lines.append(f"  - {label}：{catalog[key]}")
+        lines += answering_lines(catalog)
         if catalog.get("free_text"):
             lines.append(f"  - {FREE_TEXT}")
         if catalog.get("code_map"):
@@ -2410,6 +2440,7 @@ def _column_text(column: Mapping, shown_in: Optional[str] = None) -> list[str]:
             lines.append(f"  - 码值：{pairs}" + (_unwritten_text(codes) if codes else ""))
         if sem.get("observed_values"):
             lines.append(f"  - 观测取值：{observed_values_text(sem)}")
+    lines += borrowed_lines(column.get("values_elsewhere") or [])
     lines += _same_source_lines(column.get("same_source") or [], bool(column.get("source")))
     if shown_in and (column["watch"] or column["questions"]):
         lines.append(

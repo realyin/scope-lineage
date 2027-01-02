@@ -80,9 +80,17 @@ these kinds of omission:
                                      grain (and whether it is declared, inferred or proven) and
                                      fan-out status, and the ``sum`` + ``additive`` metrics over
                                      it; an empty grain is not compared. Cleared when the
-                                     attribute is no longer ``additive``, when its ``notes`` name
+                                     binding says ``repeats_over`` (an empty list too: somebody
+                                     looked), when the attribute is no longer ``additive``, when its ``notes`` name
                                      every listed table (by ``db.table`` or the table name), or
                                      by ``<attribute id> repeats skip: <reason>``;
+  empty_repeats_on_shared_grain      (cleared by ``<db.table> repeats skip: …``) an unconfirmed binding says
+                                     ``repeats_over: []`` (looked at, does not repeat) on a table
+                                     whose rows are known to share the whole grain: the platform
+                                     counted duplicates of the grain key (``key_uniqueness`` in
+                                     ``ontology.json``), or, where it counted none of it, the
+                                     digest's grain is ``unique: no`` (with ``--digest``). One
+                                     finding per table, listing the columns;
   binding_kind_mismatch              (cleared by ``<db.table.column> kind skip: …``) a code
                                      column bound to a name attribute, a name column bound to a
                                      code attribute, or a name column bound as an identifier or
@@ -271,6 +279,7 @@ def check(
     findings += _metric_findings(ontology)
     findings += _metric_evidence_findings(ontology)
     findings += report_check.findings(ontology, digest, changes)
+    findings += _empty_repeat_findings(ontology, digest, changes)
     findings += value_check.findings(ontology, changes)
     if digest is not None:
         findings += _rule_findings(ontology, digest, changes)
@@ -921,6 +930,8 @@ def _repeat_findings(ontology: dict, digest: dict, changes: str) -> list[str]:
     skipped = {m.lower() for m in re.findall(r"([\w:.]+)`?\s+repeats\s+skip", changes)}
     joins = _digest_joins(digest)
     bound = _bound_columns(ontology)
+    settled = {(rep["table"].lower(), binding["column"].lower()) for rep in ontology.get("representations") or []
+               for binding in rep.get("bindings") or [] if "repeats_over" in binding}
     findings = []
     for attribute in _measures(ontology):
         if attribute.get("additivity") != "additive" or attribute["id"].lower() in skipped:
@@ -928,7 +939,7 @@ def _repeat_findings(ontology: dict, digest: dict, changes: str) -> list[str]:
         places = []
         for table, column in bound.get(attribute["id"]) or []:
             fact = joins.get((table.lower(), column.lower()))
-            if fact is None or not fact[1]:
+            if fact is None or not fact[1] or (table.lower(), column.lower()) in settled:
                 continue
             hops, grain, source = fact
             open_hops = [
@@ -954,9 +965,36 @@ def _repeat_findings(ontology: dict, digest: dict, changes: str) -> list[str]:
         uses = ("；以它为度量的 sum + additive 指标：" + "、".join(f"{m}（sum）" for m in metrics)) if metrics else ""
         findings.append(
             f"measure_repeats_within_grain  {attribute['id']}：{said}——同键的多行带同一个值{uses}。"
-            "读 SQL 确认：重复的，在属性（和这些指标）的 notes 为每张列出的表写「在 <库.表> 里同 <键> 的多行带同一个值，"
-            "按 <键> 每组取一行后再加」（additivity 不为此改）；"
-            f"不重复的，在 catalog_changes.md 写一行 `{attribute['id']} repeats skip: <理由>`"
+            "读 SQL 确认：重复的，在列出的每一列的绑定写 repeats_over（粒度里不在键里的那些列），粒度没有全写成列、点不出名的才在属性的 "
+            "notes 写「在 <库.表> 里同 <键> 的多行带同一个值，按 <键> 每组取一行后再加」（additivity 不为此改）；"
+            f"不重复的，绑定写 repeats_over: []，或在 catalog_changes.md 写一行 `{attribute['id']} repeats skip: <理由>`"
+        )
+    return findings
+
+
+def _empty_repeat_findings(ontology: dict, digest: dict | None, changes: str) -> list[str]:
+    """``empty_repeats_on_shared_grain`` (module docstring)."""
+    skipped = {m.lower() for m in re.findall(r"([\w:.]+)`?\s+repeats\s+skip", changes)}
+    evidence = (ontology.get("evidence") or {}).get("representations") or {}
+    measured = {table.lower(): said.get("key_uniqueness") or {} for table, said in evidence.items()}
+    grains = {str(table.get("table") or "").lower(): table.get("grain") or {} for table in (digest or {}).get("tables") or []}
+    findings = []
+    for rep in ontology.get("representations") or []:
+        name = rep["table"].lower()
+        columns = [b["column"] for b in rep.get("bindings") or [] if b.get("repeats_over") == [] and b.get("status") != "confirmed"]
+        key = measured.get(name) or {}
+        if not columns or name in skipped or key.get("status") == "unique":
+            continue
+        if key.get("duplicate_groups"):
+            why = f"实测粒度列有 {key['duplicate_groups']} 组重复"
+        elif (grains.get(name) or {}).get("unique") == "no":
+            why = "digest 写着粒度不唯一（unique: no）"
+        else:
+            continue
+        findings.append(
+            f"empty_repeats_on_shared_grain  {rep['table']}：{why}，{'、'.join(columns)} 的绑定却写着 repeats_over: []"
+            "——粒度相同的几行是不是同一笔没有证明，读者会当成可以直接相加。粒度漏了列的，先补粒度；补不了的去掉这几列的"
+            f"空列表；确实每行各是一笔的，在 catalog_changes.md 写一行 `{rep['table']} repeats skip: <理由>`"
         )
     return findings
 
