@@ -538,6 +538,16 @@ mart.customer_daily,country_code,JP,20
 | `join_checks.not_verified[]` | 没测成的关联与原因（`status`、`reason`）；说明不了多或一 |
 | `columns[].candidates.unit` | 导出方**推断**的单位：`value`、`source`、`model`、`confidence`、`evidence` |
 | `columns[].candidates.meanings` | 导出方**推断**的码值含义：`values`（值 → 含义）与同样的来源字段；只是把值重说一遍的、数据里没出现的值不收 |
+| `platform.description` | 表的长说明，脱敏方式与列相同；没人填过的模板进 `dropped` |
+| `columns[].declared` | 平台的其他标记：`is_unique`、`is_null`、`is_enum`。是登记的，不是实测；只收 true 和 false，其余进 `dropped`。`is_null` 指「可以为空」还是「见过空值」，导出方没有说明 |
+| `grain_tests[].source` | 谁提出测这个列组，如 `platform_key`、`downstream_join_key`、`exporter_inference` |
+| `quality_checks[]` | 平台质量任务：查什么（`description`）、登记的分区取值（`expected_partitions`）。不说明查过了 |
+| `source_conflict` | 质量任务登记的来源对实测来源：`expected`、`measured`、`missing`、`unexpected` |
+| `snapshot_leads[]` | 时间列最新值占多少行（`latest`、`rows_at_latest`、`rows`、`distinct`）。行数是数出来的，「这列记的是加工时间」只是线索 |
+| `risks[]` | 导出方规则列出的风险，与 `snapshot_leads` 重复的不收 |
+| `columns[].candidates.category`、`.additivity` | 导出方**推断**的列类别与能否相加，来源字段同上；`source: exporter_rule` 表示出自规则，不是模型 |
+| `columns[].candidates.business_date`、`.sensitive` | 导出方怀疑是业务日期或敏感列，以及谁怀疑（`sources`） |
+| `candidates` | 导出方对整张表的推断：`grain`、`pitfalls[]`、`join_advice[]`；可能带出敏感列取值的文字进 `dropped` |
 
 `candidates` 里的一律是候选，不是事实：读它的地方都标「候选」，也从不据此把单位或含义当作已确认。
 

@@ -105,7 +105,7 @@ def test_one_table_becomes_a_valid_profile(module, tmp_path) -> None:
     assert profile["probe"] == {"status": "ok", "mode": "full", "rows": 10, "data_date": "20260101",
                                 "partitions": {"dt": "20260101"}, "not_collected": []}
     assert profile["grain_tests"] == [{"columns": ["order_no"], "duplicate_groups": 0, "duplicate_rows": 0,
-                                       "keys_have_null_or_empty": False}]
+                                       "keys_have_null_or_empty": False, "source": "x"}]
     assert profile["source_coverage"] == [{"column": "src_sys", "value": "a", "rows": 6},
                                           {"column": "src_sys", "value": "b", "rows": 4}]
     assert column(profile, "status")["values"]["items"] == [{"value": "1", "count": 7}, {"value": "2", "count": 3}]
@@ -460,7 +460,7 @@ def test_inferred_meanings_are_candidates_for_seen_values_that_say_something(mod
     assert valid(profile)
     f["sensitivity_level"] = "candidate"
     _, path = run(module, tmp_path, doc)
-    assert "candidates" not in column(load(path), "status")
+    assert set(column(load(path), "status")["candidates"]) == {"sensitive"}
 
 
 def test_checked_joins_and_unchecked_ones_are_kept_apart(module, tmp_path) -> None:

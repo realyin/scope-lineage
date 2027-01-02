@@ -143,7 +143,8 @@ class _Reader:
         if guessed is not None:
             basis = f"，依据：{guess['evidence']}" if guess.get("evidence") else ""
             _add(evidence, "guess", guessed,
-                 f"导出方推断为 {guess['value']}（置信度 {guess.get('confidence') or '未给'}{basis}）")
+                 f"导出方按规则猜为 {guess['value']}" if guess.get("source") == "exporter_rule"
+                 else f"导出方推断为 {guess['value']}（置信度 {guess.get('confidence') or '未给'}{basis}）")
         if not evidence:
             return None
         self._weigh(name, evidence)

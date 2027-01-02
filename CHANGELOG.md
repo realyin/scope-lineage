@@ -6,6 +6,13 @@
   function (`DATE_SUB('${bizdate}', 1)`)**, in any condition. Such a query now makes `check-sql` exit with 1.
 - **Changed (`check-sql`): `measure_repeated` knows a DISTINCT.** A subquery that deduplicates the repeated figure is
   silent; one that only leaves the column out keeps every row, and is a warning instead of a note.
+- **New (`table_detail_to_profile.py`, `semantic packet`): what the platform declares and its exporter suspects is kept.**
+  The profile now holds the table's long description, the unique / nullable / enum marks, the quality checks with the
+  sources they expect, sources expected but not read, and, as candidates with their source, each column's category and
+  additivity, business dates, sensitive columns, the grain choice, pitfalls and join advice. Packet section 7 sets a
+  declared key beside the grain measured for it, and lists the guesses apart as unconfirmed (7.8). What is left out is
+  named in `dropped` with the reason. Run `table_detail_to_profile.py` and `semantic packet` again to get them. An older
+  version refuses a profile with the new fields, so upgrade every reader first.
 - **Upgrading: run `table_detail_to_profile.py` and `semantic packet` again to get the long descriptions.** A document
   whose packet gains one turns `packet_stale`; write it again where a description explains its codes, re-stamp it
   otherwise. An older version refuses a profile with the new fields, so upgrade every reader first.
