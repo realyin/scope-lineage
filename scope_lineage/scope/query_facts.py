@@ -19,12 +19,20 @@ attributed to any of them (``ambiguous``): without a schema, picking one would b
 Each reference says the clause it sits in (``clause``); one in the condition of a CASE WHEN
 or IF also carries ``condition: True`` -- a filter written inside an aggregate; one inside a
 window carries ``window: True``, and one in the PARTITION BY of a ROW_NUMBER also
-``numbered_by: True``: what one row may be kept of. A scope that selects ``*`` says so (``star``): what it hands
-on is more than its references. A SELECT DISTINCT carries ``distinct: True``.
+``numbered_by: True``: what one row may be kept of. A scope that selects ``*`` says so
+(``star``): what it hands on is more than its references. A SELECT whose rows are handed on
+without duplicates, by its own DISTINCT or by a UNION without ALL around it, carries
+``distinct: True``.
 
 Which rows an aggregate adds up is told by ``filters``: the scope's own, one condition tree
 for each WHERE and JOIN ON (``row_filters``), those of the scopes it reads (``inputs``), and
 the aggregate's, for a CASE or FILTER around what it adds.
+
+``condition_values`` lists every value a condition is written with, however deep in functions:
+each string, and each parameter that stands without quotes (``${bizdate}``, ``{{ ds }}``,
+``:day``; ``bare: True``), with the columns of the condition it is in. ``comparisons`` and
+``filters`` hold only a literal that is a whole side. A value the query hands on, or a
+parameter in a table's name, is in no condition.
 
 Each statement also lists its ``待确认`` placeholders (``placeholders``: text, the column as
 written before the comparison it follows, and the one physical column that spelling reaches
@@ -208,7 +216,7 @@ def _scope(scope: Scope, ids: dict) -> dict:
         "inputs": [ids[id(leaf)] for _node, source in scope.selected_sources.values()
                    if isinstance(source, Scope) for leaf in _leaf_scopes(source) if id(leaf) in ids],
         "star": bool(select.args.get("expressions")) and select.is_star,
-        **({"distinct": True} if select.args.get("distinct") else {}),
+        **({"distinct": True} if _distinct(select) else {}),
         "refs": list(refs.values()),
         "joins": _joins(select, refs),
         "aggregates": _aggregates(select, refs),
@@ -219,7 +227,20 @@ def _scope(scope: Scope, ids: dict) -> dict:
         ],
         "comparisons": _comparisons(select, refs),
         "filters": scope_filters(select, refs),
+        "condition_values": _condition_values(select, refs),
     }
+
+
+def _distinct(select: exp.Select) -> bool:
+    """Whether equal rows of the SELECT are handed on once."""
+    if select.args.get("distinct"):
+        return True
+    node = select.parent
+    while isinstance(node, (exp.SetOperation, exp.Subquery)):
+        if isinstance(node, exp.SetOperation) and node.args.get("distinct"):
+            return True
+        node = node.parent
+    return False
 
 
 def _left_out(column: exp.Column, select: exp.Select) -> bool:
@@ -469,3 +490,49 @@ def _comparisons(select: exp.Select, refs: dict) -> list[dict]:
             if isinstance(column, exp.Column) and id(column) in refs and values and None not in values:
                 found.append({"ref": refs[id(column)], "op": "in", "values": values})
     return found
+
+
+def _condition_values(select: exp.Select, refs: dict) -> list[dict]:
+    found = []
+    for node in walk_in_scope(select):
+        if isinstance(node, exp.Literal) and node.is_string:
+            value, bare = str(node.this), False
+        elif isinstance(node, (exp.Parameter, exp.Placeholder)) \
+                and not isinstance(node.parent, (exp.Parameter, exp.Placeholder)):
+            value, bare = _parameter_text(node), True
+        else:
+            continue
+        condition = _condition_around(node, select)
+        if condition is not None:
+            found.append({"value": value, "bare": bare,
+                          "refs": [refs[id(c)] for c in condition.find_all(exp.Column) if id(c) in refs]})
+    return found
+
+
+def _condition_around(node: exp.Expression, select: exp.Select) -> Optional[exp.Expression]:
+    """The smallest condition a value is part of: a predicate, a side of AND / OR, or the whole
+    of a WHERE, HAVING, JOIN ON, CASE WHEN or IF; None when it is in none."""
+    child, parent = node, node.parent
+    while parent is not None and child is not select:
+        if isinstance(parent, exp.Predicate):
+            return parent
+        if isinstance(parent, (exp.Connector, exp.Where, exp.Having)):
+            return child
+        if isinstance(parent, exp.If) and parent.this is child:
+            case = parent.parent
+            return case.this if isinstance(case, exp.Case) and case.this is not None else child
+        if isinstance(parent, exp.Join):
+            return child if parent.args.get("on") is child else None
+        if isinstance(parent, exp.Table):
+            return None
+        child, parent = parent, parent.parent
+    return None
+
+
+def _parameter_text(node: exp.Expression) -> str:
+    """A parameter as it is written: sqlglot prints the templates it nests differently."""
+    if isinstance(node.this, exp.Placeholder):
+        return "{{ " + node.this.name + " }}"
+    if isinstance(node, exp.Parameter) and isinstance(node.this, exp.Parameter):
+        return "@@{" + node.this.name + "}"
+    return node.sql(dialect=DIALECT)

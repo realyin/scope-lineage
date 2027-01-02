@@ -77,6 +77,11 @@ def test_adding_up_the_repeats_is_a_warning_that_names_the_column(known: dict) -
     "SELECT SUM(b.credit_limit) FROM {t} b WHERE {day} AND b.quota_group IN ('A', 'B')",
     "WITH x AS (SELECT * FROM {t} b WHERE {day}) SELECT SUM(x.credit_limit) FROM x",
     "SELECT SUM(x.credit_limit) FROM (SELECT b.quota_group, b.credit_limit FROM {t} b WHERE {day}) x",
+    # leaving the group out of a subquery removes no row
+    "SELECT SUM(x.credit_limit) FROM (SELECT b.customer_id, b.credit_limit FROM {t} b WHERE {day}) x",
+    "SELECT SUM(x.credit_limit) FROM (SELECT b.customer_id, b.credit_limit FROM {t} b WHERE {day}"
+    " UNION ALL SELECT b.customer_id, b.credit_limit FROM {t} b WHERE b.dt = '2024-01-30') x",
+    "SELECT SUM(x.credit_limit) FROM (SELECT DISTINCT * FROM {t} b WHERE {day}) x",
     "SELECT SUM(x.credit_limit) FROM (SELECT DISTINCT b.customer_id, b.quota_group, b.credit_limit"
     " FROM {t} b WHERE {day}) x",
     "SELECT SUM(x.credit_limit) FROM (SELECT b.customer_id, b.quota_group, b.credit_limit FROM {t} b"
@@ -99,6 +104,12 @@ def test_the_repeats_are_still_added_up(known: dict, sql: str) -> None:
     " GROUP BY b.customer_id) x",
     "SELECT SUM(x.credit_limit) FROM (SELECT b.customer_id, b.credit_limit FROM {t} b WHERE {day}"
     " GROUP BY b.customer_id, b.credit_limit) x",
+    # a DISTINCT without the group leaves one row a borrower too
+    "SELECT SUM(x.credit_limit) FROM (SELECT DISTINCT b.customer_id, b.credit_limit FROM {t} b WHERE {day}) x",
+    "SELECT SUM(y.credit_limit) FROM (SELECT DISTINCT * FROM (SELECT b.customer_id, b.credit_limit FROM {t} b"
+    " WHERE {day}) x) y",
+    "SELECT SUM(x.credit_limit) FROM (SELECT b.customer_id, b.credit_limit FROM {t} b WHERE {day}"
+    " UNION SELECT b.customer_id, b.credit_limit FROM {t} b WHERE b.dt = '2024-01-30') x",
     # nothing is added up
     "SELECT MAX(b.credit_limit) FROM {t} b WHERE {day}",
     "SELECT b.customer_id, b.credit_limit FROM {t} b WHERE {day}",
@@ -110,8 +121,9 @@ def test_a_query_that_counts_the_figure_once_is_silent(known: dict, sql: str) ->
 
 
 @pytest.mark.parametrize("sql", [
-    # the facts of a query do not say DISTINCT: this one may already be one row a borrower
-    "SELECT SUM(x.credit_limit) FROM (SELECT DISTINCT b.customer_id, b.credit_limit FROM {t} b WHERE {day}) x",
+    # numbered before the DISTINCT, so every row is a different one
+    "SELECT SUM(x.credit_limit) FROM (SELECT DISTINCT b.customer_id, b.credit_limit, ROW_NUMBER() OVER"
+    " (PARTITION BY b.customer_id ORDER BY b.quota_group) AS rn FROM {t} b WHERE {day}) x",
     "SELECT SUM(x.credit_limit) FROM (SELECT b.customer_id, b.credit_limit, ROW_NUMBER() OVER"
     " (PARTITION BY b.customer_id ORDER BY b.quota_group) AS rn FROM {t} b WHERE {day}) x WHERE x.rn = 1",
     "SELECT SUM(b.credit_limit) FROM {t} b JOIN demo_dim.g g ON g.code = b.quota_group WHERE {day}",
@@ -245,6 +257,13 @@ def _attribute(document: dict, attribute_id: str) -> dict:
     return next(a for c in document["concepts"] for a in c["attributes"] if a["id"] == attribute_id)
 
 
+@pytest.mark.parametrize("measure, rule", [({"repeats_over": ["quota_group"]}, REPEATED), ({}, UNCHECKED)])
+def test_a_table_the_catalog_spells_in_capitals_is_judged_the_same(measure: dict, rule: str) -> None:
+    document = _document(**measure)
+    _rep(document)["table"] = BORROWER.upper()
+    assert _found(document, SUM) == [rule]
+
+
 def test_the_demo_without_the_key_reports_nothing_new() -> None:
     document = json.loads(ONTOLOGY.read_text(encoding="utf-8"))
     before = copy.deepcopy(document)
@@ -358,3 +377,21 @@ def test_the_note_warns_against_merging_what_a_breakdown_keeps_apart() -> None:
 
     assert "哪些本来就把数分开" in finding["message"]
     assert "直接相加就对" in finding["message"] and "漏写分开数的列" in finding["message"]
+
+
+def test_one_row_kept_is_seen_on_a_table_the_catalog_spells_in_capitals() -> None:
+    document = _measured()
+    _rep(document)["table"] = BORROWER.upper()
+    evidence = document["evidence"]["representations"]
+    evidence[BORROWER.upper()] = evidence.pop(BORROWER)
+    sql = KEPT_ONE.format(rank="ROW_NUMBER", by="b.customer_id", t=BORROWER, day=DAY)
+
+    assert _found(document, SUM) == [UNCHECKED]
+    assert _found(document, sql) == [UNCHECKED]
+
+
+def test_rows_a_union_deduplicated_hear_nothing_of_the_key() -> None:
+    branch = f"SELECT b.customer_id, b.credit_limit FROM {BORROWER} b WHERE {DAY}"
+    sql = "SELECT SUM(x.credit_limit) FROM ({0} {1} {0}) x"
+    assert _found(_measured(), sql.format(branch, "UNION")) == []
+    assert _found(_measured(), sql.format(branch, "UNION ALL")) == [UNCHECKED]

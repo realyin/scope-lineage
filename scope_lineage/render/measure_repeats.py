@@ -9,8 +9,7 @@ facts (``scope.query_facts``) and reports, once a column summed or once a table:
   held to one value nor grouped by, nor were the rows reduced on the way to the SUM.
 - ``measure_repeat_unchecked``, known: the same, but it cannot be told for sure -- a condition
   or a GROUP BY the check cannot evaluate is on the column, a window is on the way (it may keep
-  one row of each), or a subquery does not hand the column on. The facts do not say whether that
-  subquery is a SELECT DISTINCT, so it may have reduced the rows.
+  one row of each).
 - ``measure_repeat_unchecked``, unknown: no ``repeats_over`` at all (or a drafted empty one on a
   table whose grain nothing proves), and the SUM runs over a
   column of the grain the query does not mention. The message gives the statement that counts
@@ -58,8 +57,8 @@ def measure_repeat_findings(view: CatalogView, statement: Mapping) -> list[dict]
     scopes = {scope["id"]: scope for scope in statement["scopes"]}
     known: dict[tuple, dict] = {}
     unknown: dict[str, dict] = {}
-    for scope, aggregate, ref, rep, binding in _sums(view, statement):
-        reads = reads_added(scopes, scope, aggregate, ref, rep["table"])
+    for scope, aggregate, ref, table, rep, binding in _sums(view, statement):
+        reads = reads_added(scopes, scope, aggregate, ref, table)
         added = f"SUM({ref['alias'] + '.' if ref['alias'] else ''}{ref['column']})"
         if binding.get("repeats_over") is not None and not nothing_repeats_doubted(view, rep, binding):
             listed = _spelt(rep, binding["repeats_over"])
@@ -73,7 +72,7 @@ def measure_repeat_findings(view: CatalogView, statement: Mapping) -> list[dict]
         elif _unstated(view, rep, binding):
             columns = [c for c in _breakdowns(view, rep) if _untouched(scopes, reads, c)]
             measured = _repeated_key(view, rep)
-            kept_one = bool(measured) and _one_row_a_key(scopes, reads, rep, measured["columns"])
+            kept_one = bool(measured) and _one_row_a_key(scopes, reads, table, rep, measured["columns"])
             if not (kept_one or _as_they_are(scopes, reads)):
                 measured = None
             if columns:
@@ -90,8 +89,8 @@ def measure_repeat_findings(view: CatalogView, statement: Mapping) -> list[dict]
 
 
 def _sums(view: CatalogView, statement: Mapping) -> Iterator[tuple]:
-    """``(scope, aggregate, column reference, representation, binding)`` of each physical
-    column a SUM adds up."""
+    """``(scope, aggregate, column reference, table, representation, binding)`` of each physical
+    column a SUM adds up; the table as the query's facts spell it, which the catalog may not."""
     for scope in statement["scopes"]:
         for aggregate in scope["aggregates"]:
             if aggregate["function"] != "SUM" or aggregate["distinct"]:
@@ -102,7 +101,7 @@ def _sums(view: CatalogView, statement: Mapping) -> Iterator[tuple]:
                     binding = next((b for b in rep["bindings"] if b["column"].casefold() == column), None) \
                         if rep else None
                     if binding is not None:
-                        yield scope, aggregate, ref, rep, binding
+                        yield scope, aggregate, ref, table, rep, binding
 
 
 def _spelt(rep: Mapping, columns: list) -> list[str]:
@@ -136,10 +135,10 @@ def _open(scopes: Mapping, reads: list[AggregateRead], column: str) -> Optional[
 
 def _kept(scopes: Mapping, read: AggregateRead, column: str) -> str:
     """Whether the rows that differ only in the column reach the SUM one by one: ``no`` when a
-    GROUP BY without it is on the way, ``unclear`` when a window or a subquery that does not
-    hand the column on (and may be a SELECT DISTINCT) is, else ``yes``."""
-    answer = "yes"
-    for scope in _way(scopes, read):
+    GROUP BY without it, or a DISTINCT over rows that no longer have it, is on the way,
+    ``unclear`` when a window is, else ``yes``."""
+    answer, has_it = "yes", True
+    for scope in reversed(_way(scopes, read)):  # from the table up
         if any(ref.get("window") for ref in scope["refs"]):
             answer = "unclear"
         if scope["group_by"]:
@@ -148,11 +147,12 @@ def _kept(scopes: Mapping, read: AggregateRead, column: str) -> str:
                 return "no"
             if any(ref.get("expression") for ref in about):
                 answer = "unclear"
-        elif not scope["star"] and not any(
+        has_it = has_it and (scope["star"] or any(
             ref["clause"] == "select" and not ref.get("window") and is_column(ref, column, [read])
             for ref in scope["refs"]
-        ):
-            answer = "unclear"
+        ))
+        if scope.get("distinct") and not has_it and answer == "yes":
+            return "no"  # a window's number would keep the rows apart
     return answer
 
 
@@ -225,12 +225,12 @@ def _as_they_are(scopes: Mapping, reads: list[AggregateRead]) -> bool:
     )
 
 
-def _one_row_a_key(scopes: Mapping, reads: list[AggregateRead], rep: Mapping, keys: list) -> bool:
+def _one_row_a_key(scopes: Mapping, reads: list[AggregateRead], table: str, rep: Mapping, keys: list) -> bool:
     """Whether the rows were numbered within the recorded key, or something coarser, and by
     nothing that could tell the rows of one key apart."""
     numbered = [ref for read in reads for scope in _way(scopes, read) for ref in scope["refs"] if ref.get("numbered_by")]
     columns = {target["column"].casefold() for ref in numbered for target in ref["targets"]
-               if target["table"] == rep["table"]}
+               if target["table"] == table}
     allowed = {key.casefold() for key in keys}
     return bool(columns & allowed) and all(ref["targets"] for ref in numbered) \
         and columns <= allowed | {column.casefold() for column in partition_columns(rep)}

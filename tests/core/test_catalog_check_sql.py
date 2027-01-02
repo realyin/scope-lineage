@@ -673,6 +673,52 @@ def test_a_statement_full_of_parameters_is_one_warning(document: dict) -> None:
     assert _rule(result, "code_value_unknown") == []  # a parameter is no code value
 
 
+@pytest.mark.parametrize("condition, written", [
+    # without quotes
+    ("l.dt = ${bizdate}", "${bizdate}"),
+    ("l.dt = ${hiveconf:bizdate}", "${hiveconf:bizdate}"),
+    ("l.dt >= ${bizdate} - 1", "${bizdate}"),
+    ("l.dt IN (${days})", "${days}"),
+    ("l.dt = {{ ds }}", "{{ ds }}"),
+    ("l.dt = @@{yyyyMMdd}", "@@{yyyyMMdd}"),
+    ("l.dt = :day", ":day"),
+    # inside a function
+    ("l.dt = DATE_SUB('${bizdate}', 1)", "${bizdate}"),
+    ("l.dt >= DATE_FORMAT(TO_DATE('${bizdate}'), 'yyyy-MM-01')", "${bizdate}"),
+    ("l.dt = REPLACE(${bizdate}, '-', '')", "${bizdate}"),
+    ("DATEDIFF(l.dt, '${bizdate}') < 7", "${bizdate}"),
+    ("l.dt RLIKE '${pattern}'", "${pattern}"),
+    ("ARRAY_CONTAINS(SPLIT('${days}', ','), l.dt)", "${days}"),
+])
+def test_a_parameter_without_quotes_or_in_a_function_is_found_too(
+    document: dict, condition: str, written: str,
+) -> None:
+    result = _check(document, f"SELECT l.loan_no FROM {LOAN} l WHERE l.loan_no <> 'x' AND {condition}")
+    (finding,) = _rule(result, "unreplaced_parameter")
+    (parameter,) = finding["parameters"]
+    assert (parameter["table"], parameter["column"], parameter["value"]) == (LOAN, "dt", written)
+    assert written in finding["message"]
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT l.loan_no FROM {t} l JOIN {t} m ON l.loan_no = m.loan_no AND m.dt = ${{d}}",
+    "SELECT SUM(CASE WHEN l.dt = ${{d}} THEN 1 ELSE 0 END) FROM {t} l",
+    "SELECT CASE l.dt WHEN ${{d}} THEN 1 END FROM {t} l",
+    "SELECT l.loan_no FROM {t} l WHERE l.dt = (SELECT MAX(m.dt) FROM {t} m WHERE m.dt <= ${{d}})",
+    "SELECT l.loan_no, MAX(l.dt) FROM {t} l GROUP BY l.loan_no HAVING MAX(l.dt) < ${{d}}",
+])
+def test_every_kind_of_condition_is_read_for_parameters(document: dict, sql: str) -> None:
+    (finding,) = _rule(_check(document, sql.format(t=LOAN)), "unreplaced_parameter")
+    assert [(p["column"], p["value"]) for p in finding["parameters"]] == [("dt", "${d}")]
+
+
+def test_a_parameter_compared_with_no_column_is_found(document: dict) -> None:
+    result = _check(document, f"SELECT l.loan_no FROM {LOAN} l WHERE l.dt = '2024-01-01' OR '${{full}}' = '1'")
+    (finding,) = _rule(result, "unreplaced_parameter")
+    assert finding["parameters"] == [{"table": None, "column": None, "alias": None, "value": "${full}"}]
+    assert "None" not in finding["message"] + render_check_sql_text(result)
+
+
 @pytest.mark.parametrize("condition", [
     "l.dt = '2024-01-01'",
     "l.dt = (SELECT MAX(dt) FROM demo_dwd.dwd_lending_loan_df WHERE dt <= '2024-01-01')",
@@ -686,6 +732,16 @@ def test_a_plain_value_is_no_parameter(document: dict, condition: str) -> None:
 def test_a_parameter_outside_a_condition_is_not_judged(document: dict) -> None:
     result = _check(document, f"SELECT '${{bizdate}}' AS d, l.loan_no FROM {LOAN} l WHERE l.dt = '2024-01-01'")
     assert _rule(result, "unreplaced_parameter") == []
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT ${{d}} AS d, DATE_SUB('${{d}}', 1) AS e, l.loan_no FROM {t} l WHERE l.dt = '2024-01-01'",
+    "SELECT CASE WHEN l.dt = '2024-01-01' THEN '${{d}}' ELSE ${{d}} END FROM {t} l",
+    "SELECT l.loan_no FROM {t} l JOIN ${{db}}.other o ON l.loan_no = o.loan_no WHERE l.dt = '2024-01-01'",
+    "SELECT l.loan_no FROM {t} l WHERE l.dt = '2024-01-01' ORDER BY COALESCE(l.loan_no, '${{d}}')",
+])
+def test_a_value_handed_on_or_a_table_name_is_no_condition(document: dict, sql: str) -> None:
+    assert _rule(_check(document, sql.format(t=LOAN)), "unreplaced_parameter") == []
 
 
 # ----------------------------------------- rule 8: partition_value_format
