@@ -14,12 +14,16 @@ facts (``scope.query_facts``) and reports, once a column summed or once a table:
   table whose grain nothing proves), and the SUM runs over a
   column of the grain the query does not mention. The message gives the statement that counts
   each figure once, to be answered beside the plain SUM; ``keys`` are the columns it groups by.
+  When several columns are left and the table's semantics document has an open question on the
+  object and one of them (``questions``), the message no longer lets a column's name settle it.
 
 - ``measure_repeat_unchecked``, measured: the platform counted several rows of the recorded row key,
   and the rows reach the SUM as the table has them. Either the recorded grain lacks a column and
   the plain SUM is right, or one figure is stored twice: the message gives both, and the query
   that tells them apart. A query that kept one row of the key by ROW_NUMBER is told too: it is
-  too low when the grain lacks a column. A key with empty values proves nothing, its rows fall into one group.
+  too low when the grain lacks a column; so is one that kept a row by columns outside the key
+  (``kept_by``), which takes them for the real key. A key with empty values proves nothing, its
+  rows fall into one group.
 
 Most sums over a table with several grain columns are right, and an agent acts on every line it
 reads, so the unknown case is narrow: the grain holds an identifier (the object) and the column
@@ -35,7 +39,7 @@ Only SUM is judged; SUM(DISTINCT), window sums, MAX and COUNT are not.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from typing import Optional
 
 from .aggregate_reads import AggregateRead, added_columns, grouped_by, is_column, reads_added
@@ -47,13 +51,15 @@ from .inner_snapshot_rows import _held, _unreadable
 __all__ = ["measure_repeat_findings"]
 
 _SHOWN = 6  # columns named in a message; the finding itself lists them all
+_SPELT_OUT = 3  # open columns whose groupings a message writes out one by one
 _SURE, _UNSURE = "sure", "unsure"
 _ATTRIBUTE_BINDINGS = ("attribute", "foreign_attribute")
 _ADDS_UP = ("additive", "semi_additive")  # semi: over everything but time, which is never asked
 
 
-def measure_repeat_findings(view: CatalogView, statement: Mapping) -> list[dict]:
-    """The findings of one statement."""
+def measure_repeat_findings(view: CatalogView, statement: Mapping,
+                            semantics_of: Callable[[str], Optional[Mapping]] = lambda table: None) -> list[dict]:
+    """The findings of one statement; ``semantics_of`` gives a table's semantics document."""
     scopes = {scope["id"]: scope for scope in statement["scopes"]}
     known: dict[tuple, dict] = {}
     unknown: dict[str, dict] = {}
@@ -72,13 +78,15 @@ def measure_repeat_findings(view: CatalogView, statement: Mapping) -> list[dict]
         elif _unstated(view, rep, binding):
             columns = [c for c in _breakdowns(view, rep) if _untouched(scopes, reads, c)]
             measured = _repeated_key(view, rep)
-            kept_one = bool(measured) and _one_row_a_key(scopes, reads, table, rep, measured["columns"])
-            if not (kept_one or _as_they_are(scopes, reads)):
+            kept_by = _one_row_by(scopes, reads, table, rep, measured["columns"]) if measured else None
+            if kept_by is None and not _as_they_are(scopes, reads):
                 measured = None
             if columns:
-                unknown.setdefault(rep["table"], _unknown(rep, binding, columns, added, measured))
+                settled = len(columns) < 2 or measured  # one column may be the instalment; a repeated key lacks one
+                asked = [] if settled else _row_questions(rep, semantics_of(rep["table"]), columns)
+                unknown.setdefault(rep["table"], _unknown(rep, binding, columns, added, measured, asked))
             elif measured:
-                unknown.setdefault(rep["table"], _key_repeats(rep, binding, added, measured, kept_one))
+                unknown.setdefault(rep["table"], _key_repeats(rep, binding, added, measured, kept_by))
     warned = {(table, column) for table, column, rule in known if rule == "measure_repeated"}
     told = {table for table, _column, _rule in known}
     return [
@@ -225,15 +233,40 @@ def _as_they_are(scopes: Mapping, reads: list[AggregateRead]) -> bool:
     )
 
 
-def _one_row_a_key(scopes: Mapping, reads: list[AggregateRead], table: str, rep: Mapping, keys: list) -> bool:
-    """Whether the rows were numbered within the recorded key, or something coarser, and by
-    nothing that could tell the rows of one key apart."""
-    numbered = [ref for read in reads for scope in _way(scopes, read) for ref in scope["refs"] if ref.get("numbered_by")]
-    columns = {target["column"].casefold() for ref in numbered for target in ref["targets"]
-               if target["table"] == table}
-    allowed = {key.casefold() for key in keys}
-    return bool(columns & allowed) and all(ref["targets"] for ref in numbered) \
-        and columns <= allowed | {column.casefold() for column in partition_columns(rep)}
+def _one_row_by(scopes: Mapping, reads: list[AggregateRead], table: str, rep: Mapping,
+                keys: list) -> Optional[list[str]]:
+    """The columns of the table the rows were numbered by, when that may have left one row of a
+    recorded key: the key or part of it, or columns outside it. None when they were not, when a
+    column beside the key may tell its rows apart, or when it cannot be told."""
+    way = [scope for read in reads for scope in _way(scopes, read)]
+    numbered = [ref for scope in way for ref in scope["refs"] if ref.get("numbered_by")]
+    if not numbered or not all(ref["targets"] and {t["table"] for t in ref["targets"]} == {table} for ref in numbered):
+        return None
+    columns = {target["column"].casefold() for ref in numbered for target in ref["targets"]}
+    columns -= {column.casefold() for column in partition_columns(rep)}
+    known = {key.casefold() for key in keys}
+    if not columns or (columns & known and not columns <= known):
+        return None
+    if not columns <= known and any(scope["group_by"] or scope.get("distinct") for scope in way):
+        return None
+    return _spelt(rep, sorted(columns))
+
+
+def _row_questions(rep: Mapping, document: Optional[Mapping], columns: list) -> list[str]:
+    """The open questions of the table's semantics document on what tells its rows apart: about the
+    object and a column left open together. One about a column alone asks what its values mean; one
+    about the row alone does not say which column is in doubt, and answers told to leave one out
+    of such a key lost rows."""
+    identifying = {b["column"].casefold() for b in rep["bindings"] if b["to"] in IDENTIFYING_BINDINGS}
+    objects = identifying & {column.casefold() for column in grain_columns(rep) or []}
+    opened = {column.casefold() for column in columns}
+    found = []
+    for question in ((document or {}).get("summary") or {}).get("questions") or []:
+        about = {str(ref).casefold().removeprefix("column:") for ref in question.get("about") or []}
+        if question.get("id") and question.get("status", "open") == "open" \
+                and about & objects and about & opened:
+            found.append(str(question["id"]))
+    return found
 
 
 def _mentions(tree: Mapping, column: str, read: AggregateRead) -> bool:
@@ -257,7 +290,8 @@ def _known(rule: str, rep: Mapping, binding: Mapping, columns: list, listed: lis
     return _finding(rule, rep, binding, message, {"repeats_over": listed})
 
 
-def _unknown(rep: Mapping, binding: Mapping, columns: list, added: str, measured: Optional[Mapping]) -> dict:
+def _unknown(rep: Mapping, binding: Mapping, columns: list, added: str, measured: Optional[Mapping],
+             asked: list[str]) -> dict:
     """Nobody knows which way is right, so the note hands over the other one: an answer that only
     says "it may repeat" leaves the asker with one number that may be wrong."""
     grain = grain_columns(rep) or []
@@ -266,34 +300,63 @@ def _unknown(rep: Mapping, binding: Mapping, columns: list, added: str, measured
     column = binding["column"]
     message = (
         f"{rep['table']} 的一行是 {_listed(grain)}，{added} 会把不同 {_listed(columns)} 的行加在一起。这几行是各记一部分，"
-        f"还是重复存着同一笔数，材料没有确认过。先看 {_listed(columns)} 里哪些本来就把数分开（第几期、哪一类费用，各有各的数）："
-        "全是这样的，直接相加就对，写明理由。还有拿不准的，答案里给两段 SQL：一段直接相加；一段每组只算一次，子查询里 "
-        f"GROUP BY {_listed(keys)}，再加上本来就把数分开的列和外层的分组列，取 MAX({column})，外层再加总；"
+        f"还是重复存着同一笔数，材料没有确认过。{_which_way(columns, asked)}：一段直接相加；一段每组只算一次，子查询里 "
+        f"{_grouping(grain, columns, keys, asked)}，取 MAX({column})，外层再加总；"
         "漏写分开数的列会把不同期的数并成一个。写明先用哪一段、为什么，两个数差在哪。"
         f"第二段顺带数出组内 {column} 的 MIN 和 MAX 不相等的组：有这样的组，就不是单纯的重复。"
     )
-    catalog = {"open": columns, "keys": keys}
+    catalog = {"open": columns, "keys": keys, **({"questions": asked} if asked else {})}
     if measured:
         message += f"另外，{_counted(measured)}：粒度可能漏了一列，也可能同一行存了几遍，答案里一并说明。"
         catalog["duplicate_groups"] = measured["duplicate_groups"]
     return _finding("measure_repeat_unchecked", rep, binding, message, catalog)
 
 
-def _key_repeats(rep: Mapping, binding: Mapping, added: str, measured: Mapping, kept_one: bool) -> dict:
+def _which_way(columns: list, asked: list[str]) -> str:
+    """When the plain SUM alone will do. Never by a column's name where the material itself asks
+    what a row is: an answer that read the question still took the name for an answer."""
+    if asked:
+        return (f"这张表的一行怎么认定，材料自己列成了没答的待确认问题 {_listed(asked)}：凭列名或粒度说几行各记各的，"
+                "不算理由，两段 SQL 都要给")
+    return (f"先看 {_listed(columns)} 里哪些本来就把数分开（第几期、哪一类费用，各有各的数）："
+            "全是这样的，直接相加就对，写明理由。还有拿不准的，答案里给两段 SQL")
+
+
+def _grouping(grain: list, columns: list, keys: list, asked: list[str]) -> str:
+    """The GROUP BY of the form that counts each figure once. Where both forms are asked for it is
+    written out: left to put it together, answers merged the instalments or dropped no column."""
+    if asked and len(columns) <= _SPELT_OUT:
+        ways = "；".join(
+            f"去掉 {out} 就是 GROUP BY {_listed([each for each in grain if each.casefold() != out.casefold()])}"
+            for out in columns
+        )
+        return (f"从行键里只去掉拿不准的那一列再分组（{ways}；第几期、期次这类序号列不能去掉，"
+                "一列都不去掉等于直接相加），再加上外层的分组列")
+    return f"GROUP BY {_listed(keys)}，再加上本来就把数分开的列和外层的分组列"
+
+
+def _key_repeats(rep: Mapping, binding: Mapping, added: str, measured: Mapping,
+                 kept_by: Optional[list[str]]) -> dict:
     """The data has several rows of one recorded key. Most often the recorded grain lacks a
     column, and then the plain SUM is right: the note must not read as an order to keep one row."""
     keys, column = list(measured["columns"]), binding["column"]
+    kept_one = bool(kept_by) and {c.casefold() for c in kept_by} <= {key.casefold() for key in keys}
+    way, catalog = "会把它们都加进去", {}
+    if kept_one:
+        way, catalog = "之前按这个键编号，看起来每键只取了一行", {"kept_one_row": True}
+    elif kept_by:
+        way = f"之前按 {_listed(kept_by)} 编号取行，等于认定它才是一行的键，目录没有登记这一点"
+        catalog = {"kept_by": kept_by}
     message = (
         f"{rep['table']} {_counted(measured)}，{added} "
-        f"{'之前按这个键编号，看起来每键只取了一行' if kept_one else '会把它们都加进去'}。要么粒度漏了一列、各行各记各的，"
+        f"{way}。要么粒度漏了一列、各行各记各的，"
         "直接相加是对的，每键取一行会少算；要么同一笔存了几行，直接相加偏大。先看有没有别的列能分开同键的几行，"
         "有就按各记各的算，写明是哪一列。答案里给两段 SQL：一段直接相加；一段核对，子查询里 "
         f"GROUP BY {_listed(keys)} 取 {column} 的 MIN 和 MAX，外层给出 MAX 的合计，和组内 MIN 和 MAX 不相等的组数"
         "（这样的组多，说明各行各记各的）。写明先用哪一段、为什么。"
     )
     return _finding("measure_repeat_unchecked", rep, binding, message,
-                    {"open": [], "keys": keys, "duplicate_groups": measured["duplicate_groups"],
-                     **({"kept_one_row": True} if kept_one else {})})
+                    {"open": [], "keys": keys, "duplicate_groups": measured["duplicate_groups"], **catalog})
 
 
 def _counted(measured: Mapping) -> str:

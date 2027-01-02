@@ -145,7 +145,8 @@ _EQUALITY_OPS = ("=", "in")
 def check_sql(document: Mapping, statements: Iterable[Mapping],
               semantics: Optional[Mapping] = None) -> dict:
     """``{doc_format, tables, findings}`` for the query statements' facts. ``semantics``
-    (``{db.table: table-semantics document}``) is read only for the partition value format."""
+    (``{db.table: table-semantics document}``) is read only for the partition value format and for the open
+    questions on what tells a table's rows apart."""
     view = CatalogView(document)
     formats: dict = {}
     statements = list(statements)
@@ -165,7 +166,7 @@ def check_sql(document: Mapping, statements: Iterable[Mapping],
         found += _partition_filters(view, statement)
         found += inner_snapshot_findings(view.representation, partition_columns, statement)
         found += _fan_out(view, statement)
-        found += measure_repeat_findings(view, statement)
+        found += measure_repeat_findings(view, statement, lambda table: _semantics_of(semantics, table))
         found += report_findings(view.report, statement)
         found += _code_values(view, statement)
         found += _free_text(view, statement)
@@ -822,15 +823,18 @@ def _meant_values(view: CatalogView, target: Mapping) -> list[dict]:
 # ------------------------------------------------- partition value format
 
 
+def _semantics_of(semantics: Optional[Mapping], table: str) -> Optional[Mapping]:
+    wanted = table.casefold()
+    return next((doc for name, doc in (semantics or {}).items()
+                 if ".".join(str(name).split(".")[-2:]).casefold() == wanted), None)
+
+
 def _semantic_shape(semantics: Optional[Mapping], table: str, column: str,
                     cache: dict) -> Optional[tuple[str, str]]:
     """The shared date shape of ``column`` in the table's semantics document (cached)."""
     key = (table, column.casefold())
     if key not in cache:
-        wanted = table.casefold()
-        document = next((doc for name, doc in (semantics or {}).items()
-                         if ".".join(str(name).split(".")[-2:]).casefold() == wanted), None)
-        cache[key] = semantic_date_shape(document, column)
+        cache[key] = semantic_date_shape(_semantics_of(semantics, table), column)
     return cache[key]
 
 

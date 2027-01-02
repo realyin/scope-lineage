@@ -359,7 +359,6 @@ def test_one_row_kept_of_a_key_the_data_repeats_is_told(by: str) -> None:
 
 @pytest.mark.parametrize(("rank", "by"), [
     ("ROW_NUMBER", "b.customer_id, b.quota_group"),  # a column that may tell the rows apart
-    ("ROW_NUMBER", "b.gender_cd"),                   # not a dedup by the key
     ("COUNT", "b.customer_id"),                      # counts, keeps every row
 ])
 def test_a_window_that_does_not_go_by_the_key_alone_is_left_alone(rank: str, by: str) -> None:
@@ -395,3 +394,101 @@ def test_rows_a_union_deduplicated_hear_nothing_of_the_key() -> None:
     sql = "SELECT SUM(x.credit_limit) FROM ({0} {1} {0}) x"
     assert _found(_measured(), sql.format(branch, "UNION")) == []
     assert _found(_measured(), sql.format(branch, "UNION ALL")) == [UNCHECKED]
+
+
+# One row kept by another column: it takes that column for the real row key, which nobody measured.
+@pytest.mark.parametrize("by", ["b.gender_cd", "b.dt, b.gender_cd"])
+def test_one_row_kept_by_another_column_of_a_repeated_key_is_told(by: str) -> None:
+    sql = KEPT_ONE.format(rank="ROW_NUMBER", by=by, t=BORROWER, day=DAY)
+    document = _measured()
+    _binding(document, "dt")["time_role"] = "partition"
+    (finding,) = [f for f in check_sql(document, query_facts(sql))["findings"] if f["rule"] == UNCHECKED]
+
+    assert finding["catalog"] == {"open": [], "keys": ["customer_id"], "duplicate_groups": 1200,
+                                  "kept_by": ["gender_cd"], "grain": ["customer_id"]}
+    assert "按 gender_cd 编号" in finding["message"] and "每键只取了一行" not in finding["message"]
+    assert "两段 SQL" in finding["message"] and "GROUP BY customer_id" in finding["message"]
+
+
+@pytest.mark.parametrize("sql", [
+    # numbered by an expression, or reduced another way as well: cannot tell what one row stands for
+    KEPT_ONE.format(rank="ROW_NUMBER", by="CONCAT(b.gender_cd, x.n)", t=BORROWER, day=DAY)
+    .replace(f"FROM {BORROWER} b WHERE", f"FROM {BORROWER} b JOIN (SELECT COUNT(*) AS n FROM demo_dim.g) x WHERE"),
+    f"SELECT SUM(x.credit_limit) FROM (SELECT DISTINCT b.credit_limit, ROW_NUMBER() OVER (PARTITION BY b.gender_cd"
+    f" ORDER BY b.dt) AS rn FROM {BORROWER} b WHERE {DAY}) x WHERE x.rn = 1",
+])
+def test_rows_numbered_by_what_cannot_be_told_are_left_alone(sql: str) -> None:
+    assert _found(_measured(), sql) == []
+
+
+def _asked(about: list, status: str = "open") -> dict:
+    """The table's semantics document with one question, as ``check-sql --semantics`` hands it over."""
+    return {BORROWER: {"table": BORROWER, "summary": {"questions": [
+        {"id": "q1", "text": "一个客户有几行，是各记一部分还是重复？", "about": about, "status": status}]}}}
+
+
+def _note(document: dict, semantics, sql: str = SUM) -> dict:
+    (finding,) = [f for f in check_sql(document, query_facts(sql), semantics)["findings"] if f["rule"] == UNCHECKED]
+    return finding
+
+
+ROW = ["column:customer_id", "column:quota_group"]
+
+
+@pytest.fixture
+def two_open() -> dict:
+    """A table whose row key has two columns beside the object that nobody settled."""
+    document = _document()
+    _rep(document)["bindings"].append({"column": "term_no", "to": "attribute", "ref": "attr:customer.gender"})
+    _rep(document)["grain"]["extra"] = ["quota_group", "term_no"]
+    return document
+
+
+@pytest.mark.parametrize("about", [ROW, ["CUSTOMER_ID", "quota_group"], ["summary.row", *ROW]])
+def test_a_row_the_material_itself_asks_about_is_not_settled_by_a_columns_name(two_open: dict, about: list) -> None:
+    finding = _note(two_open, _asked(about))
+    message = finding["message"]
+
+    assert finding["catalog"]["questions"] == ["q1"]
+    assert "待确认问题 q1" in message and "两段 SQL 都要给" in message
+    assert "全是这样的，直接相加就对" not in message
+    # left to put the GROUP BY together, answers dropped the instalment number, or nothing at all
+    assert "去掉 quota_group 就是 GROUP BY customer_id、term_no" in message
+    assert "去掉 term_no 就是 GROUP BY customer_id、quota_group" in message
+    assert "期次这类序号列不能去掉" in message and "一列都不去掉等于直接相加" in message
+    assert "再加上本来就把数分开的列" not in message
+
+
+@pytest.mark.parametrize("semantics", [
+    _asked(["summary.row"]),  # names no column: nothing says which one to leave out
+    _asked(["column:quota_group"]),  # what its values mean, not how rows are told apart
+    _asked(["column:customer_id", "column:gender_cd"]),
+    _asked(["rule:r1"]),
+    _asked(ROW, status="answered"),
+    _asked(ROW, status="set_aside"),
+    {BORROWER: {"table": BORROWER, "summary": {}}},
+    {}, None,
+])
+def test_without_such_an_open_question_the_note_is_what_it_was(two_open: dict, semantics) -> None:
+    assert _note(two_open, semantics) == _note(two_open, None)
+    assert "questions" not in _note(two_open, semantics)["catalog"]
+
+
+def test_one_open_column_keeps_the_note_as_it_was(unknown: dict) -> None:
+    """Leaving the only column out may merge the instalments."""
+    assert _note(unknown, _asked(ROW)) == _note(unknown, None)
+
+
+def test_a_row_key_the_data_repeats_keeps_the_note_as_it_was(two_open: dict) -> None:
+    """Its rows are told apart by something the key lacks: one figure a key would lose rows."""
+    two_open["evidence"]["representations"][BORROWER]["key_uniqueness"] = {
+        **_measured()["evidence"]["representations"][BORROWER]["key_uniqueness"],
+        "columns": ["customer_id", "quota_group", "term_no"]}
+    asked = _note(two_open, _asked(ROW))
+    assert asked == _note(two_open, None) and "1200 组" in asked["message"]
+
+
+def test_the_note_on_another_row_key_says_only_what_the_catalog_lacks() -> None:
+    sql = KEPT_ONE.format(rank="ROW_NUMBER", by="b.gender_cd", t=BORROWER, day=DAY)
+    message = _note(_measured(), None, sql)["message"]
+    assert "目录没有登记" in message and "没有实测过" not in message
